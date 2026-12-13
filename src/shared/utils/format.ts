@@ -160,6 +160,24 @@ export function formatLovelaceAsAda(lovelace: bigint): string {
   return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`;
 }
 
+/**
+ * Lovelace as ADA with exactly two decimals, grouped: 1200489603n -> "1,200.48". For a balance or
+ * a row where the figure is read at a glance and the exact one is a click away. Cut, never rounded
+ * up, so it does not show more than there is; bigint end to end like formatLovelaceAsAda.
+ */
+export function formatLovelaceAsAda2(lovelace: bigint): string {
+  const negative = lovelace < 0n;
+  const absolute = negative ? -lovelace : lovelace;
+  const whole = (absolute / 1_000_000n).toLocaleString('en-US');
+  const cents = ((absolute % 1_000_000n) / 10_000n).toString().padStart(2, '0');
+  return `${negative && absolute >= 10_000n ? '-' : ''}${whole}.${cents}`;
+}
+
+/** A balance already in whole units, with exactly two decimals, grouped: 2083.786213 -> "2,083.79". */
+export function formatAmount2(value: number): string {
+  return (Number.isFinite(value) ? value : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 /** Format a percentage change (absolute value + %) */
 export function formatChange(change: number): string {
   return Math.abs(change).toFixed(1) + '%';
@@ -187,6 +205,6 @@ export function toPickerDay(value: Date | string | null): string | null {
 
 /** Return a color string for positive/negative/zero change. Canon token values. */
 export function changeColor(change: number): string {
-  if (change === 0) return '#7A8088'; // --g-text-3 (was #A3A3A3)
-  return change > 0 ? '#47CD89' : '#F97066';
+  if (change === 0) return 'var(--g-text-3)';
+  return change > 0 ? 'var(--g-success)' : 'var(--g-error)';
 }

@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { deferred, dialogControls } from '@test/helpers/dialogControls';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { DeviceStatusError } from '@cardano-foundation/ledgerjs-hw-app-cardano';
+import { errors } from '@cardano-sdk/key-management';
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(), returnData: vi.fn(), ledger: vi.fn(), trezor: vi.fn(), background: vi.fn(),
   authorize: vi.fn(), error: vi.fn(), begin: vi.fn(), end: vi.fn(), setLoading: vi.fn(),
-  summary: vi.fn(),
+  summary: vi.fn(), card: vi.fn(),
 }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: {
   createInternalController: () => ({ requestData: mocks.request, returnData: mocks.returnData }),
@@ -20,10 +22,14 @@ vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
 vi.mock('@/services/cip45/signingAuthorization', () => ({ validateCip45Signing: mocks.authorize }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: mocks.error } }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { begin: mocks.begin, end: mocks.end, setLoading: mocks.setLoading } }));
-vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: mocks.ledger } }));
+// The real error mapping (ledgerDeviceStatus, classifyLedgerError), the device call mocked.
+vi.mock('@/shared/utils/ledger', async original => {
+  const actual = (await original<{ default: object }>()).default;
+  return { default: { ...actual, txToLedger: mocks.ledger } };
+});
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: mocks.trezor }));
 vi.mock('@/chrome/cardanoJsSdkCbor', () => ({ deserializeCardanoJsSdkTx: () => ({ body: { inputs: [], outputs: [], fee: 170000n }, witness: {} }) }));
-vi.mock('@/shared/utils/txApprovalSummary', () => ({ approvalContextFromKeys: () => ({}), approvalDepositsFrom: () => ({}), approvalMarketContext: () => ({}), buildTxApprovalSummary: () => mocks.summary(), toTransactionDetailsCardProps: () => null }));
+vi.mock('@/shared/utils/txApprovalSummary', () => ({ approvalContextFromKeys: () => ({}), approvalDepositsFrom: () => ({}), approvalMarketContext: () => ({}), buildTxApprovalSummary: () => mocks.summary(), toTransactionDetailsCardProps: () => mocks.card() }));
 vi.mock('@/shared/utils/builder', () => ({ diffAssetsFromIncomingToOutgoing: vi.fn(), getPayAndReceiveTokens: vi.fn() }));
 vi.mock('@/shared/utils/keystone', () => ({ createKeystoneSignRequest: vi.fn(), parseSignature: vi.fn() }));
 vi.mock('@/api/cardano-shield-api', () => ({ default: { scanTx: vi.fn() } }));
@@ -43,7 +49,7 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
   emits: ['update:marketAck'],
   template: '<div><button data-testid="ack-market" @click="$emit(\'update:marketAck\', true)">ack</button></div>',
 } }));
-vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading'], template: '<div />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
 
 import SignTx from './SignTx.vue';
@@ -65,6 +71,7 @@ enableAutoUnmount(afterEach);
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.summary.mockReset().mockReturnValue({});
+  mocks.card.mockReset().mockReturnValue(null);
   mocks.request.mockResolvedValue({ data: { tx: 'synthetic-cbor-decoder-fixture' } });
   mocks.returnData.mockResolvedValue(undefined);
   mocks.authorize.mockReset().mockResolvedValue(undefined);
@@ -200,6 +207,102 @@ describe('Cardano signing: a transaction whose summary cannot be built', () => {
   });
 });
 
+// A disabled Sign takes no click, and a hardware or PassKey wallet has no password field to press
+// Enter in: the cue above the controls says why Sign is held and brings the unticked box into view.
+// Once nothing holds Sign, it counts the warnings still below the visible part of the summary.
+describe('Cardano signing: the cue above the controls', () => {
+  const signButton = (view: View) => view.findAll('button').find(entry => entry.text() === 'wallet.sign')!;
+  const ackCue = (view: View) => view.find('[data-testid="sign-tx-ack-cue"]');
+  const warningsCue = (view: View) => view.find('[data-testid="sign-tx-warnings-cue"]');
+  // happy-dom lays nothing out: the scroll area ends at 500 px and the banner starts at `bannerTop`.
+  let bannerTop = 600;
+  beforeEach(() => {
+    bannerTop = 600;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.classList.contains('sign-tx-body')) return { top: 0, bottom: 500 } as DOMRect;
+      return { top: this.getAttribute('data-testid') === 'tx-decode-failed-banner' ? bannerTop : 0 } as DOMRect;
+    });
+  });
+
+  it('on a hardware wallet, says why Sign is held and brings the unticked box into view', async () => {
+    mocks.summary.mockReturnValue(null);
+    const view = await render('ledger');
+    const box = view.find('[data-testid="decode-ack"]').element as HTMLInputElement;
+    const scroll = vi.fn();
+    box.scrollIntoView = scroll;
+    const focus = vi.spyOn(box, 'focus');
+    expect(signButton(view).attributes('disabled')).toBeDefined();
+    expect(ackCue(view).text()).toContain('signTx.ackPendingCue');
+    // Held Sign wins over the count of warnings below.
+    expect(warningsCue(view).exists()).toBe(false);
+    await ackCue(view).trigger('click');
+    expect(scroll).toHaveBeenCalledWith({ block: 'center' });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(mocks.ledger).not.toHaveBeenCalled();
+  });
+
+  it('counts a warning below the visible part once nothing holds Sign, scrolls to it, and goes once it is in view', async () => {
+    mocks.summary.mockReturnValue(null);
+    const view = await render('ledger');
+    await view.find('[data-testid="decode-ack"]').setValue(true);
+    expect(signButton(view).attributes('disabled')).toBeUndefined();
+    expect(ackCue(view).exists()).toBe(false);
+    expect(warningsCue(view).text()).toContain('signTx.warningsBelow');
+    const banner = view.find('[data-testid="tx-decode-failed-banner"]').element;
+    const scroll = vi.fn();
+    banner.scrollIntoView = scroll;
+    await warningsCue(view).trigger('click');
+    expect(scroll).toHaveBeenCalledWith({ block: 'center' });
+    // Scrolled: the banner now starts inside the visible part (above the cue's own strip).
+    bannerTop = 300;
+    view.find('.sign-tx-body').element.dispatchEvent(new Event('scroll'));
+    await flushPromises();
+    expect(warningsCue(view).exists()).toBe(false);
+  });
+
+  it('shows no cue for a transaction with nothing to acknowledge and no warning', async () => {
+    mocks.summary.mockReturnValue({});
+    const view = await render('ledger');
+    expect(ackCue(view).exists()).toBe(false);
+    expect(warningsCue(view).exists()).toBe(false);
+  });
+});
+
+// Cardano Shield's verdict sits in the details card's header, on the first screen: the gauge further
+// down starts out of view at the popup's size, and Sign does not wait for the score.
+describe('Cardano signing: the risk verdict in the details card', () => {
+  const card = (view: View) => view.getComponent({ name: 'TransactionDetailsCard' });
+  beforeEach(() => mocks.card.mockReturnValue({ outputs: [], totals: {}, withdrawal: null }));
+
+  it('shows the scan\'s score on mainnet, with a spinner while it runs', async () => {
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    const scan = deferred<{ score: number; addressRisk: number }>();
+    vi.mocked(shield.scanTx).mockReturnValueOnce(scan.promise as never);
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(card(view).props('riskLoading')).toBe(true);
+    expect(card(view).props('riskBadge')).toBeNull();
+    scan.resolve({ score: 2, addressRisk: 0 });
+    await flushPromises();
+    expect(card(view).props('riskLoading')).toBe(false);
+    expect(card(view).props('riskBadge')).toMatchObject({ label: 'high' });
+  });
+
+  it('reads a scan that fails as unverified, never as safe', async () => {
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockRejectedValueOnce(new Error('synthetic scan failure'));
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(card(view).props('riskBadge')).toMatchObject({ label: 'unverified' });
+  });
+
+  it('shows no verdict where no scan runs (testnets)', async () => {
+    const view = await render('ledger');
+    expect(card(view).props('riskBadge')).toBeNull();
+    expect(card(view).props('riskLoading')).toBe(false);
+  });
+});
+
 describe('signing errors', () => {
   // How each signer reports a failure: Ledger's call rejects (the worker preflight throws in
   // txToLedger), Trezor answers `success: false` with the message, from the worker or the page.
@@ -245,6 +348,17 @@ describe('signing errors', () => {
     fail(device, 'Device rejected synthetic test request');
     await sign(device);
     expect(mocks.error).toHaveBeenCalledExactlyOnceWith('Device rejected synthetic test request');
+  });
+
+  // Issue 1432: the SDK wraps a rejection on the device, so the snackbar showed
+  // "Ledger transport failed due to …" instead of the rejection.
+  it.each([
+    ['app 8', () => new errors.TransportError('Ledger transport failed', new DeviceStatusError(0x6985))],
+    ['app 7', () => new errors.AuthenticationError('Transaction signing aborted', new DeviceStatusError(0x6e09))],
+  ])('ledger shows a rejection on the device (%s) as the rejection, not the SDK\'s wrapped message', async (_app, wrapped) => {
+    mocks.ledger.mockRejectedValueOnce(wrapped());
+    await sign('ledger');
+    expect(mocks.error).toHaveBeenCalledExactlyOnceWith(i18n.t('wallet.ledgerTransactionRejected'));
   });
 
   it('shows the localized unknown error when the failure carries no message', async () => {

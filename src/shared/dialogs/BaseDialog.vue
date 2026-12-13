@@ -6,9 +6,9 @@
     :max-width="resolvedWidth"
     :scrollable="scrollable"
     transition="g-dialog-transition"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     opacity="0.6"
-    :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside }]"
+    :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside, 'base-dialog--drawer-lg': drawerLarge }]"
     @after-leave="restoreFocus"
   >
     <v-card class="pa-5 liquid-glass-dialog base-dialog__card" :class="{ 'liquid-glass-dialog--solid': solid }" :min-height="minHeight" :max-height="height" :disabled="loading">
@@ -35,7 +35,7 @@
               class="base-dialog-img-mask"
               :style="{ '--bd-img': cssUrl(img), backgroundColor: imgColor }"
             ></span>
-            <v-img v-else :src="img"  :style="imgStyle"></v-img>
+            <v-img v-else :src="img" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
           </v-avatar>
           <div class="ml-5 mr-3 my-4 g-list-icon" v-if="icon">
             <v-icon style="font-size: 56px" :color="iconColor">{{icon}}</v-icon>
@@ -64,8 +64,9 @@
             </v-list-item-title>
             <!-- Never clamped: `lines="two"` gives Vuetify's subtitle a 2-line clamp, which cut
                  explanations off with nothing to recover them ("Signing does…" in the cashback
-                 claim prompt hid "Signing does not move any funds."). -->
-            <v-list-item-subtitle style="white-space: normal; word-break: break-word; -webkit-line-clamp: unset;">
+                 claim prompt hid "Signing does not move any funds."). No hyphenation either:
+                 v-card-title (around it) sets `hyphens: auto`, which split "wal-let". -->
+            <v-list-item-subtitle style="white-space: normal; word-break: break-word; -webkit-line-clamp: unset; hyphens: manual;">
               {{subtitle}}
             </v-list-item-subtitle>
             <v-list-item-subtitle style="white-space: normal;" v-if="subtitle2">
@@ -92,10 +93,10 @@
   </v-dialog>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch, type PropType } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { cssUrl } from '@/shared/utils/cssUrl';
-import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTH } from './dialogDrawer';
+import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTHS, type DialogDrawerSize } from './dialogDrawer';
 import filters from '@/shared/utils/filters';
 import CopyButton from '@/shared/components/CopyButton.vue';
 
@@ -154,8 +155,10 @@ const props = defineProps({
     type: [Number, String],
     default: 800
   },
+  /** The card's min-height: pixels, or a CSS length. A multi-step dialog passes
+   *  stepDialogHeight(<its tallest step>) here and as `height`, so it keeps one size. */
   minHeight: {
-    type: Number,
+    type: [Number, String],
     default: 800
   },
   /** Token widths. `width` still wins when passed, for the transition. */
@@ -167,6 +170,13 @@ const props = defineProps({
   width: {
     type: Number,
     default: undefined,
+  },
+  /** How wide a DialogDrawer beside this dialog is. 'lg' is for a drawer that shows a
+   *  picture: it is used where the window has room for it, and 'md' where it has not. */
+  drawerSize: {
+    type: String as PropType<DialogDrawerSize>,
+    default: 'md',
+    validator: (v: string) => ['md', 'lg'].includes(v),
   },
   loading: {
     type: Boolean,
@@ -190,6 +200,13 @@ const props = defineProps({
 
 const emit = defineEmits(['close']);
 
+// The legacy imgStyle filters whiten a header icon for the dark surface
+// (`invert(100%)`); on the light glass that icon vanishes. Such a filter moves to
+// a class instead of an inline style, so the stylesheet can draw it as ink in light
+// (an inline filter would win over any theme rule). Any other style passes through.
+const whitensImg = computed(() => typeof props.imgStyle === 'string' && /invert\(100%\)/.test(props.imgStyle));
+const headerImgStyle = computed(() => (whitensImg.value ? undefined : props.imgStyle));
+
 const { truncate } = filters;
 
 const SIZE_WIDTHS: Record<string, number> = { sm: 420, md: 560, lg: 720, xl: 960 };
@@ -198,10 +215,14 @@ const resolvedWidth = computed(() => props.width ?? SIZE_WIDTHS[props.size] ?? S
 
 // ── Drawer beside the dialog (see DialogDrawer) ──
 // The pair needs the dialog, the gap and the drawer side by side, plus the overlay's 24px
-// margin on each side; a narrower window gets the drawer in place instead.
+// margin on each side; a narrower window gets the drawer in place instead. A dialog that
+// asks for the large drawer gets it only where that fits too, and the usual one until then.
 const VIEWPORT_MARGINS = 48;
 const drawerHost = ref<HTMLElement | null>(null);
-const roomBeside = useMediaQuery(() => `(min-width: ${resolvedWidth.value + DIALOG_DRAWER_GAP + DIALOG_DRAWER_WIDTH + VIEWPORT_MARGINS}px)`);
+const roomFor = (drawer: number) => useMediaQuery(() => `(min-width: ${resolvedWidth.value + DIALOG_DRAWER_GAP + drawer + VIEWPORT_MARGINS}px)`);
+const roomBeside = roomFor(DIALOG_DRAWER_WIDTHS.md);
+const roomForLarge = roomFor(DIALOG_DRAWER_WIDTHS.lg);
+const drawerLarge = computed(() => props.drawerSize === 'lg' && roomForLarge.value);
 const openDrawers = ref(new Set<symbol>());
 const drawerBeside = computed(() => roomBeside.value && openDrawers.value.size > 0);
 provide(DIALOG_DRAWER_HOST, {
@@ -253,11 +274,15 @@ const isDialogOpen = computed({
 <style>
 /* The overlay content holds the card and, beside it, the drawer host. While a drawer is
    open the pair is centred: the dialog moves left by half of what the drawer adds. The
-   width and gap mirror DIALOG_DRAWER_WIDTH and DIALOG_DRAWER_GAP. */
+   widths and gap mirror DIALOG_DRAWER_WIDTHS and DIALOG_DRAWER_GAP. */
 .base-dialog {
   --dialog-drawer-width: 320px;
   --dialog-drawer-gap: var(--g-s-3);
   transition: translate var(--g-dur-slow) var(--g-ease-sheet);
+}
+
+.base-dialog--drawer-lg {
+  --dialog-drawer-width: 440px;
 }
 
 .base-dialog--with-drawer {
@@ -276,7 +301,9 @@ const isDialogOpen = computed({
   top: 0;
   left: calc(100% + var(--dialog-drawer-gap));
   width: var(--dialog-drawer-width);
-  max-height: 100%;
+  /* The card's own height: a drawer in it is as tall as it needs, shrinking to fit, and one
+     that fills takes all of it. */
+  height: 100%;
   display: flex;
   flex-direction: column;
   pointer-events: none;
@@ -298,6 +325,15 @@ const isDialogOpen = computed({
   margin-top: var(--g-s-1);
 }
 
+/* The whitening filter the dialogs pass as imgStyle (see whitensImg): pale on the
+   dark surface as before, ink on the light glass. */
+.base-dialog-img--pale {
+  filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);
+}
+:root[data-theme='light'] .base-dialog-img--pale {
+  filter: brightness(0);
+  opacity: 0.85;
+}
 .base-dialog-img-mask {
   display: block;
   width: 100%;

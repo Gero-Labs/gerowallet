@@ -77,7 +77,7 @@
                   <span
                     v-bind="activatorProps"
                     class="pnl-value"
-                    :style="{ color: (totalUnrealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                    :style="{ color: (totalUnrealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
 
                   >
                     {{ hideBalances ? '••••••' : '~' + ((totalUnrealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalUnrealizedPnl || 0) + ' ₳' }}
@@ -88,7 +88,7 @@
               <span
                 v-else
                 class="pnl-value"
-                :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalUnrealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalUnrealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
               >
                 {{ hideBalances ? '••••••' : ((totalUnrealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalUnrealizedPnl || 0) + ' ₳' }}
               </span>
@@ -100,7 +100,7 @@
                   <span
                     v-bind="activatorProps"
                     class="pnl-value"
-                    :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalRealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                    :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalRealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
 
                   >
                     {{ hideBalances ? '••••••' : '~' + ((totalRealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalRealizedPnl || 0) + ' ₳' }}
@@ -111,7 +111,7 @@
               <span
                 v-else
                 class="pnl-value"
-                :style="{ color: hideBalances ? 'rgba(255,255,255,0.35)' : (totalRealizedPnl || 0) >= 0 ? '#47CD89' : '#F97066' }"
+                :style="{ color: hideBalances ? 'var(--g-text-a35)' : (totalRealizedPnl || 0) >= 0 ? 'var(--g-success)' : 'var(--g-error)' }"
               >
                 {{ hideBalances ? '••••••' : ((totalRealizedPnl || 0) >= 0 ? '+' : '') + formatPnl(totalRealizedPnl || 0) + ' ₳' }}
               </span>
@@ -176,7 +176,7 @@
           <v-avatar size="24">
             <v-img :src="assets.walletSvg" :alt="$t('common.wallet')"></v-img>
           </v-avatar>
-          <span class="ml-2" style="color: rgba(255,255,255,0.5)">{{ $t('dashboard.noDataInWallet') }}</span>
+          <span class="ml-2" style="color: var(--g-text-a50)">{{ $t('dashboard.noDataInWallet') }}</span>
         </div>
       </div>
     </div>
@@ -192,7 +192,8 @@ import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
-import { chainAccents, chainKeyFor } from '@/config/themes';
+import { chartPaletteFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import OdometerCounter from '@/shared/components/OdometerCounter.vue';
 
@@ -245,18 +246,8 @@ const priceFormatter = (price: number) => {
 };
 
 // Follows the chain accent for EVERY chain, so Bitcoin and Midnight do not
-// draw a Cardano cyan line.
-const chartTheme = computed(() => {
-  const hex = chainAccents[chainKeyFor(loggedWallet.value?.chain)].accent;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return {
-    line: hex,
-    topFill: `rgba(${r}, ${g}, ${b}, 0.3)`,
-    bottomFill: `rgba(${r}, ${g}, ${b}, 0)`,
-  };
-});
+// draw a Cardano cyan line, and the appearance, so light draws ink, not white.
+const chartTheme = computed(() => chartPaletteFor(loggedWallet.value?.chain, resolvedTheme.value));
 
 const props = defineProps({
   chartData: {
@@ -751,7 +742,7 @@ const initChart = () => {
           type: 'solid' as const,
           color: 'transparent',
         } as SolidColor,
-        textColor: 'rgba(255, 255, 255, 0.5)',
+        textColor: chartTheme.value.text,
         fontFamily: 'Inter Variable, Inter, sans-serif',
       },
       grid: {
@@ -764,7 +755,7 @@ const initChart = () => {
         scaleMargins: { top: 0.25, bottom: 0.25 },
         entireTextOnly: false,
         ticksVisible: true,
-        textColor: 'rgba(255, 255, 255, 0.35)',
+        textColor: chartTheme.value.scaleText,
         minimumWidth: 60,
       },
       timeScale: {
@@ -776,17 +767,17 @@ const initChart = () => {
       crosshair: {
         mode: 1, // CrosshairMode.Magnet — snaps to nearest point but follows mouse smoothly
         vertLine: {
-          color: 'rgba(255, 255, 255, 0.15)',
+          color: chartTheme.value.crosshair,
           width: 1,
           style: 2, // LineStyle.Dashed
           labelVisible: false,
         },
         horzLine: {
-          color: 'rgba(255, 255, 255, 0.15)',
+          color: chartTheme.value.crosshair,
           width: 1,
           style: 2,
           labelVisible: true,
-          labelBackgroundColor: 'rgba(30, 34, 45, 0.9)',
+          labelBackgroundColor: chartTheme.value.labelBackground,
         },
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -804,7 +795,7 @@ const initChart = () => {
       bottomColor: chartTheme.value.bottomFill,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
-      crosshairMarkerBorderColor: '#ffffff',
+      crosshairMarkerBorderColor: '#ffffff', // theme-invariant: white ring that sets the crosshair dot off the accent line
       crosshairMarkerBorderWidth: 2,
       crosshairMarkerBackgroundColor: chartTheme.value.line,
       priceLineVisible: false,
@@ -900,6 +891,14 @@ const initChart = () => {
   }
 };
 
+/**
+ * The value of the newest point drawn: the live tail (activeChartData), which follows the
+ * portfolio value. Null while nothing is drawn.
+ */
+let drawnTailValue: number | null = null;
+/** A tail this far (relative) from the drawn one redraws the chart; smaller drift waits. */
+const TAIL_REDRAW_RATIO = 0.02;
+
 const updateChartData = () => {
   if (!areaSeries || !chart) return;
 
@@ -913,9 +912,11 @@ const updateChartData = () => {
   const chartData = transformData(rawData);
 
   if (chartData.length === 0) {
+    drawnTailValue = null;
     areaSeries.setData([]);
     return;
   }
+  drawnTailValue = chartData[chartData.length - 1].value;
 
   // Use theme-appropriate chart color
   areaSeries.applyOptions({
@@ -948,6 +949,7 @@ const destroyChart = () => {
     }
     chart = null;
     areaSeries = null;
+    drawnTailValue = null;
   }
 };
 
@@ -1022,6 +1024,23 @@ watch(selectedTimeframe, () => {
   }
 });
 
+// The live tail follows the portfolio value, which jumps once when the token prices arrive:
+// before them it is the ADA-only part. A history that arrived first was drawn ending on that
+// part (a cliff at the right edge, the price axis stretched down to it) and stayed so until a
+// timeframe or currency was picked. Redraw on a jump; small drift waits for the next redraw, so
+// the chart is not re-fitted on every price poll.
+watch(activeChartData, (series) => {
+  if (!chart || !areaSeries || drawnTailValue === null || series.length === 0) return;
+  const tail = series[series.length - 1][1];
+  const scale = Math.max(Math.abs(drawnTailValue), Math.abs(tail), 1);
+  if (Math.abs(tail - drawnTailValue) / scale <= TAIL_REDRAW_RATIO) return;
+  try {
+    updateChartData();
+  } catch (error) {
+    console.error('PortfolioChart: Failed to update chart on a new portfolio value:', error);
+  }
+});
+
 // Watch wallet changes
 watch(
   loggedWallet,
@@ -1079,6 +1098,25 @@ watch(isReadyToRender, (ready) => {
       setTimeout(() => initChart(), 50);
     });
   }
+});
+
+// A theme flip (or chain switch) re-colors the drawn chart without a reload.
+watch(chartTheme, (p) => {
+  if (!chart || !areaSeries) return;
+  chart.applyOptions({
+    layout: { textColor: p.text },
+    rightPriceScale: { textColor: p.scaleText },
+    crosshair: {
+      vertLine: { color: p.crosshair },
+      horzLine: { color: p.crosshair, labelBackgroundColor: p.labelBackground },
+    },
+  });
+  areaSeries.applyOptions({
+    lineColor: p.line,
+    topColor: p.topFill,
+    bottomColor: p.bottomFill,
+    crosshairMarkerBackgroundColor: p.line,
+  });
 });
 
 // Watch hideBalances — re-apply price formatter and crosshair label visibility
@@ -1263,7 +1301,7 @@ onBeforeUnmount(() => {
 
 .pnl-label {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   white-space: nowrap;
 }
 
@@ -1280,7 +1318,7 @@ onBeforeUnmount(() => {
   width: 60px;
   height: 14px;
   border-radius: 4px;
-  background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(255,255,255,0.12) 50%, rgba(255,255,255,0.06) 75%);
+  background: linear-gradient(90deg, var(--g-tint-06) 25%, var(--g-tint-12) 50%, var(--g-tint-06) 75%);
   background-size: 200% 100%;
   animation: pnlShimmer 1.5s infinite;
 }
@@ -1294,7 +1332,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   border-radius: 8px;
   padding: 2px;
 }
@@ -1302,7 +1340,7 @@ onBeforeUnmount(() => {
 .mode-segment {
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1316,13 +1354,13 @@ onBeforeUnmount(() => {
 }
 
 .mode-segment:hover {
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--g-text-a80);
+  background: var(--g-tint-06);
 }
 
 .mode-segment.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--g-text-0);
+  background: var(--g-tint-12);
 }
 
 /* ── Chart Panel (Right 70%) ──────────────────────────────────────────────────── */
@@ -1351,7 +1389,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-06);
   border-radius: 8px;
   padding: 2px;
 }
@@ -1359,7 +1397,7 @@ onBeforeUnmount(() => {
 .timeframe-pill {
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1373,13 +1411,13 @@ onBeforeUnmount(() => {
 }
 
 .timeframe-pill:hover {
-  color: rgba(255, 255, 255, 0.8);
-  background: rgba(255, 255, 255, 0.06);
+  color: var(--g-text-a80);
+  background: var(--g-tint-06);
 }
 
 .timeframe-pill.active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--g-text-0);
+  background: var(--g-tint-12);
 }
 
 /* Chart area fills remaining space */
@@ -1420,7 +1458,7 @@ onBeforeUnmount(() => {
 .loading-text {
   font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   animation: pulse 1.5s ease-in-out infinite;
 }
 
@@ -1443,20 +1481,20 @@ onBeforeUnmount(() => {
   top: 0;
   left: 0;
   z-index: 20;
-  background: rgba(20, 24, 32, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-chart-tip);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 8px 12px;
   pointer-events: none;
   white-space: nowrap;
   backdrop-filter: blur(12px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 12px var(--g-drop-30);
   will-change: transform;
 }
 
 .tooltip-date {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   margin-bottom: 3px;
   letter-spacing: 0.02em;
 }
@@ -1464,7 +1502,7 @@ onBeforeUnmount(() => {
 .tooltip-value {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--g-text-0);
   font-variant-numeric: tabular-nums;
 }
 

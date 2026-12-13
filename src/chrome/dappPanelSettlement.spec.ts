@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { admitPanelPort, attachPanelPort, settlePanelMessage, type PanelChannel, type PanelPendingEntry } from './dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds, settlePanelMessage, type PanelChannel, type PanelPendingEntry } from './dappPanelSettlement';
 
 function pendingWith(entry: Partial<PanelPendingEntry> = {}) {
   const resolve = vi.fn();
@@ -187,5 +187,14 @@ describe('closing the side panel parks a request; a reconnecting panel gets it a
     const next = panelPort();
     attachPanelPort(channel, next.port, 7);
     expect(next.posted.filter(m => m.type === 'dapp-request').map(m => m.requestId)).toEqual(['r1', 'r2']);
+  });
+});
+
+describe('panelLiveRequestIds', () => {
+  it('lists the ids a tab\'s panel may still show: its own tab\'s and tabless ones', () => {
+    const entry = (tabId: number) => ({ tabId, method: 'm', resolve: vi.fn() } as PanelPendingEntry);
+    const pending = new Map<string, PanelPendingEntry>([['a', entry(7)], ['b', entry(8)], ['c', entry(NaN)]]);
+    expect(panelLiveRequestIds(pending, 7)).toEqual(['a', 'c']);
+    expect(panelLiveRequestIds(pending, 9)).toEqual(['c']);
   });
 });

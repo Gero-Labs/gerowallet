@@ -61,3 +61,24 @@ export function takeParkedRequests<E extends { tabId: number; method: string }>(
 export function isNewTopDocument(details: { frameId: number; documentLifecycle?: string }): boolean {
   return details.frameId === 0 && details.documentLifecycle !== 'prerender';
 }
+
+/**
+ * Removes and returns the parked `method` entries whose payload names
+ * `website` (a "proof server needed" prompt carries the site as
+ * `payload.website`), with their request ids; the caller answers them.
+ */
+export function takeParkedSiteRequests<E extends { method: string; payload?: unknown }>(
+  pending: Map<string, E>,
+  method: string,
+  website: string,
+): Array<{ requestId: string; entry: E }> {
+  const taken: Array<{ requestId: string; entry: E }> = [];
+  for (const [requestId, entry] of pending) {
+    if (entry.method !== method) continue;
+    const payload = entry.payload;
+    if (!payload || typeof payload !== 'object' || (payload as { website?: unknown }).website !== website) continue;
+    pending.delete(requestId);
+    taken.push({ requestId, entry });
+  }
+  return taken;
+}

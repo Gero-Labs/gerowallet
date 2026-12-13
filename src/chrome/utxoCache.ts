@@ -9,11 +9,12 @@ import { Cardano } from '@cardano-sdk/core';
  * restore that cannot see the programmable half (or the wallet's own Gero listings) reports
  * the locked ADA as spendable until the first live push lands. Only the listings the wallet
  * verified as its own are written as `listed`; whatever else sat at the listing script is
- * re-derived from the next live push.
+ * re-derived from the next live push. The wallet's UTxOs at an allowlisted dApp staking script
+ * are written as `dapp-staked`, and the proof-token rule is re-run over them on the way back.
  */
 
 /** Which half of the partition a row was in when it was written. */
-export type CachedUtxoPartition = 'spendable' | 'programmable' | 'listed';
+export type CachedUtxoPartition = 'spendable' | 'programmable' | 'listed' | 'dapp-staked';
 
 /** Row shape in the `utxos` table. Values are structured-clone safe (no BigInt, no Map). */
 export interface CachedUtxoRow {

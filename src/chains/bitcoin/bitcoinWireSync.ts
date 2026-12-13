@@ -193,29 +193,39 @@ export function convertBtcTransactions(
 }
 
 /**
- * Merge freshly-converted transactions into the existing set, keyed by txid.
+ * Merge freshly-converted transactions into the existing set, keyed by txid
+ * (gero-sync docs/bitcoin-wire.md v1).
  *
- * Incoming wins so a pending tx re-sent later WITH a block_height upgrades the
- * stored one (pending → confirmed, confirmations refreshed). Existing txs absent
- * from a partial/real-time batch are preserved (never dropped). Result is sorted
- * newest-first to match the poller's ordering.
+ * Incoming wins, so a pending tx re-sent later WITH a block_height upgrades the
+ * stored one (pending → confirmed, confirmations refreshed), except that a tx held
+ * as confirmed stays confirmed: a pending copy from a provider that is behind never
+ * replaces it (only a ROLLBACK or FORCE_RESYNC undoes a confirmation).
+ *
+ * Confirmed txs absent from the incoming list are always kept (a list carries only
+ * what confirmed above the cursor). Pending ones are kept too, unless
+ * `mempoolComplete`: every list but a catch-up batch holds the wallet's whole
+ * mempool, so a pending tx missing from it was replaced or dropped and goes.
+ * Result is sorted newest-first to match the poller's ordering.
  */
 export function mergeBtcTransactions(
   existing: UnifiedTransaction[] | undefined | null,
   incoming: UnifiedTransaction[],
+  options: { mempoolComplete?: boolean } = {},
 ): UnifiedTransaction[] {
+  const incomingIds = new Set(incoming.filter((tx) => tx && tx.id).map((tx) => tx.id));
   const byId = new Map<string, UnifiedTransaction>();
   if (Array.isArray(existing)) {
     for (const tx of existing) {
-      if (tx && tx.id) {
-        byId.set(tx.id, tx);
-      }
+      if (!tx || !tx.id) continue;
+      if (options.mempoolComplete && tx.pending && !incomingIds.has(tx.id)) continue;
+      byId.set(tx.id, tx);
     }
   }
   for (const tx of incoming) {
-    if (tx && tx.id) {
-      byId.set(tx.id, tx);
-    }
+    if (!tx || !tx.id) continue;
+    const held = byId.get(tx.id);
+    if (held && !held.pending && tx.pending) continue;
+    byId.set(tx.id, tx);
   }
   return Array.from(byId.values()).sort((a, b) => b.tx_timestamp - a.tx_timestamp);
 }

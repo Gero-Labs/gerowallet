@@ -82,7 +82,7 @@ describe.each(SIGNERS)('%s: the device gets the body the transaction holds', (_,
     // The device's answer when it serializes the body it was sent back to the same bytes.
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: txId, witnesses: [] } });
     const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(txCbor)).toCore();
-    await signTransaction(tx, keys, UTXOS, false, network, 'unused-xpub', txCbor);
+    await signTransaction(tx, keys, UTXOS, false, network, 'unused-xpub', 2, txCbor);
     return connect.cardanoSignTransaction.mock.lastCall![0];
   }
 

@@ -1,4 +1,6 @@
 // MIRROR of tokens.css. tokens.css is canonical.
+// The color variables below are DARK-ONLY legacy mirrors: they never follow the
+// light theme. For any themed color use var(--g-*) from tokens.css, never $g-*.
 // scripts/design/audit.mjs verifies these stay identical; edit both or fail CI.
 // Prefer var(--g-*) in component styles; use these ONLY where custom
 // properties cannot work (breakpoints, sass arithmetic).

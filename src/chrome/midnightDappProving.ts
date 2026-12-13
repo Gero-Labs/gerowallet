@@ -12,22 +12,32 @@
 // key locations, origins and durations only (matches midnightLocalProver's
 // file-header rule).
 //
-// Kept free of ledger/WASM imports (only type imports) so it can be unit
+// The browser prover (`isMidnightDappBrowserProvingEnabled`, injected as
+// `deps.browser`) takes a DApp's proofs when the user chose "In this browser",
+// or on Gero Cloud when the network's default local server does not answer.
+// Flag off, or no `deps.browser`, routes exactly as before.
+//
+// Kept free of ledger/WASM imports (ledger types only; midnightDeviceProver
+// loads no WASM in the worker) so it can be unit
 // tested with a fake provider and so background.ts can import it lazily
 // without pulling the ledger into the request path before it is needed.
 
 import type * as ledger from '@midnight-ntwrk/ledger-v8';
 import type { ProverRequestOptions } from '@/chains/midnight/midnightLocalProver';
 import type { MidnightLedger } from '@/chains/midnight/midnightLedger';
+import { DappBrowserProvingError, isRetryableDappBrowserError } from '@/chains/midnight/midnightDeviceProver';
+import type { DappBrowserProvingProvider, DappKeyMaterial } from '@/chains/midnight/midnightDeviceProver';
 import {
   DappProvingUnavailableError,
+  canProveOnDevice,
   describeDappProvingFailure,
   describeDappProvingUnreachable,
   resolveDappProvingTarget,
 } from '@/chains/midnight/midnightProvingTarget';
 import type { DappProvingTarget, ProofServerPreference } from '@/chains/midnight/midnightProvingTarget';
+import type { SiteFailureReason } from '@/chains/midnight/midnightSiteActivity';
 import { MidnightErrorCode } from '@/chrome/config';
-import type { ProvingPark } from '@/chrome/midnightProvingPark';
+import { ProvingParkRevoked, type ProvingPark } from '@/chrome/midnightProvingPark';
 import { PROVING_UPLOAD_PARTS, decodeBase64, encodeBase64 } from '@/chrome/midnightProvingWire';
 import type {
   ProvingCheckReply,
@@ -57,10 +67,36 @@ export class ProvingUploadError extends Error {
 
 /** The proof server refused or failed → `InternalError` with a next-step hint. */
 export class DappProvingFailedError extends Error {
-  constructor(message: string) {
+  /** The browser prover dropped the job because its site lost access: no prover failed. */
+  readonly siteDisconnected: boolean;
+
+  constructor(message: string, options: { siteDisconnected?: boolean } = {}) {
     super(message);
     this.name = 'DappProvingFailedError';
+    this.siteDisconnected = options.siteDisconnected === true;
   }
+}
+
+/** The proving gate's refusal text for a site that is not (or no longer) connected. */
+export const DAPP_PROVING_NOT_CONNECTED = 'Not connected. Call connect() first';
+
+/**
+ * How a failed `/check` or `/prove` is answered. `allowed` is the proving
+ * gate's question asked again after the failure: a site that lost access
+ * meanwhile (its job dropped, its prompt cancelled, its proof failing for
+ * any reason) gets the gate's own `Disconnected` answer and no proof-server
+ * hint, and the site-activity card records no proof-server failure.
+ * `message` is set only then; otherwise the caller sends the error's own.
+ */
+export function dappProvingFailure(error: unknown, allowed: boolean): { code: string; activity: SiteFailureReason; message?: string } {
+  if (!allowed) return { code: MidnightErrorCode.Disconnected, activity: 'other', message: DAPP_PROVING_NOT_CONNECTED };
+  return { code: dappProvingErrorCode(error), activity: dappProvingFailureReason(error) };
+}
+
+/** What the site-activity card says a failed `/prove` stopped on. */
+export function dappProvingFailureReason(error: unknown): SiteFailureReason {
+  if (!(error instanceof DappProvingFailedError)) return 'other';
+  return error.siteDisconnected ? 'other' : 'proof-server';
 }
 
 /** Connector error code for anything thrown by this module. */
@@ -160,6 +196,11 @@ export class ProvingUploadStore {
     for (const [key, state] of this.uploads) {
       if (state.origin === origin) this.uploads.delete(key);
     }
+  }
+
+  /** Origins with an upload in flight. */
+  origins(): string[] {
+    return [...new Set([...this.uploads.values()].map((state) => state.origin))];
   }
 
   /** Validate and store one chunk message from `origin`. */
@@ -273,9 +314,33 @@ export interface DappProvingContext {
   tabId?: number;
 }
 
-/** Injected so tests (and a future in-extension WASM prover) can swap the transport. */
+/** What the browser prover offers, as the background reads it (flags and the shielded key host). */
+export interface DappBrowserProvingAvailability {
+  /** `isMidnightDappBrowserProvingEnabled`. */
+  offered: boolean;
+  /** `isMidnightThreadedProvingEnabled`: "In this browser" is offered, and the threaded build may be used. */
+  threadedOffered: boolean;
+  /** `midnightShieldedKeysHosted()`: Zswap built-ins may be proved in the browser. */
+  shieldedHosted: boolean;
+}
+
+export interface DappBrowserProvingDeps {
+  offered(): Promise<DappBrowserProvingAvailability>;
+  /** A new provider for ONE request; never cached or shared between requests or sites. */
+  makeProvider(origin: string, threaded: boolean): DappBrowserProvingProvider;
+}
+
+/** Injected so tests can swap the transport. */
 export interface DappProvingDeps {
   makeProvider: (baseUrl: string, options?: ProverRequestOptions) => ledger.ProvingProvider;
+  /** The browser prover; absent means server proving only, exactly as before it existed. */
+  browser?: DappBrowserProvingDeps;
+  /**
+   * Health check of a server target, used on Gero Cloud to decide whether
+   * the network's default local server or the browser proves. Absent: the
+   * default server is used without asking.
+   */
+  checkHealth?: (target: DappProvingTarget) => Promise<boolean>;
   /** When present (and the context has a tab), an unreachable server prompts instead of failing. */
   park?: ProvingPark;
   /**
@@ -290,6 +355,51 @@ export interface DappProvingDeps {
 /** Health check for the resolved target; background wires `checkProofServerHealth`. */
 export interface DappProvingPreflightDeps {
   checkHealth: (target: DappProvingTarget) => Promise<boolean>;
+  browser?: Pick<DappBrowserProvingDeps, 'offered'>;
+}
+
+/**
+ * How long the answer of the Gero Cloud default server's health check is
+ * reused: a transaction proves several circuits, each its own request, and
+ * the page-side provider has no handle the background could key one check
+ * on. Keyed by network, mode and URL, so a changed preference asks again.
+ * A server that stops mid-transaction can still read as up for the rest of
+ * the window: that circuit then fails on the server and parks, and a parked
+ * retry checks again without the cache, so it moves to the browser.
+ */
+export const DAPP_PROVING_HEALTH_CACHE_MS = 60_000;
+
+const healthCache = new Map<string, { healthy: boolean; at: number }>();
+
+export function resetDappProvingHealthCacheForTests(): void {
+  healthCache.clear();
+}
+
+async function cachedHealth(
+  network: string,
+  mode: ProofServerPreference['mode'],
+  target: DappProvingTarget,
+  checkHealth: (target: DappProvingTarget) => Promise<boolean>,
+  fresh: boolean,
+): Promise<boolean> {
+  const key = `${network}\u0000${mode}\u0000${target.url}`;
+  const now = Date.now();
+  const hit = healthCache.get(key);
+  if (!fresh && hit && now - hit.at <= DAPP_PROVING_HEALTH_CACHE_MS) return hit.healthy;
+  const healthy = await checkHealth(target);
+  healthCache.set(key, { healthy, at: Date.now() });
+  return healthy;
+}
+
+/**
+ * Whether a proof failure should park behind the retry prompt: the server
+ * did not answer (`isServerUnreachable`, the background's
+ * `isProverNetworkError`), or the browser prover timed out or stopped. A
+ * browser failure another attempt would repeat (too large, a format it
+ * cannot read, missing keys) fails at once.
+ */
+export function isParkableDappProvingError(error: unknown, isServerUnreachable: (error: unknown) => boolean): boolean {
+  return isServerUnreachable(error) || isRetryableDappBrowserError(error);
 }
 
 /**
@@ -313,8 +423,26 @@ export async function preflightDappProving(
   ctx: DappProvingContext,
   deps: DappProvingPreflightDeps,
 ): Promise<DappProvingTarget['source']> {
+  const offer = deps.browser ? await deps.browser.offered() : undefined;
+  const browserOffered = offer?.offered === true && canProveOnDevice(ctx.network);
+  if (offer && browserOffered) {
+    // The user chose the browser: there is no server to check.
+    const chosen = resolveDappProvingTarget(ctx.network, ctx.proofServer, ctx.provingConsent, offer);
+    if (chosen.source === 'browser') return chosen.source;
+  }
   const target = resolveDappProvingTarget(ctx.network, ctx.proofServer, ctx.provingConsent);
-  if (!(await deps.checkHealth(target))) {
+  const healthy = browserOffered && target.source === 'default'
+    // Shared with the proofs that follow (cachedHealth).
+    ? await cachedHealth(ctx.network, ctx.proofServer.mode, target, deps.checkHealth, true)
+    : await deps.checkHealth(target);
+  if (!healthy) {
+    if (offer && browserOffered) {
+      const fallback = resolveDappProvingTarget(ctx.network, ctx.proofServer, ctx.provingConsent, { ...offer, localServerAnswers: false });
+      if (fallback.source === 'browser') {
+        debugLog('🌙 connector getProvingProvider: no local proof server, proving in the browser', { origin: ctx.origin });
+        return fallback.source;
+      }
+    }
     debugLog('🌙 connector getProvingProvider: proof server did not answer', { origin: ctx.origin, source: target.source });
     throw new DappProvingUnavailableError(describeDappProvingUnreachable(target));
   }
@@ -347,36 +475,106 @@ function wipeUpload(upload: AssembledUpload): void {
   for (const part of PROVING_UPLOAD_PARTS) upload[part]?.fill(0);
 }
 
+/** Zswap built-ins prove in the browser only where the shielded key set is hosted. */
+function isZswapKeyLocation(keyLocation: string): boolean {
+  return keyLocation.startsWith('midnight/zswap/');
+}
+
+/**
+ * Resolves where one request proves, again on every attempt (a parked retry
+ * follows the preference as it is then). `ctx.proofServer` is read each time,
+ * so a caller that passes a live getter gets the current choice.
+ */
+function dappTargetResolver(ctx: DappProvingContext, deps: DappProvingDeps, keyLocation: string) {
+  let resolutions = 0;
+  let threaded = false;
+  return {
+    threaded: () => threaded,
+    async resolve(): Promise<DappProvingTarget> {
+      // A retry asks the default server again rather than trusting the cache.
+      const fresh = resolutions > 0;
+      resolutions += 1;
+      const ps = ctx.proofServer;
+      const offer = deps.browser ? await deps.browser.offered() : undefined;
+      if (!offer?.offered || (isZswapKeyLocation(keyLocation) && !offer.shieldedHosted)) {
+        return resolveDappProvingTarget(ctx.network, ps, ctx.provingConsent);
+      }
+      threaded = offer.threadedOffered;
+      let localServerAnswers: boolean | undefined;
+      if (ps.mode === 'remote' && deps.checkHealth && canProveOnDevice(ctx.network)) {
+        const fallback = resolveDappProvingTarget(ctx.network, ps, ctx.provingConsent);
+        localServerAnswers = await cachedHealth(ctx.network, ps.mode, fallback, deps.checkHealth, fresh);
+      }
+      return resolveDappProvingTarget(ctx.network, ps, ctx.provingConsent, { ...offer, localServerAnswers });
+    },
+  };
+}
+
 async function withProvingTarget<T>(
   ctx: DappProvingContext,
   deps: DappProvingDeps,
   op: 'check' | 'prove',
   keyLocation: string,
-  run: (target: DappProvingTarget) => Promise<T>,
+  material: Partial<ledger.ProvingKeyMaterial> | undefined,
+  run: (provider: ledger.ProvingProvider) => Promise<T>,
 ): Promise<T> {
-  const target = resolveDappProvingTarget(ctx.network, ctx.proofServer, ctx.provingConsent);
+  const resolver = dappTargetResolver(ctx, deps, keyLocation);
+  let target: DappProvingTarget | undefined;
+  const resolveTarget = async () => {
+    target = await resolver.resolve();
+    debugLog(`🌙 connector ${op}: target`, { origin: ctx.origin, keyLocation, source: target.source });
+    return target;
+  };
+  const attempt = async (t: DappProvingTarget): Promise<T> => {
+    if (t.source === 'browser' && deps.browser) {
+      // One provider per request: the DApp's keys never outlive it.
+      const provider = deps.browser.makeProvider(ctx.origin, resolver.threaded());
+      const browserMaterial: DappKeyMaterial | undefined = material?.ir
+        ? {
+          ir: material.ir,
+          ...(material.proverKey ? { proverKey: material.proverKey } : {}),
+          ...(material.verifierKey ? { verifierKey: material.verifierKey } : {}),
+        }
+        : undefined;
+      if (browserMaterial) provider.setKeyMaterial(keyLocation, browserMaterial);
+      try {
+        return await run(provider);
+      } finally {
+        if (browserMaterial) provider.setKeyMaterial(keyLocation, undefined);
+      }
+    }
+    return run(deps.makeProvider(t.url, {
+      headers: t.headers,
+      sdkNetworkId: ctx.sdkNetworkId,
+      ledger: ctx.ledger,
+      timeoutMs: DAPP_PROVING_TIMEOUT_MS,
+      resolveKeyMaterial: async () => material,
+    }));
+  };
   const startedAt = Date.now();
-  debugLog(`🌙 connector ${op}: start`, { origin: ctx.origin, keyLocation, source: target.source });
+  debugLog(`🌙 connector ${op}: start`, { origin: ctx.origin, keyLocation });
   try {
     // With a park and a tab whose side panel is open, an unreachable server
-    // prompts the user (retry / cancel) instead of failing;
-    // ProvingParkCancelled carries the last failure detail as its message, so
-    // the wording below stays the same. Without a visible panel a parked
-    // prompt nobody can see is just a hang from the dapp's point of view, so
-    // fail at once instead; the dapp can re-request proving once the user has
-    // started a server.
+    // (or a browser prover that timed out or stopped) prompts the user
+    // (retry / cancel) instead of failing; ProvingParkCancelled carries the
+    // last failure detail as its message, so the wording below stays the
+    // same. Without a visible panel a parked prompt nobody can see is just a
+    // hang from the dapp's point of view, so fail at once instead; the dapp
+    // can re-request proving once the user has started a server.
     const tabId = ctx.tabId;
     const park = typeof tabId === 'number' && (deps.canPrompt?.(tabId) ?? true) ? deps.park : undefined;
     const result = park && typeof tabId === 'number'
-      ? await park.run({ origin: ctx.origin, tabId, target }, () => run(target))
-      : await run(target);
+      ? await park.run({ origin: ctx.origin, tabId, resolveTarget }, attempt)
+      : await attempt(await resolveTarget());
     debugLog(`🌙 connector ${op}: ok (${Date.now() - startedAt}ms)`, { origin: ctx.origin, keyLocation });
     return result;
   } catch (error) {
     if (error instanceof ProvingUploadError || error instanceof DappProvingUnavailableError) throw error;
     const detail = error instanceof Error ? error.message : String(error);
     debugLog(`🌙 connector ${op}: failed (${Date.now() - startedAt}ms)`, { origin: ctx.origin, keyLocation, detail });
-    throw new DappProvingFailedError(describeDappProvingFailure(target, detail));
+    const siteDisconnected = error instanceof ProvingParkRevoked
+      || (error instanceof DappBrowserProvingError && error.kind === 'disconnected');
+    throw new DappProvingFailedError(target ? describeDappProvingFailure(target, detail) : detail, { siteDisconnected });
   }
 }
 
@@ -392,14 +590,7 @@ export async function runDappProvingCheck(
   const upload = store.take(ctx.origin, request['uploadId']);
   if (!upload.preimage) throw new ProvingUploadError('preimage was not uploaded');
   const ir = upload.ir;
-  return withProvingTarget(ctx, deps, 'check', keyLocation, async (target) => {
-    const provider = deps.makeProvider(target.url, {
-      headers: target.headers,
-      sdkNetworkId: ctx.sdkNetworkId,
-      ledger: ctx.ledger,
-      timeoutMs: DAPP_PROVING_TIMEOUT_MS,
-      resolveKeyMaterial: async () => (ir ? { ir } : undefined),
-    });
+  return withProvingTarget(ctx, deps, 'check', keyLocation, ir ? { ir } : undefined, async (provider) => {
     const result = await provider.check(upload.preimage!, keyLocation);
     return { result: result.map((value) => (value === undefined ? null : value.toString())) };
   }).catch((error: unknown) => {
@@ -428,14 +619,7 @@ export async function runDappProvingProve(
   const upload = store.take(ctx.origin, request['uploadId']);
   if (!upload.preimage) throw new ProvingUploadError('preimage was not uploaded');
   const keyMaterial = keyMaterialFor(upload, keyLocation);
-  return withProvingTarget(ctx, deps, 'prove', keyLocation, async (target) => {
-    const provider = deps.makeProvider(target.url, {
-      headers: target.headers,
-      sdkNetworkId: ctx.sdkNetworkId,
-      ledger: ctx.ledger,
-      timeoutMs: DAPP_PROVING_TIMEOUT_MS,
-      resolveKeyMaterial: async () => keyMaterial,
-    });
+  return withProvingTarget(ctx, deps, 'prove', keyLocation, keyMaterial, async (provider) => {
     const proof = await provider.prove(upload.preimage!, keyLocation, overwriteBindingInput);
     return { proof: encodeBase64(proof) };
   }).catch((error: unknown) => {

@@ -118,6 +118,31 @@ describe('trezorSignTransactionParams', () => {
     expect(input).toMatchObject({ address_n: "m/44'/1'/0'/0/5", amount: '41000', prev_hash: previous.getId(), script_type: 'SPENDADDRESS' });
   });
 
+  it('signs a coin past the default gap limit that the grown watched set found, by its BIP32 path', () => {
+    const pubkey = keyAt(84, 1, 0, 0, 57);
+    const psbt = new bitcoin.Psbt({ network: bitcoin.networks.testnet })
+      .addInput({
+        hash: '11'.repeat(32), index: 0,
+        witnessUtxo: { script: segwit(pubkey), value: 30_000 },
+        bip32Derivation: [{ masterFingerprint: NodeBuffer.alloc(4), pubkey, path: "m/84'/1'/0'/0/57" }],
+      })
+      .addOutput({ address: FOREIGN, value: 29_000 });
+    const [input] = trezorSignTransactionParams(psbt, testnetAccount()).inputs;
+    expect(input.address_n).toBe("m/84'/1'/0'/0/57");
+  });
+
+  it('still refuses a foreign coin whose BIP32 path claims a deep index of the wallet', () => {
+    const pubkey = keyAt(84, 1, 0, 0, 57, OTHER_PHRASE);
+    const psbt = new bitcoin.Psbt({ network: bitcoin.networks.testnet })
+      .addInput({
+        hash: '11'.repeat(32), index: 0,
+        witnessUtxo: { script: segwit(pubkey), value: 30_000 },
+        bip32Derivation: [{ masterFingerprint: NodeBuffer.alloc(4), pubkey, path: "m/84'/1'/0'/0/57" }],
+      })
+      .addOutput({ address: FOREIGN, value: 29_000 });
+    expect(() => trezorSignTransactionParams(psbt, testnetAccount())).toThrow('Input 0 does not spend a coin of this wallet');
+  });
+
   it('refuses a coin the wallet does not hold, which the device cannot sign', () => {
     const psbt = new bitcoin.Psbt({ network: bitcoin.networks.testnet })
       .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: segwit(keyAt(84, 1, 0, 0, 0, OTHER_PHRASE)), value: 30_000 } })

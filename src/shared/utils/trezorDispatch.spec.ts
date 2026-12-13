@@ -6,8 +6,7 @@ vi.mock('@/shared/utils/trezor', () => ({
   default: {
     init: vi.fn(),
     getDeviceInfo: vi.fn(),
-    getXpub: vi.fn(),
-    getAccountXpubs: vi.fn(),
+    getCardanoAccounts: vi.fn(),
     signTransaction: vi.fn(),
     signData: vi.fn(),
     getBitcoinAddress: vi.fn(),
@@ -48,6 +47,7 @@ import { CIP113_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
+import WalletStore from '@/stores/walletStore';
 
 const mockedTrezor = vi.mocked(trezor);
 const mockedNetworks = vi.mocked(networks);
@@ -64,15 +64,16 @@ describe('dispatchTrezor', () => {
   });
 
   describe('initTrezor', () => {
-    test('Cardano: calls trezor.getXpub and returns the handler-shaped response', async () => {
+    // Issue 1495: pairing reads account 0 with all three derivation types; the page keeps one.
+    test('Cardano: reads account 0 with every derivation type and returns the handler-shaped response', async () => {
       mockedNetworks.resolveNetwork.mockReturnValue({ blockchain: 'Cardano' } as never);
-      const coldWalletProps = { productName: 'Trezor', btSupported: false, hwPublicKey: 'xpub1abc', keys: [] };
-      mockedTrezor.getXpub.mockResolvedValue(coldWalletProps);
+      const coldWalletProps = { productName: 'Trezor', btSupported: false, derivations: [] };
+      mockedTrezor.getCardanoAccounts.mockResolvedValue(coldWalletProps);
 
       const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Cardano', network: 'Mainnet' });
 
       expect(mockedNetworks.resolveNetwork).toHaveBeenCalledWith('Cardano', 'Mainnet');
-      expect(mockedTrezor.getXpub).toHaveBeenCalledWith("m/1852'/1815'/0'");
+      expect(mockedTrezor.getCardanoAccounts).toHaveBeenCalledWith([0], [1, 2, 0]);
       expect(mockedTrezor.initBitcoinTrezor).not.toHaveBeenCalled();
       expect(resp).toEqual({
         data: { success: true, coldWalletProps },
@@ -81,16 +82,24 @@ describe('dispatchTrezor', () => {
       });
     });
 
-    test('Cardano with account indices: exports those accounts in one request', async () => {
+    test('Cardano with account indices and a type: exports those accounts with that type only', async () => {
       mockedNetworks.resolveNetwork.mockReturnValue({ blockchain: 'Cardano' } as never);
-      const coldWalletProps = { productName: 'Trezor', btSupported: false, accounts: [] };
-      mockedTrezor.getAccountXpubs.mockResolvedValue(coldWalletProps);
+      const coldWalletProps = { productName: 'Trezor', btSupported: false, derivations: [] };
+      mockedTrezor.getCardanoAccounts.mockResolvedValue(coldWalletProps);
 
-      const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Cardano', network: 'Mainnet', accountIndices: [0, 1, 2] });
+      const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Cardano', network: 'Mainnet', accountIndices: [0, 1, 2], derivationType: 1 });
 
-      expect(mockedTrezor.getAccountXpubs).toHaveBeenCalledWith([0, 1, 2]);
-      expect(mockedTrezor.getXpub).not.toHaveBeenCalled();
+      expect(mockedTrezor.getCardanoAccounts).toHaveBeenCalledWith([0, 1, 2], [1]);
       expect(resp.data).toEqual({ success: true, coldWalletProps });
+    });
+
+    test.each([[3], [-1], ['1'], [null]])('refuses derivation type %j before asking the device', async (derivationType) => {
+      mockedNetworks.resolveNetwork.mockReturnValue({ blockchain: 'Cardano' } as never);
+
+      const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Cardano', network: 'Mainnet', derivationType });
+
+      expect(mockedTrezor.getCardanoAccounts).not.toHaveBeenCalled();
+      expect(resp.data.success).toBe(false);
     });
 
     test.each([[[]], [[0, 0]], [[-1]], [['1']]])('refuses account indices %j before asking the device', async (accountIndices) => {
@@ -98,7 +107,7 @@ describe('dispatchTrezor', () => {
 
       const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Cardano', network: 'Mainnet', accountIndices });
 
-      expect(mockedTrezor.getAccountXpubs).not.toHaveBeenCalled();
+      expect(mockedTrezor.getCardanoAccounts).not.toHaveBeenCalled();
       expect(resp.data.success).toBe(false);
     });
 
@@ -113,7 +122,7 @@ describe('dispatchTrezor', () => {
       const resp = await dispatchTrezor({ method: 'initTrezor', chain: 'Bitcoin', network: 'Mainnet' });
 
       expect(mockedTrezor.initBitcoinTrezor).toHaveBeenCalledWith('segwit', 0, 'Mainnet');
-      expect(mockedTrezor.getXpub).not.toHaveBeenCalled();
+      expect(mockedTrezor.getCardanoAccounts).not.toHaveBeenCalled();
       expect(resp.data.success).toBe(true);
       expect(resp.data.coldWalletProps).toEqual({
         productName: 'My Trezor',
@@ -191,12 +200,45 @@ describe('dispatchTrezor', () => {
 
     const resp = await dispatchTrezor({ method: 'signData', address: 'addr1', payload: 'deadbeef' });
 
-    expect(mockedTrezor.signData).toHaveBeenCalledWith('addr1', 'deadbeef', 1, expect.anything());
+    // A wallet paired before issue 1495 stores no type: it signs with ICARUS_TREZOR (2).
+    expect(mockedTrezor.signData).toHaveBeenCalledWith('addr1', 'deadbeef', 1, expect.anything(), 2);
     expect(resp).toEqual({
       data: { success: true, signatureData },
       target: 'gerowallet',
       sender: 'extension',
     });
+  });
+
+  test('signData and signTx: name the logged wallet\'s stored derivation type, never the request\'s', async () => {
+    const wallet = WalletStore.state.loggedWallet as { trezorDerivationType?: unknown };
+    wallet.trezorDerivationType = 1;
+    try {
+      mockedNetworks.resolveNetwork.mockReturnValue({ networkId: 1 } as never);
+      mockedTrezor.signData.mockResolvedValue({ signatureHex: 's', signingPublicKeyHex: 'k', addressFieldHex: 'a' });
+      await dispatchTrezor({ method: 'signData', address: 'addr1', payload: 'deadbeef', derivationType: 0 });
+      expect(mockedTrezor.signData).toHaveBeenCalledWith('addr1', 'deadbeef', 1, expect.anything(), 1);
+
+      mockedDeserialize.mockReturnValue({ body: {}, witness: {} } as never);
+      mockedSendToBackground.mockResolvedValue({ data: { success: true, refused: false } });
+      mockedTrezor.signTransaction.mockResolvedValue(new Map() as never);
+      await dispatchTrezor({ method: 'signTx', txCbor: 'deadbeef', derivationType: 0 });
+      expect(mockedTrezor.signTransaction.mock.lastCall?.[6]).toBe(1);
+    } finally {
+      delete wallet.trezorDerivationType;
+    }
+  });
+
+  test('signData: refuses a stored derivation type it does not know', async () => {
+    const wallet = WalletStore.state.loggedWallet as { trezorDerivationType?: unknown };
+    wallet.trezorDerivationType = 7;
+    try {
+      mockedNetworks.resolveNetwork.mockReturnValue({ networkId: 1 } as never);
+      const resp = await dispatchTrezor({ method: 'signData', address: 'addr1', payload: 'deadbeef' });
+      expect(resp.data.success).toBe(false);
+      expect(mockedTrezor.signData).not.toHaveBeenCalled();
+    } finally {
+      delete wallet.trezorDerivationType;
+    }
   });
 
   test('verifyBitcoinAddress: verifies on the wallet\'s network', async () => {

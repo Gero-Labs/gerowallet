@@ -8,7 +8,7 @@
       <div class="wizard-dots mb-5">
         <div v-for="(s, i) in steps" :key="s.id" class="wizard-dot-wrap">
           <div class="wizard-dot" :class="{ active: i === currentIndex, done: isDone(s.id) }">
-            <v-icon v-if="isDone(s.id)" size="x-small" color="white">mdi-check</v-icon>
+            <v-icon v-if="isDone(s.id)" size="x-small" color="white">mdi-check</v-icon> <!-- theme-invariant: white check on the chain-accent fill -->
             <span v-else>{{ i + 1 }}</span>
           </div>
           <span class="wizard-dot-label t-label">{{ $t(s.labelKey) }}</span>
@@ -83,6 +83,6 @@ function close() { if (!busy.value) emit('update:modelValue', false); }
   border: 1px solid var(--g-hairline-2); font-size: 13px;
 }
 .wizard-dot.active { border-color: var(--g-accent); color: var(--g-text-1); }
-.wizard-dot.done { background: var(--g-accent); color: white; border-color: var(--g-accent); }
+.wizard-dot.done { background: var(--g-accent); color: white; border-color: var(--g-accent); } /* theme-invariant: white on the chain-accent fill */
 .wizard-dot-label { color: var(--g-text-3); }
 </style>

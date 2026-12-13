@@ -17,6 +17,7 @@ vi.mock('@/stores/notifyInboxStore', () => ({
     unread: () => hoisted.items.filter((i) => i.readAt === null).length,
     markRead: hoisted.markInboxRead,
     clear: hoisted.clearInbox,
+    settle: vi.fn(async () => undefined),
   },
 }));
 vi.mock('@/stores/announcementsStore', async () => {

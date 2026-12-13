@@ -309,12 +309,13 @@ export const BITCOIN_ADDRESS_TYPES: BitcoinAddressTypeName[] = ['legacy', 'segwi
  *
  * @param accountXpubs Partial map of `m/purpose'/coin'/account'` xpubs by type.
  * @param network      'Mainnet' | 'Testnet'.
- * @param gapLimit     Addresses per chain (default 20).
+ * @param gapLimit     Addresses per chain (default 20), or per chain as
+ *                     `{ 0: receive, 1: change }` once the watched set has grown.
  */
 export function deriveBitcoinAddressSetFromXpubs(
   accountXpubs: Partial<Record<BitcoinAddressTypeName, string>>,
   network: string,
-  gapLimit: number = DEFAULT_BITCOIN_GAP_LIMIT
+  gapLimit: number | Readonly<Record<BitcoinChainIndex, number>> = DEFAULT_BITCOIN_GAP_LIMIT
 ): BitcoinAddressSet {
   const addresses: string[] = [];
   const derivationMap: Record<string, BitcoinDerivationInfo> = {};
@@ -330,7 +331,8 @@ export function deriveBitcoinAddressSetFromXpubs(
     const xpub = accountXpubs[addressType];
     if (!xpub) continue;
     for (const chain of [0, 1] as BitcoinChainIndex[]) {
-      const range = deriveAddressRange(xpub, network, addressType, chain, gapLimit, 0);
+      const depth = typeof gapLimit === 'number' ? gapLimit : gapLimit[chain];
+      const range = deriveAddressRange(xpub, network, addressType, chain, depth, 0);
       range.forEach((addr, index) => add(addr, { addressType, chain, index }));
     }
   }

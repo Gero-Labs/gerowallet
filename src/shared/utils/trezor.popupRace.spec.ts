@@ -64,11 +64,11 @@ describe('pairing a Trezor through the Suite Web popup', () => {
   it('pairs when the key request meets the getFeatures popup closing', async () => {
     connect.cardanoGetPublicKey.mockResolvedValueOnce(POPUP_CLOSED).mockResolvedValueOnce(KEYS);
 
-    const paired = await trezor.getAccountXpubs([0, 1]);
+    const paired = await trezor.getCardanoAccounts([0, 1], [2]);
 
     expect(connect.cardanoGetPublicKey).toHaveBeenCalledTimes(2);
     expect(paired.productName).toBe('My Trezor');
-    expect(paired.accounts.map((account) => account.accountIndex)).toEqual([0, 1]);
+    expect(paired.derivations[0].accounts.map((account) => account.accountIndex)).toEqual([0, 1]);
   });
 
   it('still fails when the user closes the popup', async () => {
@@ -79,7 +79,7 @@ describe('pairing a Trezor through the Suite Web popup', () => {
         return POPUP_CLOSED;
       });
 
-      await expect(trezor.getAccountXpubs([0])).rejects.toThrow('Popup closed');
+      await expect(trezor.getCardanoAccounts([0], [2])).rejects.toThrow('Popup closed');
       expect(connect.cardanoGetPublicKey).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

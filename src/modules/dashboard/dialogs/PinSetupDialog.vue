@@ -55,7 +55,9 @@
         <div v-else-if="step === 'confirm'" class="step-container">
           <v-card class="transparent" flat>
             <v-card-title class="justify-center pt-0 pb-8">{{ $t('security.confirmPin') }}</v-card-title>
-            <v-card-subtitle style="height: 45px;"></v-card-subtitle>
+            <!-- Holds the length toggle's place (its 36px plus the subtitle's 16px padding), so the
+                 dialog and the digits keep their size and place from step to step. -->
+            <v-card-subtitle style="height: 52px;"></v-card-subtitle>
             <v-card-text class="text-center pa-0">
               <numeric-otp-input
                 ref="confirmPinInputRef"

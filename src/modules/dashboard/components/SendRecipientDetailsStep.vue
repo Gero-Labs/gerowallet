@@ -60,7 +60,7 @@
                           >
                             <v-progress-circular
                               indeterminate
-                              color="grey lighten-5"
+                              color="var(--g-icon-faint)"
                             ></v-progress-circular>
                           </v-row>
                         </template>
@@ -218,10 +218,10 @@
             >
               <strong>{{ handleMismatch.handle }}</strong> {{ $t('wallet.contactHandleAddressChanged') }}
               <div style="font-size: 11px; margin-top: 4px; opacity: 0.8">
-                {{ $t('wallet.contactSavedAddress') }}: {{ filters.truncate(handleMismatch.savedAddress) }}
+                {{ $t('common.labelValue', { label: $t('wallet.contactSavedAddress'), value: filters.truncate(handleMismatch.savedAddress) }) }}
               </div>
               <div style="font-size: 11px; opacity: 0.8">
-                {{ $t('wallet.contactCurrentAddress') }}: {{ filters.truncate(handleMismatch.freshAddress) }}
+                {{ $t('common.labelValue', { label: $t('wallet.contactCurrentAddress'), value: filters.truncate(handleMismatch.freshAddress) }) }}
               </div>
               <v-btn size="x-small" color="warning" class="mt-2" @click="updateContactAddress">
                 {{ $t('wallet.contactUpdateAddress') }}
@@ -238,7 +238,7 @@
                     >
                       <v-progress-circular
                         indeterminate
-                        color="grey lighten-5"
+                        color="var(--g-icon-faint)"
                       ></v-progress-circular>
                     </v-row>
                   </template>

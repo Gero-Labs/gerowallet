@@ -45,7 +45,7 @@
 
             <!-- Ledger -->
             <v-col cols="12" v-else-if="isLedger" class="pb-0">
-              <v-card-subtitle class="pa-0 text-center pt-0" style="color: white">
+              <v-card-subtitle class="pa-0 text-center pt-0" style="color: var(--g-text-0)">
                 <ToggleSwitch :text-left="$t('wallet.usb')" icon-left="mdi-usb" :text-right="$t('wallet.bluetooth')" icon-right="mdi-bluetooth" :model-value="isBT" @update:model-value="isBT = $event" :disabled="loading" />
               </v-card-subtitle>
             </v-col>
@@ -53,14 +53,14 @@
             <!-- Trezor -->
             <v-col cols="12" v-else-if="isTrezor" class="pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0">
-                <span style="color: white; font-size: 12px">{{ $t('wallet.confirmOnTrezor') }}</span>
+                <span style="color: var(--g-text-0); font-size: 12px">{{ $t('wallet.confirmOnTrezor') }}</span>
               </v-alert>
             </v-col>
 
             <!-- Keystone -->
             <v-col cols="12" v-else-if="isKeystone" class="pb-0">
               <v-alert type="info" color="primary" variant="text" border="start" density="compact" class="py-1 my-0">
-                <span style="color: white; font-size: 12px">{{ $t('wallet.scanQRWithKeystone') }}</span>
+                <span style="color: var(--g-text-0); font-size: 12px">{{ $t('wallet.scanQRWithKeystone') }}</span>
               </v-alert>
             </v-col>
 
@@ -80,10 +80,10 @@
       </v-card-actions>
 
       <!-- Keystone QR overlay -->
-      <v-overlay  opacity="0.99" :model-value="keystoneOverlay" persistent
+      <v-overlay  opacity="0.99" scrim="var(--g-scrim-cover)" :model-value="keystoneOverlay" persistent
         contained
         class="hardwareOverlay align-center justify-center">
-        <v-alert color="white" density="compact" variant="outlined" type="info" border="start" v-if="!keystoneScan" class="mt-2 mb-2" prominent>
+        <v-alert color="var(--g-text-0)" density="compact" variant="outlined" type="info" border="start" v-if="!keystoneScan" class="mt-2 mb-2" prominent>
           <b style="font-size: 12px">{{ $t('wallet.instructions') }}</b>
           <ul class="text-left" style="line-height: 1.3; font-size: 11px; margin-top: 4px; padding-left: 10px;">
             <li>{{ $t('wallet.unlockKeystone') }}</li>
@@ -92,7 +92,7 @@
             <li>{{ $t('wallet.approveAndScanNext') }}</li>
           </ul>
         </v-alert>
-        <v-alert color="white" density="compact" variant="outlined" type="info" border="start" v-else class="mt-2 mb-2" prominent>
+        <v-alert color="var(--g-text-0)" density="compact" variant="outlined" type="info" border="start" v-else class="mt-2 mb-2" prominent>
           <b style="font-size: 12px">{{ $t('wallet.scanQRCode') }}</b>
         </v-alert>
         <div v-if="!keystoneScan && keystoneCbor" style="max-width: 286px; margin: 0 auto;">
@@ -148,6 +148,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import { toRefs } from 'vue';
@@ -258,6 +259,7 @@ const returnSigned = async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) return;
   await awaitFreshApproval(async () => (controller.value.returnData({ data: signedHex.value })), approvalCurrent);
+  trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
   window.close();
 };
 
@@ -288,6 +290,7 @@ const doSign = async () => {
 
     // Auto-confirm (txAutoSubmit or after PRF)
     await awaitFreshApproval(async () => (controller.value.returnData({ data: signedHex.value })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -346,6 +349,8 @@ const signWithLedger = async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -380,6 +385,8 @@ const signWithTrezor = async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -433,6 +440,8 @@ const onKeystoneScan = (ur: UR) => approval.run(async () => {
     }
 
     await awaitFreshApproval(async () => (controller.value.returnData({ data: returnHex })), approvalCurrent);
+    trackUsage({ type: 'feature_done', subject: 'dapp_sign' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     window.close();
   } catch (e: unknown) {
     if (e instanceof StaleApprovalError) { loading.value = false; return; }
@@ -452,6 +461,7 @@ const backKeystoneScan = () => {
 };
 
 onMounted(async () => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_sign' });
   // This view is only ever opened inside a standalone popup window (see the
   // BITCOIN_METHOD.signPsbt(s) popup fallback in background.ts, which always
   // targets index.html) — never inside the side panel, which renders
@@ -467,7 +477,7 @@ onMounted(async () => {
     console.error('[BitcoinSignPsbt] Failed to get request data:', e);
   }
 
-  document.title = 'Gero | Sign Bitcoin PSBT';
+  document.title = `${t('common.walletBrand')} | ${t('bitcoin.signPsbt')}`;
 });
 </script>
 

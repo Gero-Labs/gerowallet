@@ -1,7 +1,7 @@
 <template>
   <div class="welcome-root">
     <!-- Full-width crisp background image -->
-    <div class="welcome-background">
+    <div class="welcome-background" :class="{ 'is-light': resolvedTheme === 'light' }">
       <!-- Two separate images for cross-fade transition -->
       <img
         :src="assets.cardanoBg"
@@ -40,6 +40,7 @@
       >
         <v-icon start size="18">mdi-help-circle-outline</v-icon>{{ $t('help.welcome.title') }}
       </GButton>
+      <AppearanceSwitch />
       <LanguageSelector />
     </div>
 
@@ -73,7 +74,7 @@
                  with logo + Welcome! + create CTA; the storefront variant
                  (wallets exist, signed out) leads with the product pitch,
                  since the left sign-in panel already carries the branding. -->
-            <div v-if="!started" key="intro" class="right-panel">
+            <div v-if="!started" key="intro" class="right-panel right-panel--intro">
               <OnboardingHero
                 :variant="hasWallets ? 'storefront' : 'first-run'"
                 @get-started="started = true"
@@ -95,7 +96,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { Wallet } from '@/models/types';
 import { geroStore } from '@/stores/geroStore';
@@ -108,11 +109,16 @@ import WalletOnboarding from '@/modules/welcome/components/WalletOnboarding/Wall
 import WalletCreation from '@/modules/welcome/components/WalletCreation/WalletCreation.vue';
 import LegalFooter from '@/modules/welcome/components/LegalFooter/LegalFooter.vue';
 import LanguageSelector from '@/modules/navigation/components/LanguageSelector.vue';
+import AppearanceSwitch from '@/shared/components/AppearanceSwitch.vue';
 import OnboardingHero from '@/modules/welcome/components/onboarding/OnboardingHero.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import WelcomeHelpPanel from '@/modules/welcome/components/WelcomeHelp/WelcomeHelpPanel.vue';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { applyChainAccent } from '@/shared/composables/useChainAccent';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
+import { updateVuetifyTheme } from '@/plugins/vuetify';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 // Help panel: one toggle button in the corner. The panel itself owns focus, Escape and its fallbacks.
 const helpOpen = ref(false);
@@ -133,6 +139,8 @@ const selectedNetwork = ref<NetworkInfo>(networks.networks[0]);
 // sign-in view to the full-width onboarding hero.
 const { hasWallets } = useAvailableWallets();
 const devMode = ref<boolean>(localStorage.getItem(DEV_NETWORKS_KEY) === 'true');
+// The funnel starts on a welcome screen with no wallet (the wallet list is hydrated before mount).
+onMounted(() => { if (!hasWallets.value) trackFunnel({ type: 'onboarding_start' }); });
 
 watch(devMode, (val) => {
   localStorage.setItem(DEV_NETWORKS_KEY, String(val));
@@ -143,7 +151,16 @@ watch(devMode, (val) => {
 // the welcome background already follows the previewed network. Drive the same
 // --g-* slots here from selectedNetwork so the Get Started CTA gradient and any
 // accent-tinted chrome match the chosen chain.
-watch(selectedNetwork, (n) => applyChainAccent(n?.blockchain), { immediate: true });
+// A theme flip re-runs useChainAccent's watcher, which writes the signed-in
+// chain (Cardano when none) into the CSS slots and Vuetify. Watching the theme
+// too, with flush 'post' so this runs after that global watcher, keeps the
+// previewed chain, here and in onboarding's "Add account" preview (it shares
+// selectedNetwork). Vuetify is re-pointed only on a flip: on a network change
+// the network selector already does it.
+watch([selectedNetwork, resolvedTheme], ([n, theme], previous) => {
+  applyChainAccent(n?.blockchain, theme);
+  if (previous && previous[1] !== theme) updateVuetifyTheme(n?.blockchain ?? 'Cardano', theme);
+}, { immediate: true, flush: 'post' });
 // The preview writes the shared slots, but useChainAccent writes them again only
 // when the signed-in wallet's CHAIN changes. A page that opens before the worker's
 // login reaches it lands here first, and the wallet's chain is already set (or is
@@ -168,6 +185,8 @@ watch(() => [route?.query['addAccount'], geroStore.wallets, featureFlagsStore.is
   selectedNetwork.value = networks.resolveNetwork(head.chain, head.network) ?? selectedNetwork.value;
   started.value = true;
 }, { immediate: true });
+// With wallets here already, getting started adds another wallet (an added account is not one).
+watch(started, (s) => { if (s && hasWallets.value && !addAccountTo.value) trackUsage({ type: 'feature_open', subject: 'wallet_add' }); });
 
 const onOnboardingNetwork = (n: NetworkInfo): void => {
   selectedNetwork.value = n;
@@ -224,6 +243,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
    the welcome canvas wants the original orientation. */
 .welcome-background-image--cardano {
   transform: scale(-1, -1);
+}
+
+/* Light (Frost): the same artwork, inverted with the hues turned back (black sky
+   becomes white). `is-light` is bound only in the light theme. */
+.welcome-background.is-light .welcome-background-image {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 .language-selector-container {
@@ -289,6 +314,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
   min-height: 0;
   overflow-y: auto; /* the onboarding hero can exceed short viewports */
   padding: var(--g-s-4);
+}
+
+/* The hero is centered while it fits; `safe` pins it to the top (scrollable,
+   never clipped) once a short window makes it overflow. */
+.right-panel--intro {
+  align-items: safe center;
 }
 
 /* Reveal transition: only the intro fades OUT. The onboarding card mounts fully

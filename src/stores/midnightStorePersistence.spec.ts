@@ -255,4 +255,41 @@ describe('midnightStore persistence', () => {
     expect(restarted.midnightStore.proofServer.mode).toBe('zkpaas');
     expect(restarted.midnightStore.shieldedProvingConsent).toMatchObject({ provider: 'zkpaas' });
   });
+
+  const withKeys = (body: string): MidnightAddresses => ({
+    ...addresses(body),
+    publicKeyHex: 'aa'.repeat(32),
+    addressHex: 'bb'.repeat(32),
+    cardanoXpub: 'xpub-twin',
+    cardanoBaseAddress: 'addr_test1q',
+    cardanoStakeAddress: 'stake_test1u',
+    cardanoPaymentKeyHashHex: 'cc'.repeat(28),
+  });
+
+  it('keeps the Cardano account key and the signing key out of chrome.storage, and the addresses in', async () => {
+    m!.midnightActions.setActive(withKeys('abc'));
+    await settle();
+
+    const record = env.data.get('midnightStore') as { addresses: Record<string, unknown> };
+    expect(JSON.stringify(record)).not.toContain('xpub-twin');
+    expect(JSON.stringify(record)).not.toContain('aa'.repeat(32));
+    // What the pages paint from, and what the Cardano side of DUST registration reads.
+    expect(record.addresses).toMatchObject({
+      unshielded: 'mn_addr_preprod1abc', dust: 'mn_dust_preprod1abc', addressHex: 'bb'.repeat(32),
+      cardanoBaseAddress: 'addr_test1q', cardanoStakeAddress: 'stake_test1u', cardanoPaymentKeyHashHex: 'cc'.repeat(28),
+    });
+  });
+
+  it('rewrites a record an older release left with the Cardano account key in it', async () => {
+    env.data.set('midnightStore', { isActive: true, activeWalletKey: 'mn_addr_preprod1old', networkStatus: 'connected', addresses: withKeys('old') });
+
+    // The worker's boot read finds what the record may no longer hold and writes it again.
+    await load('background');
+    await waitFor(() => !JSON.stringify(env.data.get('midnightStore')).includes('xpub-twin'));
+
+    const record = env.data.get('midnightStore') as { addresses: Record<string, unknown> };
+    expect(JSON.stringify(record)).not.toContain('aa'.repeat(32));
+    // The previous session's addresses stay until this worker has its own.
+    expect(record.addresses).toMatchObject({ unshielded: 'mn_addr_preprod1old', cardanoStakeAddress: 'stake_test1u' });
+  });
 });

@@ -39,6 +39,9 @@ vi.mock('@/shared/utils/witnessSets', () => ({
 }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: prompt }));
 vi.mock('@/api/api', () => ({ Api: class { getAssetsInfo(units: string[]) { return getAssetsInfo(units); } } }));
+const { trackUsage, trackFunnel } = vi.hoisted(() => ({ trackUsage: vi.fn(), trackFunnel: vi.fn() }));
+vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage }));
+vi.mock('@/services/usageCounters/trackFunnel', () => ({ trackFunnel }));
 
 import { cip113SendErrorKey, useCip113Send } from './useCip113Send';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -70,6 +73,8 @@ const methods = () => send.mock.calls.map(([message]) => (message as { method: s
 describe('useCip113Send', () => {
   beforeEach(() => {
     send.mockReset();
+    trackUsage.mockReset();
+    trackFunnel.mockReset();
     walletState.loggedWallet = undefined;
     clearConfirmedDecimals();
     getAssetsInfo.mockReset();
@@ -104,6 +109,43 @@ describe('useCip113Send', () => {
     expect(submitCall.data).toEqual({ txCbor: TX_CBOR, witnessHex: 'WITNESSES' });
     expect(flow.submittedTxId.value).toBe(TX_ID);
     expect(flow.stage.value).toBe('done');
+  });
+
+  it('counts a sent transfer as a finished send, and the first send of the install', async () => {
+    respond({
+      [MessageTypes.CIP113_PREPARE_TRANSFER]: prepared,
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: 'WITNESSES' }),
+      [MessageTypes.SUBMIT_TX]: () => ({ txId: TX_ID }),
+    });
+    const flow = useCip113Send();
+    await flow.prepare(INTENT);
+    expect(trackUsage).not.toHaveBeenCalled();
+
+    expect(await flow.signAndSubmit()).toBe(true);
+    expect(trackUsage).toHaveBeenCalledExactlyOnceWith({ type: 'feature_done', subject: 'send' });
+    expect(trackFunnel).toHaveBeenCalledExactlyOnceWith({ type: 'first_send_done' });
+  });
+
+  it('counts nothing when signing or submitting fails', async () => {
+    respond({
+      [MessageTypes.CIP113_PREPARE_TRANSFER]: prepared,
+      [MessageTypes.VERIFY_SPENDING_PASSWORD]: () => ({ success: false }),
+    });
+    const wrongPassword = useCip113Send();
+    await wrongPassword.prepare(INTENT);
+    expect(await wrongPassword.signAndSubmit({ password: 'wrong' })).toBe(false);
+
+    respond({
+      [MessageTypes.CIP113_PREPARE_TRANSFER]: prepared,
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: 'WITNESSES' }),
+      [MessageTypes.SUBMIT_TX]: () => ({ error: 'node said no' }),
+    });
+    const refused = useCip113Send();
+    await refused.prepare(INTENT);
+    expect(await refused.signAndSubmit()).toBe(false);
+
+    expect(trackUsage).not.toHaveBeenCalled();
+    expect(trackFunnel).not.toHaveBeenCalled();
   });
 
   it('confirms the decimals before the worker builds, and builds nothing when they are wrong', async () => {

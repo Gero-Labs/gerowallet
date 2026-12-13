@@ -2,7 +2,8 @@ import { computed, ComputedRef } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
 import networks, { NetworkInfo } from '@/utils/networks';
-import { themes, chainKeyFor } from '@/config/themes';
+import { legacyPaletteFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { useChainAccent } from '@/shared/composables/useChainAccent';
 
 export interface ThemePalette {
@@ -56,9 +57,9 @@ export function useChainContext(): ChainContext {
   });
 
   // Kept for the ~28 JS `:color` bindings that read themeColors directly.
-  // Resolved through chainKeyFor, the same mapping the accent writer uses.
+  // Resolved through the same mapping and theme the accent writer uses.
   const themeColors = computed<ThemePalette>(() =>
-    themes[chainKeyFor(walletStore.loggedWallet?.chain)]);
+    legacyPaletteFor(walletStore.loggedWallet?.chain, resolvedTheme.value));
 
   return { isCardano, isBitcoin, isMidnight, isSolana, networkInfo, themeColors };
 }

@@ -46,6 +46,20 @@ describe('i18n parity', () => {
     });
   }
 
+  it('teaches the Japanese wallet reading and keeps the token and product names distinct', () => {
+    const jp = locale('jp');
+    expect(jp['common.walletBrand']).toBe('ジェロ');
+    expect(jp['welcome.geroWallet']).toBe('GERO Wallet（ジェロウォレット）');
+    expect(jp['miniGero.welcome']).toContain('GERO（ジェロ）');
+    expect(jp['navigation.geroDashboard']).toBe('ジェロダッシュボード');
+    expect(pushStrings.jp.PUSH_GENERIC_TITLE).toBe('GERO（ジェロ）');
+    expect(pushStrings.jp.PUSH_ANNOUNCEMENT_BODY).toContain('ジェロウォレット');
+    expect(jp['card.geroHolders']).toContain('$GERO');
+    expect(jp['card.getYourGeroCard']).toContain('Gero Card');
+    const messages = [...Object.values(jp), ...Object.values(pushStrings.jp)];
+    expect(messages.filter((v) => /ゲロ|ジロ|Gero ?Wallet|Geroウォレット|Geroダッシュボード/.test(v))).toEqual([]);
+  });
+
   it('uses no em dash in any ready language or push string', () => {
     const tables = [
       ...READY_LANGUAGES.map((lang) => [lang, locale(lang)] as const),
@@ -57,6 +71,15 @@ describe('i18n parity', () => {
 
   it('has push strings for every ready language', () => {
     expect([...PUSH_LOCALES].sort()).toEqual([...READY_LANGUAGES].sort());
+  });
+
+  it.each(READY_LANGUAGES)('describes CPU ownership checks without a method picker or hybrid benchmarks in %s', lang => {
+    const dict = locale(lang);
+    expect(dict['settings.ownership.cpu']).toMatch(/CPU/);
+    expect(dict['settings.ownership.guide.cpu']).toMatch(/CPU/);
+    const ownership = Object.entries(dict).filter(([key]) => key.startsWith('settings.ownership.'));
+    expect(ownership.some(([key]) => key.startsWith('settings.ownership.method.'))).toBe(false);
+    for (const [, text] of ownership) expect(text).not.toMatch(/WebGPU|RTX 5090|9800X3D/i);
   });
 
   // The rescue card's limit hints (one cancel transaction takes one marketplace version, and
@@ -89,8 +112,8 @@ describe('i18n parity', () => {
 
     it('says the listing does not hold exactly one NFT, which is true for no NFT at all as well as for extras', () => {
       const text = dict['signTx.listingHoldsMore']!;
-      expect(text).not.toMatch(/more than the one NFT|mehr als das eine NFT|más que el único NFT/i);
-      expect(text).toMatch(/exactly one NFT|genau ein NFT|exactamente un NFT/i);
+      expect(text).not.toMatch(/more than the one NFT|mehr als das eine NFT|más que el único NFT|1つより多|複数のNFT/i);
+      expect(text).toMatch(/exactly one NFT|genau ein NFT|exactamente un NFT|ちょうど1つ/i);
     });
 
     it('never names the marketplace anywhere in the market copy', () => {
@@ -152,7 +175,8 @@ describe('readyLanguageFor', () => {
     ['es', 'es'], ['es-419', 'es'], ['es-MX', 'es'], ['es_AR', 'es'],
     ['de', 'de'], ['de-AT', 'de'],
     ['en', 'us'], ['en-GB', 'us'], ['EN-us', 'us'],
-    ['pt-BR', 'us'], ['ja', 'us'], ['', 'us'], [undefined, 'us'], [null, 'us'],
+    ['ja', 'jp'], ['ja-JP', 'jp'], ['JA_jp', 'jp'],
+    ['pt-BR', 'us'], ['ko', 'us'], ['', 'us'], [undefined, 'us'], [null, 'us'],
     ['constructor', 'us'], ['toString', 'us'], ['__proto__', 'us'],
   ])('%s -> %s', (tag, expected) => {
     expect(readyLanguageFor(tag)).toBe(expected);

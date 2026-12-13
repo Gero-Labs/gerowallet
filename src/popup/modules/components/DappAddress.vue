@@ -25,7 +25,7 @@
             </template>
             <span>{{ riskTooltip }}</span>
           </v-tooltip>
-          <v-progress-circular size="18" indeterminate v-else color="white" width="3"></v-progress-circular>
+          <v-progress-circular size="18" indeterminate v-else color="var(--g-text-0)" width="3"></v-progress-circular>
         </div>
         <v-list-item class="px-0" density="compact" style="min-height: 10px;">
           <div class="pa-0 g-list-content">
@@ -37,7 +37,7 @@
                   variant="outlined"
                   class="px-1 mr-1"
                   size="x-small"
-                  color="white"
+                  color="var(--g-text-0)"
                   style="margin-left: 1px; margin-bottom: 1px"
                 ><span style="color: var(--g-success); font-weight: 600">$</span>{{ contactInfo.label.replace(/^\$/, '') }}
                 </v-chip>

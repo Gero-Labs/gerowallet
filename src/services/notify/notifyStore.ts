@@ -15,6 +15,7 @@
 //   notifyIntro           the offer to turn notifications on: shown / dismissed / answered per wallet (notifyIntro.ts)
 
 import { NOTIFY_INTRO_KEY, readIntroState, type NotifyIntroState } from './notifyIntro';
+import { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE } from './notifyPayload';
 import { privateNotifyStorage } from './notifyStorage';
 import type { NotifyConfig, WalletPrefs } from './notifyTypes';
 
@@ -43,6 +44,12 @@ export interface NotifyDeviceState {
   protocolUnsupported: boolean;
   /** Why push is unavailable on this browser (B9 hint), or null. */
   unavailable: 'subscribe_failed' | 'endpoint_not_allowed' | 'server_disabled' | null;
+  /**
+   * GeroVault invitations on this device, apart from the browser switch: 'ready' once gero-sync holds
+   * this device's invite key, 'failed' when the last attempt did not get it there. Absent until a vault
+   * screen first needed it; from then on every re-assertion keeps the key there, alerts on or off.
+   */
+  vaultDevice?: 'ready' | 'failed';
 }
 
 export interface NotifyWalletState {
@@ -59,6 +66,14 @@ export interface NotifyWalletState {
   servedCategories: string[];
   /** The cached proof was missing or rejected: restore on the next opt-in. */
   needsProof: boolean;
+  /**
+   * Alerts for this wallet on this device. Absent on every link made before vault invitations: those
+   * are alert links. False on a link kept only so cosigners can invite the wallet by address: it is
+   * muted on this device, so it never alerts.
+   */
+  alerts?: boolean;
+  /** The user let cosigners invite this wallet by address: its link stays when its alerts go off. */
+  findable?: boolean;
 }
 
 export interface PendingDelete {
@@ -108,6 +123,9 @@ export interface NotifyInboxItem {
 }
 
 export const INBOX_MAX = 50;
+/** The bell rows of vault requests: a `vault_proposal` push, and this device's own reminder (GV-30). */
+const VAULT_PROPOSAL_ROW = VAULT_PROPOSAL_PUSH_TYPE;
+const VAULT_REMINDER_ROW = VAULT_REMINDER_TYPE;
 export const SEEN_MAX = 200;
 export const SEEN_TTL_MS = 48 * 3_600_000;
 
@@ -162,7 +180,18 @@ export interface NotifyStore {
   addInbox(item: NotifyInboxItem): Promise<void>;
   /** Mark one row (`e`) or every row (null) read. */
   markInboxRead(e: string | null, now: number): Promise<void>;
+  /** Moves these rows out of "Needs you": what they asked for was answered. */
+  settleInbox(es: readonly string[]): Promise<void>;
   clearInbox(): Promise<void>;
+  /**
+   * Vault request rows (GV-30) whose request no longer asks anything of this owner leave "Needs
+   * you": a push row moves to Activity, a reminder row goes (also once its request asks for a send
+   * rather than this owner's signature). A request keeps one "Needs you" row, its newest, with what
+   * it asks now in `x.need`. `open` names the requests that still
+   * do (`vaultId:proposalId` -> `sign` | `submit`), read under the inbox's own lock so a row added
+   * meanwhile is never judged on an older answer; null (could not be read) changes nothing.
+   */
+  settleVaultRows(open: () => Promise<ReadonlyMap<string, string> | null>): Promise<void>;
   /** The offer to turn notifications on (notifyIntro.ts): a complete state, never missing a field. */
   getIntro(): Promise<NotifyIntroState>;
   /** Merge: `offered` entries are added to, never replaced. */
@@ -262,7 +291,55 @@ export function createNotifyStore(storage: NotifyStorage = privateNotifyStorage,
       if (!all.some((i) => (e === null || i.e === e) && i.readAt === null)) return;
       await write(KEYS.inbox, all.map((i) => ((e === null || i.e === e) && i.readAt === null ? { ...i, readAt: now } : i)));
     }),
+    settleInbox: (es) => serial(KEYS.inbox, async () => {
+      const settled = new Set(es);
+      const all = await getInbox();
+      if (!all.some((i) => i.needsYou && settled.has(i.e))) return;
+      await write(KEYS.inbox, all.map((i) => (i.needsYou && settled.has(i.e) ? { ...i, needsYou: false } : i)));
+    }),
     clearInbox: () => serial(KEYS.inbox, () => write(KEYS.inbox, null)),
+    settleVaultRows: (open) => serial(KEYS.inbox, async () => {
+      const all = await getInbox();
+      const request = (i: NotifyInboxItem): string | null => {
+        const vaultId = i.x?.['vaultId'];
+        const proposalId = i.x?.['proposalId'];
+        return i.d === 'vault' && (i.t === VAULT_PROPOSAL_ROW || i.t === VAULT_REMINDER_ROW) && typeof vaultId === 'string' && typeof proposalId === 'string' ? `${vaultId}:${proposalId}` : null;
+      };
+      if (!all.some((i) => i.needsYou && request(i) !== null)) return;
+      const still = await open();
+      if (!still) return;
+      // A reminder asks for a signature only: once the request asks for none, it goes.
+      const asks = (i: NotifyInboxItem, key: string): boolean => {
+        const need = still.get(key);
+        return need !== undefined && (i.t !== VAULT_REMINDER_ROW || need === 'sign');
+      };
+      // One "Needs you" row per request: the newest that still asks (a reminder, or a push after it).
+      const newest = new Map<string, NotifyInboxItem>();
+      for (const i of all) {
+        const key = request(i);
+        if (!i.needsYou || key === null || !asks(i, key)) continue;
+        const held = newest.get(key);
+        if (!held || i.ts > held.ts) newest.set(key, i);
+      }
+      let changed = false;
+      const next: NotifyInboxItem[] = [];
+      for (const i of all) {
+        const key = request(i);
+        if (!i.needsYou || key === null) { next.push(i); continue; }
+        const need = still.get(key);
+        const keep = newest.get(key) === i;
+        if (keep) {
+          // The same request, asking something else now (enough signatures: send it), or a row stored before `need`.
+          if (i.x?.['need'] !== need) { next.push({ ...i, x: { ...i.x, need } }); changed = true; } else next.push(i);
+          continue;
+        }
+        changed = true;
+        if (i.t === VAULT_REMINDER_ROW) continue;
+        const { need: _need, ...x } = i.x ?? {};
+        next.push({ ...i, needsYou: false, x });
+      }
+      if (changed) await write(KEYS.inbox, next);
+    }),
     getIntro: async () => readIntroState(await read(KEYS.intro, undefined as unknown, (v): v is unknown => true)),
     updateIntro: (patch) => serial(KEYS.intro, async () => {
       const current = readIntroState(await read(KEYS.intro, undefined as unknown, (v): v is unknown => true));

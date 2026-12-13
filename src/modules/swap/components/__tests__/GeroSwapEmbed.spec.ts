@@ -41,6 +41,8 @@ const sendToBackgroundFromOptions = vi.hoisted(() => vi.fn());
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions } }));
 const setError = vi.hoisted(() => vi.fn());
 vi.mock('@/plugins/snackbar', () => ({ default: { setError } }));
+const ledgerClick = vi.hoisted(() => ({ onClick: vi.fn(), take: vi.fn(), release: vi.fn() }));
+vi.mock('../../composables/ledgerSigningClick', () => ({ createLedgerSigningClick: () => ledgerClick }));
 
 import GeroSwapEmbed from '../GeroSwapEmbed.vue';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
@@ -138,6 +140,15 @@ describe('GeroSwapEmbed', () => {
     expect(wrapper.emitted('swap-error')?.[0]?.[0]).toEqual({ code: 'NO_ROUTE', message: 'raw' });
   });
 
+  it('frees a Ledger the Swap click opened once the swap fails, and when the swap goes away', async () => {
+    ledgerClick.release.mockClear();
+    const wrapper = mount(GeroSwapEmbed, {});
+    wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('swap-error', { code: 'UNKNOWN', message: 'build failed' }));
+    expect(ledgerClick.release).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+    expect(ledgerClick.release).toHaveBeenCalledTimes(2);
+  });
+
   it('dedupes ADA/lovelace to a single catalog entry even when the registry has its own ADA-ish row', async () => {
     // The swap-tradable registry represents native ADA with its own entry
     // (empty unit, ticker 'ADA') distinct from the 'lovelace' unit this app uses.
@@ -201,6 +212,8 @@ describe('GeroSwapEmbed', () => {
     await new Promise(resolve => setTimeout(resolve, 260));
     await wrapper.vm.$nextTick();
 
-    expect(el.getAttribute('token-out')).toBeFalsy(); // no forced re-binding by the host
+    // The host keeps echoing the user's pick, never the new GERO and never an empty value
+    // (an emptied binding reached the widget as '' and cleared the Buying side, 2026-11-29).
+    expect(el.getAttribute('token-out')).toBe('someOtherUnit');
   });
 });

@@ -70,16 +70,16 @@ function buildConnectedAPI(): ConnectedAPI {
       }
       return bridge.midnightGetProvingProvider(keyMaterialProvider);
     },
-    // Phase 3 — fund + fee-pay a dapp's proven, unbound tx (ledger-8
-    // networks; the background rejects payFees:false with
-    // InvalidRequest before any prompt). Returns the sealed tx.
+    // Phase 3 — fund + fee-pay a dapp's proven, unbound tx (ledger 8 or
+    // ledger 9, by the chain's ledger; the background rejects payFees:false
+    // with InvalidRequest before any prompt). Returns the sealed tx.
     balanceUnsealedTransaction: (tx, options) => {
       if (typeof tx !== 'string' || tx.length === 0) {
         return Promise.reject(midnightConnectorError(MidnightErrorCode.InvalidRequest, 'tx must be a non-empty hex string'));
       }
       return bridge.midnightBalanceUnsealedTransaction(tx, options);
     },
-    // Swap intents: public (unshielded) legs on ledger-8 networks. Returns a
+    // Swap intents: public (unshielded) legs, on the chain's ledger. Returns a
     // sealed, purposefully imbalanced tx; the background rejects shielded
     // legs and give-only intents with InvalidRequest before any
     // prompt, and a give the wallet cannot cover with InsufficientFunds.

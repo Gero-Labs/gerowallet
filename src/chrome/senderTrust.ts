@@ -9,6 +9,9 @@
 // chrome.runtime.MessageSender is one of this extension's own pages, or the
 // method is explicitly allowlisted for the content script below.
 
+import { VAULT_INVITE_MESSAGES } from './vaultInviteMessages';
+import { VAULT_PROPOSAL_MESSAGES } from './vaultProposalMessages';
+
 /**
  * Options-context methods that are especially sensitive. Since the channel is
  * default-deny these are already page-only; the list is kept as a tripwire so
@@ -37,14 +40,21 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'SIGN_SOLANA_MESSAGE',
   'SIGN_SOLANA_TRANSACTION',
   'SOLANA_SEND_QUOTE',
+  // Native staking from the logged Solana account (chrome/solanaStake.ts).
+  'SOLANA_STAKE_QUOTE',
+  'SOLANA_STAKE',
+  'PREPARE_SOLANA_STAKE',
   // Push notifications: subscribe / register / unregister this browser and its wallets.
   'NOTIFY_SET_BROWSER_ENABLED',
   'NOTIFY_ENABLE_WALLET',
   'NOTIFY_DISABLE_WALLET',
+  'NOTIFY_ENSURE_VAULT_DEVICE',
+  'NOTIFY_SET_VAULT_FINDABLE',
   'NOTIFY_SET_PREFS',
   'NOTIFY_WALLET_REMOVED',
   'NOTIFY_INBOX_READ',
   'NOTIFY_INBOX_CLEAR',
+  'NOTIFY_INBOX_SETTLE',
   'NOTIFY_WATCH_ORDERS',
   // Registers a Gero market listing of the logged wallet for sale alerts (market dialogs).
   'NOTIFY_WATCH_LISTINGS',
@@ -56,6 +66,11 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'ANNOUNCEMENT_READ',
   'ANNOUNCEMENT_DISMISS_BANNER',
   'ANNOUNCEMENTS_SET_PREFS',
+  // Anonymous usage counters: a web page must not be able to count itself as the user opening
+  // the wallet or report the browser's privacy signals in the user's place.
+  'USAGE_PAGE_OPENED',
+  // ... or close the onboarding funnel, or count a first send or receive, in the user's place.
+  'USAGE_FUNNEL',
   // Starts Gero Prover on this computer, runs a test proof in it, switches its graphics
   // processor and deletes its key files: the Proof server page's controls, never a web page's.
   'GERO_PROVER',
@@ -78,6 +93,26 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'SET_SUBMIT_API',
   'TEST_SUBMIT_API',
   'CLEAR_SUBMIT_API',
+  // GeroVault: the wallet's CIP-1854 account key, and its signature on a vault spend. Both take the
+  // spending password and open the root key in the worker (gerovaultHandlers.ts).
+  'GEROVAULT_DERIVE_ACCOUNT_KEY',
+  'GEROVAULT_SIGN_VAULT_BUNDLE',
+  'GEROVAULT_LEDGER_SIGN_PREPARE',
+  'GEROVAULT_LEDGER_SIGN_BEGIN',
+  'GEROVAULT_LEDGER_SIGN_FINISH',
+  'GEROVAULT_KEYSTONE_SIGN_PREPARE',
+  'GEROVAULT_KEYSTONE_SIGN_BEGIN',
+  'GEROVAULT_KEYSTONE_SIGN_FINISH',
+  'GEROVAULT_TREZOR_SIGN_PREPARE',
+  'GEROVAULT_TREZOR_SIGN_BEGIN',
+  'GEROVAULT_TREZOR_SIGN_FINISH',
+  'GEROVAULT_ANNOUNCE_DREP_KEY',
+  // GeroVault invitations: the device invite secret, the vault key behind the spending password,
+  // and this device's voice on gero-sync (vaultInviteHandlers.ts).
+  ...VAULT_INVITE_MESSAGES,
+  // GeroVault proposals: this device's keys open them, the wallet's vault key signs them behind
+  // its spending password, and this device speaks in a vault room (vaultProposalHandlers.ts).
+  ...VAULT_PROPOSAL_MESSAGES,
   // Gero's fee station: seals a send with the wallet's key and spends a voucher of the user's
   // daily allowance. A web page must not be able to do either.
   'MIDNIGHT_STATION_STATUS',

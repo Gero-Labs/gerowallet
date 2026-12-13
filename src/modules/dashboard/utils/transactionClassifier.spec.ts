@@ -23,6 +23,7 @@ import {
   isInternalTransfer,
   isJpgStore,
   isMinswap,
+  isSundaeSwap,
   isPendingTooLong,
   withMinusSign,
 } from './transactionClassifier';
@@ -67,6 +68,50 @@ function tx(overrides: Record<string, unknown>): StoredTransaction {
 }
 
 describe('transaction titles and types', () => {
+  it('titles a SundaeSwap V4 order (per-user order address, mainnet e99e9538…) a DEX order', () => {
+    // The order script 07eb2fb0… with the owner's own stake part.
+    const v4Order = 'addr1zyr7ktasnkwavcpcwr8xlpxglpgxyjg4y9eamux80u0s0mr7ma82zsm3cr8wwdpqd88sktlgjx4944uj6qw8ynt4694qampjyz';
+    const item = tx({ utxo: { inputs: [io(OTHER)], outputs: [io(v4Order), io(OTHER)] } });
+    expect(isSundaeSwap(item)).toBe(true);
+    expect(buildTxTitle(item, ctx, t)).toBe('transactions.dexOrder');
+  });
+
+  describe('Minswap Forward Adapter routing into SundaeSwap (mainnet 2c29988f… → e99e9538… → 6260c6c3…)', () => {
+    const adapterOrder = 'addr1wy89d4r2fru4clh4zpwjxqq5992r47kd9yl9cnhcal5lmkqj79n85';
+    const sundaeV4Order = 'addr1zyr7ktasnkwavcpcwr8xlpxglpgxyjg4y9eamux80u0s0mr7ma82zsm3cr8wwdpqd88sktlgjx4944uj6qw8ynt4694qampjyz';
+    const venueTags = (item: StoredTransaction) =>
+      buildTxTags(item, ctx, t, classifyTxKind(item, ctx)).filter((tag) => tag.key !== 'internal' && !tag.key.startsWith('contact-'));
+
+    it('tags the forward one venue, the DEX it was filled on via Minswap', () => {
+      const forward = tx({
+        ...metadata('Minswap: Forward Adapter Order'),
+        utxo: { inputs: [io(adapterOrder), io(OTHER)], outputs: [io(sundaeV4Order), io(OTHER)] },
+      });
+      expect(buildTxTitle(forward, ctx, t)).toBe('transactions.dexOrder');
+      const tags = venueTags(forward);
+      expect(tags.map((tag) => tag.key)).toEqual(['sundaeswap']);
+      expect(tags[0].label).toBe('transactions.routedVia:{"venue":"transactions.sundaeswap","router":"transactions.minswap"}');
+    });
+
+    it('tags the placement at the adapter, before any DEX is named, as Minswap', () => {
+      const placement = tx({ utxo: { inputs: [io(OWN_PAYMENT)], outputs: [io(adapterOrder), io(OWN_CHANGE)] } });
+      expect(venueTags(placement).map((tag) => tag.key)).toEqual(['minswap']);
+    });
+
+    it('keeps a plain SundaeSwap fill a single SundaeSwap tag', () => {
+      const fill = tx({ utxo: { inputs: [io(sundaeV4Order), io(OTHER)], outputs: [io(OTHER)] } });
+      expect(venueTags(fill).map((tag) => tag.key)).toEqual(['sundaeswap']);
+      expect(venueTags(fill)[0].label).toBe('transactions.sundaeswap');
+    });
+  });
+
+  it('gives a transaction that moved nothing for the wallet a title, never an empty one', () => {
+    const item = tx({
+      utxo: { inputs: [io(OTHER), io(OWN_PAYMENT)], outputs: [io(OTHER), io(OWN_PAYMENT)] },
+    });
+    expect(buildTxTitle(item, ctx, t)).toBe('transactions.transaction');
+  });
+
   it('titles an all-own-address transaction a self transfer, without an extra Internal tag', () => {
     const item = tx({
       ada: -310000, sentAmount: 310000,

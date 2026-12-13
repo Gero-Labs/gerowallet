@@ -7,7 +7,7 @@ import { reactive } from 'vue';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import type { NotifyState } from '@/services/notify/notifyBackground';
-import type { BrowserEnableResult, WalletEnableResult } from '@/services/notify/notifyRegistration';
+import type { BrowserEnableResult, VaultDeviceResult, VaultFindableResult, WalletEnableResult } from '@/services/notify/notifyRegistration';
 import type { WalletPrefsWrite } from '@/services/notify/notifyTypes';
 
 export type { NotifyState };
@@ -105,6 +105,25 @@ export const notifySettingsStore = {
       const reply = await send(MessageTypes.NOTIFY_SET_PREFS, { walletId, prefs });
       apply(reply);
       return reply.success;
+    } finally { state.loading = false; }
+  },
+
+  /** GeroVault invitations on this device, apart from browser alerts: gero-sync gets this device's invite key. */
+  async ensureVaultDevice(): Promise<VaultDeviceResult | 'error'> {
+    try {
+      const reply = await send(MessageTypes.NOTIFY_ENSURE_VAULT_DEVICE);
+      apply(reply);
+      return (reply.result as VaultDeviceResult) ?? 'error';
+    } catch { return 'error'; }
+  },
+
+  /** Let cosigners invite the open wallet by address, or stop; `auth` only when no wallet proof is cached. */
+  async setVaultFindable(on: boolean, auth?: { password?: string; privateKeyBytes?: number[] }): Promise<VaultFindableResult | 'off' | 'error'> {
+    state.loading = true;
+    try {
+      const reply = await send(MessageTypes.NOTIFY_SET_VAULT_FINDABLE, { on, ...(auth ?? {}) });
+      apply(reply);
+      return (reply.result as VaultFindableResult | 'off') ?? 'error';
     } finally { state.loading = false; }
   },
 

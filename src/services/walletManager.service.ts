@@ -1,4 +1,4 @@
-import { WalletBg, alarmListener } from '@/chrome/walletBg';
+import { WalletBg } from '@/chrome/walletBg';
 import LoadingState from '@/stores/loading';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
@@ -91,12 +91,33 @@ import { applyPendingPreviewMove } from '@/chains/midnight/midnightPreviewMoveCl
  * (GROUP_SECRET_FIELDS): the wallet's keys and account. When the record lacks one,
  * the login object must not supply it either (resolveGroupSecrets). A Keystone's
  * firmwareVersion is one: a pairing refreshes it on the record (refreshKeystoneFirmware),
- * and the Keystone signer gates pool registrations on it.
+ * and the Keystone signer gates pool registrations on it. A Trezor's trezorDerivationType
+ * is one: it decides which keys the device signs with (issue 1495).
  */
+// OX Agent: [javascript-authorization-security] A Trezor's derivation type is read from the stored record only, never from the login request
 const RECORD_IDENTITY_FIELDS: readonly string[] = [
   'publicKey', 'accountIndex', 'parentWalletId', 'type', 'chain', 'network', 'addressType', 'watchAddress', 'xfp',
-  'firmwareVersion',
+  'firmwareVersion', 'trezorDerivationType',
 ];
+
+/**
+ * True when a login keeps walletStore's data rather than emptying it: the worker has started again
+ * (no wallet instance yet) and the store was restored for this same Cardano wallet. Its bulk fields
+ * were restored only under this wallet's id, and login reads every field back from the wallet's
+ * database. Any other case is cleared as a switch, as before: a different wallet (a logout or switch
+ * empties `loggedWallet` first), and other chains, whose history lives only in the store and whose
+ * sync resumes from a cursor that may be ahead of what the store last wrote (the wipe is what sends
+ * Bitcoin back to a full catch-up then: sync.service resetStaleBitcoinCheckpoint).
+ */
+export function keepsRestoredWallet(current: WalletBg | null, wallet: { id?: unknown; chain?: unknown }): boolean {
+  const restored = walletStore.loggedWallet as { id?: unknown; chain?: unknown } | null;
+  return current === null
+    && restored != null
+    && typeof wallet.id === 'number'
+    && restored.id === wallet.id
+    && wallet.chain === Blockchain.CARDANO
+    && restored.chain === Blockchain.CARDANO;
+}
 
 /**
  * WalletManager service to handle wallet login/logout and lifecycle management
@@ -221,6 +242,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
@@ -250,7 +272,8 @@ export class WalletManager {
         this.walletBg = walletBg;
         if (!walletStore.isLocked) void activateMidnightPrivateSession(walletBg.id, walletBg.network).catch(() => {});
 
-        await walletBg.syncService.resync();
+        // A restore can still open the last complete cache while the server is offline.
+        await walletBg.syncService.resync().catch(error => debugLog('Restore refresh failed', error));
 
         LoadingState.setText('Wallet ready');
 
@@ -377,8 +400,10 @@ export class WalletManager {
 
       // Create a new wallet instance if needed
       if (!this.walletBg || this.currentWalletId !== wallet.id) {
-        // Clear wallet store data immediately to prevent cross-wallet contamination
-        WalletStore.clearForWalletSwitch();
+        // Clear wallet store data immediately to prevent cross-wallet contamination, unless the
+        // worker is starting again with this same wallet (keepsRestoredWallet).
+        if (keepsRestoredWallet(this.walletBg, wallet)) WalletStore.resumeRestoredWallet();
+        else WalletStore.clearForWalletSwitch();
         // NOTE: do NOT clear mpcSessionCache / mpcLoginShareCache here. Login runs
         // right AFTER UNLOCK_MPC_WALLET has populated them for THIS wallet, so
         // clearing here would wipe the just-established session (breaking signing
@@ -416,6 +441,7 @@ export class WalletManager {
           btSupported: walletBg.btSupported,
           xfp: walletBg.xfp,
           firmwareVersion: walletBg.firmwareVersion,
+          trezorDerivationType: walletBg.trezorDerivationType,
           // PRF encryption fields
           encryptionMethod: walletBg.encryptionMethod,
           prfEncryptedPrivateKey: walletBg.prfEncryptedPrivateKey,
@@ -769,9 +795,10 @@ export class WalletManager {
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
         onSocketOpen: () => this.xdevSession.onSocketOpen(),
-        onSync: async (data: WsSyncMessage) => {
+        onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
-            await walletBg.syncService.setSync(data);
+            if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
+            else await walletBg.syncService.setSync(data);
           });
         },
         onRollback: async (data: WsSyncMessage) => {
@@ -782,32 +809,7 @@ export class WalletManager {
           }
         },
         onForceResync: async () => {
-          debugLog('Force resync: clearing sync state and resubscribing via gero-sync');
-          const startTime = Date.now();
-          LoadingState.setRestoring(true);
-          LoadingState.setProgress(5);
-          LoadingState.setText('Syncing wallet data...');
-          webSocketService.pauseSyncCheck();
-          try {
-            const db = await walletBg.getDb();
-            await db.table('sync').clear();
-            await db.table('transactions').clear();
-            await db.table('account').clear();
-            const syncPromise = webSocketService.waitForSync();
-            webSocketService.resubscribe(0);
-            await syncPromise;
-            // Ensure overlay is visible for at least 1.5s so user sees progress
-            const elapsed = Date.now() - startTime;
-            if (elapsed < 1500) {
-              await new Promise(r => setTimeout(r, 1500 - elapsed));
-            }
-          } finally {
-            LoadingState.setProgress(0);
-            LoadingState.setRestoring(false);
-            LoadingState.setText('');
-            webSocketService.resumeSyncCheck();
-          }
-          debugLog('Force resync complete');
+          await walletBg.syncService.resync().catch(error => debugLog('Force resync failed', error));
         },
       }, credentials, undefined, undefined, programmableAddresses);
     } else if (btcWsEnabled) {
@@ -817,13 +819,12 @@ export class WalletManager {
       // (applyBitcoinSync), reorgs are handled by handleBitcoinRollback, and the
       // Esplora poller does NOT run in this mode. Flip the kill-switch
       // (isBitcoinGeroSyncEnabled=false) to fall back to the poller.
+      // A set grown in an earlier session is subscribed whole from the start.
+      await walletBg.loadBitcoinWatchDepth();
       const btcAddressSet = walletBg.deriveBitcoinAddressSet();
       let btcLastSyncedHeight = 0;
       try {
-        const lastSyncInfo = await walletBg.getLastSyncInfo();
-        if (lastSyncInfo && !Array.isArray(lastSyncInfo)) {
-          btcLastSyncedHeight = (lastSyncInfo as { height?: number }).height || 0;
-        }
+        btcLastSyncedHeight = await walletBg.syncService.resetStaleBitcoinCheckpoint();
       } catch {
         btcLastSyncedHeight = 0;
       }
@@ -854,11 +855,20 @@ export class WalletManager {
             // race a concurrent SYNC apply. `rollback_to_height` is snake_case (BTC-specific).
             debugLog('🔶 [BTC gero-sync] ROLLBACK received:', { height: data['rollback_to_height'] });
             if (data['rollback_to_height'] !== undefined) {
+              const rollbackTo = data['rollback_to_height'] as number;
               await this.tipMutex.runExclusive(async () => {
-                await walletBg.syncService.handleBitcoinRollback(data['rollback_to_height'] as number);
+                await walletBg.syncService.handleBitcoinRollback(rollbackTo);
               });
+              // The rollback height is the cursor now (gero-sync docs/bitcoin-wire.md):
+              // a SYNC_CHECK must not keep claiming the dropped blocks.
+              if (typeof rollbackTo === 'number' && rollbackTo >= 0) {
+                webSocketService.lowerLastSyncedBlock(rollbackTo);
+              }
             }
           },
+          // A failed server read: keep the last complete data, the server retries.
+          onIncomplete: () => debugLog('🔶 [BTC gero-sync] BTC_INCOMPLETE: keeping last complete data'),
+          onError: (code: string) => debugLog(`🔶 [BTC gero-sync] SUBSCRIBE refused: ${code}`),
           onForceResync: async () => {
             // Phase 4: deep reorg (beyond the server's window). Clear in-memory state,
             // reset the checkpoint to 0, and resubscribe from scratch (BTC branch of
@@ -1009,10 +1019,6 @@ export class WalletManager {
 
       // Close extension popups and cleanup subscriptions
       this.closeAllOtherExtensionPopups();
-      // Clean up alarms
-      if (chrome?.alarms?.onAlarm?.hasListeners()) {
-        chrome.alarms.onAlarm.removeListener(alarmListener);
-      }
 
       // Clean up WebSocket service
       try {

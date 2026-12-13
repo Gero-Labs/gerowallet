@@ -35,7 +35,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { useCnightDustRegistration } from '@/shared/composables/useCnightDustRegistration';
 import { useFetchedMidnightTip, useMidnightDataFreshness } from '@/shared/composables/useMidnightDataFreshness';
 import { getDustPending, dustPendingRevision } from '@/shared/composables/useDustPending';
-import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
+import { formatDustCapacity } from '@/shared/utils/dustCapacity';
 import { debugLog } from '@/utils/debug';
 
 const props = withDefaults(defineProps<{
@@ -115,16 +115,8 @@ const ctaLabel = computed(() => {
  */
 const capacityLabel = computed(() => {
   if (effectiveStatus.value !== 'Registered') return '';
-  const raw = status.value?.maxCapacity;
-  if (!raw) return '';
-  try {
-    const units = BigInt(raw);
-    if (units <= 0n) return '';
-    const whole = units / (10n ** BigInt(MIDNIGHT_DECIMALS.DUST));
-    return `${whole.toLocaleString()} DUST`;
-  } catch {
-    return '';
-  }
+  const whole = formatDustCapacity(status.value?.maxCapacity);
+  return whole ? `${whole} DUST` : '';
 });
 
 const statusKey = computed(() => {
@@ -233,7 +225,7 @@ void props;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: rgb(245, 224, 178);
+  color: var(--g-dust-text);
   white-space: nowrap;
 }
 
@@ -253,7 +245,7 @@ void props;
   margin-left: 6px;
   font-size: 11px;
   font-weight: 700;
-  color: rgb(255, 236, 190);
+  color: var(--g-dust-warm);
 }
 
 .dust-line-close {
@@ -274,5 +266,5 @@ void props;
    Attention (duplicated/invalid) shares the warm label so the paused state
    reads as "act on this", not as a promo. */
 .dust-line--unregistered .dust-line-label,
-.dust-line--attention .dust-line-label { color: rgb(255, 236, 190); }
+.dust-line--attention .dust-line-label { color: var(--g-dust-warm); }
 </style>

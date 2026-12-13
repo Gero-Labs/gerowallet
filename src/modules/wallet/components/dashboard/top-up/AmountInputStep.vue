@@ -15,7 +15,7 @@
             inputmode="decimal"
             autocomplete="off"
             placeholder="0"
-            :aria-label="`${t('card.amount')} (${primaryCurrency})`"
+            :aria-label="t('common.labelParens', { label: t('card.amount'), value: primaryCurrency })"
             @input="onPrimaryEvent"
           />
           <CardChip>{{ primaryCurrency }}</CardChip>

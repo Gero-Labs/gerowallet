@@ -143,7 +143,7 @@ describe.each(TREZOR_SIGNERS)('%s on account #1', (_, connect, signTransaction) 
       witnesses: [{ pubKey: publicKey, signature }, { pubKey: unrelatedKey, signature }],
     } });
     const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(NO_COLLATERAL_TX));
-    const signatures = await signTransaction(tx.toCore(), keysOnAccount(account), scriptUtxos, false, MAINNET, XPUB, NO_COLLATERAL_TX);
+    const signatures = await signTransaction(tx.toCore(), keysOnAccount(account), scriptUtxos, false, MAINNET, XPUB, 2, NO_COLLATERAL_TX);
     expect([...signatures]).toEqual([[publicKey, signature]]);
     expect(crypto.verify(signature, HexBlob(NO_COLLATERAL_TX_ID), publicKey)).toBe(true);
     expect(connect.cardanoGetPublicKey.mock.lastCall![0]).toMatchObject({ path: `m/1854'/1815'/${account}'`, showOnTrezor: false });
@@ -158,13 +158,13 @@ describe.each(TREZOR_SIGNERS)('%s on account #1', (_, connect, signTransaction) 
       hash: NO_COLLATERAL_TX_ID, witnesses: [{ pubKey: '11'.repeat(32), signature: '22'.repeat(64) }],
     } });
     const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(NO_COLLATERAL_TX));
-    await expect(signTransaction(tx.toCore(), keysOnAccount(1), scriptUtxos, false, MAINNET, XPUB, NO_COLLATERAL_TX)).rejects.toThrow(/multisig account public key/);
+    await expect(signTransaction(tx.toCore(), keysOnAccount(1), scriptUtxos, false, MAINNET, XPUB, 2, NO_COLLATERAL_TX)).rejects.toThrow(/multisig account public key/);
   });
 
   async function deviceRequest(keys: Keys, txCbor = OWN_TX): Promise<Trezor.CardanoSignTransaction & { additionalWitnessRequests?: string[] }> {
     const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(txCbor));
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: tx.getId(), witnesses: [] } });
-    await signTransaction(tx.toCore(), keys, UTXOS, false, MAINNET, XPUB, txCbor);
+    await signTransaction(tx.toCore(), keys, UTXOS, false, MAINNET, XPUB, 2, txCbor);
     return connect.cardanoSignTransaction.mock.lastCall![0];
   }
 
@@ -212,7 +212,7 @@ describe.each(TREZOR_SIGNERS)('%s on account #1', (_, connect, signTransaction) 
 
   it('refuses a key set that spans two accounts', async () => {
     const mixed = { ...keysOnAccount(1), stake: keysOnAccount(0).stake };
-    await expect(signTransaction(ownTx(), mixed, UTXOS, false, MAINNET, XPUB, OWN_TX))
+    await expect(signTransaction(ownTx(), mixed, UTXOS, false, MAINNET, XPUB, 2, OWN_TX))
       .rejects.toThrow(InvalidAccountIndexError);
   });
 
@@ -223,7 +223,7 @@ describe.each(TREZOR_SIGNERS)('%s on account #1', (_, connect, signTransaction) 
     const thirdParty: Cardano.Utxo[] = [[{ ...UTXOS[0][0], address: script }, { address: script, value: { coins: 10_000_000n } }]];
     connect.cardanoSignTransaction.mockResolvedValueOnce({ success: true, payload: { hash: NO_COLLATERAL_TX_ID, witnesses: [] } });
 
-    await signTransaction(tx.toCore(), keysOnAccount(account), thirdParty, false, MAINNET, XPUB, NO_COLLATERAL_TX);
+    await signTransaction(tx.toCore(), keysOnAccount(account), thirdParty, false, MAINNET, XPUB, 2, NO_COLLATERAL_TX);
 
     expect(connect.cardanoSignTransaction.mock.lastCall![0]).toMatchObject({
       additionalWitnessRequests: [`m/1854'/1815'/${account}'/0/0`],
@@ -316,53 +316,55 @@ describe.each([
       payload: [0, 1, 4].map((index) => ({ node: { public_key: deviceKey(index).publicKeyHex, chain_code: deviceKey(index).chainCodeHex } })),
     });
 
-    const { productName, accounts } = await (signer() as typeof trezor).getAccountXpubs([0, 1, 4]);
+    const { productName, derivations } = await (signer() as typeof trezor).getCardanoAccounts([0, 1, 4], [2]);
+    const [{ derivationType, accounts }] = derivations;
 
     expect(connect.cardanoGetPublicKey.mock.lastCall![0]).toEqual({ bundle: [
-      { path: "m/1852'/1815'/0'", showOnTrezor: false },
-      { path: "m/1852'/1815'/1'", showOnTrezor: false },
-      { path: "m/1852'/1815'/4'", showOnTrezor: false },
+      { path: "m/1852'/1815'/0'", showOnTrezor: false, derivationType: 2 },
+      { path: "m/1852'/1815'/1'", showOnTrezor: false, derivationType: 2 },
+      { path: "m/1852'/1815'/4'", showOnTrezor: false, derivationType: 2 },
     ] });
     expect(productName).toBe('My Trezor');
+    expect(derivationType).toBe(2);
     expect(accounts.map((account) => [account.accountIndex, account.keys[0].publicKey]))
       .toEqual([[0, deviceKey(0).publicKeyHex], [1, deviceKey(1).publicKeyHex], [4, deviceKey(4).publicKeyHex]]);
   });
 
-  it('pairs one account from the extended key Connect 10 returns in `xpub`', async () => {
+  // Issue 1495: pairing reads account 0 with every derivation type in the one request.
+  it('reads each derivation type asked, in order, and splits the answer by type', async () => {
     vi.spyOn(signer() as unknown as Record<string, () => Promise<unknown>>, featuresMethod).mockResolvedValue({ label: 'My Trezor', model: 'T3T1' });
-    const { publicKeyHex, chainCodeHex } = deviceKey(0);
-    const xpub = publicKeyHex + chainCodeHex;
-    connect.cardanoGetPublicKey.mockResolvedValueOnce({ success: true, payload: {
-      publicKey: publicKeyHex, xpub, node: { public_key: publicKeyHex, chain_code: chainCodeHex },
-    } });
+    connect.cardanoGetPublicKey.mockResolvedValueOnce({
+      success: true,
+      payload: [1, 2, 3].map((index) => ({ node: { public_key: deviceKey(index).publicKeyHex, chain_code: deviceKey(index).chainCodeHex } })),
+    });
 
-    const { hwPublicKey, keys } = await trezor.getXpub("m/1852'/1815'/0'");
+    const { derivations } = await (signer() as typeof trezor).getCardanoAccounts([0], [1, 2, 0]);
 
-    expect(hwPublicKey).toBe(bech32.encode('xpub', bech32.toWords(Buffer.from(xpub, 'hex')), 1023));
-    expect(keys).toEqual([{ chainCode: chainCodeHex, path: "m/1852'/1815'/0'", publicKey: publicKeyHex }]);
+    expect(connect.cardanoGetPublicKey.mock.lastCall![0]).toEqual({ bundle: [
+      { path: "m/1852'/1815'/0'", showOnTrezor: false, derivationType: 1 },
+      { path: "m/1852'/1815'/0'", showOnTrezor: false, derivationType: 2 },
+      { path: "m/1852'/1815'/0'", showOnTrezor: false, derivationType: 0 },
+    ] });
+    expect(derivations.map((entry) => [entry.derivationType, entry.accounts[0].keys[0].publicKey]))
+      .toEqual([[1, deviceKey(1).publicKeyHex], [2, deviceKey(2).publicKeyHex], [0, deviceKey(3).publicKeyHex]]);
   });
 
-  it('refuses a single-account answer without the extended key', async () => {
-    vi.spyOn(signer() as unknown as Record<string, () => Promise<unknown>>, featuresMethod).mockResolvedValue({ label: 'My Trezor', model: 'T3T1' });
-    const { publicKeyHex, chainCodeHex } = deviceKey(0);
-    // The Connect 9 shape: the 64-byte key in `publicKey` and no `xpub`.
-    connect.cardanoGetPublicKey.mockResolvedValueOnce({ success: true, payload: {
-      publicKey: publicKeyHex + chainCodeHex, node: { public_key: publicKeyHex, chain_code: chainCodeHex },
-    } });
-
-    await expect(trezor.getXpub("m/1852'/1815'/0'")).rejects.toThrow(/incomplete public key/);
+  it('refuses an unknown derivation type before asking the device', async () => {
+    const asked = connect.cardanoGetPublicKey.mock.calls.length;
+    await expect((signer() as typeof trezor).getCardanoAccounts([0], [3 as never])).rejects.toThrow(/derivation type/);
+    expect(connect.cardanoGetPublicKey.mock.calls.length).toBe(asked);
   });
 
   it('refuses an answer missing an account', async () => {
     vi.spyOn(signer() as unknown as Record<string, () => Promise<unknown>>, featuresMethod).mockResolvedValue({ label: 'T', model: 'T3T1' });
     connect.cardanoGetPublicKey.mockResolvedValue({ success: true, payload: [{ node: { public_key: deviceKey(0).publicKeyHex, chain_code: deviceKey(0).chainCodeHex } }] });
 
-    await expect((signer() as typeof trezor).getAccountXpubs([0, 1])).rejects.toThrow();
+    await expect((signer() as typeof trezor).getCardanoAccounts([0, 1], [2])).rejects.toThrow();
   });
 
   it('refuses invalid indices before asking the device', async () => {
     const asked = connect.cardanoGetPublicKey.mock.calls.length;
-    await expect((signer() as typeof trezor).getAccountXpubs([1, 1])).rejects.toThrow(InvalidAccountIndexError);
+    await expect((signer() as typeof trezor).getCardanoAccounts([1, 1], [2])).rejects.toThrow(InvalidAccountIndexError);
     expect(connect.cardanoGetPublicKey.mock.calls.length).toBe(asked);
   });
 });

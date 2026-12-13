@@ -12,7 +12,7 @@
         <v-row no-gutters class="py-2">
           <v-col cols="9" class="text-left">
             <button type="button" class="notify-row__label" :disabled="busy || serverDisabled" @click="browserOn = !browserOn">
-              <h3 style="color: white">{{ $t('notify.browser.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.browser.title') }}</h3>
               <span class="helper my-0">{{ $t('notify.browser.hint') }}</span>
             </button>
             <div class="notify-status mt-1" :class="statusClass">
@@ -42,7 +42,7 @@
         <v-row no-gutters class="py-2" v-if="logged">
           <v-col cols="9" class="text-left">
             <button type="button" class="notify-row__label" :disabled="walletDisabled" @click="walletOn = !walletOn">
-              <h3 style="color: white">{{ $t('notify.wallet.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.wallet.title') }}</h3>
               <span class="helper my-0">{{ walletHint }}</span>
             </button>
             <button
@@ -61,7 +61,7 @@
         <template v-if="logged && walletOn && link">
           <!-- Alert categories (synced) -->
           <div class="text-left pt-2">
-            <h3 style="color: white">{{ $t('notify.categories.title') }}</h3>
+            <h3 style="color: var(--g-text-0)">{{ $t('notify.categories.title') }}</h3>
             <span class="helper my-0">{{ $t('notify.categories.synced') }}</span>
             <div>
               <button type="button" class="notify-types__toggle" :aria-expanded="showTypes ? 'true' : 'false'" @click="showTypes = !showTypes">
@@ -123,7 +123,7 @@
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
               <button type="button" class="notify-row__label" :disabled="busy" @click="setShowAmounts(!synced.showAmounts)">
-                <h3 style="color: white">{{ $t('notify.showAmounts.title') }}</h3>
+                <h3 style="color: var(--g-text-0)">{{ $t('notify.showAmounts.title') }}</h3>
                 <span class="helper my-0">{{ $t('notify.showAmounts.hint') }}</span>
               </button>
             </v-col>
@@ -133,7 +133,7 @@
           </v-row>
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
-              <h3 style="color: white">{{ $t('notify.minAmount.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.minAmount.title') }}</h3>
               <span class="helper my-0">{{ $t('notify.minAmount.hint') }}</span>
             </v-col>
             <v-col cols="3" style="display: flex;">
@@ -161,7 +161,7 @@
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
               <button type="button" class="notify-row__label" :disabled="busy" @click="setMuted(!muted)">
-                <h3 style="color: white">{{ $t('notify.mute.title') }}</h3>
+                <h3 style="color: var(--g-text-0)">{{ $t('notify.mute.title') }}</h3>
                 <span class="helper my-0">{{ $t('notify.mute.hint') }}</span>
               </button>
             </v-col>
@@ -175,7 +175,7 @@
         <template v-if="others.length">
           <div class="notify-divider" role="separator"></div>
           <div class="text-left pt-2">
-            <h3 style="color: white">{{ $t('notify.others.title') }}</h3>
+            <h3 style="color: var(--g-text-0)">{{ $t('notify.others.title') }}</h3>
           </div>
           <v-row v-for="w in others" :key="w.id" no-gutters class="py-1">
             <v-col cols="8" class="text-left">
@@ -186,6 +186,12 @@
             </v-col>
           </v-row>
         </template>
+      </template>
+
+      <!-- GeroVault invitations: their own switch, independent of alerts and of push working here. -->
+      <template v-if="vaultInvitationsShown">
+        <div class="notify-divider" role="separator"></div>
+        <VaultInvitationsSettings class="py-2" />
       </template>
 
       <!-- Announcements from Gero: for every wallet and chain, whether or not push works here. -->
@@ -243,9 +249,13 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import AnnouncementSettings from '@/shared/components/announcements/AnnouncementSettings.vue';
+import VaultInvitationsSettings from '@/modules/gerovault/invites/VaultInvitationsSettings.vue';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { alertTypesFor } from '@/services/notify/notifyCatalogue';
+import { alertsOn } from '@/services/notify/notifyLinks';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
+import { Blockchain } from '@/models/types';
 
 const { t } = useTranslation();
 /** True while the dialog is open on this tab: the pane stays mounted across closes, so this is the refresh trigger. */
@@ -257,6 +267,8 @@ const device = computed(() => state.value?.device ?? null);
 const config = computed(() => state.value?.config ?? null);
 const logged = computed(() => state.value?.logged ?? null);
 const link = computed(() => store.loggedLink());
+/** Vault invitations have their own section (on with GeroVault, for a Cardano wallet), alerts on or off. */
+const vaultInvitationsShown = computed(() => featureFlagsStore.isVaultsEnabled() && walletStore.loggedWallet?.chain === Blockchain.CARDANO);
 
 // ---- B9: where push cannot work at all ----
 const isBeta = import.meta.env['VITE_IS_BETA'] === 'true';
@@ -340,7 +352,7 @@ const statusHint = computed(() => {
 const walletError = ref('');
 const registeredCount = computed(() => Object.values(state.value?.wallets ?? {}).filter((w) => w.registeredAt !== null).length);
 const walletOn = computed({
-  get: () => !!link.value && link.value.registeredAt !== null,
+  get: () => alertsOn(link.value),
   set: (on: boolean) => { void (on ? turnWalletOn() : turnWalletOff()); },
 });
 /** Turning ON turns the browser switch on with it; turning OFF (unlinking) is always allowed, since links survive a browser-off (§4.2). */
@@ -453,7 +465,7 @@ const others = computed(() => (state.value?.installed ?? [])
   .filter((w) => w.id !== logged.value?.walletId)
   .map((w) => {
     const l = state.value?.wallets[String(w.id)];
-    const on = !!l && l.registeredAt !== null;
+    const on = alertsOn(l);
     const needsProof = !!l?.needsProof;
     const status = on ? (needsProof ? t('notify.wallet.reconfirm') : t('notify.status.active')) : w.eligible ? t('notify.others.open') : t('notify.others.ineligible');
     return { id: w.id, name: w.name, status, needsProof };

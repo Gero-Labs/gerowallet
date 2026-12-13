@@ -9,7 +9,7 @@
         <v-icon class="toggleUpDown" :class='{ "rotate": menuOpen }' size="small">mdi-chevron-down</v-icon>
       </v-btn>
     </template>
-    <v-list density="compact" class="pa-0" theme="dark" style="background-color: #000000EE;">
+    <v-list density="compact" class="pa-0" style="background-color: var(--g-veil-93);">
 
         <v-list-item v-for="(item, index) in networks.networks" :key="index" :active="selectedNetwork === item" @click="selectedNetwork = item">
           <template #prepend><v-avatar size="20" v-if="item.icon">

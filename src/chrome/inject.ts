@@ -15,6 +15,7 @@ import {
   isEnabled,
   signData,
   signTx,
+  signTxs,
   submitTx,
   getNetworkMagic
 } from './webpage';
@@ -105,6 +106,10 @@ const geroCardanoProvider = {
         signTx: (tx: string, partialSign: boolean) => signTx(tx, partialSign),
         signData: (address: CardanoCore.PaymentAddress | CardanoCore.RewardAccount | string, payload: string) => signData(address, payload),
       });
+      // CIP-103: sign a chain of transactions in one approval.
+      attachExtension(103, {
+        signTxs: (txs: { cbor: string; partialSign?: boolean }[]) => signTxs(txs),
+      });
       attachExtension(104, {
         getAccountPub: () => getAccountPub()
       });
@@ -126,6 +131,7 @@ const geroCardanoProvider = {
   // and not reported by api.getExtensions().
   supportedExtensions: [
     { cip: 95 },
+    { cip: 103 },
     { cip: 104 },
     { cip: 142 }
   ],

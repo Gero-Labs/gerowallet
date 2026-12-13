@@ -659,7 +659,7 @@ const positionHeaders = [
   { title: `${$t('perps.position.entry')} / ${$t('perps.position.mark')}`, key: 'entryMark', sortable: false },
   { title: $t('perps.position.liqPrice'), key: 'liquidation_price', sortable: false },
   { title: $t('perps.position.margin'), key: 'margin', sortable: false },
-  { title: `${$t('perps.position.upnl')} (%)`, key: 'upnl', sortable: false },
+  { title: $t('common.labelParens', { label: $t('perps.position.upnl'), value: '%' }), key: 'upnl', sortable: false },
   { title: '', key: 'actions', sortable: false, width: 70 },
   { title: '', key: 'data-table-expand', width: 28 },
 ];

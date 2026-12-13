@@ -30,7 +30,8 @@ vi.mock('@/shared/components/TransactionAuthSection.vue', () => ({ default: comp
 vi.mock('@/shared/components/GButton/GButton.vue', () => ({ default: components.button }));
 vi.mock('@/shared/components/feedback/ErrorState.vue', () => ({ default: components.error }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// A key, then what it is filled with: the build error carries its reason as a placeholder.
+vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => [key, ...Object.values(params ?? {})].join(' ') }) }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: null, account: null, keys: null, utxos: [] }) }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: Vue.reactive({ epochParams: { stakeKeyDeposit: '2000000' }, tip: { slot: 100 } }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));

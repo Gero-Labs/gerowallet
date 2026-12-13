@@ -60,6 +60,16 @@ describe('isOwnExtensionPageSender', () => {
     }
   });
 
+  it('gates the usage page-opened report (a web page must not count itself as the user opening the wallet)', () => {
+    expect(EXTENSION_PAGE_ONLY_METHODS.has('USAGE_PAGE_OPENED')).toBe(true);
+    expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('USAGE_PAGE_OPENED')).toBe(false);
+  });
+
+  it('gates the usage funnel step (a web page must not close the onboarding funnel or count a first send)', () => {
+    expect(EXTENSION_PAGE_ONLY_METHODS.has('USAGE_FUNNEL')).toBe(true);
+    expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('USAGE_FUNNEL')).toBe(false);
+  });
+
   it('gates the support-chat handshake (it takes spending auth and signs with the stake key)', () => {
     expect(EXTENSION_PAGE_ONLY_METHODS.has('SUPPORT_CHAT_AUTH')).toBe(true);
   });
@@ -88,6 +98,19 @@ describe('isOwnExtensionPageSender', () => {
     const page = { id: OWN, url: `chrome-extension://${OWN}/options.html` } as unknown as S;
     for (const kind of ['LIST', 'REPRICE', 'CANCEL', 'BUY', 'MIGRATE']) {
       const method = `NFT_MARKET_PREPARE_${kind}`;
+      expect(EXTENSION_PAGE_ONLY_METHODS.has(method), method).toBe(true);
+      expect(CONTENT_SCRIPT_OPTIONS_METHODS.has(method), method).toBe(false);
+      expect(isOptionsSenderAllowed(method, contentScript, CHROME), method).toBe(false);
+      expect(isOptionsSenderAllowed(method, undefined, CHROME), method).toBe(false);
+      expect(isOptionsSenderAllowed(method, page, CHROME), method).toBe(true);
+    }
+  });
+
+  it('gates the GeroVault key requests: a content script is refused (they open the root key with the spending password)', () => {
+    const contentScript = { id: OWN, url: 'https://evil.example/', tab: { id: 7 } } as unknown as S;
+    const page = { id: OWN, url: `chrome-extension://${OWN}/options.html` } as unknown as S;
+    // The Ledger signing steps too (GV-106): PREPARE and BEGIN grant the allowance FINISH spends.
+    for (const method of ['GEROVAULT_DERIVE_ACCOUNT_KEY', 'GEROVAULT_SIGN_VAULT_BUNDLE', 'GEROVAULT_LEDGER_SIGN_PREPARE', 'GEROVAULT_LEDGER_SIGN_BEGIN', 'GEROVAULT_LEDGER_SIGN_FINISH']) {
       expect(EXTENSION_PAGE_ONLY_METHODS.has(method), method).toBe(true);
       expect(CONTENT_SCRIPT_OPTIONS_METHODS.has(method), method).toBe(false);
       expect(isOptionsSenderAllowed(method, contentScript, CHROME), method).toBe(false);

@@ -3,11 +3,14 @@ import { isDev, log, r } from './utils';
 import type PkgType from '../package.json';
 import type { Manifest } from 'webextension-polyfill';
 import dotenv from 'dotenv';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import path from 'node:path'
 
 dotenv.config({
   path: path.resolve(process.cwd(), `.env.${process.env['NODE_ENV']}`)
 })
+
+const ownership = ownershipBuildEnv(process.env);
 
 interface ManifestWithOAuth2 extends Manifest.WebExtensionManifest {
   oauth2?: {
@@ -185,16 +188,21 @@ function buildCSP(dev: boolean): string {
   ].join('; ');
 }
 
-async function getManifest() {
-  const pkg = await fs.readJSON(r('package.json')) as typeof PkgType
-
+function getManifest(pkg: typeof PkgType) {
   // update this file to update this manifest.json
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
     manifest_version: 3,
-    name: (pkg.displayName || pkg.name) + (isBeta ? ' (Beta)' : '') ,
+    // Isolation affects every extension page. Opt in only for builds that
+    // have been tested with cross-origin embeds and sign-in popups.
+    ...(ownership.VITE_OWNERSHIP_ENABLED === 'true' && ownership.VITE_OWNERSHIP_PARALLEL === '1' ? {
+      cross_origin_embedder_policy: { value: 'require-corp' as const },
+      cross_origin_opener_policy: { value: 'same-origin' as const },
+    } : {}),
+    default_locale: 'en',
+    name: '__MSG_extensionName__',
     version: pkg.version,
-    description: pkg.description,
+    description: '__MSG_extensionDescription__',
     // Include key only when set — Chrome rejects an empty key.
     ...(key ? { key } : {}),
     // options_ui: {
@@ -212,7 +220,7 @@ async function getManifest() {
         48: "public/logo48.png",
         128: "public/logo128.png"
       },
-      default_title: "Gero Dashboard | A Multi-chain Light Wallet Merging Web2 and Web3"
+      default_title: '__MSG_actionTitle__'
     },
     // Omit oauth2 unless GOOGLE_CLIENT_ID is set — Chrome rejects an empty client_id.
     ...(client_id
@@ -255,14 +263,7 @@ async function getManifest() {
       // document (src/chains/midnight/midnightDeviceProver.ts).
       'offscreen',
     ],
-    // Gero Prover, the desktop helper that makes Midnight proofs natively on this
-    // computer (src/chains/midnight/midnightHelperProver.ts), is reached over Chrome
-    // native messaging. OPTIONAL on purpose: adding a required permission that has a
-    // warning disables the extension for every installed user until they accept it,
-    // while an optional one changes nothing until the user asks for it. It is
-    // requested from the Proof server page (a click), only with the default-off
-    // isGeroProverEnabled flag on. The helper's own host manifest names this
-    // extension's id as its only allowed caller.
+    // Only the separate Midnight proof server can request native messaging.
     optional_permissions: ['nativeMessaging'],
     // The MoonPay frame-header rule is a SESSION rule scoped to frames this
     // extension initiates (src/chrome/moonpayFrameRule.ts), not a static ruleset:
@@ -328,7 +329,20 @@ async function getManifest() {
 }
 
 export async function writeManifest() {
-  await fs.writeJSON(r('extension/manifest.json'), await getManifest(), { spaces: 2 })
+  const pkg = await fs.readJSON(r('package.json')) as typeof PkgType
+  // Chrome displays these before the wallet has loaded its own language setting.
+  const labels = {
+    en: { name: pkg.displayName || pkg.name, description: pkg.description },
+    ja: { name: 'GERO（ジェロ）ダッシュボード', description: 'Web2とWeb3をつなぐマルチチェーン対応の軽量ウォレット' },
+  }
+  for (const [locale, { name, description }] of Object.entries(labels)) {
+    await fs.outputJSON(r(`extension/_locales/${locale}/messages.json`), {
+      extensionName: { message: name + (isBeta ? ' (Beta)' : '') },
+      extensionDescription: { message: description },
+      actionTitle: { message: `${name} | ${description}` },
+    }, { spaces: 2 })
+  }
+  await fs.writeJSON(r('extension/manifest.json'), getManifest(pkg), { spaces: 2 })
   log('PRE', 'write manifest.json')
 }
 

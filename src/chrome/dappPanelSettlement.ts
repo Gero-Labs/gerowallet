@@ -84,6 +84,19 @@ export function admitPanelPort(port: chrome.runtime.Port, own: OwnExtension, syn
 }
 
 /**
+ * The ids a tab's panel may still show: its own tab's requests and tabless
+ * ones. Sent as `dapp-live`, it makes the panel drop any other prompt (one the
+ * worker withdrew).
+ */
+export function panelLiveRequestIds(pending: Map<string, PanelPendingEntry>, tabId: number): string[] {
+  const ids: string[] = [];
+  for (const [requestId, entry] of pending) {
+    if (entry.tabId === tabId || Number.isNaN(entry.tabId)) ids.push(requestId);
+  }
+  return ids;
+}
+
+/**
  * Sends a connecting panel every request parked for its tab (and every tabless
  * one), then the ids this worker still holds (`dapp-live`), so the panel drops
  * a prompt that died with a previous worker. A port that dies mid-way is left
