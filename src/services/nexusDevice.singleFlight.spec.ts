@@ -115,6 +115,26 @@ describe('one device registration for concurrent callers', () => {
     expect(logins()[0][1].deviceId).toBe('device-1');
   });
 
+  it('stops after one fresh login if Nexus reissues the refused token and leaves it out of the cache', async () => {
+    await setPrivate('geroNexusTokens', { accessToken: 'rejected', refreshToken: 'ref', expiresAt: Date.now() + 3_600_000 });
+    post.mockResolvedValue(tokens('rejected'));
+    const callers = Array.from({ length: 3 }, () => reauthenticateNexus('rejected'));
+    const results = await Promise.allSettled(callers);
+    expect(results.every(result => result.status === 'rejected')).toBe(true);
+    expect(logins()).toHaveLength(1);
+    expect(await getPrivate('geroNexusTokens')).toBeUndefined();
+
+    post.mockResolvedValueOnce(tokens('replacement'));
+    expect(await getNexusAccessToken()).toBe('replacement');
+    expect(logins()).toHaveLength(2);
+  });
+
+  it('reuses a newer cached login when a delayed refusal arrives', async () => {
+    await setPrivate('geroNexusTokens', { accessToken: 'newer', refreshToken: 'ref', expiresAt: Date.now() + 3_600_000 });
+    expect(await reauthenticateNexus('older')).toBe('newer');
+    expect(post).not.toHaveBeenCalled();
+  });
+
   describe('across extension contexts', () => {
     afterEach(() => { delete (navigator as unknown as { locks?: unknown }).locks; });
 

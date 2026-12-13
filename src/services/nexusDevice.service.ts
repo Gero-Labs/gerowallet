@@ -97,7 +97,7 @@ function tokensFromResponse(res: DeviceAuthResponse): CachedTokens {
   };
 }
 
-async function login(): Promise<CachedTokens> {
+async function login(refused?: string): Promise<CachedTokens> {
   const deviceId = await getOrCreateDeviceId();
   // @ts-expect-error - APP_VERSION is injected at build time by Vite (see vite config define block)
   const appVersion = typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'unknown';
@@ -106,6 +106,11 @@ async function login(): Promise<CachedTokens> {
     platform: 'chrome-extension',
     appVersion,
   });
+  // A fresh POST can itself reissue the refused token. Fail once for all waiters
+  // before caching it, so it cannot trigger more logins in this retry.
+  if (refused !== undefined && data.accessToken === refused) {
+    throw new Error('Nexus login reissued the refused token');
+  }
   const tokens = tokensFromResponse(data);
   await writeCachedTokens(tokens);
   debugLog('[nexusAuth] Device login successful');
@@ -190,7 +195,7 @@ async function freshLogin(refused: string | undefined): Promise<CachedTokens> {
   const current = await readCachedTokens();
   if (current && stillValid(current) && current.accessToken !== refused) return current;
   await clearCachedTokens();
-  return login();
+  return login(refused);
 }
 
 /**
