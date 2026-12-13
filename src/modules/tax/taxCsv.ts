@@ -16,6 +16,7 @@
  * Public messages and any opted-in owner notes are joined on this device after the read.
  * Files without these fields retain the base Nexus header. Koinly keeps its fixed columns.
  */
+import { publicMessageText } from '@/shared/utils/cip20';
 import { csvCell } from '@/shared/utils/csvCell';
 import { metadataDescription, notesText, referencesText, type TransactionMetadata } from '@/modules/gerovault/history/transactionMetadata';
 import type { TaxEvent, TaxLeg } from './taxPage';
@@ -68,7 +69,7 @@ function nexusLines(events: readonly TaxEvent[], currency: string, metadata?: Ta
   for (const e of events) {
     const data = taxMetadataFor(e, metadata);
     const extra = metadata?.byTx ? [data?.memo ?? '', data ? referencesText(data) : '', data ? notesText(data) : '', data?.tags?.join('; ') ?? ''] : [];
-    if (withMessages) extra.push(data?.publicMessage?.join('\n') ?? '');
+    if (withMessages) extra.push(publicMessageText(data?.publicMessage));
     for (const leg of e.legs) {
       lines.push(line([
         e.id, e.wallet, text(e.txHash), e.blockTime, e.type, e.role, leg.direction, leg.unit, text(leg.ticker), text(leg.decimals),
