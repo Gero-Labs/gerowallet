@@ -100,41 +100,29 @@ export function useDelegation() {
       const stakingAccount = await refreshStakeAccount(wallet, t);
       const isRegistered = isStakeKeyRegistered(stakingAccount);
 
-      // Trezor can't sign the combined Conway certs (StakeVoteDelegCert /
-      // StakeVoteRegDelegCert) that nexus emits, so it always uses the client-side
-      // @cardano-sdk builder below. Software + Ledger use nexus. Trezor and Ledger
-      // get separate certs: Ledger's Cardano app 7 refuses the combined ones (#1431).
+      // Trezor can't sign the combined Conway certs (StakeRegDelegCert) that nexus emits, so it
+      // always uses the client-side @cardano-sdk builder below. Software + Ledger use nexus. Trezor
+      // and Ledger get separate certs: Ledger's Cardano app 7 refuses the combined ones (#1431).
       const isTrezorWallet = loggedWallet.value?.type === WalletType.Trezor;
       const separate = signsSeparateStakeCertificates(loggedWallet.value?.type);
-      // Already registered with a DRep → pool-only stake delegation. Otherwise the
-      // first delegation also abstains, registering the stake key when inactive.
-      const hasDrep = isRegistered && !!stakingAccount.drep_id;
+      // Staking with a pool and delegating the vote are separate actions: a delegation carries
+      // the pool only, with the stake key registration when the key is new. The vote delegate is
+      // set in Governance (`useDRepDelegation`); until it is, rewards build up but cannot be
+      // withdrawn, and the withdraw gate offers one then.
       const poolId = Cardano.PoolId(selectedPool.value.pool_id_bech32);
 
-      // Nexus migration: build the delegation server-side for software + Ledger.
-      if (featureFlagsStore.isNexusDelegateEnabled() && !isTrezorWallet) {
+      // Nexus migration: build the delegation server-side for software + Ledger. Its pool-only
+      // route has no separate-certificate encoding, so a Ledger registering a new key builds below.
+      if (featureFlagsStore.isNexusDelegateEnabled() && !isTrezorWallet && !(separate && !isRegistered)) {
         const nexusReq = {
           stakeAddress: loggedWallet.value.stakeAddress,
           changeAddress: keys.value.payment[0].address,
           utxos: walletUtxosToNexusInputs(utxos.value as Cardano.Utxo[], walletStore.collateral),
         };
-        const { tx_cbor } = hasDrep
-          ? await nexusTxApi.buildDelegationTx(
-              { ...nexusReq, poolId },
-              loggedWallet.value.network
-            )
-          // Pool + abstain vote, matching the client's certificates below. Deposit is
-          // folded server-side.
-          : await nexusTxApi.buildVoteDelegationTx(
-              {
-                ...nexusReq,
-                poolId,
-                drepId: 'drep_always_abstain',
-                includeStakeRegistration: !isRegistered,
-                ...(separate && { certificateEncoding: 'separate' as const }),
-              },
-              loggedWallet.value.network
-            );
+        const { tx_cbor } = await nexusTxApi.buildDelegationTx(
+          { ...nexusReq, poolId, includeStakeRegistration: !isRegistered },
+          loggedWallet.value.network
+        );
         assertStakeWalletUnchanged(wallet, t);
         if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
         txData.value = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
@@ -154,7 +142,6 @@ export function useDelegation() {
         stakeCredential,
         registrationDeposit: isRegistered ? undefined : stakeKeyDepositLovelace,
         poolId,
-        dRep: hasDrep ? undefined : ({ __typename: 'AlwaysAbstain' } as Cardano.AlwaysAbstain),
         separate,
       });
       const implicitCoin = isRegistered ? 0n : stakeKeyDepositLovelace; // Deposit required

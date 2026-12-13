@@ -2,10 +2,19 @@
   <div class="d-flex flex-wrap flex-grow-1">
     <v-row no-gutters>
       <v-col cols="12" class="pa-2" v-if="account?.controlled_amount && account?.pool_id">
-        <StakingCard></StakingCard>
+        <StakingCard @unstaked="followStakeChange(null)" />
+      </v-col>
+      <!-- Not staking yet: a card of its own, so every state has one (#staking-ux). -->
+      <v-col cols="12" class="pa-2" v-else-if="account && !account.pool_id">
+        <StakingStartCard
+          :gero-pool="geroPoolExists"
+          :pending="isDelegationPending"
+          @stake-gero="delegateToGero"
+          @choose="focusPools"
+        />
       </v-col>
       <v-col cols="12" class="pa-2">
-        <v-card flat variant="outlined" class="glass-panel staking-pools-card">
+        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel staking-pools-card">
           <!-- PRO (the detailed pool table) pinned to the card's top-right corner, level
                with the title, whatever else the title row holds. -->
           <v-switch
@@ -28,7 +37,7 @@
                   }) }}
                 </v-list-item-subtitle>
               </div>
-              <div class="staking-gero-support ma-0 g-list-action" v-if="geroPoolExists && !delegatingToGero">
+              <div class="staking-gero-support ma-0 g-list-action" v-if="account?.pool_id && geroPoolExists && !delegatingToGero">
                 <v-card-subtitle>
                   <v-btn v-if="isDelegationPending" size="small" class="geroButton" disabled>
                     <v-progress-circular indeterminate size="14" width="2" class="mr-2" />
@@ -43,6 +52,7 @@
             <v-row no-gutters class="staking-filters-row">
               <v-col class="px-1" cols="12" lg="6" md="4" sm="6" xs="12">
                 <v-text-field
+                  ref="poolSearch"
                   v-model="search"
                   clearable
                   variant="outlined"
@@ -343,6 +353,7 @@
       v-if="txData"
       :isOpen="isDelegateDialogOpen"
       @close="closeDelegateDialog"
+      @submitted="followStakeChange"
       :pool="selectedPool"
       :tx="txData"
     ></DelegateDialog>
@@ -352,12 +363,14 @@
 import { computed, onMounted, ref, toRefs, watch, onBeforeUnmount, getCurrentInstance } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useStakingRefresh } from './useStakingRefresh';
 import { useDelegation } from '@/shared/composables/useDelegation';
 import debounce from 'lodash/debounce';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import DelegateDialog from '@/modules/staking/dialogs/DelegateDialog.vue';
 import StakingCard from '@/modules/dashboard/components/StakingCard.vue';
+import StakingStartCard from '@/modules/staking/components/StakingStartCard.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
@@ -367,6 +380,7 @@ import filters from '@/shared/utils/filters';
 import { setWalletConfiguration } from '@/db/wallet-db';
 
 const { t } = useTranslation();
+const followStakeChange = useStakingRefresh(t);
 const instance = getCurrentInstance();
 
 const { config, loggedWallet, account } = toRefs(walletStore);
@@ -381,6 +395,15 @@ const {
   error: poolsError,
   filters: poolsFilters,
 } = toRefs(stakingStore.state);
+
+// "Choose a pool" on the start card: bring the pool list into view and put the cursor in its search.
+const poolsCard = ref<{ $el?: HTMLElement } | null>(null);
+const poolSearch = ref<{ focus: () => void } | null>(null);
+function focusPools(): void {
+  poolSearch.value?.focus();
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  poolsCard.value?.$el?.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
+}
 
 const page = ref<number>(1);
 const pageSize = ref<number>(15);
