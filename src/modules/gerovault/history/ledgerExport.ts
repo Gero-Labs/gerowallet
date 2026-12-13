@@ -17,6 +17,7 @@
  * - Memos and who approved come from this device only (DECISION 12): exported only when asked. So do
  *   a request's reference (`order_id`) and the owners' notes on a transaction (`notes`, GV-114):
  *   the owners' own text, with the memos.
+ * - CIP-20 messages come from the transaction. They are included independently of the owners' notes.
  * - The wallet exports classified events and never computes tax (DECISION 11).
  * - A cell that a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, a tab or a return first)
  *   is written with a leading `'`: memos are the owners' own text.
@@ -25,6 +26,8 @@ import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { TokenAmount } from '@/shared/gerovault/decode';
 import type { HistoryProposal } from './historyDisplay';
 import type { LedgerEntry } from './ledger';
+import { metadataDescription, metadataOf, notesText, type MetadataNote, type TransactionMetadata } from './transactionMetadata';
+import { csvCell } from '@/shared/utils/csvCell';
 
 /** Received (DECISION 13): 15 blocks deep. */
 export const SETTLED_DEPTH = 15;
@@ -42,7 +45,7 @@ export interface ExportOptions {
   readonly approvers: boolean;
 }
 
-export interface ExportRow {
+export interface ExportRow extends TransactionMetadata {
   readonly txHash: string;
   /** Unix seconds, or null when the provider did not say. */
   readonly blockTime: number | null;
@@ -61,11 +64,6 @@ export interface ExportRow {
   readonly feeLovelace: bigint;
   /** Who sent it, or the first address paid. */
   readonly counterparty: string;
-  readonly memo?: string;
-  /** The request's reference (GV-114). */
-  readonly reference?: string;
-  /** The owners' notes on the transaction (GV-114), each with its author's name. */
-  readonly notes?: readonly { readonly author: string; readonly text: string; readonly reference?: string }[];
   readonly proposer?: string;
   readonly approvers?: readonly string[];
   /** The vault's participants who signed the transaction on chain: named, or by key hash without approvers. Absent: none known. */
@@ -91,7 +89,6 @@ export function statusOf(blockHeight: number | null, tipHeight: number | null): 
   return depth >= FINAL_DEPTH ? 'final' : depth >= SETTLED_DEPTH ? 'settled' : 'pending';
 }
 
-/** The rows, newest first as History lists them. */
 /**
  * Who proposed a request, as the export writes it: the owner's name, or a proposer device's label
  * with its role (GV-111), so a reader sees it was prepared by a device that cannot sign.
@@ -101,6 +98,7 @@ function proposerOf(proposal: HistoryProposal, ownerName: (credential: string) =
   return proposal.proposer ? ownerName(proposal.proposer) : undefined;
 }
 
+/** The rows, newest first as History lists them. */
 export function exportRows(
   history: readonly VaultHistoryEntry[],
   entries: ReadonlyMap<string, LedgerEntry>,
@@ -111,7 +109,7 @@ export function exportRows(
   /** The participant a signing key belongs to (by its payment or stake key hash); undefined for any other key. */
   participantOf: (keyHash: string) => string | undefined = () => undefined,
   /** The owners' notes by transaction id (GV-114). */
-  notes: ReadonlyMap<string, readonly { readonly credential: string; readonly text: string; readonly reference?: string }[]> = new Map(),
+  notes: ReadonlyMap<string, readonly MetadataNote[]> = new Map(),
 ): ExportRow[] {
   return history.map(item => {
     const hash = item.txHash.toLowerCase();
@@ -119,11 +117,9 @@ export function exportRows(
     const proposal = proposals.get(hash);
     // Names are this device's: written only when asked for, as for the approvers; the key hashes are the chain's.
     const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
-    const rowNotes = (notes.get(hash) ?? []).map(n => ({ author: ownerName(n.credential), text: n.text, ...(n.reference ? { reference: n.reference } : {}) }));
     const extra = {
-      ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
-      ...(options.memos && proposal?.reference ? { reference: proposal.reference } : {}),
-      ...(options.memos && rowNotes.length > 0 ? { notes: rowNotes } : {}),
+      ...(entry?.publicMessage && { publicMessage: entry.publicMessage }),
+      ...(options.memos ? metadataOf(proposal, notes.get(hash), ownerName) : {}),
       ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposerOf(proposal, ownerName) ? { proposer: proposerOf(proposal, ownerName) } : {}) } : {}),
       ...(signers.length > 0 ? { signers } : {}),
     };
@@ -192,11 +188,6 @@ const isoText = (blockTime: number | null): string => (blockTime === null ? '' :
 /** A token as a file names it: the policy id, a dot, the asset name in hex. */
 export const tokenUnit = (token: TokenAmount): string => `${token.policyId}.${token.assetNameHex}`;
 
-/** One CSV cell: quoted when needed, and never read as a formula. A plain number (a negative amount) is left as it is. */
-export function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
 const csvLine = (cells: readonly string[]): string => cells.map(csvCell).join(',');
 
 /** Gero CSV's header, as the design's Details layer shows it. */
@@ -224,14 +215,20 @@ function legsOf(r: ExportRow): { asset: string; amount: string }[] {
   return legs;
 }
 
-/**
- * A row's notes in one cell, as JSON (`[{ author, text, reference? }]`): a note's own text can never
- * read as another note or another author (review finding). Empty without notes.
- */
-const notesText = (r: ExportRow): string => (r.notes?.length ? JSON.stringify(r.notes) : '');
+/** Keep the original columns in place, appending extra fields only when present. */
+export function geroCsvHeader(rows: readonly ExportRow[], options: ExportOptions): readonly string[] {
+  return [
+    ...GERO_CSV_HEADER,
+    ...(options.memos && rows.some(r => r.tags?.length) ? ['tags'] : []),
+    ...(rows.some(r => r.publicMessage?.length) ? ['public_message'] : []),
+  ];
+}
 
 export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: ExportOptions): string {
-  const lines: string[] = [csvLine(GERO_CSV_HEADER)];
+  const header = geroCsvHeader(rows, options);
+  const withTags = header.includes('tags');
+  const withMessages = header.includes('public_message');
+  const lines: string[] = [csvLine(header)];
   for (const r of rows) {
     // A fee-only move and a provider-only row still get one row, with no asset leg.
     const legs = legsOf(r);
@@ -242,6 +239,8 @@ export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: Ex
       options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', (r.signers ?? []).join('; '),
       '', '', options.memos ? r.reference ?? '' : '', options.memos ? r.memo ?? '' : '',
       options.memos ? notesText(r) : '',
+      ...(withTags ? [r.tags?.join('; ') ?? ''] : []),
+      ...(withMessages ? [r.publicMessage?.join('\n') ?? ''] : []),
     ])));
   }
   return `${lines.join('\r\n')}\r\n`;
@@ -282,9 +281,8 @@ export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: 
       feeLovelace: r.feeLovelace.toString(),
       counterparty: r.counterparty || null,
       fiat: null,
-      ...(r.memo !== undefined ? { memo: r.memo } : {}),
-      ...(r.reference !== undefined ? { reference: r.reference } : {}),
-      ...(r.notes !== undefined ? { notes: r.notes } : {}),
+      publicMessage: r.publicMessage,
+      ...(options.memos ? { memo: r.memo, reference: r.reference, notes: r.notes, tags: r.tags } : {}),
       ...(r.proposer !== undefined ? { proposer: r.proposer } : {}),
       ...(r.approvers !== undefined ? { approvers: r.approvers } : {}),
       ...(r.signers !== undefined ? { signers: r.signers } : {}),
@@ -305,7 +303,7 @@ export function koinlyCsv(rows: readonly ExportRow[], options: Pick<ExportOption
   for (const r of [...rows].reverse()) {
     if (!r.reconciled) continue;
     const date = utcText(r.blockTime);
-    const description = options.memos ? [r.memo, r.reference, notesText(r)].filter(Boolean).join(' · ') : '';
+    const description = metadataDescription(options.memos ? r : { publicMessage: r.publicMessage });
     const fee = r.feeLovelace > 0n ? adaText(r.feeLovelace) : '';
     const legs: { sent?: [string, string]; received?: [string, string] }[] = [];
     if (r.lovelaceOut > 0n) legs.push({ sent: [adaText(r.lovelaceOut), 'ADA'] });

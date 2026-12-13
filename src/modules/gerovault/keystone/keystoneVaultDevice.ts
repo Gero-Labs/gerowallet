@@ -119,10 +119,10 @@ export interface VaultSigner {
 
 /**
  * The full transaction the device parses for a vault body: the body as built, an empty witness set
- * (the vault's scripts are added when the transaction is assembled), valid, no auxiliary data.
+ * (the vault's scripts are added when the transaction is assembled), valid, with any public message.
  */
-export function vaultTxForDevice(bodyCbor: string): string {
-  return `84${bodyCbor}a0f5f6`;
+export function vaultTxForDevice(bodyCbor: string, auxiliaryDataCbor?: string): string {
+  return `84${bodyCbor}a0f5${auxiliaryDataCbor ?? 'f6'}`;
 }
 
 /** The sign request for `txCbor` with `signers` only. Throws `KEYSTONE_TOO_LARGE` or `KEYSTONE_NO_FINGERPRINT`. */

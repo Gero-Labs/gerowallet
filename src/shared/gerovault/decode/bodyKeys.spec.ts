@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BODY_KEY_RULES, bodyKeyRule } from './bodyKeys';
 import { decodeVaultTransaction } from './decodeVaultTx';
+import { auxiliaryHash, messageCbor } from '@/shared/utils/cip20Cbor';
 import {
   array, baseEntries, bytes, entry, EXECUTOR_ADDRESS, fundSource, inputSet, K1, legacyOutput, map, POOL_KEY_HASH, transaction,
   uint, VAULT_REWARD_ACCOUNT, VAULT_SCRIPT_HASH,
@@ -13,10 +14,12 @@ const CONWAY_BODY_KEYS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 14, 15, 16, 17, 
  * A well-formed, balanced value for each decoded key, added to the base body (which already has
  * keys 0, 1 and 2). Collateral return and total need collateral inputs beside them.
  */
+const message = messageCbor(['Treasury']);
 const SAMPLES: Record<string, Array<[string, string]>> = {
   3: [entry(3, uint(1_000))],
   4: [entry(4, array(array(uint(2), array(uint(1), bytes(VAULT_SCRIPT_HASH)), bytes(POOL_KEY_HASH))))],
   5: [entry(5, map([bytes(VAULT_REWARD_ACCOUNT), uint(0)]))],
+  7: [entry(7, bytes(auxiliaryHash(message)))],
   8: [entry(8, uint(10))],
   13: [entry(13, inputSet(2))],
   14: [entry(14, array(bytes(K1)))],
@@ -48,7 +51,8 @@ describe('body key rules', () => {
         // Keys 0, 1 and 2 are in every base body; the others get a sample value.
         const extra = key <= 2 ? [] : SAMPLES[key];
         expect(extra, `sample for body key ${key}`).toBeDefined();
-        const result = await decode(transaction(...baseEntries(), ...extra));
+        const tx = transaction(...baseEntries(), ...extra);
+        const result = await decode(key === 7 ? tx.slice(0, -2) + message : tx);
         expect(result.status, `body key ${key} decodes: ${JSON.stringify(result, (_, v) => (typeof v === 'bigint' ? v.toString() : v))}`).toBe('decoded');
       } else {
         const result = await decode(transaction(...baseEntries(), entry(key, uint(0))));
@@ -65,13 +69,14 @@ describe('body key rules', () => {
 
   it('every key of a decoded body is reflected in the summary', async () => {
     const tx = transaction(...baseEntries(), ...Object.values(SAMPLES).flat().filter(([k], i, all) => all.findIndex(([j]) => j === k) === i));
-    const result = await decode(tx);
+    const result = await decode(tx.slice(0, -2) + message);
     expect(result.status).toBe('decoded');
     if (result.status !== 'decoded') return;
     const s = result.summary;
     expect(s.inputs).toHaveLength(1); // 0
     expect(s.outputs).toHaveLength(1); // 1
     expect(s.fee).toBe(200_000n); // 2
+    expect(s.publicMessage).toEqual(['Treasury']); // 7
     expect(s.validity).toEqual({ invalidHereafter: 1_000n, invalidBefore: 10n }); // 3, 8
     expect(s.certificates).toHaveLength(1); // 4
     expect(s.withdrawals).toHaveLength(1); // 5

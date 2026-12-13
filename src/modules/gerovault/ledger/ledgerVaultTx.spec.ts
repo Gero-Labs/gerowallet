@@ -49,6 +49,15 @@ async function expectSignable(bodyCbor: string, context: VaultSpendContext, role
 }
 
 describe('the bodies the vault builders make', () => {
+  it('preserves the auxiliary data hash when a vault payment has a public message', async () => {
+    const funding = fundingTransaction([lovelaceOutput(plain.baseAddress, 40_000_000n)]);
+    const built = await buildVaultSpend({
+      context: plain, utxos: funding.utxos, recipients: [{ address: payeeAddress(), lovelace: 10_000_000n }],
+      publicMessage: 'December funding', protocolParameters: TEST_PARAMS, currentSlot: TIP, random: seededRandom(3),
+    });
+    await expectSignable(built.bodyCbor, plain, ['payment']);
+  });
+
   it('an ADA send and a token send', async () => {
     const funding = fundingTransaction([
       lovelaceOutput(plain.baseAddress, 40_000_000n),

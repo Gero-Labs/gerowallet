@@ -8,6 +8,8 @@
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { readPublicMessage } from '@/shared/utils/cip20';
+import { auxiliaryHash } from '@/shared/utils/cip20Cbor';
 import { ed25519 } from '@noble/curves/ed25519';
 import { hexToBytes } from '@/shared/gerovault/cbor';
 import type { ValueView } from '@/shared/gerovault/decode';
@@ -41,6 +43,7 @@ export interface LedgerInput {
 }
 
 export interface LedgerEntry {
+  readonly publicMessage?: readonly string[];
   readonly txHash: string;
   readonly kind: LedgerKind;
   /**
@@ -168,7 +171,11 @@ function readTransaction(txCbor: string, txHash: string): Cardano.Tx | undefined
     const tx = Serialization.Transaction.fromCbor(HexBlob(txCbor) as unknown as Serialization.TxCBOR);
     // Only the real transaction hashes to its id, and one whose scripts failed moved its collateral, not its outputs.
     if (String(tx.getId()).toLowerCase() !== txHash.toLowerCase() || !tx.isValid()) return undefined;
-    return tx.toCore();
+    const core = tx.toCore();
+    // The id authenticates the body. Only display metadata bound to it by key 7.
+    const auxiliary = tx.auxiliaryData();
+    if (auxiliary && auxiliaryHash(auxiliary.toCbor()) !== core.body.auxiliaryDataHash) delete core.auxiliaryData;
+    return core;
   } catch {
     return undefined;
   }
@@ -203,7 +210,9 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   const votes = tx.body.votingProcedures?.length ?? 0;
   const policyAreas = policyAreasOf((tx.body.certificates ?? []).map(c => String(c.__typename)), votes);
   const donationLovelace = tx.body.donation ?? 0n;
+  const publicMessage = readPublicMessage(tx.auxiliaryData?.blob);
   const base = {
+    ...(publicMessage && { publicMessage }),
     txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived,
     ...(withdrawnLovelace > 0n ? { withdrawnLovelace } : {}),
     ...(certificates > 0 ? { certificates } : {}),

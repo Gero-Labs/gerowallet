@@ -546,6 +546,8 @@ export interface UnsignedTxBundle {
   readonly txId: string;
   /** The transaction body exactly as built and signed, lowercase hex. */
   readonly bodyCbor: string;
+  /** Optional CIP-20 data committed by body key 7, exactly as submitted. */
+  readonly auxiliaryDataCbor?: string;
   /** Every input the body names (spent, collateral and reference), in body order. */
   readonly inputs: readonly BundleInputRef[];
   /** The creating transaction of each input, by transaction id, lowercase hex CBOR. */
