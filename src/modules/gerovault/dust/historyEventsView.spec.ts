@@ -26,6 +26,7 @@ import { memoryStore, mockReader, vaultFixture, type VaultFixture } from '@/modu
 import { fundingTransaction, lovelaceOutput, type FundingTx } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import { dustAddressOf, encodeScriptMappingDatum, mappingValidatorFor } from './mappingValidator';
+import * as proofs from '@/shared/utils/provenInputs';
 import * as policyEvents from './historyEvents';
 import { useVaultLedger } from '../history/useVaultLedger';
 import { exportRows, geroCsv, geroJson, koinlyCsv } from '../history/ledgerExport';
@@ -239,6 +240,63 @@ it.each(['missing', 'failed'])('preserves ordinary ledger amounts and retries a 
     if (failure === 'missing') expect(readEvents.mock.calls[1][0]).toEqual([register.id]);
   } finally {
     readEvents.mockRestore();
+    scope.stop();
+  }
+});
+
+it('keeps independently verified policy events and other rows when input proof processing throws', async () => {
+  const history = shallowRef([entry(register.id, 0), entry(foreign.id, 1)]);
+  const reader = mockReader({ history: history.value, txCbor: new Map([funding, register, foreign].map(tx => [tx.id, tx.cbor])) });
+  const scope = effectScope();
+  const original = proofs.proveOutputs;
+  const prove = vi.spyOn(proofs, 'proveOutputs');
+  const failedRef = funding.id + '#0';
+  prove.mockImplementation(async (refs, sources) => {
+    const wanted = [...refs];
+    if (wanted.includes(failedRef)) throw new Error('Cannot decode an input');
+    return original(wanted, sources);
+  });
+  try {
+    const ledger = scope.run(() => useVaultLedger(history, shallowRef(reader), shallowRef({
+      vaultAddress: f.address, dustVault: { network: 'preprod', stakeScriptHash: f.vault.stake.hash },
+    })))!;
+    await flushPromises();
+    expect(ledger.entries.value.get(register.id)).toMatchObject({ kind: 'unknown', dustEvent: { kind: 'dust_registered' } });
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+    const rows = exportRows(history.value, ledger.entries.value, new Map(), 4_000_100, { memos: false, approvers: false }, name => name);
+    expect(rows.map(r => r.reconciled)).toEqual([false, true]);
+    prove.mockImplementation(original);
+    history.value = [...history.value];
+    await flushPromises();
+    expect(ledger.entries.value.get(register.id)).toMatchObject({ kind: 'moved', fee: FEE, dustEvent: { kind: 'dust_registered' } });
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+  } finally {
+    prove.mockRestore();
+    scope.stop();
+  }
+});
+
+it('uses cached parents during an outage and retries only the incomplete transaction', async () => {
+  const history = shallowRef([entry(register.id, 0), entry(foreign.id, 1)]);
+  const reader = mockReader({ history: history.value });
+  const read = vi.mocked(reader.txCbor);
+  read.mockResolvedValueOnce(new Map([[register.id, register.cbor], [foreign.id, foreign.cbor]]))
+    .mockRejectedValue(new Error('Parent unavailable'));
+  const scope = effectScope();
+  try {
+    const ledger = scope.run(() => useVaultLedger(history, shallowRef(reader), shallowRef({
+      vaultAddress: f.address, dustVault: { network: 'preprod', stakeScriptHash: f.vault.stake.hash },
+    })))!;
+    await flushPromises();
+    expect(ledger.entries.value.get(register.id)?.kind).toBe('unknown');
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+    read.mockClear().mockResolvedValue(new Map([[register.id, register.cbor], [funding.id, funding.cbor]]));
+    history.value = [...history.value];
+    await flushPromises();
+    expect(read).toHaveBeenCalledExactlyOnceWith([register.id]);
+    expect(ledger.entries.value.get(register.id)?.dustEvent?.kind).toBe('dust_registered');
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+  } finally {
     scope.stop();
   }
 });
