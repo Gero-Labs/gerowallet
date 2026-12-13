@@ -141,6 +141,8 @@ const summary = computed<TxApprovalSummary | null>(() => {
     return buildTxApprovalSummary(tx, approvalContextFromKeys(WalletStore.state.keys, walletNetworkId, props.tokenInfo, {
       ownUtxos: provenOwnUtxos.value,
       deposits: deposits.value,
+      // A public message is shown only when these bytes hash to the body's commitment.
+      txCbor: props.txCbor,
       market: approvalMarketContext(
         WalletStore.state.listedListings,
         wallet ? networks.resolveNftMarketDeployments(wallet.chain, wallet.network) : [],

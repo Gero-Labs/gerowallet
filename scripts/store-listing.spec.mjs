@@ -9,7 +9,7 @@ describe('store listing strings', () => {
 
   it('has the default locale and the app languages', () => {
     expect(locales).toContain(DEFAULT_LOCALE);
-    expect(locales.sort()).toEqual(['de', 'en', 'es']);
+    expect(locales.sort()).toEqual(['de', 'en', 'es', 'ja']);
   });
 
   it('keeps every language on the same keys', () => {

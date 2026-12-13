@@ -29,6 +29,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { helpLocale } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -44,8 +45,10 @@ const { t } = useTranslation();
 const { chain } = useHelpNavigation();
 const { home, updateOpened } = useHelpTracking();
 type Account = 'gero-x' | 'nexus-x';
-// Brand names, so they are not translated. Only the selected account is requested; the other loads on first toggle.
-const accounts: { source: Account; label: string }[] = [{ source: 'gero-x', label: 'Gero' }, { source: 'nexus-x', label: 'Nexus' }];
+const accounts = computed<{ source: Account; label: string }[]>(() => [
+  { source: 'gero-x', label: t('common.walletBrand') },
+  { source: 'nexus-x', label: 'Nexus' },
+]);
 const account = ref<Account>('gero-x');
 const request = computed(() => ({ source: account.value, chain: chain.value, locale: helpLocale(i18n.locale), limit: 1 }));
 const { page, loading, failed } = useHelpUpdates(request);
@@ -56,7 +59,7 @@ function openPost(): void {
   home(account.value === 'gero-x' ? 'x_gero' : 'x_nexus');
   updateOpened(account.value);
 }
-const date = computed(() => formatHelpDate(item.value?.publishedAt, helpLocale(i18n.locale)) || t('help.dateUnknown'));
+const date = computed(() => formatHelpDate(item.value?.publishedAt, localeTag(i18n.locale)) || t('help.dateUnknown'));
 </script>
 
 <style scoped>

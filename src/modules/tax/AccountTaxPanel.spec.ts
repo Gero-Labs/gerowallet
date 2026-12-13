@@ -34,7 +34,7 @@ import { geroStore } from '@/stores/geroStore';
 import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from './taxClient';
 import { clearTaxGrants, heldGrant, rememberGrant } from './taxGrants';
 import { clearTaxCache } from './useTax';
-import { accountStake, adaLeg, event, ownedBy, page } from './__fixtures__/taxFixtures';
+import { accountStake, adaLeg, event, hash, ownedBy, page } from './__fixtures__/taxFixtures';
 
 enableAutoUnmount(afterEach);
 const ME = accountStake('11');
@@ -80,12 +80,26 @@ beforeEach(() => {
   // The page's tax session follows the logged wallet: start each test on the one `mountPanel` logs in.
   if ((walletStore.loggedWallet as { id?: number } | null)?.id !== 1) walletStore.loggedWallet = { id: 1 };
   walletStore.isLocked = false;
+  walletStore.transactions = [];
   clearTaxGrants();
   clearTaxCache();
   globalThis.localStorage?.clear();
 });
 
 describe('AccountTaxPanel', () => {
+  it('joins public messages locally to the matching event after proof', async () => {
+    const { wrapper, requests } = mountPanel();
+    await flushPromises();
+    rememberGrant(ME, GRANT, 3600);
+    wrapper.findComponent(stubs.ProofDialog).vm.$emit('done', { kind: 'granted' });
+    await flushPromises();
+    walletStore.transactions = [{ id: hash(1), auxiliaryData: { blob: { 674: { msg: ['December funding'] } } } }];
+    await wrapper.get('[data-test="tax-row-received"]').trigger('click');
+    expect(wrapper.get('[data-test="public-message"]').text()).toContain('December funding');
+    expect(requests).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain('December funding');
+  });
+
   it('asks nothing before the stake key is proved, and offers the proof', async () => {
     const { wrapper, requests } = mountPanel();
     await flushPromises();

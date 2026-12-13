@@ -73,7 +73,7 @@
           {{ t('midnight.sponsor.keep') }}
         </button>
       </div>
-      <div class="fw-sub">{{ t('midnight.sponsor.stopNote', { name: incoming.sponsorName }) }}</div>
+      <div class="fw-sub">{{ t('midnight.sponsor.stopNote') }}</div>
     </template>
 
     <!-- REMOVED — the sponsor wallet is gone from this extension -->

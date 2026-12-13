@@ -92,10 +92,10 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 
 ### i18n
 - **Always use `$t()` for user-facing text** — never hardcode strings
-- Translation files: `src/plugins/i18n/us.ts` (English), `de.ts` (German), `es.ts` (Spanish: neutral Latin American, tú, Lace terminology)
-- **When adding keys to `us.ts`, always add the corresponding German in `de.ts` and Spanish in `es.ts`**. `src/plugins/i18n.parity.spec.ts` fails on any missing key, placeholder or plural drift
+- Translation files: `src/plugins/i18n/us.ts` (English), `de.ts` (German), `es.ts` (Spanish: neutral Latin American, tú, Lace terminology), `jp.ts` (Japanese: です・ます, never あなた, full-width punctuation, no space between Japanese and Latin text or a placeholder; the terms are in `.claude/skills/gerowallet-dev/references/i18n.md`)
+- **When adding keys to `us.ts`, always add the corresponding German in `de.ts`, Spanish in `es.ts` and Japanese in `jp.ts`**. `src/plugins/i18n.parity.spec.ts` fails on any missing key, placeholder or plural drift
 - **Before creating a new i18n key, search for an existing key with the same text** (e.g., `errors.insufficientBalance` already exists — reuse it instead of creating `perpetuals.insufficientBalance`)
-- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`, and never hand `i18n.locale` to `Intl` or `toLocaleString` (an unknown key formats for the browser's language without a warning: use `getLocaleCode()`). A language is wired there before it is ready (`READY_LANGUAGES`): Japanese (`jp`, `ja-JP`) is wired and not offered, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. `src/plugins/localeWiring.spec.ts` names every file a language still needs
+- **Locale keys are flag codes (`us`, `jp`), not language subtags.** `LOCALE_TAGS` (`src/plugins/i18n.config.ts`) is the one table from a key to its tag (`localeTag()`: `<html lang>`, dates) and its language (`localeLanguage()`: Vuetify, push registration, announcement content); never write `locale === 'us' ? 'en' : locale`, and never hand `i18n.locale` to `Intl` or `toLocaleString` (an unknown key formats for the browser's language without a warning: use `getLocaleCode()`). A language can be wired there before it is ready (`READY_LANGUAGES`, which decides what is offered and what a browser language gets on first install). Japanese (`jp`, `ja-JP`) is ready, with its font stack and line-breaking rules under `html:lang(ja)` in `baseline.css`. The help backend has no Japanese yet and answers a locale name it does not know with 400, so `helpLocale('jp')` asks for `en-US`, the article reader says the text is in English (`helpReadsInEnglish`), and help dates are formatted with `localeTag()`, not with the name sent to the backend. `src/plugins/localeWiring.spec.ts` names every file a language still needs
 
 ### Vuetify
 - `v-select`, `v-autocomplete`, `v-combobox`: **Always use `attach` prop** (prevents dropdown positioning issues on scroll)
@@ -205,6 +205,13 @@ function broadcastFromBackground(updates: Partial<StoreType>) {
   - **Activity tags** (`geroMarketActions()`) come only from what a stored record carries: `sold` needs the tag of a spent input plus a fee-address output (a forged tag costs the minimum fee) and no wallet-funded input; `bought` needs that output and a wallet-funded input; `cancelled` needs the wallet to fund or sign the transaction and NO fee-address output.
   - **i18n**: `nftMarket.*` (not `market.*`), the dApp preview `signTx.listing*` / `signTx.marketRisk*`, sale alerts `notify.category.nft` / `notify.type.nft_sold.*`. German is "Sie", except push copy (`push.ts`), which follows that file's "du".
 
+## CIP-20 public payment messages
+
+- Sends, vault deposits and payment requests can carry a public, permanent message under label 674. `src/shared/utils/cip20.ts` splits text into `msg` items of at most 64 UTF-8 bytes. Max accounts for the extra fee. A sweep puts the message on the final payment only. A batch payout repeats it on each payment transaction.
+- The vault decoder accepts body key 7 only for canonical CIP-20-only auxiliary data whose hash matches the body. Keep `auxiliaryDataCbor` intact through export, offline review and assembly. Older vault clients reject bundles with this field. Upgrade all cosigners before attaching a message, or leave the field empty.
+- Treat incoming messages as untrusted plain text. Keep private owner notes, references and tags out of the on-chain message. Public messages from loaded transactions appear in history and exports independently of the private export option.
+- Use `publicMessageText` for dashboard, vault and tax CSV fields, including Koinly descriptions. It follows the same paragraph rules as the confirmation screen. Keep the original `msg` items in vault JSON and signing files.
+
 ## GeroVault signing guard (no vault witness outside the vault screen)
 - **Rule** (`src/shared/utils/vaultSignGuard.ts`): the generic signers never produce a vault owner's CIP-1854 witness. (1) No CIP-1854 key other than `m/1854'/1815'/<account>'/0/0` (the one Ledger and Trezor ask for in multisig mode): payment `0/i` for i >= 1 and every stake `2/i` are refused, whatever the transaction. (2) No transaction that touches a known vault: an input whose UTxO's payment credential is a vault's payment script hash (any stake part), or a withdrawal or certificate whose credential is a vault's stake script hash. A payment to a vault is not refused.
 - **Where**: `WalletBg.signTx` (before the root key is decrypted), `ledger.txToLedger`, `trezor.signTransaction` and `createKeystoneSignRequest` (before the device is asked) all call `assertNoVaultSignature()`. Device-level tripwires too: Ledger's multisig witness paths and every 1854' witness the device returns; the whole Trezor request (`requestSigningPaths()`).
@@ -288,7 +295,7 @@ function broadcastFromBackground(updates: Partial<StoreType>) {
 - **Grant** (`taxGrants.ts`): the account's STAKE key signs the UTF-8 subject `gero-tax/v1|<stake1u…>|<nonce>` (unhashed, 136 bytes; the Ledger app hashes from 198) as a CIP-30 data signature on the reward address, and `/auth/tax-grant` trades it for an opaque bearer token. Grants live in page memory only: never `chrome.storage`, the private store, a worker message, a URL or a log. One is dropped 60 s before it ends and when the backend names its address in `TAX_GRANT_REQUIRED`; every grant and every kept read is dropped when the wallet locks or logs out or another wallet logs in (`taxSession.ts`: the page does not reload then), and a kept read of an account is shown only while its grant is held. The proof goes through the extension-only `SIGN_DATA` (`TaxProofDialog`: password, PassKey, Google MPC) or the page's hardware signer; legacy Google and watch wallets cannot sign it. The worker signs only for the logged account, so another account is read together only once this window holds its grant.
 - **Reserved domain**: `gero-tax/` is in `RESERVED_SIGNING_DOMAINS`, so dApp CIP-30, WalletConnect and CIP-45 `signData` refuse a tax-proof payload. Never sign the bare nonce.
 - **Trezor** writes the 28-byte key hash as the COSE address unless asked for a reward address, which the backend refuses (400 `TAX_BAD_STAKE_ADDRESS`); the tax proof sets `rewardAddressHeader` (`trezor.signData(…, { protocolMagic })`: REWARD `addressParameters` with the stake path; the key must be a stake key). dApp `signData` never sets it. Ledger, Trezor and Keystone have not yet signed a tax proof on a device: keep `isTaxViewEnabled` off until each has.
-- **Values** (DECISION 11): exact decimal sums of Nexus's own values; no gains, cost basis, tax due or fiat totals worked out here. CSV is written on the device (Nexus's 25 columns, or Koinly's universal format, one vault per file, tokens named by unit, never by a ticker anyone can set); memos never go into either.
+- **Values** (DECISION 11) use exact decimal sums of Nexus's own values. The wallet does not compute gains, cost basis, tax due or fiat totals. CSV files are written on the device. Nexus keeps its 25 base columns and appends `public_message` when present. Koinly uses Description and names tokens by unit. Private vault metadata goes into extra Nexus columns or the Koinly description only when the owner opts in for that download.
 
 ## PRF (PassKey) Wallets
 - Core encryption via WebAuthn PRF extension (hardware-backed)
@@ -412,11 +419,11 @@ Use these slash commands when working on this project:
 - `/solana-dev` — Solana keys, transactions, RPC, tokens, wallets, security (vendored from the Solana Foundation, `.claude/skills/solana-dev/VENDORED.md`). Its API examples assume `@solana/kit`; this repo has no `@solana/*` dependency, so `src/chains/solana` code follows its own modules, not those examples
 - `/blockchain-expert` — DeFi, smart contracts, Web3 patterns
 - `/browser-extension-builder` — Chrome extension architecture, Manifest V3, content scripts, messaging
-- `/i18n` — Sync and translate `us.ts`/`de.ts`/`es.ts` language files
+- `/i18n` — Sync and translate `us.ts`/`de.ts`/`es.ts`/`jp.ts` language files
 - `/content-design` — UI copy: button labels, error messages, tooltips, empty states
 - `/frontend-design` — Production-grade Vue/Vuetify UI components
 - `/senior-security` — Crypto implementation, security architecture, wallet security audits
 - `/simplify` — Review changed code for quality and efficiency
 
 ---
-**Last Updated**: 2026-12-05
+**Last Updated**: 2026-12-06

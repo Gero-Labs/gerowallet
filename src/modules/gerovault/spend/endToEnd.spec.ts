@@ -26,7 +26,7 @@ import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRa
 const TIP = 80_000_000;
 
 describe('GeroVault 2-of-3 spend, end to end', () => {
-  it('proposes, collects one cosigner signature by file, assembles at threshold and submits', async () => {
+  it.each([undefined, 'Treasury\nDecember'])('proposes, cosigns offline and assembles at threshold with message %s', async publicMessage => {
     const owners = [await testOwner(1), await testOwner(3), await testOwner(2)];
     const records = await Promise.all(owners.map((_, i) => testVaultRecord(owners, 2, i, { name: 'Ops' })));
     const [alice, bob, carol] = await Promise.all(records.map(spendContextOf));
@@ -46,6 +46,7 @@ describe('GeroVault 2-of-3 spend, end to end', () => {
       context: alice,
       utxos: await reader.utxos(alice.baseAddress),
       recipients: [{ address: payee, lovelace: 30_000_000n }],
+      publicMessage,
       protocolParameters: TEST_PARAMS,
       currentSlot: TIP,
       random: seededRandom(7),
@@ -60,10 +61,18 @@ describe('GeroVault 2-of-3 spend, end to end', () => {
 
     // Bob reads the file on his device, with no chain access: the inputs are proven from the bundle.
     const received = parseUnsignedBundle(signingFileText(bundle));
+    if (publicMessage) {
+      for (const auxiliaryDataCbor of [undefined, 'a0', bundle.auxiliaryDataCbor?.slice(0, -2) + '00']) {
+        const changed = { ...bundle, auxiliaryDataCbor };
+        expect(() => parseUnsignedBundle(signingFileText(changed))).toThrow();
+        expect((await reviewBundle(changed, bob, { currentSlot: TIP })).status).toBe('refused');
+      }
+    }
     checkBundleForVault(received, bob);
     const bobReview = await reviewBundle(received, bob, { currentSlot: TIP + 60 });
     if (bobReview.status !== 'ready') throw new Error(JSON.stringify(bobReview.refusals));
     expect(bobReview.inputCount).toBe(built.inputs.length);
+    expect(bobReview.summary.publicMessage).toEqual(publicMessage?.split('\n'));
     const external = bobReview.outputs.filter(o => o.kind === 'external');
     expect(external).toHaveLength(1);
     expect(external[0].address).toBe(payee);
@@ -90,6 +99,7 @@ describe('GeroVault 2-of-3 spend, end to end', () => {
     // What was submitted: the signed body byte for byte, two owner witnesses that verify, the payment script only.
     const tx = Serialization.Transaction.fromCbor(txCbor as Serialization.TxCBOR);
     expect(tx.body().toCbor()).toBe(bundle.bodyCbor);
+    expect(tx.auxiliaryData()?.toCbor()).toBe(bundle.auxiliaryDataCbor);
     expect((await witnessKeyHashes(txCbor)).sort()).toEqual([owners[0].credential, owners[1].credential].sort());
     const scripts = tx.witnessSet().nativeScripts()?.toCore() ?? [];
     expect(scripts.map(s => Serialization.NativeScript.fromCore(s).hash())).toEqual([alice.paymentScriptHash]);

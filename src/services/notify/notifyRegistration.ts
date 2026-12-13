@@ -67,7 +67,7 @@ export interface NotifyRegistrationDeps {
   /** Read at call time: the e2e fixture patches `self.registration.pushManager`. Null where push is unsupported. */
   pushManager: () => PushManagerLike | null;
   appVersion: () => string;
-  /** The stored UI locale, one of PUSH_LOCALES (`us` | `de` | `es`). */
+  /** The stored UI locale, one of PUSH_LOCALES (`us` | `de` | `es` | `jp`). */
   locale: () => Promise<string>;
   /** Every installed wallet, for reconciliation. */
   wallets: () => Promise<LocalWallet[]>;

@@ -24,6 +24,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import i18n from '@/plugins/i18n';
+import { localeTag } from '@/plugins/i18n.config';
 import { helpLocale, type HelpUpdate } from '@/api/help.api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -45,7 +46,7 @@ const items = computed(() => page.value?.items ?? []);
 const hasSources = computed(() => relevantNewsSources(page.value?.sources ?? [], chain.value).length > 0);
 // A failed refresh leaves the last saved page on screen; its source states are as old as it is.
 const fresh = computed(() => !failed.value && newsIsFresh(page.value?.sources ?? [], chain.value));
-function dateOf(item: HelpUpdate): string { return formatHelpDate(item.publishedAt, helpLocale(i18n.locale)) || t('help.dateUnknown'); }
+function dateOf(item: HelpUpdate): string { return formatHelpDate(item.publishedAt, localeTag(i18n.locale)) || t('help.dateUnknown'); }
 // Only a headline that opens its original counts; an inert row does nothing.
 function openItem(item: HelpUpdate): void {
   if (!updateLink(item)) return;

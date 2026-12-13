@@ -3,7 +3,7 @@
     <div class="help-header__inner">
       <router-link :to="homeTo()" class="help-brand">
         <img :src="geroMark" alt="" width="27" height="24" class="help-brand__mark" />
-        <span class="help-brand__name">Gero</span>
+        <span class="help-brand__name">{{ t('common.walletBrand') }}</span>
         <span class="help-brand__rule" aria-hidden="true"></span>
         <span class="help-brand__title">{{ t('help.title') }}</span>
       </router-link>

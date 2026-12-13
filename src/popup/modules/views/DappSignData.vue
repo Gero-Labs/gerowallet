@@ -759,7 +759,7 @@ onMounted(async () => {
   await init();
 
   // Set document title
-  document.title = 'Gero Dashboard | Sign Data';
+  document.title = `${t('navigation.geroDashboard')} | ${t('navigation.signData')}`;
 });
 </script>
 <style scoped>

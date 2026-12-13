@@ -189,9 +189,7 @@ function buildCSP(dev: boolean): string {
   ].join('; ');
 }
 
-async function getManifest() {
-  const pkg = await fs.readJSON(r('package.json')) as typeof PkgType
-
+function getManifest(pkg: typeof PkgType) {
   // update this file to update this manifest.json
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
@@ -334,7 +332,7 @@ async function getManifest() {
 }
 
 export async function writeManifest() {
-  await fs.writeJSON(r('extension/manifest.json'), await getManifest(), { spaces: 2 })
+  await fs.writeJSON(r('extension/manifest.json'), getManifest(await fs.readJSON(r('package.json')) as typeof PkgType), { spaces: 2 })
   await writeLocales(r('extension'))
   log('PRE', 'write manifest.json and _locales')
 }
