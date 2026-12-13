@@ -1,14 +1,13 @@
 <template>
-  <BaseDialog :width="850"
+  <BaseDialog size="md" :title-lines="2"
     :isOpen="isOpen"
     @close="resetState(); $emit('close')"
     :min-height="300"
     :title="t('staking.unstakeFromPool')"
-    :subtitle="t('staking.unstakeSubtitle')"
     :loading="loading"
     :persistent="false"
   >
-    <v-card-text class="px-3 unstake-body" style="z-index: 1">
+    <v-card-text class="px-0 pt-2 pb-4 unstake-body" style="z-index: 1">
       <!-- Rewards pending and no vote delegate: two separate actions, in order. Stopping pays the rewards
            out, and the ledger releases rewards only from a stake with a vote delegate (issue 951). -->
       <template v-if="drepBlocked">
@@ -24,6 +23,7 @@
 
       <!-- What stopping does, as a receipt (the Withdraw dialog's pattern). -->
       <template v-else-if="account && tx">
+        <p class="t-body-sm ma-0">{{ $t('staking.unstakeSubtitle') }}</p>
         <div class="unstake-receipt glass-tier" data-test="unstake-receipt">
           <div class="unstake-row">
             <span class="unstake-k">{{ $t('staking.rewards') }}</span>
@@ -49,74 +49,50 @@
         </ul>
       </template>
     </v-card-text>
-    <v-card-actions class="unstake-actions glass-actions pt-0" v-if="drepBlocked">
+    <v-card-actions class="unstake-actions glass-actions pa-0" v-if="drepBlocked">
       <GButton tier="primary" data-test="unstake-set-vote" @click="goToGovernance()">
         {{ $t('staking.voteSet') }}
       </GButton>
     </v-card-actions>
-    <v-card-actions class="justify-center text-center pt-0" v-if="account && tx && !drepBlocked">
-      <v-form ref="form" v-model="valid" style="width: 100%">
-        <v-row no-gutters >
-          <v-col cols="12" class="pt-6" style="display: flex; justify-content: space-evenly;">
-            <!-- Transaction Authentication Section -->
-            <TransactionAuthSection
-              :wallet-type="loggedWallet?.type"
-              :is-prf-wallet="isPrfWallet"
-              :is-signed="isSubmit"
-              :loading="loading"
-              :password="spendingPassword"
-              @update:password="spendingPassword = $event"
-              :password-label="t('wallet.spendingPassword')"
-              :password-rules="passwordRules"
-              :submit-text="$t('staking.submitTransaction')"
-              submit-color="error"
-              :submit-elevation="0"
-              :submit-outlined="true"
-              :show-bt-toggle="isBTSupported"
-              :is-b-t="isBT"
-              @update:isBT="isBT = $event"
-              :usb-text="t('staking.usb')"
-              :bluetooth-text="t('staking.bluetooth')"
-              @passkey-success="handlePassKeyAuthSuccess"
-              @passkey-error="handlePassKeyAuthError"
-              @autofill-success="handlePassKeySuccess"
-              @autofill-error="handlePassKeyError"
-              @submit="signUnStakeTx"
-              @enter="signUnStakeTx"
-              @password-field-ref="setPasswordFieldRef"
-              button-style="width: 295px; max-width: 100%"
-            />
-            <!-- Hide action button for PRF wallets (handled above), show for password/hardware wallets -->
-            <v-btn
-              v-if="!isPrfWallet && isSubmit"
-              color="error"
-              variant="outlined"
-              elevation="0"
-              @click="signUnStakeTx"
-              height="40"
-              :disabled="loading || !valid"
-              :loading="loading"
-              class="mx-2"
-              style="margin-bottom: 1px"
-            >
-              {{ $t('staking.submitTransaction') }}
-            </v-btn>
-            <v-btn
-              v-else-if="!isPrfWallet && !isSubmit"
-              color="error"
-              variant="outlined"
-              elevation="0"
-              @click="signUnStakeTx"
-              height="40"
-              :disabled="loading || !valid"
-              :loading="loading"
-              class="mx-2"
-              style="margin-bottom: 1px"
-            >
-              {{ $t('staking.signAndUnstake') }}
-            </v-btn>
-          </v-col>
-        </v-row>
+    <v-card-actions v-if="account && tx && !drepBlocked" class="glass-actions pa-0">
+      <v-form ref="form" v-model="valid" class="unstake-form">
+        <TransactionAuthSection
+          :wallet-type="loggedWallet?.type"
+          :is-prf-wallet="isPrfWallet"
+          :is-signed="isSubmit"
+          :loading="loading"
+          :password="spendingPassword"
+          @update:password="spendingPassword = $event"
+          :password-label="t('wallet.spendingPassword')"
+          :password-rules="passwordRules"
+          :submit-text="$t('staking.submitTransaction')"
+          submit-color="error"
+          :submit-elevation="0"
+          :submit-outlined="true"
+          :show-bt-toggle="isBTSupported"
+          :is-b-t="isBT"
+          @update:isBT="isBT = $event"
+          :usb-text="t('staking.usb')"
+          :bluetooth-text="t('staking.bluetooth')"
+          @passkey-success="handlePassKeyAuthSuccess"
+          @passkey-error="handlePassKeyAuthError"
+          @autofill-success="handlePassKeySuccess"
+          @autofill-error="handlePassKeyError"
+          @submit="signUnStakeTx"
+          @enter="signUnStakeTx"
+          @password-field-ref="setPasswordFieldRef"
+          button-style="width: 100%"
+        />
+        <GButton
+          v-if="!isPrfWallet"
+          tier="destructive"
+          block
+          :disabled="!valid"
+          :loading="loading"
+          @click="signUnStakeTx()"
+        >
+          {{ isSubmit ? $t('staking.submitTransaction') : $t('staking.signAndUnstake') }}
+        </GButton>
       </v-form>
     </v-card-actions>
 
@@ -262,6 +238,14 @@ watch(() => props.isOpen, (val) => {
 });
 </script>
 <style scoped>
+.unstake-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-3);
+  border-top: 1px solid var(--g-hairline-1);
+}
 .unstake-body { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
 .unstake-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-in, var(--g-r-control)); background: var(--g-warning-fill); border: 1px solid var(--g-warning-line); font-size: 13px; color: var(--g-text-2); }
 .unstake-note strong { color: var(--g-text-1); font-weight: 600; }

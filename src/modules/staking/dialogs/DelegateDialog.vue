@@ -1,12 +1,12 @@
 <template>
-  <BaseDialog persistent :width="850"
+  <BaseDialog persistent size="lg" :min-height="0" :title-lines="2"
     :isOpen="isOpen"
     @close="resetState(); $emit('close')"
     :title="t('staking.delegateYourStake')"
     :loading="loading"
     :subtitle="t('staking.delegateSubtitle', { currency: networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network) })"
   >
-    <v-card-text class="px-0 dlg-body" style="z-index: 1" v-if="pool">
+    <v-card-text class="px-0 pt-2 pb-4 dlg-body" style="z-index: 1" v-if="pool">
       <!-- The pool: who you delegate to, with the figures that matter for choosing. -->
       <div class="dlg-pool">
         <div class="dlg-pool-text">
@@ -75,72 +75,50 @@
         {{ $t('staking.canSwitchPools') }}
       </p>
     </v-card-text>
-    <v-card-actions class="justify-center text-center pt-0 px-0" v-if="pool && account" style="display: block">
-      <v-form ref="formRef" v-model="valid">
-        <v-row no-gutters>
-          <v-col cols="12" class="pt-2" style="display: flex; justify-content: space-evenly">
-            <!-- Transaction Authentication Section -->
-            <TransactionAuthSection
-              :wallet-type="loggedWallet.type"
-              :is-prf-wallet="isPrfWallet"
-              :is-signed="isSubmit"
-              :loading="loading"
-              :password="spendingPassword"
-              @update:password="spendingPassword = $event"
-              :password-label="t('staking.spendingPassword')"
-              :password-rules="passwordRules"
-              :submit-text="$t('staking.submitTransaction')"
-              submit-color="primary"
-              :submit-elevation="0"
-              :show-bt-toggle="isBTSupported"
-              :is-b-t="isBT"
-              @update:isBT="isBT = $event"
-              :usb-text="t('staking.usb')"
-              :bluetooth-text="t('staking.bluetooth')"
-              @passkey-success="handlePassKeyAuthSuccess"
-              @passkey-error="handlePassKeyAuthError"
-              @autofill-success="handlePassKeySuccess"
-              @autofill-error="handlePassKeyError"
-              @submit="signDelegationTx"
-              @enter="signDelegationTx"
-              @password-field-ref="setPasswordFieldRef"
-            />
-            <!-- Hide action button for PRF wallets (handled above), show for password/hardware wallets after signing -->
-            <v-btn
-              v-if="!isPrfWallet && isSubmit"
-              color="primary"
-              elevation="0"
-              @click="signDelegationTx"
-              height="40"
-              :disabled="loading || !valid"
-              :loading="loading"
-              class="mx-2"
-              style="margin-bottom: 1px"
-            >
-              {{ $t('staking.submitTransaction') }}
-            </v-btn>
-            <!-- Sign button for password/hardware wallets before signing -->
-            <v-btn
-              v-else-if="!isPrfWallet && !isSubmit"
-              color="primary"
-              elevation="0"
-              @click="signDelegationTx"
-              height="40"
-              :disabled="loading || !valid"
-              :loading="loading"
-              class="mx-2"
-              style="margin-bottom: 1px"
-            >
-              {{ $t('staking.signAndDelegate') }}
-            </v-btn>
-          </v-col>
-        </v-row>
+    <v-card-actions v-if="pool && account && tx" class="glass-actions pa-0">
+      <v-form ref="formRef" v-model="valid" class="dlg-form">
+        <TransactionAuthSection
+          :wallet-type="loggedWallet?.type"
+          :is-prf-wallet="isPrfWallet"
+          :is-signed="isSubmit"
+          :loading="loading"
+          :password="spendingPassword"
+          @update:password="spendingPassword = $event"
+          :password-label="t('staking.spendingPassword')"
+          :password-rules="passwordRules"
+          :submit-text="$t('staking.submitTransaction')"
+          submit-color="primary"
+          :submit-elevation="0"
+          :show-bt-toggle="isBTSupported"
+          :is-b-t="isBT"
+          @update:isBT="isBT = $event"
+          :usb-text="t('staking.usb')"
+          :bluetooth-text="t('staking.bluetooth')"
+          @passkey-success="handlePassKeyAuthSuccess"
+          @passkey-error="handlePassKeyAuthError"
+          @autofill-success="handlePassKeySuccess"
+          @autofill-error="handlePassKeyError"
+          @submit="signDelegationTx"
+          @enter="signDelegationTx"
+          @password-field-ref="setPasswordFieldRef"
+          button-style="width: 100%"
+        />
+        <GButton
+          v-if="!isPrfWallet"
+          tier="primary"
+          block
+          :disabled="!valid"
+          :loading="loading"
+          @click="signDelegationTx()"
+        >
+          {{ isSubmit ? $t('staking.submitTransaction') : $t('staking.signAndDelegate') }}
+        </GButton>
       </v-form>
     </v-card-actions>
 
     <!-- Keystone Sign Dialog -->
     <KeystoneSignDialog
-      :isOpen="overlay && loggedWallet.type === WalletType.Keystone"
+      :isOpen="overlay && loggedWallet?.type === WalletType.Keystone"
       :keystoneType="keystoneType"
       :keystoneCbor="keystoneCbor"
       @close="resetState()"
@@ -159,6 +137,8 @@ import { localeTag } from '@/plugins/i18n.config';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
+import '@/shared/styles/glass-actions.css';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
@@ -257,11 +237,7 @@ watch(
 const depositFee = computed(() => {
   if (!props.tx?.body) return 0;
 
-  // Recognize every registration-carrying cert type, including the Conway ones
-  // a first-time delegation actually builds — StakeVoteRegistrationDelegation
-  // (default client path) and Registration (Trezor) — not just the two legacy
-  // types. Without this the deposit row is hidden on the majority first
-  // delegation. Mirrors UnstakeDialog's both-generations check on the dereg side.
+  // Read the deposit from the actual transaction, including separate registrations.
   const registrationCert = props.tx.body.certificates?.find(cert =>
     Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes)
   );
@@ -295,6 +271,14 @@ const fallbackImage = (e: Event): void => {
 };
 </script>
 <style scoped>
+.dlg-form {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-3);
+  border-top: 1px solid var(--g-hairline-1);
+}
 .dlg-body { min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: var(--g-s-4); text-align: left; }
 .dlg-pool { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--g-s-4); }
 .dlg-pool-text { display: flex; flex-direction: column; gap: var(--g-s-1); min-width: 0; }
@@ -304,7 +288,7 @@ const fallbackImage = (e: Event): void => {
 .dlg-tile dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--g-text-1); }
 .dlg-note { display: flex; gap: var(--g-s-3); align-items: flex-start; padding: var(--g-s-3) var(--g-s-4); border-radius: var(--g-r-in, var(--g-r-control)); border: 1px solid var(--g-hairline-2); font-size: 13px; color: var(--g-text-2); }
 .dlg-note strong { color: var(--g-text-1); font-weight: 600; }
-.dlg-note a { color: var(--g-accent); }
+.dlg-note a { color: var(--g-accent); text-decoration: underline; }
 .dlg-note-icon { color: var(--g-info); flex: none; }
 .dlg-receipt { border-radius: var(--g-r-in, var(--g-r-control)); padding: var(--g-s-2) var(--g-s-4); display: flex; flex-direction: column; }
 .dlg-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--g-s-4); padding: var(--g-s-2) 0; border-bottom: 1px solid var(--g-hairline-1); }
@@ -314,6 +298,6 @@ const fallbackImage = (e: Event): void => {
 .dlg-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 14px; color: var(--g-text-1); text-align: right; }
 .dlg-row--total .dlg-k { color: var(--g-text-1); font-weight: 500; }
 .dlg-row--total .dlg-v { min-width: 0; flex-shrink: 0; max-width: 60%; font-size: 18px; font-weight: 600; }
-.dlg-caption { margin: 0; }
-@media (max-width: 700px) { .dlg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.dlg-caption { margin: 0; color: var(--g-text-2); }
+@media (max-width: 735px) { .dlg-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
