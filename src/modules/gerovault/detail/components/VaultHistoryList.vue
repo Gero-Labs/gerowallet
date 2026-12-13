@@ -111,8 +111,12 @@
                       {{ $t(look.direction === 'to' ? 'gerovault.history.to' : 'gerovault.history.from') }}
                       <b class="vault-history__party" data-test="vault-history-party">{{ view.counterparty }}</b>
                     </span>
+                    <StateChip v-if="entry?.dustEvent" data-test="vault-history-policy-event">{{ $t('gerovault.detail.history.policyEvent') }}</StateChip>
                     <StateChip v-for="area in look.areas" :key="area" data-test="vault-history-area">{{ $t(`gerovault.tabs.${area}`) }}</StateChip>
                     <StateChip v-if="view.tag" data-test="vault-history-tag">{{ view.tag }}</StateChip>
+                    <span v-if="entry?.dustEvent" class="g-mono" :title="entry.dustEvent.dustAddress" data-test="vault-history-dust-address">
+                      {{ entry.dustEvent.dustAddress.slice(0, 18) }}…{{ entry.dustEvent.dustAddress.slice(-8) }}
+                    </span>
                     <span v-if="metadata" class="vault-history__metadata" data-test="vault-history-metadata">
                       <v-icon size="14" aria-hidden="true">mdi-tag-outline</v-icon>
                       {{ metadata }}
@@ -134,7 +138,7 @@
                 <span class="vault-history__amount">
                   <template v-if="look.feeOnly && entry">
                     <span class="t-body g-num vault-history__figure vault-history__figure--muted" data-test="vault-history-amount">{{ $t('gerovault.history.feeAmount', { amount: adaAmount(entry.fee, t) }) }}</span>
-                    <span class="t-caption vault-history__no-funds" data-test="vault-history-no-funds">{{ $t('gerovault.history.noFundsMoved') }}</span>
+                    <span v-if="!entry.dustEvent" class="t-caption vault-history__no-funds" data-test="vault-history-no-funds">{{ $t('gerovault.history.noFundsMoved') }}</span>
                   </template>
                   <template v-else>
                     <span class="t-body g-num vault-history__figure" :class="look.delta" data-test="vault-history-amount">{{ view.amountText }}</span>
@@ -151,6 +155,11 @@
               </button>
 
               <div v-if="isOpen" :id="`${panelId}-${item.txHash}`" class="glass-tier vault-history__details" data-test="vault-history-details">
+                <div v-if="entry?.dustEvent" class="vault-history__dust t-body-sm">
+                  <span class="g-mono">{{ entry.dustEvent.dustAddress }}</span>
+                  <CopyButton small :value="entry.dustEvent.dustAddress" :label="$t('gerovault.detail.history.copyDust')" />
+                  <span>{{ $t(entry.dustEvent.kind === 'dust_registered' ? 'gerovault.dust.sheet.locked' : 'gerovault.dust.sheet.released') }} · {{ adaAmount(entry.dustEvent.mappingLovelace, t) }}</span>
+                </div>
                 <!-- Not read on this device: the id below is all that is known, and nothing is guessed. -->
                 <GNote v-if="!entry" icon="mdi-information-outline" role="status" data-test="vault-history-unread">
                   {{ $t(view.kind === 'reading' ? 'gerovault.history.reading' : 'gerovault.history.unread') }}
@@ -299,6 +308,7 @@
 </template>
 
 <script setup lang="ts">
+import CopyButton from '@/shared/components/CopyButton.vue';
 import PublicMessage from '@/shared/components/PublicMessage.vue';
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, useId, watch, type ComponentPublicInstance } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -1148,4 +1158,14 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
     padding: var(--g-s-2) var(--g-s-3);
   }
 }
+.vault-history__dust {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  color: var(--g-text-1);
+  overflow-wrap: anywhere;
+}
+.vault-history__dust .g-mono { flex: 1 1 20rem; min-width: 0; }
+.vault-history__dust > span:last-child { flex-basis: 100%; color: var(--g-text-2); }
 </style>

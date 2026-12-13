@@ -187,6 +187,48 @@ function isRegistrationToken(output: OutputView, validator: MappingValidator): b
   return tokens.length === 1 && tokens[0].policyId === validator.scriptHash && tokens[0].assetNameHex === '' && tokens[0].quantity === 1n;
 }
 
+/** The credential and DUST address a registration's datum names. */
+export type RegistrationDatum = NonNullable<ReturnType<typeof decodeScriptMappingDatum>>;
+
+/**
+ * The mapping token a summary mints (1n) or burns (-1n): exactly one mint entry, under the
+ * validator's policy, with the empty name. 0n for any other mint.
+ */
+export function mappingTokenDelta(summary: Pick<VaultTxSummary, 'mint'>, validator: MappingValidator): bigint {
+  const minted = summary.mint;
+  return minted.length === 1 && minted[0].policyId === validator.scriptHash && minted[0].assetNameHex === '' ? minted[0].quantity : 0n;
+}
+
+/**
+ * The registration output of a minting summary: the one output at the validator, exactly at its
+ * enterprise address, holding ADA and the one token, no reference script, with the inline datum this
+ * wallet writes. Otherwise the path to refuse at.
+ */
+export function registrationOutputOf(summary: Pick<VaultTxSummary, 'outputs'>, validator: MappingValidator):
+  { readonly index: number; readonly output: OutputView; readonly datum: RegistrationDatum } | { readonly invalidPath: string } {
+  const atValidator = summary.outputs.map((output, index) => ({ output, index })).filter(({ output }) => output.address.payment.kind === 'script' && output.address.payment.hash === validator.scriptHash);
+  const registration = atValidator.length === 1 ? atValidator[0] : undefined;
+  const datum = registration?.output.datum?.kind === 'inline' ? decodeScriptMappingDatum(registration.output.datum.cborHex) : null;
+  if (!registration || registration.output.address.hex !== validator.addressHex || !isRegistrationToken(registration.output, validator)
+    || registration.output.referenceScript !== null || !datum) {
+    return { invalidPath: registration ? `body.1[${registration.index}]` : 'body.1' };
+  }
+  return { index: registration.index, output: registration.output, datum };
+}
+
+/**
+ * The registration a burning summary spends: one proven input at the validator's payment
+ * credential, with the token and a readable inline datum. The caller checks the stake credential.
+ */
+export function spentRegistrationOf(summary: Pick<VaultTxSummary, 'inputs'>, validator: MappingValidator):
+  { readonly input: ProvenInputView; readonly datum: NonNullable<ReturnType<typeof readMappingDatum>> } | undefined {
+  const spent = summary.inputs.filter((input: ProvenInputView) => input.output.address.payment.kind === 'script' && input.output.address.payment.hash === validator.scriptHash);
+  const registration = spent.length === 1 ? spent[0] : undefined;
+  const datum = registration?.output.datum?.kind === 'inline' ? readMappingDatum(registration.output.datum.cborHex) : null;
+  if (!registration || !isRegistrationToken(registration.output, validator) || !datum || datum.dustAddressHex.length !== DUST_ADDRESS_BYTES * 2) return undefined;
+  return { input: registration, datum };
+}
+
 /**
  * Reads the operation a summary is, against this device's vault record. Inputs, outputs and the
  * expiry are the sheet's own rules (`review.ts`); here are the rules of each operation's fields.
@@ -250,7 +292,7 @@ export function readOperation(summary: VaultTxSummary, context: VaultReadContext
   // A mint: only the mapping validator's token, one at a time.
   const validator = mappingValidatorFor(context.network);
   if (!validator) return { status: 'refused', refusals: [{ code: 'operation_unavailable', path: 'body.9' }] };
-  const token = minted.length === 1 && minted[0].policyId === validator.scriptHash && minted[0].assetNameHex === '' ? minted[0].quantity : 0n;
+  const token = mappingTokenDelta(summary, validator);
   if (token !== 1n && token !== -1n) return { status: 'refused', refusals: [{ code: 'operation_unknown', path: 'body.9', detail: 'mint' }] };
   if (withdrawal === null) refuse('operation_unknown', 'body.5', 'no_withdrawal');
   // The validator's cost grows with the inputs; past this the declared budgets may not cover it.
@@ -293,13 +335,9 @@ export function readOperation(summary: VaultTxSummary, context: VaultReadContext
   };
 
   if (token === 1n) {
-    const atValidator = summary.outputs.map((output, index) => ({ output, index })).filter(({ output }) => output.address.payment.kind === 'script' && output.address.payment.hash === validator.scriptHash);
-    const registration = atValidator.length === 1 ? atValidator[0] : undefined;
-    const datum = registration?.output.datum?.kind === 'inline' ? decodeScriptMappingDatum(registration.output.datum.cborHex) : null;
-    if (!registration || registration.output.address.hex !== validator.addressHex || !isRegistrationToken(registration.output, validator)
-      || registration.output.referenceScript !== null || !datum) {
-      return { status: 'refused', refusals: [{ code: 'registration_output_invalid', path: registration ? `body.1[${registration.index}]` : 'body.1' }] };
-    }
+    const registration = registrationOutputOf(summary, validator);
+    if ('invalidPath' in registration) return { status: 'refused', refusals: [{ code: 'registration_output_invalid', path: registration.invalidPath }] };
+    const { datum } = registration;
     if (datum.scriptHash !== context.stakeScriptHash) return { status: 'refused', refusals: [{ code: 'operation_other_credential', path: `body.1[${registration.index}].datum` }] };
     if (registration.output.value.lovelace > MAX_REGISTRATION_LOVELACE) {
       return { status: 'refused', refusals: [{ code: 'registration_output_invalid', path: `body.1[${registration.index}]`, detail: 'lovelace' }] };
@@ -315,14 +353,9 @@ export function readOperation(summary: VaultTxSummary, context: VaultReadContext
     });
   }
 
-  // The registration spent: the validator's payment credential at any address shape, its token, and
-  // a datum naming this vault's credential in whatever encoding its writer chose.
-  const spent = summary.inputs.filter((input: ProvenInputView) => input.output.address.payment.kind === 'script' && input.output.address.payment.hash === validator.scriptHash);
-  const registration = spent.length === 1 ? spent[0] : undefined;
-  const datum = registration?.output.datum?.kind === 'inline' ? readMappingDatum(registration.output.datum.cborHex) : null;
-  if (!registration || !isRegistrationToken(registration.output, validator) || !datum || datum.dustAddressHex.length !== DUST_ADDRESS_BYTES * 2) {
-    return { status: 'refused', refusals: [{ code: 'registration_input_invalid', path: 'body.0' }] };
-  }
+  const spent = spentRegistrationOf(summary, validator);
+  if (!spent) return { status: 'refused', refusals: [{ code: 'registration_input_invalid', path: 'body.0' }] };
+  const { input: registration, datum } = spent;
   if (datum.credential.kind !== 'script' || datum.credential.hash !== context.stakeScriptHash) {
     return { status: 'refused', refusals: [{ code: 'operation_other_credential', path: 'body.0', detail: 'registration' }] };
   }
