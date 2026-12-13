@@ -49,7 +49,10 @@ describe('the Midnight vault placeholders', () => {
   it.each(PAGES)('%s renders %s', async (path, name) => {
     const { wrapper } = await mountAt(path);
     expect(wrapper.findComponent({ name }).exists()).toBe(true);
-    expect(wrapper.text()).toContain('common.comingSoon');
+    const placeholder = wrapper.get('[data-test="gvm-placeholder"]');
+    expect(placeholder.get('h2').attributes('id')).toBe(placeholder.attributes('aria-labelledby'));
+    expect(placeholder.find('button, input, a').exists()).toBe(false);
+    expect(placeholder.text()).toContain('common.comingSoon');
   });
 
   it('opens a vault on its overview tab, inside the vault screen, with the recovery banners hosted', async () => {
