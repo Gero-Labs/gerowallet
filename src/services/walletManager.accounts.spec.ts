@@ -32,7 +32,6 @@ vi.mock('@/chrome/walletBg', () => ({
     getLastSyncInfo = async () => ({ blockNo: 1 });
     unsubscribeAll = () => undefined;
   },
-  alarmListener: vi.fn(),
 }));
 vi.mock('@/stores/walletStore', () => ({
   walletStore: env.state,

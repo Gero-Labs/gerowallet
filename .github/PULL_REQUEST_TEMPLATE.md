@@ -23,7 +23,7 @@ Closes #
 - [ ] Compared Vue-aware type diagnostics with the baseline when applicable; no new diagnostics. Record existing debt via `MAINTENANCE.md`, not as a passing global check.
 - [ ] Self-reviewed the diff; no leftover debug logs.
 - [ ] **No secrets** (keys, mnemonics, passwords, tokens) added to code, tests, or fixtures.
-- [ ] User-facing strings use i18n (`$t()`), with entries in every locale (`us.ts` / `de.ts` / `es.ts`, enforced by `src/plugins/i18n.parity.spec.ts`).
+- [ ] User-facing strings use i18n (`$t()`), with entries in every locale (`us.ts` / `de.ts` / `es.ts` / `jp.ts`, enforced by `src/plugins/i18n.parity.spec.ts`).
 - [ ] Updated docs / README where behavior changed.
 - [ ] Tested on the Preprod or Preview testnet where applicable.
 - [ ] I have read and agree to the contributor terms in `CONTRIBUTING.md`.

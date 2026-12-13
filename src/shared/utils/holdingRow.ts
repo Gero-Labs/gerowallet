@@ -41,16 +41,29 @@ export interface HoldingContext {
   listedAdaName: string;
 }
 
+/** A raw on-chain quantity of the unit staked in one dApp. */
+export interface StakedPart {
+  dappName: string;
+  quantity: number;
+}
+
 export interface HoldingInput {
   unit: string;
   token: HoldingToken;
   isProgrammable?: boolean;
   isListed?: boolean;
+  /** Raw quantities of this unit staked in dApps, folded into the row beside `token.quantity`
+   *  (the available part, possibly 0). */
+  stakedInDapps?: StakedPart[];
 }
 
 /** The row, or null for a holding of nothing. */
-export function holdingRow({ unit, token, isProgrammable = false, isListed = false }: HoldingInput, context: HoldingContext): MarketToken | null {
-  if (!token.quantity || Number(token.quantity) <= 0) return null;
+export function holdingRow(input: HoldingInput, context: HoldingContext): MarketToken | null {
+  const { unit, token, isProgrammable = false, isListed = false } = input;
+  const staked = (input.stakedInDapps ?? []).filter(part => Number.isFinite(part.quantity) && part.quantity > 0);
+  const availableRaw = Number(token.quantity) > 0 ? Number(token.quantity) : 0;
+  const stakedRaw = staked.reduce((sum, part) => sum + part.quantity, 0);
+  if (staked.length === 0 && (!token.quantity || Number(token.quantity) <= 0)) return null;
 
   // Find in market data for enrichment
   const marketToken = context.marketToken(unit);
@@ -66,8 +79,9 @@ export function holdingRow({ unit, token, isProgrammable = false, isListed = fal
   // (issue 1003).
   const decimalsResolved = token.metadata?.decimals ?? marketToken?.decimals ?? dhToken?.decimals;
   const decimals = decimalsResolved ?? 0;
-  const rawQuantity = Number(token.quantity);
-  const quantity = decimals > 0 ? rawQuantity / Math.pow(10, decimals) : rawQuantity;
+  const toWhole = (raw: number) => (decimals > 0 ? raw / Math.pow(10, decimals) : raw);
+  const rawQuantity = staked.length > 0 ? availableRaw + stakedRaw : Number(token.quantity);
+  const quantity = toWhole(rawQuantity);
 
   // Price: prefer market API data, then token-registry fallback
   let priceUsd = marketToken?.price || 0;
@@ -98,6 +112,16 @@ export function holdingRow({ unit, token, isProgrammable = false, isListed = fal
   }
 
   const value = quantity * priceUsd;
+
+  // The partition fields appear only on rows that have them, so every other row is unchanged.
+  const partition: Partial<MarketToken> = {};
+  if (staked.length > 0) {
+    partition.availableBalance = toWhole(availableRaw);
+    partition.stakedInDapps = staked.map(part => {
+      const balance = toWhole(part.quantity);
+      return { dappName: part.dappName, balance, value: balance * priceUsd };
+    });
+  }
 
   return {
     unit,
@@ -140,10 +164,11 @@ export function holdingRow({ unit, token, isProgrammable = false, isListed = fal
     price: priceUsd,
     priceAda,
     priceEur: marketToken?.priceEur ?? 0,
-    change1h: marketToken?.change1h || 0,
+    // Unknown stays unknown (the table shows a dash, as on the Market view); 24h is always reported.
+    change1h: marketToken?.change1h ?? null,
     change24h: marketToken?.change24h || 0,
-    change7d: marketToken?.change7d || 0,
-    change30d: marketToken?.change30d || 0,
+    change7d: marketToken?.change7d ?? null,
+    change30d: marketToken?.change30d ?? null,
     volume24h: marketToken?.volume24h || 0,
     volume7d: marketToken?.volume7d || 0,
     txnCount24h: marketToken?.txnCount24h ?? null,
@@ -155,7 +180,9 @@ export function holdingRow({ unit, token, isProgrammable = false, isListed = fal
     liquidity: marketToken?.liquidity || 0,
     holders: marketToken?.holders ?? dhToken?.holders ?? null,
     isNew: false,
-    policyLocked: true,
+    // The lock state only where the price feed reported it; otherwise unknown (no claim shown).
+    policyLocked: marketToken?.policyLockKnown ? marketToken.policyLocked : true,
+    policyLockKnown: marketToken?.policyLockKnown === true,
     fingerprint: marketToken?.fingerprint || dhToken?.fingerprint || '',
     decimals,
     decimalsUnknown: !isNativeToken && decimalsResolved === undefined,
@@ -167,6 +194,7 @@ export function holdingRow({ unit, token, isProgrammable = false, isListed = fal
     realizedPnl: null,
     unrealizedPnl: null,
     isNative: isNativeToken,
+    ...partition,
   };
 }
 

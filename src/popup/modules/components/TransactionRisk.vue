@@ -7,7 +7,7 @@
           <v-icon
             class="ml-1"
             size="small"
-            color="#C4C4C4"
+            color="var(--g-icon-muted)"
             v-bind="activatorProps"
 
           >
@@ -92,7 +92,7 @@ const label = computed(() => {
   display: flex;
   align-items: center;
   margin-bottom: 2px;
-  color: white;
+  color: var(--g-text-0);
   font-size: 14px;
   font-weight: 400;
   line-height: 21px;
@@ -145,16 +145,6 @@ const label = computed(() => {
   }
 }
 
-.v-tooltip__content {
-  background: rgba(15, 19, 21, 1);
-  border:1px solid #C4C4C4;
-  line-height: 18px;
-  padding: 10px;
-  font-size: 14px;
-}
-.v-tooltip__content.menuable__content__active {
-  opacity: 1;
-}
 .custom-loader {
   animation: loader 1s infinite;
   display: flex;

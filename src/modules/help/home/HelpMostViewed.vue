@@ -37,7 +37,7 @@ const { home } = useHelpTracking();
   display: flex; align-items: flex-start; gap: 14px; padding: var(--g-s-3); border-radius: var(--g-r-control); text-decoration: none;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-.viewed-row:hover { background-color: rgba(255, 255, 255, 0.03); }
+.viewed-row:hover { background-color: var(--g-tint-03); }
 .viewed-num { flex: none; width: 20px; font-size: 13px; font-weight: 550; line-height: 20px; color: var(--g-text-3); }
 .viewed-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .viewed-title { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--g-text-1); }

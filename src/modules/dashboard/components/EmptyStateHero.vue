@@ -17,7 +17,7 @@
       </p>
       <div class="es-ctas">
         <v-btn v-if="buySupported" size="large" class="geroButton es-cta" @click="$emit('buy-crypto')">
-          {{ $t('dashboard.buy') }} {{ currencyTicker }}
+          {{ $t('emptyState.buyCurrency', { currency: currencyTicker }) }}
         </v-btn>
         <v-btn size="large" variant="outlined" class="es-cta es-cta--ghost" @click="$emit('show-receive')">
           {{ $t('dashboard.receiveAction') }}

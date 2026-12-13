@@ -11,7 +11,9 @@ vi.mock('node:fs/promises', async importOriginal => {
   return { ...original, readFile: vi.fn(original.readFile) };
 });
 
-const locales = ['us', 'de', 'es'];
+const locales = ['us', 'de', 'es', 'jp'];
+// One read per catalog, and one of the push strings every catalog shares.
+const everything = locales.length + 1;
 let root;
 const catalogPath = locale => resolve(root, 'src/plugins/i18n', `${locale}.ts`);
 const virtualId = locale => `\0virtual:gero-locales/${locale}`;
@@ -50,8 +52,8 @@ describe('locale compilation cache', () => {
       expect(result.code).toContain(`${locale} push original`);
       return result;
     }));
-    expect(loaded).toHaveLength(6);
-    expect(reads()).toHaveLength(4);
+    expect(loaded).toHaveLength(locales.length * 2);
+    expect(reads()).toHaveLength(everything);
   });
 
   it('deduplicates concurrent cold loads and compiles only requested locales', async () => {
@@ -69,7 +71,7 @@ describe('locale compilation cache', () => {
     await plugin.buildStart.call(context());
     plugin.watchChange(resolve(root, 'unrelated.ts'));
     await plugin.load.call(context(), virtualId('us'));
-    expect(reads()).toHaveLength(4);
+    expect(reads()).toHaveLength(everything);
 
     await writeCatalog('us', 'Changed English');
     // Vite normalizes Windows file paths to slashes before invoking hooks.
@@ -77,13 +79,13 @@ describe('locale compilation cache', () => {
     const updated = await plugin.load.call(context(), virtualId('us'));
     expect(updated.code).toContain('Changed English');
     expect(updated.code).not.toContain('us original');
-    expect(reads()).toHaveLength(6);
+    expect(reads()).toHaveLength(everything + 2);
 
     await writePush('changed push');
     plugin.watchChange(catalogPath('push'));
     const all = await Promise.all(locales.map(locale => plugin.load.call(context(), virtualId(locale))));
     all.forEach((result, index) => expect(result.code).toContain(`${locales[index]} changed push`));
-    expect(reads()).toHaveLength(10);
+    expect(reads()).toHaveLength(everything * 2 + 2);
   });
 
   it('rejects a broken unimported locale, watches every catalog, and recovers after correction', async () => {
@@ -105,9 +107,9 @@ describe('locale compilation cache', () => {
     await plugin.buildStart.call(context());
     await writeCatalog('de', 'New build German');
     await plugin.buildStart.call(context());
-    expect(reads()).toHaveLength(8);
+    expect(reads()).toHaveLength(everything * 2);
     expect((await plugin.load.call(context(), virtualId('de'))).code).toContain('New build German');
-    expect(reads()).toHaveLength(8);
+    expect(reads()).toHaveLength(everything * 2);
   });
 
   it('rejects unsupported virtual locales without reading or compiling catalogs', async () => {

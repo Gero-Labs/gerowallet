@@ -1,6 +1,14 @@
 import { captureMidnightSigningSession } from '@/chains/midnight/midnightSigningSession';
+import {
+  dappStakedLockedLovelace,
+  dappStakedPositions,
+  reduceDappStaked,
+  isStakedUnit,
+  type DappStakedHoldings,
+} from './dappStaked';
+import { DappStakedPoolGate, type DappStakedPoolGateDeps, type PoolGateRecord } from './dappStakedPoolGate';
+import type { DappStakingDeployment } from '@/utils/dappStakingDeployments';
 import type Dexie from 'dexie';
-import { type StoredTransaction } from '@/models/transaction.types';
 import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
@@ -79,6 +87,9 @@ import {
   type BitcoinWatchDepth,
 } from '@/chains/bitcoin/bitcoinWatchDepth';
 import WalletStore, { spendableControlledAmount, type Account } from '@/stores/walletStore';
+import { getPrivate, setPrivate } from '@/utils/privateStore';
+import { backendSource, historySource } from '@/shared/utils/provenInputs';
+import { UtxoProofGate, proofRetryDelayMs, summarizeUnconfirmed } from '@/chrome/utxoProofGate';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
   analyzeTransactionForSignatures,
@@ -102,7 +113,7 @@ import {
   Ed25519PrivateKey,
   Ed25519PublicKey,
 } from '@cardano-sdk/crypto';
-import { debugLog } from '@/utils/debug';
+import { DEBUG_ENABLED, debugLog } from '@/utils/debug';
 import type { GroupedAddress } from '@/chrome/serialization';
 import { signDataCip8 } from '@/chrome/serialization';
 import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, withGroupSecrets } from '@/shared/utils/walletAccount';
@@ -363,7 +374,6 @@ export class WalletBg {
       networkId: this.networkId.bind(this),
       getDb: this.getDb.bind(this),
       getBlockchainDb: this.getBlockchainDb.bind(this),
-      setUtxosAndAddresses: this.setUtxosAndAddresses.bind(this),
       triggerResync: this.triggerResync.bind(this),
     });
     this.loaderFactory.createAllLoaders();
@@ -424,9 +434,9 @@ export class WalletBg {
    * Called on login (from DB) and when server UTxOs arrive.
    *
    * @param partitionKnown whether this set accounts for ALL halves of the partition
-   *   (spendable, CIP-113, the wallet's own Gero listings). False only for a cache written
-   *   before the programmable half was persisted: aggregating from it would report zero
-   *   locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
+   *   (spendable, CIP-113, the wallet's own Gero listings, dApp-staked holdings). False only
+   *   for a cache written before the programmable half was persisted: aggregating from it would
+   *   report zero locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
   async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
     if (!utxos || utxos.length === 0) {
@@ -439,7 +449,9 @@ export class WalletBg {
       if (partitionKnown) {
         this.setProgrammableAssets([]);
         this.setListedUtxos([]);
-        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed']);
+        this.latestDappStaked = { utxos: [], deployments: [], heldUnits: new Set() };
+        this.setDappStakedHoldings({}, '0');
+        if (persist) await this.clearPersistedPartitionRows(['programmable', 'listed', 'dapp-staked']);
       }
       return;
     }
@@ -462,6 +474,14 @@ export class WalletBg {
     // returns it for this wallet), so it is not listed and not subtracted. No stake key to derive
     // means no listing is recognised as own.
     const listedOwners = listedBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    // An allowlisted dApp staking contract's UTxOs: the same shape under the wallet's own stake key,
+    // display only. The proof token decides what counts (reduceDappStaked), not the partition.
+    const dappStakingDeployments = networks.resolveDappStakingDeployments(this.chain, this.network);
+    const dappStakingBases = new Set(dappStakingDeployments.map((d) => d.scriptHash));
+    // Same owner rule as listings: the wallet's stake key hash only, never a payment key.
+    const dappStakingOwners = dappStakingBases.size > 0 ? this.listedOwnerCredentials() : new Set<string>();
+    const dappStaked: Cardano.Utxo[] = [];
+    let dappStakedOther = 0;
     const programmable: Cardano.Utxo[] = [];
     const listedCandidates: Cardano.Utxo[] = [];
     // Tripwire: gero-sync scopes results to the subscribed stake address, so a
@@ -476,8 +496,14 @@ export class WalletBg {
         programmableOwners,
         listedBases,
         listedOwners,
+        dappStakingBases,
+        dappStakingOwners,
       );
-      if (partition === 'programmable') {
+      if (partition === 'dapp-staked') {
+        dappStaked.push(utxo);
+      } else if (partition === 'dapp-staked-other') {
+        dappStakedOther++;
+      } else if (partition === 'programmable') {
         programmable.push(utxo);
       } else if (partition === 'programmable-other') {
         programmableOther++;
@@ -502,6 +528,12 @@ export class WalletBg {
         `gero-sync is returning listings that are not ours`
       );
     }
+    if (dappStakedOther > 0) {
+      console.warn(
+        `dApp staking: dropped ${dappStakedOther} staking UTxO(s) under other stake keys — ` +
+        `gero-sync is returning holdings that are not ours`
+      );
+    }
     if (filtered.length !== utxos.length) {
       debugLog(`🔒 Credential filter: ${utxos.length} → ${filtered.length} UTxOs (${utxos.length - filtered.length} Franken removed, ${programmable.length} CIP-113, ${listedCandidates.length} listed candidates)`);
     }
@@ -524,6 +556,13 @@ export class WalletBg {
         txOut.value.assets.keys().forEach((key: string) => uniqueAssets.add(key));
       }
     }
+    // dApp-staked UTxOs: the staked units only (the proof token needs no metadata).
+    const stakedUnits = dappStakingDeployments.flatMap((d) => d.stakedUnits);
+    for (const [, txOut] of dappStaked) {
+      txOut.value.assets?.keys().forEach((key: string) => {
+        if (isStakedUnit(key, stakedUnits)) uniqueAssets.add(key);
+      });
+    }
 
     debugLog(
       `📦 applyUtxos: ${utxos.length} UTxOs, ${uniqueAssets.size} assets, persist=${persist}` +
@@ -535,11 +574,40 @@ export class WalletBg {
     // findProgrammableInputs() reports clean, which is a window for an external transfer.
     if (partitionKnown) {
       this.setProgrammableAssets(programmable);
+      // Display and locked-ADA netting; forwarded to the store. The proof-token rule is re-run on
+      // every push and on every cache replay (the cache keeps these rows tagged `dapp-staked`).
+      // A receipt NFT, where the deployment names one, must sit in the wallet's own spendable UTxOs.
+      // A deployment with reviewed pools shows a position only once the pool gate has verified it
+      // (the remembered verdicts are read first; unknown ones are checked in the background).
+      const heldUnits = new Set<string>();
+      for (const [, txOut] of utxos) txOut.value.assets?.keys().forEach((key: string) => heldUnits.add(key));
+      this.latestDappStaked = { utxos: dappStaked, deployments: dappStakingDeployments, heldUnits };
+      await this.dappStakedPoolGate.ready();
+      this.publishDappStaked();
+      this.dappStakedPoolGate.request(dappStakedPositions(dappStaked, dappStakingDeployments, heldUnits));
+      void this.dappStakedPoolGate.retainOnly(dappStaked);
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
-    this.setAssets(utxos);
-    WalletStore.setUtxos(utxos);
+    // Only outputs proven to exist on chain become spendable (issue 1515); the rest wait,
+    // unconfirmed, while the proofs run in the background.
+    this.reportedSpendable = utxos;
+    await this.publishSpendable();
+    void this.utxoProofGate.retainOnly(utxos);
+    // A push that brings new unconfirmed outputs proves them now and starts the backoff again.
+    // A push with the same ones (each new block while gero-backend's CBOR writer lags) leaves
+    // a scheduled retry alone, so the backoff can reach its cap; it only checks the wallet's own
+    // records, which cost nothing and may now hold the transaction (a send's change).
+    const openKey = this.openProofKey();
+    if (openKey !== this.lastOpenProofKey) {
+      this.lastOpenProofKey = openKey;
+      this.proofAttempt = 0;
+      this.runUtxoProofs();
+    } else if (!this.proofTimer && this.proofRounds === 0) {
+      this.runUtxoProofs();
+    } else {
+      this.proveFromOwnRecords();
+    }
 
     // Re-aggregate so metadata fetched above is picked up. Best-effort — syncAssets()
     // does not await its write — but without it decimals/ticker stay stale forever.
@@ -558,6 +626,7 @@ export class WalletBg {
           ...serializeUtxoRows(utxos, 'spendable'),
           ...serializeUtxoRows(programmable, 'programmable'),
           ...serializeUtxoRows(listed, 'listed'),
+          ...serializeUtxoRows(dappStaked, 'dapp-staked'),
         ]);
       } catch (e) {
         // Half a partition is worse than none: a cache holding only the spendable rows
@@ -567,6 +636,166 @@ export class WalletBg {
         await this.clearPersistedUtxos();
       }
     }
+  }
+
+  // Proof that synced UTxOs exist on chain (issue 1515, utxoProofGate.ts).
+
+  /** The spendable half as last reported (proven or not). The cache keeps this whole set. */
+  private reportedSpendable: Cardano.Utxo[] = [];
+  /** The wallet's proven dApp-staked holdings as of the last full partition (display only). */
+  private dappStakedHoldings: DappStakedHoldings = {};
+  get dappStaked(): DappStakedHoldings {
+    return this.dappStakedHoldings;
+  }
+  private setDappStakedHoldings(holdings: DappStakedHoldings, lockedLovelace: string) {
+    this.dappStakedHoldings = holdings;
+    WalletStore.setDappStaked(holdings, lockedLovelace);
+  }
+  /** The dApp-staked half of the last full partition: what a landing pool verdict reduces again. */
+  private latestDappStaked: {
+    utxos: Cardano.Utxo[];
+    deployments: readonly DappStakingDeployment[];
+    heldUnits: ReadonlySet<string>;
+  } = { utxos: [], deployments: [], heldUnits: new Set() };
+
+  /**
+   * Reduce the latest dApp-staked set with the pool verdicts known now. Every dApp-staked UTxO's
+   * lovelace is netted from the spendable balance, shown or not.
+   */
+  private publishDappStaked(): void {
+    const { utxos, deployments, heldUnits } = this.latestDappStaked;
+    const gate = this.dappStakedPoolGate;
+    this.setDappStakedHoldings(
+      reduceDappStaked(utxos, deployments, heldUnits, (position) => gate.isVerified(position)),
+      dappStakedLockedLovelace(utxos),
+    );
+  }
+
+  /**
+   * The pool gate for this wallet (dappStakedPoolGate.ts): verdicts in the private store under this
+   * wallet's id, transaction bytes from the wallet's own records, then gero-backend. Specs pass
+   * overrides.
+   */
+  makeDappStakedPoolGate(overrides: Partial<DappStakedPoolGateDeps> = {}): DappStakedPoolGate {
+    return new DappStakedPoolGate({
+      sources: () => [...this.ownRecordSources(), backendSource(this.network)],
+      store: {
+        load: () => getPrivate<PoolGateRecord>(this.dappStakedPoolKey()),
+        save: (record) => setPrivate(this.dappStakedPoolKey(), record),
+      },
+      // A verdict that lands after a switch, a lock or a logout must not reach the store.
+      active: () => this.servesLoggedWallet(),
+      onVerdict: () => {
+        if (this.servesLoggedWallet()) this.publishDappStaked();
+      },
+      ...overrides,
+    });
+  }
+
+  /** Overridable in tests (makeDappStakedPoolGate). */
+  dappStakedPoolGate: DappStakedPoolGate = this.makeDappStakedPoolGate();
+
+  private dappStakedPoolKey(): string {
+    return `dappStakedPools:${this.id}`;
+  }
+  private proofAttempt = 0;
+  private proofTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * The unconfirmed outputs the backoff is counting for (openProofKey). Not reset on logout or a
+   * switch: another wallet has another key, and a re-login of this one finds no timer and no
+   * round running, so it proves at once.
+   */
+  private lastOpenProofKey = '';
+  /** Proof rounds started and not yet settled. */
+  private proofRounds = 0;
+  /** Number of the latest round started; only that round schedules the retry. */
+  private proofRoundSeq = 0;
+
+  /** The reported outputs still waiting for a proof that could still come, as one key. */
+  private openProofKey(): string {
+    const gate = this.utxoProofGate;
+    return gate.partition(this.reportedSpendable).pending
+      .filter((utxo) => !gate.isContradicted(utxo))
+      .map(([txIn]) => `${txIn.txId}#${txIn.index}`)
+      .sort()
+      .join(',');
+  }
+
+  /** Overridable in tests; the real gate proves from the wallet's records, then gero-backend. */
+  utxoProofGate: UtxoProofGate = new UtxoProofGate({
+    sources: () => [...this.ownRecordSources(), backendSource(this.network)],
+    store: {
+      load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
+      save: (entries) => setPrivate(this.utxoProofKey(), entries),
+    },
+  });
+
+  private utxoProofKey(): string {
+    return `utxoProofs:${this.id}`;
+  }
+
+  /**
+   * Whether this instance still serves the logged, unlocked wallet. A proof can land after a
+   * switch, a lock or a logout, and must not put UTxOs back into a store that was cleared.
+   */
+  private servesLoggedWallet(): boolean {
+    const logged = WalletStore.state.loggedWallet as { id?: unknown } | null;
+    return !!logged && logged.id === this.id && !WalletStore.state.isLocked;
+  }
+
+  /** Put the proven part of the reported set in the store, and summarize the rest. */
+  private async publishSpendable(): Promise<void> {
+    await this.utxoProofGate.ready();
+    const { proven, pending } = this.utxoProofGate.partition(this.reportedSpendable);
+    this.setAssets(proven);
+    WalletStore.setUtxos(proven);
+    // setUtxos keeps the old collateral for an empty set; an empty proven set has none.
+    if (proven.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
+    WalletStore.setUnconfirmedFunds(summarizeUnconfirmed(pending));
+  }
+
+  /** The proof sources that read only what the wallet already holds. */
+  private ownRecordSources() {
+    return [historySource(WalletStore.state.transactions as unknown[])];
+  }
+
+  /** Prove what the wallet's own records can, without asking gero-backend or touching the retry. */
+  private proveFromOwnRecords(): void {
+    const gate = this.utxoProofGate;
+    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    if (open.length === 0) return;
+    void gate.prove(open, this.ownRecordSources()).then(async (added) => {
+      if (added && this.servesLoggedWallet()) await this.publishSpendable();
+    }).catch((e) => debugLog('UTxO proofs: could not publish', e));
+  }
+
+  /** Prove what is still open; publish what got proven; ask again later for the rest. */
+  private runUtxoProofs(): void {
+    if (this.proofTimer) {
+      clearTimeout(this.proofTimer);
+      this.proofTimer = null;
+    }
+    const gate = this.utxoProofGate;
+    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    if (open.length === 0) return;
+    this.proofRounds++;
+    const round = ++this.proofRoundSeq;
+    void gate.prove(open).then(async (added) => {
+      if (!this.servesLoggedWallet()) return;
+      if (added) await this.publishSpendable();
+      // An older round that settles after a newer one started leaves the retry to that one,
+      // so the backoff takes one step per scheduled retry.
+      if (round !== this.proofRoundSeq) return;
+      const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+      if (this.proofTimer) clearTimeout(this.proofTimer);
+      this.proofTimer = null;
+      if (still.length === 0) return;
+      this.proofTimer = setTimeout(() => {
+        this.proofTimer = null;
+        if (this.servesLoggedWallet()) this.runUtxoProofs();
+      }, proofRetryDelayMs(this.proofAttempt++));
+    }).catch((e) => debugLog('UTxO proofs: could not publish', e))
+      .finally(() => { this.proofRounds--; });
   }
 
   /** Drop the whole UTxO cache. Used when a partial write would be read as authoritative. */
@@ -933,6 +1162,15 @@ export class WalletBg {
   }
 
   /**
+   * The script hashes of the allowlisted dApp staking contracts on this network
+   * (dappStakingDeployments.ts, validated in networks.ts). Empty where none is configured,
+   * which leaves the partition and `subscriptionCredentials()` as they were.
+   */
+  dappStakingScriptHashes(): Set<string> {
+    return new Set(networks.resolveDappStakingDeployments(this.chain, this.network).map((d) => d.scriptHash));
+  }
+
+  /**
    * How `transaction` touches the Gero market: an output at a deployed listing script, or an input
    * that is one of this wallet's own listings (marketGuard.ts). Non-empty means the transaction
    * must not be witnessed unless its exact id holds an allowance (a market prepare handler
@@ -1004,24 +1242,30 @@ export class WalletBg {
   }
 
   /**
-   * Load persisted UTxOs from per-wallet DB. Fast — no server needed.
+   * Login's UTxO set from the per-wallet DB, fast and with no server. A login that resumes the store a restarted worker
+   * restored (resumeRestoredWallet) still holds the previous worker's set, so whatever this cannot
+   * replace is emptied: no rows (a failed or interrupted write leaves none), an unreadable table, and
+   * the halves a cache written before the partition was persisted does not hold. Sync fills them.
    */
   public async loadCachedUtxos() {
     try {
       const db = await this.getDb();
       const table = db.table('utxos');
       const rows = await table.toArray();
-      if (!rows || rows.length === 0) return;
+      if (rows && rows.length > 0) {
+        debugLog(`📦 Loading ${rows.length} persisted UTxOs from DB`);
 
-      debugLog(`📦 Loading ${rows.length} persisted UTxOs from DB`);
-
-      // Both halves go back through applyUtxos, which re-runs classifyUtxoAddress over
-      // them — the cache supplies the UTxOs, never the verdict.
-      const { utxos, partitionKnown } = readCachedUtxoRows(rows);
-      await this.applyUtxos(utxos, false, partitionKnown);
+        // Both halves go back through applyUtxos, which re-runs classifyUtxoAddress over
+        // them — the cache supplies the UTxOs, never the verdict.
+        const { utxos, partitionKnown } = readCachedUtxoRows(rows);
+        if (!partitionKnown) WalletStore.clearUtxoHoldings();
+        await this.applyUtxos(utxos, false, partitionKnown);
+        return;
+      }
     } catch (e) {
       debugLog('Failed to load cached UTxOs:', e);
     }
+    WalletStore.clearUtxoHoldings();
   }
 
   /**
@@ -1099,17 +1343,6 @@ export class WalletBg {
     }
   }
 
-  /**
-   * Dexie subscription callback — kept for Bitcoin wallets only.
-   * Cardano UTxOs come from server via applyUtxos().
-   */
-  async setUtxosAndAddresses(transactions: StoredTransaction[]) {
-    if (this.chain === Blockchain.BITCOIN) {
-      debugLog('🔄 setUtxosAndAddresses (Bitcoin) with', transactions?.length || 0, 'transactions');
-      return;
-    }
-  }
-
   setAssets(utxos?: Cardano.Utxo[]) {
     if (!utxos) {
       return;
@@ -1118,24 +1351,19 @@ export class WalletBg {
     let adaBalance: bigint = 0n;
     utxos.values().forEach((utxo: Cardano.Utxo) => {
       adaBalance += utxo[1].value.coins;
-      utxo[1].value.assets?.entries().forEach(asset => {
-        const key: Cardano.AssetId = asset[0];
-        const policyId: Cardano.PolicyId = Cardano.AssetId.getPolicyId(asset[0]);
-        const assetName: Cardano.AssetName = Cardano.AssetId.getAssetName(asset[0]);
-        if (!assets[key]) {
-          assets[key] = {
+      utxo[1].value.assets?.forEach((quantity, unit) => {
+        if (!assets[unit]) {
+          const policyId = Cardano.AssetId.getPolicyId(unit);
+          const assetName = Cardano.AssetId.getAssetName(unit);
+          assets[unit] = {
             quantity: 0n,
-            policy_id: '',
-            asset_name: '',
-            unit: '',
-            fingerprint: '',
+            policy_id: policyId,
+            asset_name: assetName,
+            unit,
+            fingerprint: Cardano.AssetFingerprint.fromParts(policyId, assetName),
           };
         }
-        assets[key].quantity += asset[1];
-        assets[key].policy_id = Cardano.AssetId.getPolicyId(asset[0]);
-        assets[key].asset_name = Cardano.AssetId.getAssetName(asset[0]);
-        assets[key].unit = asset[0];
-        assets[key].fingerprint = Cardano.AssetFingerprint.fromParts(policyId, assetName);
+        assets[unit].quantity += quantity;
       });
     });
     if (adaBalance > 0) {
@@ -1159,10 +1387,6 @@ export class WalletBg {
       };
     }
 
-    const resolvedAssets = Object.entries(assets).map(
-      ([key, asset]) => [key, asset['policy_id'] === '' ? asset : resolveAsset(asset)] as const
-    );
-
     // Classify assets into fungible Tokens vs non-fungible Collectibles.
     // Fungibility, not metadata presence, is the real signal: an NFT has an
     // on-chain supply of 1, so any asset held in quantity > 1 is fungible and
@@ -1175,54 +1399,38 @@ export class WalletBg {
       return !resolved.metadata;
     };
 
-    // Set Tokens
-    const tokens = Object.fromEntries(resolvedAssets.filter(([, resolved]) => !isCollectible(resolved)));
+    const tokens: Record<string, unknown> = {};
+    const collections = {};
+    for (const [unit, asset] of Object.entries(assets)) {
+      const resolved = unit === 'lovelace' ? asset : resolveAsset(asset);
+      if (!isCollectible(resolved)) {
+        tokens[unit] = resolved;
+        continue;
+      }
 
-    {
+      const policy = resolved.policy_id;
+      const collection = (collections[policy] ??= {
+        items: [],
+        name: findCollectionName(resolved),
+        img: resolved.img,
+        quantity: 0,
+        isScam: resolved.isScam,
+      });
+      collection.items.push(resolved);
+      collection.quantity += Number(resolved.quantity);
+      const description = findCollectionDescription(resolved);
+      if (description) collection.description = description;
+    }
+
+    if (DEBUG_ENABLED) {
       const entries = Object.entries(tokens) as [string, { metadata?: { decimals?: number } }][];
       const noMeta = entries.filter(([unit, t]) => unit !== 'lovelace' && !t.metadata);
       debugLog(`🔬 setAssets: built ${entries.length} tokens; withoutMetadata=${noMeta.length}${noMeta.length ? ` sample=${noMeta[0][0].slice(0, 20)}…` : ''}; networkAssetMapSize=${Object.keys(NetworkStore.state.assets || {}).length}`);
     }
 
     WalletStore.setTokens(tokens);
-    chrome.alarms.onAlarm.addListener(alarmListener);
-    const isStakingSupported = networks.resolveStakingSupport(this.chain, this.network);
-    if (!this.isEnterpriseAddress() && isStakingSupported) {
-      chrome.alarms.create('refreshStakingPools', { delayInMinutes: 0, periodInMinutes: 240 });
-    }
-    // Set Collections
-    const collectibles = Object.fromEntries(resolvedAssets.filter(([, resolved]) => isCollectible(resolved)));
-    if (Object.values(collectibles).length === 0) {
-      return;
-    }
-    const collections = {};
-    Object.values(collectibles).forEach((collectible: { policy_id: string; quantity: string | number }) => {
-      let resolvedAsset;
-      if (collectible.policy_id === '') {
-        resolvedAsset = collectible;
-      } else {
-        resolvedAsset = resolveAsset(collectible);
-      }
-      if (collections[collectible.policy_id]) {
-        collections[collectible.policy_id]['items'].push(collectible);
-        collections[collectible.policy_id]['quantity'] += Number(collectible.quantity);
-        const description = findCollectionDescription(resolvedAsset);
-        if (description) {
-          collections[collectible.policy_id]['description'] = description;
-        }
-      } else {
-        collections[collectible.policy_id] = {};
-        collections[collectible.policy_id]['items'] = [resolvedAsset];
-        collections[collectible.policy_id]['name'] = findCollectionName(resolvedAsset);
-        const description = findCollectionDescription(resolvedAsset);
-        if (description) {
-          collections[collectible.policy_id]['description'] = description;
-        }
-        collections[collectible.policy_id]['img'] = collections[collectible.policy_id]['items'][0].img;
-        collections[collectible.policy_id]['quantity'] = Number(collectible.quantity);
-        collections[collectible.policy_id]['isScam'] = resolvedAsset.isScam;
-      }
-    });
+
+    // Publish empty collections too, so selling the last NFT clears the picker and playlist.
     Object.values(collections).forEach(collection => {
       const items = collection['items'];
       if (items[0]['policy_id'] === 'f0ff48bbb7bbe9d59a40f1ce90e9e9d0ff5002ec48f232b49ca0fb9a') {
@@ -1299,6 +1507,46 @@ export class WalletBg {
       .catch(err => {
         console.error(`Failed to open database: ${err.stack || err}`);
       });
+  }
+
+  /** Publish a complete replacement with its checkpoint in one Dexie commit. */
+  async replaceHistory(
+    transactions: Parameters<typeof convertTransactionsForStorage>[0],
+    block: { height: number; hash: string },
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const assertCurrent = () => {
+      if (!isCurrent()) throw new Error('Resync superseded');
+    };
+    assertCurrent();
+    const rows = convertTransactionsForStorage(transactions, WalletStore.state.utxos as Cardano.Utxo[]);
+    const ids = new Set<string>();
+    for (const row of rows) {
+      if (!row.id || !/^[0-9a-f]{64}$/i.test(row.id) || ids.has(row.id) ||
+          !Array.isArray(row.utxo?.inputs) || !Array.isArray(row.utxo?.outputs)) {
+        throw new Error('Invalid transaction in history snapshot');
+      }
+      ids.add(row.id);
+    }
+
+    const db = await this.getDb();
+    const history = db.table('transactions');
+    const sync = db.table('sync');
+    await db.transaction('rw', history, sync, async () => {
+      const checkpoint = await sync.get(1);
+      if (checkpoint?.height > block.height) throw new Error('Newer checkpoint already committed');
+      // A pending send may arrive while the server is preparing the snapshot.
+      // Keep it until confirmed, retaining its body on a thin confirmation.
+      const pending = await history.filter(tx => tx.pending === true).toArray();
+      const pendingById = new Map(pending.map(tx => [tx.id, tx]));
+      const next = rows.map(row => mergeTxRecord(pendingById.get(row.id), row));
+      next.push(...pending.filter(tx => !ids.has(tx.id)));
+      assertCurrent();
+      await history.clear();
+      if (next.length) await history.bulkPut(next);
+      await sync.put({ ...block, id: 1 });
+      assertCurrent();
+    });
   }
 
   async setLastSyncInfo(tip: Tip): Promise<void> {
@@ -1778,6 +2026,8 @@ export class WalletBg {
     // so a payment-key allowlist can never return the user's own listings. With it configured,
     // the server resolves by stake address and classifyUtxoAddress filters client-side.
     if (this.listedScriptHashes().size > 0) return [];
+    // Same for an allowlisted dApp staking contract: a script hash is never a payment key hash.
+    if (this.dappStakingScriptHashes().size > 0) return [];
     return this.derivePaymentCredentials();
   }
 
@@ -4430,9 +4680,4 @@ export class WalletBg {
     return db;
   }
 
-}
-
-export function alarmListener(_alarm) {
-  // No-op: Xerberus risk-refresh alarm removed. Kept (exported + registered) because
-  // walletManager.service.ts relies on this reference for addListener/removeListener.
 }

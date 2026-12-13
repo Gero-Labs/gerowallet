@@ -20,6 +20,7 @@ const Staking = lazyPage(() => import("@/modules/staking/Staking.vue"));
 const DappConnect = () => import("@/popup/modules/views/DappConnect.vue");
 const DappSignData = () => import('@/popup/modules/views/DappSignData.vue');
 const SignTx = () => import('@/popup/modules/views/SignTx.vue');
+const SignTxs = () => import('@/popup/modules/views/SignTxs.vue');
 const Cashback = lazyPage(() => import("@/modules/cashback/Cashback.vue"));
 const MediaPlayer = lazyPage(() => import("@/modules/media-player/MediaPlayer.vue"));
 const Swap = lazyPage(() => import('@/modules/swap/Swap.vue'));
@@ -99,7 +100,8 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/market',
-    redirect: '/?view=all',
+    // PortfolioPage's validViews has no 'all': the Market view is 'market'.
+    redirect: '/?view=market',
   },
   {
     path: '/swap',
@@ -374,6 +376,15 @@ const routes: RouteRecordRaw[] = [
     path: '/sign-tx',
     name: 'sign-tx',
     component: SignTx,
+    meta: {
+      layout: PopupLayout,
+      requiresAuth: true,
+    },
+  },
+  {
+    path: '/sign-txs',
+    name: 'sign-txs',
+    component: SignTxs,
     meta: {
       layout: PopupLayout,
       requiresAuth: true,

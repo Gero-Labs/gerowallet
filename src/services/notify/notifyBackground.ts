@@ -11,6 +11,7 @@
 // inside reassert(): with the browser switch off, nothing subscribes.
 
 import { debugLog } from '@/utils/debug';
+import { localeLanguage } from '@/plugins/i18n.config';
 import { geroStore, walletsLoaded } from '@/stores/geroStore';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
 import { walletStore } from '@/stores/walletStore';
@@ -116,7 +117,7 @@ async function storedLocale(): Promise<string> {
   try {
     const saved = (await chrome.storage.local.get('geroStore')) as Record<string, { config?: { locale?: string } } | undefined>;
     // Normalized once here, so rendering, registration and device recovery all
-    // see the same ready locale ('us' | 'de' | 'es', anything else is 'us').
+    // see the same ready locale (a key of READY_LANGUAGES; anything else is 'us').
     return pushLocale(saved?.['geroStore']?.config?.locale);
   } catch { return 'us'; }
 }
@@ -317,7 +318,7 @@ async function installedNetworks(): Promise<string[]> {
 /** Offer a verified announcement to open pages as a snackbar. Never a system notification. */
 async function presentAnnouncement(item: StoredAnnouncement): Promise<boolean> {
   const locale = pushLocale(await storedLocale());
-  const text = item.document.content[locale === 'us' ? 'en' : locale] ?? item.document.content['en'];
+  const text = item.document.content[localeLanguage(locale)] ?? item.document.content['en'];
   if (!text) return false;
   const id = item.document.id;
   const path = `/?announcement=${id}`;

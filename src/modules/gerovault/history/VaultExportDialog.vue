@@ -30,10 +30,10 @@
       <div class="glass-tier vault-export__options">
         <div class="vault-export__option">
           <span class="vault-export__option-label">
-            {{ $t('gerovault.export.memos') }}
-            <InfoTooltip :label="$t('gerovault.export.memos')" :text="$t('gerovault.export.memosAbout')" />
+            {{ $t('gerovault.export.metadata') }}
+            <InfoTooltip :label="$t('gerovault.export.metadata')" :text="$t('gerovault.export.memosAbout')" />
           </span>
-          <v-switch v-model="memos" color="primary" density="compact" hide-details inset :aria-label="$t('gerovault.export.memos')" data-test="vault-export-memos" />
+          <v-switch v-model="memos" color="primary" density="compact" hide-details inset :aria-label="$t('gerovault.export.metadata')" data-test="vault-export-memos" />
         </div>
         <div class="vault-export__option">
           <span class="vault-export__option-label">
@@ -58,6 +58,7 @@
         </div>
       </div>
 
+      <span v-if="rows.some(r => r.publicMessage?.length)" class="t-caption vault-export__text">{{ $t('publicMessage.exports') }}</span>
       <!-- What the file holds, before it is written. -->
       <dl class="glass-tier vault-export__summary" data-test="vault-export-summary">
         <div class="vault-export__row"><dt>{{ $t('gerovault.export.stat.reconciled') }}</dt><dd class="g-mono" data-test="vault-export-reconciled">{{ $t('gerovault.export.stat.ofTotal', { n: summary.reconciled, total: summary.total }) }}</dd></div>
@@ -106,8 +107,9 @@ import { downloadRecoveryFile } from '@/modules/gerovault/recovery/exportRecord'
 import { tokenName } from '@/modules/gerovault/spend/display';
 import type { HistoryProposal } from './historyDisplay';
 import type { LedgerEntry } from './ledger';
+import type { MetadataNote } from './transactionMetadata';
 import {
-  GERO_CSV_HEADER,
+  geroCsvHeader,
   KOINLY_HEADER,
   exportFileName,
   exportRows,
@@ -132,7 +134,7 @@ const props = defineProps<{
   entries: ReadonlyMap<string, LedgerEntry>;
   proposals: ReadonlyMap<string, HistoryProposal>;
   /** The owners' notes by transaction id (GV-114). */
-  notes?: ReadonlyMap<string, readonly { readonly credential: string; readonly text: string; readonly reference?: string }[]>;
+  notes?: ReadonlyMap<string, readonly MetadataNote[]>;
   /** More history pages to read. */
   more: boolean;
   /** Reads every remaining page and waits for this device to read their transactions. */
@@ -180,7 +182,7 @@ const subtitle = computed(() => t('gerovault.export.subtitle', {
 /** ADA has no snapshot price either: every value cell is empty, so ADA leads the list. */
 const unpricedNames = computed(() => ['ADA', ...unpricedTokens(rows.value).map(tk => tokenName(tk) || `${tk.policyId.slice(0, 8)}…`)].join(', '));
 const headerPreview = computed(() => {
-  if (format.value === 'gero_csv') return GERO_CSV_HEADER.join(', ');
+  if (format.value === 'gero_csv') return geroCsvHeader(rows.value, options.value).join(', ');
   if (format.value === 'koinly_csv') return KOINLY_HEADER.join(', ');
   return 'format, vaultId, network, exportedAt, tipHeight, settledDepth, finalDepth, options, summary, rows[]';
 });

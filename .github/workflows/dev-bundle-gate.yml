@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           cache: 'npm'
@@ -127,7 +127,7 @@ jobs:
         run: npx vitest run src/modules/dashboard/components/CollateralTab.runtime.spec.ts src/modules/dashboard/components/CollateralTab.spec.ts src/shared/composables/useTransactionSigning.spec.ts
 
       - name: Submit API settings and routing
-        run: npx vitest run src/shared/utils/submitApiConfig.spec.ts src/chrome/submitApiStore.spec.ts src/chrome/submitRouter.spec.ts src/shared/utils/txErrors.spec.ts src/db/loaders/walletLoader.spec.ts src/chrome/submitRouting.walletBg.spec.ts src/chrome/submitApiSettings.spec.ts src/stores/featureFlagsStore.spec.ts src/shared/composables/useFeatureNotifications.spec.ts src/modules/dashboard/composables/useSubmitApiForm.spec.ts
+        run: npx vitest run src/shared/utils/submitApiConfig.spec.ts src/chrome/submitApiStore.spec.ts src/chrome/submitRouter.spec.ts src/shared/utils/txErrors.spec.ts src/db/loaders/walletLoader.spec.ts src/chrome/submitRouting.walletBg.spec.ts src/chrome/submitApiSettings.spec.ts src/stores/featureFlagsStore.spec.ts src/shared/composables/useFeatureNotifications.spec.ts src/shared/composables/useFeatureNotifications.unreleased.spec.ts src/modules/dashboard/composables/useSubmitApiForm.spec.ts
 
       - name: Token metadata persistence regressions
         run: npx vitest run src/stores/tokenMetadataPersistence.spec.ts src/utils/storePersistence.spec.ts
@@ -177,13 +177,14 @@ jobs:
       - name: Background CommonJS interop
         run: npx vitest run scripts/check-background-interop.spec.mjs
 
-      # i18n parity. vue-i18n renders English (or the raw key) for a missing
-      # translation and its warnings are silenced, so a key added to us.ts
-      # without de/es ships unseen. These fail on a missing key, placeholder or
-      # plural drift in any READY_LANGUAGES locale, and on advice-worded
-      # Copilot narration in any language.
-      - name: i18n parity and Copilot no-advice copy
-        run: npx vitest run src/plugins/i18n.parity.spec.ts src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
+      # Catch silent English fallback in every ready language, from install
+      # through the page and worker bundles, as well as catalog drift.
+      - name: i18n parity, locale loading and Copilot no-advice copy
+        run: >-
+          npx vitest run --maxWorkers=2
+          src/plugins/i18n.parity.spec.ts src/plugins/i18n.joins.spec.ts src/plugins/localeWiring.spec.ts
+          src/plugins/i18n.runtime.spec.ts src/chrome/installLocale.spec.ts
+          src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
 
       # Design ratchet. Unlike tsc/eslint (see the header note) these gates are
       # green today and may only get greener: audit.mjs fails if any style-debt

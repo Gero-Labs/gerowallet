@@ -13,13 +13,32 @@
  *   received); Net Worth is the leg's value at the time when Nexus has one. A token is named by its
  *   unit, never its ticker: a ticker is anyone's text, and one reading BTC must not import as
  *   bitcoin. The ticker goes in the description.
- * Neither carries memos or proposal titles: those stay on this device.
+ * Public messages and any opted-in owner notes are joined on this device after the read.
+ * Files without these fields retain the base Nexus header. Koinly keeps its fixed columns.
  */
-import { csvCell } from '@/modules/gerovault/history/ledgerExport';
+import { publicMessageText } from '@/shared/utils/cip20';
+import { csvCell } from '@/shared/utils/csvCell';
+import { metadataDescription, notesText, referencesText, type TransactionMetadata } from '@/modules/gerovault/history/transactionMetadata';
 import type { TaxEvent, TaxLeg } from './taxPage';
 import { roundHalfEven } from './taxDecimal';
 
 export type TaxCsvFormat = 'nexus' | 'koinly';
+
+/** A transfer can have the same hash in several vaults. Only annotate the matching wallet. */
+export interface TaxMetadata {
+  readonly wallet: string;
+  /** Only supplied to the exporter after an owner opts in. */
+  readonly byTx?: ReadonlyMap<string, TransactionMetadata>;
+  readonly publicMessages?: ReadonlyMap<string, readonly string[]>;
+}
+
+export function taxMetadataFor(event: Pick<TaxEvent, 'wallet' | 'txHash'>, metadata?: TaxMetadata): TransactionMetadata | undefined {
+  if (!event.txHash || !metadata || metadata.wallet !== event.wallet) return undefined;
+  const hash = event.txHash.toLowerCase();
+  const owner = metadata.byTx?.get(hash);
+  const publicMessage = metadata.publicMessages?.get(hash);
+  return publicMessage ? { ...owner, publicMessage } : owner;
+}
 
 export const NEXUS_TAX_CSV_HEADER = [
   'id', 'wallet', 'txHash', 'blockTime', 'type', 'role', 'direction', 'unit', 'ticker', 'decimals', 'quantityRaw', 'quantity',
@@ -32,23 +51,36 @@ export const KOINLY_TAX_HEADER = [
   'Net Worth Amount', 'Net Worth Currency', 'Label', 'Description', 'TxHash',
 ] as const;
 
+export const NEXUS_METADATA_HEADER = [...NEXUS_TAX_CSV_HEADER, 'memo', 'reference', 'notes', 'tags'] as const;
+
+export function nexusTaxHeader(events: readonly TaxEvent[], metadata?: TaxMetadata): readonly string[] {
+  const base = metadata?.byTx ? NEXUS_METADATA_HEADER : NEXUS_TAX_CSV_HEADER;
+  return metadata?.publicMessages?.size && events.some(e => taxMetadataFor(e, metadata)?.publicMessage?.length)
+    ? [...base, 'public_message'] : base;
+}
+
 const line = (cells: readonly string[]): string => cells.map(csvCell).join(',');
 const text = (value: string | number | null | undefined): string => (value === null || value === undefined ? '' : String(value));
 
-export function nexusTaxCsv(events: readonly TaxEvent[], currency: string): string {
-  const lines: string[] = [line(NEXUS_TAX_CSV_HEADER)];
+function nexusLines(events: readonly TaxEvent[], currency: string, metadata?: TaxMetadata): string[] {
+  const header = nexusTaxHeader(events, metadata);
+  const withMessages = header.includes('public_message');
+  const lines = [line(header)];
   for (const e of events) {
+    const data = taxMetadataFor(e, metadata);
+    const extra = metadata?.byTx ? [data?.memo ?? '', data ? referencesText(data) : '', data ? notesText(data) : '', data?.tags?.join('; ') ?? ''] : [];
+    if (withMessages) extra.push(publicMessageText(data?.publicMessage));
     for (const leg of e.legs) {
       lines.push(line([
         e.id, e.wallet, text(e.txHash), e.blockTime, e.type, e.role, leg.direction, leg.unit, text(leg.ticker), text(leg.decimals),
         leg.quantityRaw, leg.quantity, text(leg.valueAda), leg.valueFiat === null ? '' : roundHalfEven(leg.valueFiat, 2), currency,
         text(leg.priceQuality), text(leg.priceTime), text(e.trade?.tradeKind), e.trade ? e.trade.venues.join(';') : '',
         text(e.reward?.earnedEpoch), text(e.reward?.spendableEpoch), text(e.reward?.rewardType), text(e.reward?.poolId),
-        text(e.transfer?.fromWallet), text(e.transfer?.toWallet),
+        text(e.transfer?.fromWallet), text(e.transfer?.toWallet), ...extra,
       ]));
     }
   }
-  return `${lines.join('\r\n')}\r\n`;
+  return lines;
 }
 
 /** "2025-04-08 09:12:00 UTC", Koinly's date. */
@@ -63,14 +95,14 @@ function koinlyLabel(type: string): string {
   return type === 'REWARD' ? 'reward' : type === 'FEE' ? 'cost' : '';
 }
 
-function description(e: TaxEvent, legs: readonly TaxLeg[]): string {
+function description(e: TaxEvent, legs: readonly TaxLeg[], details: string): string {
   const base = e.reward ? `${e.type} epoch ${e.reward.earnedEpoch}` : e.type;
   const tickers = [...new Set(legs.filter(l => l.unit !== 'lovelace' && l.ticker).map(l => l.ticker as string))];
-  return tickers.length > 0 ? `${base} · ${tickers.join(', ')}` : base;
+  return [base, tickers.join(', '), details].filter(Boolean).join(' · ');
 }
 
 /** Koinly's file for one wallet (`wallet`, its stake address): that wallet's events only. */
-export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wallet: string): string {
+function koinlyLines(events: readonly TaxEvent[], currency: string, wallet: string, metadata?: TaxMetadata): string[] {
   const lines: string[] = [line(KOINLY_TAX_HEADER)];
   const worth = (legs: readonly TaxLeg[]): [string, string] => {
     if (legs.length === 0 || legs.some(l => l.valueFiat === null)) return ['', ''];
@@ -81,11 +113,13 @@ export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wall
     if (e.wallet !== wallet || e.type === 'REWARD_WITHDRAWAL' || e.legs.length === 0) continue;
     const date = koinlyDate(e.blockTimeUnix);
     const label = koinlyLabel(e.type);
+    const data = taxMetadataFor(e, metadata);
+    const details = data ? metadataDescription(data) : '';
     const sent = e.legs.filter(l => l.direction === 'out');
     const received = e.legs.filter(l => l.direction === 'in');
     if (e.type === 'TRADE' && sent.length === 1 && received.length === 1) {
       const [amount, ccy] = worth(sent);
-      lines.push(line([date, sent[0].quantity, koinlyCurrency(sent[0]), received[0].quantity, koinlyCurrency(received[0]), '', '', amount, ccy, label, description(e, e.legs), text(e.txHash)]));
+      lines.push(line([date, sent[0].quantity, koinlyCurrency(sent[0]), received[0].quantity, koinlyCurrency(received[0]), '', '', amount, ccy, label, description(e, e.legs, details), text(e.txHash)]));
       continue;
     }
     for (const leg of e.legs) {
@@ -95,15 +129,29 @@ export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wall
         date,
         out ? leg.quantity : '', out ? koinlyCurrency(leg) : '',
         out ? '' : leg.quantity, out ? '' : koinlyCurrency(leg),
-        '', '', amount, ccy, label, description(e, [leg]), text(e.txHash),
+        '', '', amount, ccy, label, description(e, [leg], details), text(e.txHash),
       ]));
     }
   }
-  return `${lines.join('\r\n')}\r\n`;
+  return lines;
 }
 
-export function taxCsv(format: TaxCsvFormat, events: readonly TaxEvent[], currency: string, wallet: string): string {
-  return format === 'koinly' ? koinlyTaxCsv(events, currency, wallet) : nexusTaxCsv(events, currency);
+/** Count records before joining them. A quoted memo can itself contain line breaks. */
+export function taxCsvFile(format: TaxCsvFormat, events: readonly TaxEvent[], currency: string, wallet: string, metadata?: TaxMetadata) {
+  const lines = format === 'koinly' ? koinlyLines(events, currency, wallet, metadata) : nexusLines(events, currency, metadata);
+  return { text: `${lines.join('\r\n')}\r\n`, rowCount: lines.length - 1 };
+}
+
+export function taxCsv(format: TaxCsvFormat, events: readonly TaxEvent[], currency: string, wallet: string, metadata?: TaxMetadata): string {
+  return taxCsvFile(format, events, currency, wallet, metadata).text;
+}
+
+export function nexusTaxCsv(events: readonly TaxEvent[], currency: string, metadata?: TaxMetadata): string {
+  return taxCsv('nexus', events, currency, '', metadata);
+}
+
+export function koinlyTaxCsv(events: readonly TaxEvent[], currency: string, wallet: string, metadata?: TaxMetadata): string {
+  return taxCsv('koinly', events, currency, wallet, metadata);
 }
 
 /** A moment's day in the window's time zone, "2025-04-06". */

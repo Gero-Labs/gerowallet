@@ -124,7 +124,7 @@ onBeforeUnmount(() => stopRefresh());
 <style scoped>
 .buy-sell-volume {
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   padding: 12px;
 }
 

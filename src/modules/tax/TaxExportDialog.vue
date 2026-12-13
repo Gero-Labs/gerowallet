@@ -17,7 +17,7 @@
             @click="format = f"
           >
             <span class="t-body tax-export__strong">{{ $t(`tax.export.${f}`) }}</span>
-            <span class="g-mono tax-export__hint">{{ $t(f === 'koinly' ? `tax.${subject}.export.koinlyHint` : 'tax.export.nexusHint') }}</span>
+            <span class="g-mono tax-export__hint">{{ $t(f === 'koinly' ? `tax.${subject}.export.koinlyHint` : 'tax.export.nexusHint', { count: nexusHeader.length }) }}</span>
           </button>
         </div>
       </div>
@@ -28,15 +28,25 @@
         <div class="tax-export__row"><dt>{{ $t('tax.export.rows') }}</dt><dd class="g-mono" data-test="tax-export-rows">{{ $t('tax.export.rowsValue', { rows: rowCount, events: eventCount }) }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('tax.coverage.noPrice') }}</dt><dd class="g-mono">{{ $t('tax.export.emptyCell', { n: summary.coverage.noPriceLegs }) }}</dd></div>
         <div class="tax-export__row"><dt>{{ $t('tax.coverage.unclassified') }}</dt><dd class="g-mono">{{ summary.coverage.unclassified }}</dd></div>
-        <div class="tax-export__row"><dt>{{ $t('tax.export.memos') }}</dt><dd class="g-mono">{{ $t('tax.export.memosNo') }}</dd></div>
+        <div v-if="subject === 'vault'" class="tax-export__row">
+          <dt>{{ $t('gerovault.export.metadata') }}</dt>
+          <dd>
+            <v-switch v-model="includeMetadata" :disabled="!hasMetadata" color="primary" density="compact" hide-details inset :aria-label="$t('gerovault.export.metadata')" data-test="tax-export-metadata" />
+          </dd>
+        </div>
+        <div v-else class="tax-export__row"><dt>{{ $t('tax.export.memos') }}</dt><dd class="g-mono">{{ $t('tax.export.memosNo') }}</dd></div>
       </dl>
+      <p v-if="nexusHeader.includes('public_message')" class="t-caption tax-export__text">{{ $t('publicMessage.exports') }}</p>
+      <p v-if="subject === 'vault'" class="t-caption tax-export__text" data-test="tax-export-metadata-about">
+        {{ $t(hasMetadata ? 'tax.vault.export.metadata' : 'tax.vault.export.noMetadata', { vault: names[0] }) }}
+      </p>
 
       <!-- Both first lines are laid out in one cell and only the chosen one shows, so switching
            formats never changes the dialog's height. -->
       <div v-if="detailsVisible" class="glass-tier tax-export__preview" data-test="tax-export-header">
         <span class="t-label">{{ $t('tax.export.firstLine') }}</span>
         <span class="tax-export__headers">
-          <span v-for="f in FORMATS" :key="f" class="g-mono tax-export__hint" :class="{ 'tax-export__hidden': format !== f }" :aria-hidden="format !== f">{{ HEADERS[f] }}</span>
+          <span v-for="f in FORMATS" :key="f" class="g-mono tax-export__hint" :class="{ 'tax-export__hidden': format !== f }" :aria-hidden="format !== f">{{ (f === 'nexus' ? nexusHeader : KOINLY_TAX_HEADER).join(', ') }}</span>
         </span>
       </div>
 
@@ -59,7 +69,7 @@
 <script setup lang="ts">
 /**
  * The tax CSV (`taxCsv.ts`), written on this device from every page already read: Nexus's own
- * columns, or Koinly's universal format. Memos and proposal titles never go into it.
+ * columns, or Koinly's universal format. Vault metadata requires a fresh opt-in per download.
  */
 import { computed, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -69,7 +79,7 @@ import GNote from '@/shared/components/GNote.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { downloadRecoveryFile } from '@/modules/gerovault/recovery/exportRecord';
-import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, taxCsv, taxFileName, type TaxCsvFormat } from './taxCsv';
+import { KOINLY_TAX_HEADER, nexusTaxHeader, taxCsvFile, taxFileName, type TaxCsvFormat, type TaxMetadata } from './taxCsv';
 import { windowDays } from './taxDisplay';
 import type { TaxPage } from './taxPage';
 import { allEvents, type TaxSummary } from './taxSummary';
@@ -92,6 +102,7 @@ const props = defineProps<{
   titleLabel: string;
   pages: readonly TaxPage[];
   summary: TaxSummary;
+  metadata?: TaxMetadata;
   /** A test hands the file in here instead of downloading it. */
   save?: (bytes: Uint8Array, fileName: string) => void;
 }>();
@@ -103,13 +114,18 @@ const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer
 const format = ref<TaxCsvFormat>('nexus');
 const problem = ref(false);
 
-/** The CSV files' line end. */
-const CRLF = String.fromCharCode(13, 10);
-const HEADERS: Readonly<Record<TaxCsvFormat, string>> = { nexus: NEXUS_TAX_CSV_HEADER.join(', '), koinly: KOINLY_TAX_HEADER.join(', ') };
 const events = computed(() => allEvents(props.pages));
-/** The file as it would be written now: its rows and events are counted from it, per format. */
-const text = computed(() => taxCsv(format.value, events.value, props.summary.currency, props.wallet));
-const rowCount = computed(() => text.value.split(CRLF).filter(Boolean).length - 1);
+const includeMetadata = ref(false);
+const hasMetadata = computed(() => props.subject === 'vault' && props.metadata?.wallet === props.wallet
+  && events.value.some(e => e.wallet === props.wallet && e.txHash && props.metadata?.byTx?.has(e.txHash.toLowerCase())));
+const selectedMetadata = computed<TaxMetadata | undefined>(() => {
+  if (!props.metadata || props.metadata.wallet !== props.wallet) return undefined;
+  if (includeMetadata.value && hasMetadata.value) return props.metadata;
+  return { wallet: props.wallet, publicMessages: props.metadata.publicMessages };
+});
+const nexusHeader = computed(() => nexusTaxHeader(events.value, selectedMetadata.value));
+const file = computed(() => taxCsvFile(format.value, events.value, props.summary.currency, props.wallet, selectedMetadata.value));
+const rowCount = computed(() => file.value.rowCount);
 const eventCount = computed(() => (format.value === 'koinly' ? events.value.filter(e => e.wallet === props.wallet).length : events.value.length));
 const days = computed(() => windowDays(props.summary.window));
 const subtitle = computed(() => t('tax.export.subtitle', {
@@ -122,7 +138,7 @@ function download(): void {
   problem.value = false;
   try {
     const name = taxFileName(props.fileId, props.label, props.summary.window, format.value, props.names.length - 1, props.subject === 'vault' ? 'gerovault' : 'gero');
-    (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(text.value), name);
+    (props.save ?? downloadRecoveryFile)(new TextEncoder().encode(file.value.text), name);
     emit('close');
   } catch {
     problem.value = true;

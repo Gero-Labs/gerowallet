@@ -21,6 +21,19 @@
  * - `LEDGER`: signing on the Ledger failed; `detail` is the Ledger code (`LedgerVaultErrorCode`).
  * - `KEYSTONE`: signing on the Keystone failed; `detail` is the Keystone code (`KeystoneVaultErrorCode`).
  * - `TREZOR`: signing on the Trezor failed; `detail` is the Trezor code (`TrezorVaultErrorCode`).
+ * - `SCRIPT_DATA_MISMATCH`: a DUST operation's redeemers, rebuilt here, do not give the script data
+ *   hash the owners signed (or there is no cost model to check it with).
+ * - `OPERATION_UNAVAILABLE`: the vault's network has no DUST mapping validator in this release.
+ * - `STAKE_ALREADY_REGISTERED`, `STAKE_NOT_REGISTERED`: the stake credential's state on chain does
+ *   not allow the operation (registering twice; a DUST registration before the stake one).
+ * - `DUST_ALREADY_REGISTERED`: a DUST registration for this stake credential already exists; the
+ *   wallet never builds a second one. `DUST_NOT_REGISTERED`: there is none to remove.
+ * - `INVALID_DUST_ADDRESS`: not a DUST address of the vault's network.
+ * - `NO_COLLATERAL`: the proposer's wallet has no ADA-only UTxO to put up as collateral.
+ * - `SCRIPT_EVALUATION_FAILED`: a DUST operation's scripts failed the chain's evaluator, it could not
+ *   be reached, or it measured more than the declared budgets. Nothing is offered for signing.
+ * - `CHAIN_STATE_UNAVAILABLE`: the stake account or the DUST registrations could not be read again
+ *   right before building or submitting; nothing is built or submitted on a stale read.
  */
 export type VaultSpendErrorCode =
   | 'VAULT_INVALID'
@@ -46,7 +59,17 @@ export type VaultSpendErrorCode =
   | 'KEY_MISMATCH'
   | 'LEDGER'
   | 'KEYSTONE'
-  | 'TREZOR';
+  | 'TREZOR'
+  | 'SCRIPT_DATA_MISMATCH'
+  | 'OPERATION_UNAVAILABLE'
+  | 'STAKE_ALREADY_REGISTERED'
+  | 'STAKE_NOT_REGISTERED'
+  | 'DUST_ALREADY_REGISTERED'
+  | 'DUST_NOT_REGISTERED'
+  | 'INVALID_DUST_ADDRESS'
+  | 'NO_COLLATERAL'
+  | 'SCRIPT_EVALUATION_FAILED'
+  | 'CHAIN_STATE_UNAVAILABLE';
 
 export class VaultSpendError extends Error {
   readonly code: VaultSpendErrorCode;

@@ -36,7 +36,24 @@ type StoreSubscribedMessage = {
   storeName: string;
 };
 
-type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage | StoreSubscribedMessage;
+/**
+ * Part of the worker's startup snapshot: bulk fields the page reads from the store cache (IndexedDB)
+ * instead of the port, each with the fingerprint of the cached copy the worker holds (storeMessagingBg.ts).
+ */
+type StoreRefsMessage = {
+  type: 'STORE_REFS';
+  storeName: string;
+  refs: Record<string, string>;
+};
+
+/** Ask the worker for fields the page could not read from the store cache. */
+type StoreFetchMessage = {
+  type: 'STORE_FETCH';
+  storeName: string;
+  fields: string[];
+};
+
+type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage | StoreSubscribedMessage | StoreRefsMessage | StoreFetchMessage;
 
 /**
  * How long a page waits, after subscribing, for anything at all on its port. The worker answers every
@@ -55,10 +72,12 @@ type ChunkBuffer = {
 };
 
 type StoreSubscriber = (updates: Record<string, unknown>) => void;
+type StoreRefsHandler = (refs: Record<string, string>) => void;
 
 export class StoreMessagingService {
   private port: chrome.runtime.Port | null = null;
   private subscribers = new Map<string, Set<StoreSubscriber>>();
+  private refsHandlers = new Map<string, StoreRefsHandler>();
   private subscribedStores = new Set<string>(); // Track which stores we're subscribed to
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
@@ -200,6 +219,13 @@ export class StoreMessagingService {
       case 'STORE_UPDATE_CHUNK':
         this.handleChunk(message);
         break;
+      case 'STORE_REFS':
+        try {
+          this.refsHandlers.get(message.storeName)?.(message.refs);
+        } catch (error) {
+          console.error(`Error in store refs handler for ${message.storeName}:`, error);
+        }
+        break;
     }
   }
 
@@ -255,28 +281,42 @@ export class StoreMessagingService {
   /**
    * Subscribe to store updates (browser context)
    */
-  public subscribe(storeName: string, callback: StoreSubscriber): () => void {
+  /**
+   * `onRefs` is for the store that owns the bulk fields: it is handed the fields a snapshot names
+   * instead of sending (STORE_REFS) and reads them from its own cache. One per store.
+   */
+  public subscribe(storeName: string, callback: StoreSubscriber, options: { onRefs?: StoreRefsHandler } = {}): () => void {
+    const { onRefs } = options;
+    if (onRefs) this.refsHandlers.set(storeName, onRefs);
     // Add to local subscribers
     if (!this.subscribers.has(storeName)) {
       this.subscribers.set(storeName, new Set());
     }
     this.subscribers.get(storeName)!.add(callback);
 
+    // Once per store and port. Each STORE_SUBSCRIBE makes the worker send its whole startup
+    // snapshot again, so a second subscriber in the same page (card.ts used to add one to
+    // walletStore) cost every page a second full copy of the store. A later subscriber hears
+    // the updates from here on; the current state is in the store it mirrors.
+    const alreadySubscribed = this.subscribedStores.has(storeName);
     // Track subscribed stores for reconnection
     this.subscribedStores.add(storeName);
 
-    // Notify background that we're interested in this store (non-blocking)
-    const subscribeTimeoutId = setTimeout(() => {
-      this.reconnectTimeouts.delete(subscribeTimeoutId);
-      this.sendMessage({
-        type: 'STORE_SUBSCRIBE',
-        storeName
-      });
-    }, 0);
-    this.reconnectTimeouts.add(subscribeTimeoutId);
+    if (!alreadySubscribed) {
+      // Notify background that we're interested in this store (non-blocking)
+      const subscribeTimeoutId = setTimeout(() => {
+        this.reconnectTimeouts.delete(subscribeTimeoutId);
+        this.sendMessage({
+          type: 'STORE_SUBSCRIBE',
+          storeName
+        });
+      }, 0);
+      this.reconnectTimeouts.add(subscribeTimeoutId);
+    }
 
     // Return unsubscribe function
     return () => {
+      if (onRefs && this.refsHandlers.get(storeName) === onRefs) this.refsHandlers.delete(storeName);
       const storeSubscribers = this.subscribers.get(storeName);
       if (storeSubscribers) {
         storeSubscribers.delete(callback);
@@ -286,6 +326,11 @@ export class StoreMessagingService {
         }
       }
     };
+  }
+
+  /** Ask the worker for the current value of `fields`; the answer arrives as an ordinary update. */
+  public fetchFields(storeName: string, fields: string[]): void {
+    if (fields.length > 0) this.sendMessage({ type: 'STORE_FETCH', storeName, fields });
   }
 
   /**
@@ -366,6 +411,7 @@ export class StoreMessagingService {
 
     // Clear all subscribers
     this.subscribers.clear();
+    this.refsHandlers.clear();
     this.subscribedStores.clear();
     this.chunkBuffers.clear();
 

@@ -43,10 +43,10 @@
     <div class="id-bottom" v-if="description || liveStake">
       <div v-if="description" class="id-desc">{{ description }}</div>
       <div v-if="liveStake" class="id-metrics">
-        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-chart-line</v-icon><strong>{{ formatAdaShort(liveStake) }}</strong> {{ $t('poolOperator.liveStake') }}</span>
-        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-account-group</v-icon><strong>{{ delegators?.toLocaleString() }}</strong> {{ $t('poolOperator.delegators') }}</span>
-        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-cube-outline</v-icon><strong>{{ blocks?.toLocaleString() }}</strong> {{ $t('poolOperator.blocksProduced') }}</span>
-        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-trending-up</v-icon><strong>{{ ros }}%</strong> {{ $t('poolOperator.ros') }}</span>
+        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-chart-line</v-icon><i18n-t keypath="poolOperator.countLabel"><template #count><strong>{{ formatAdaShort(liveStake) }}</strong></template><template #label>{{ $t('poolOperator.liveStake') }}</template></i18n-t></span>
+        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-account-group</v-icon><i18n-t keypath="poolOperator.countLabel"><template #count><strong>{{ delegators?.toLocaleString() }}</strong></template><template #label>{{ $t('poolOperator.delegators') }}</template></i18n-t></span>
+        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-cube-outline</v-icon><i18n-t keypath="poolOperator.countLabel"><template #count><strong>{{ blocks?.toLocaleString() }}</strong></template><template #label>{{ $t('poolOperator.blocksProduced') }}</template></i18n-t></span>
+        <span class="id-metric"><v-icon size="x-small" color="var(--g-text-3)" class="mr-1">mdi-trending-up</v-icon><i18n-t keypath="poolOperator.countLabel"><template #count><strong>{{ ros }}%</strong></template><template #label>{{ $t('poolOperator.ros') }}</template></i18n-t></span>
       </div>
     </div>
   </div>

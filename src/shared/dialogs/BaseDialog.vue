@@ -6,7 +6,7 @@
     :max-width="resolvedWidth"
     :scrollable="scrollable"
     transition="g-dialog-transition"
-    scrim="var(--g-canvas)"
+    scrim="var(--g-scrim)"
     opacity="0.6"
     :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside, 'base-dialog--drawer-lg': drawerLarge }]"
     @after-leave="restoreFocus"
@@ -35,7 +35,7 @@
               class="base-dialog-img-mask"
               :style="{ '--bd-img': cssUrl(img), backgroundColor: imgColor }"
             ></span>
-            <v-img v-else :src="img"  :style="imgStyle"></v-img>
+            <v-img v-else :src="img" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
           </v-avatar>
           <div class="ml-5 mr-3 my-4 g-list-icon" v-if="icon">
             <v-icon style="font-size: 56px" :color="iconColor">{{icon}}</v-icon>
@@ -200,6 +200,13 @@ const props = defineProps({
 
 const emit = defineEmits(['close']);
 
+// The legacy imgStyle filters whiten a header icon for the dark surface
+// (`invert(100%)`); on the light glass that icon vanishes. Such a filter moves to
+// a class instead of an inline style, so the stylesheet can draw it as ink in light
+// (an inline filter would win over any theme rule). Any other style passes through.
+const whitensImg = computed(() => typeof props.imgStyle === 'string' && /invert\(100%\)/.test(props.imgStyle));
+const headerImgStyle = computed(() => (whitensImg.value ? undefined : props.imgStyle));
+
 const { truncate } = filters;
 
 const SIZE_WIDTHS: Record<string, number> = { sm: 420, md: 560, lg: 720, xl: 960 };
@@ -318,6 +325,15 @@ const isDialogOpen = computed({
   margin-top: var(--g-s-1);
 }
 
+/* The whitening filter the dialogs pass as imgStyle (see whitensImg): pale on the
+   dark surface as before, ink on the light glass. */
+.base-dialog-img--pale {
+  filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);
+}
+:root[data-theme='light'] .base-dialog-img--pale {
+  filter: brightness(0);
+  opacity: 0.85;
+}
 .base-dialog-img-mask {
   display: block;
   width: 100%;

@@ -142,6 +142,13 @@
                   <MaxLimitNote v-else-if="maxLimit" v-bind="maxLimit" />
                 </DialogDrawer>
 
+                <!-- Stays editable while Max is recalculated: disabling it there took the focus
+                     away mid-sentence. A message typed meanwhile is priced once that run ends.
+                     The margin is measured: the closed button (36px) plus 8px is the 44px this
+                     step has to spare with one recipient, so no scrollbar appears until the
+                     field is opened. -->
+                <PublicMessageField v-model="publicMessage" :disabled="currentStep !== 1" class="my-1" />
+
                 <!-- Global total: always in the layout so the dialog keeps its height. Empty
                      (dashes) until there is something to build, a shimmer while the fee is
                      being computed, the figures once the transaction is built. -->
@@ -181,6 +188,8 @@
 
           <!-- Step 2: Summary -->
           <v-stepper-window-item :value="2">
+            <!-- Inset like the summary card under it, so the two share their edges. -->
+            <PublicMessage :lines="builtMessage" context="draft" class="mx-3 mb-3" />
             <SummaryStep
               ref="summaryRef"
               :recipients="recipients"
@@ -322,7 +331,14 @@
   </div>
 </template>
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { messageLines, messageMetadata, readPublicMessage } from '@/shared/utils/cip20';
+import { messageFee } from '@/shared/utils/cip20Cbor';
 import { computed, inject, nextTick, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning, type SweepProgress, type SweepStop } from '@/shared/composables/useTransactionSigning';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -429,8 +445,19 @@ async function openReceiveDialog() {
 const currentStep = ref<number>(1);
 const expandedRecipientId = ref<string | null>(null);
 const txValid = ref<boolean>(false);
+const publicMessage = ref('');
+const builtMessage = computed(() => readPublicMessage(tx.value?.auxiliaryData?.blob));
+const messageCurrent = computed(() => {
+  const lines = messageLines(publicMessage.value);
+  const built = builtMessage.value ?? [];
+  return lines.length === built.length && lines.every((line, i) => line === built[i]);
+});
+const messageCost = computed(() => messageFee(messageLines(publicMessage.value), epochParams.value?.minFeeCoefficient ?? 44));
 const isCalculatingMax = ref<boolean>(false);
 let maxRevision = 0;
+let repriceMessageMax = false;
+/** The message changed while a Max calculation was running: what that run built is for an older text. */
+let messageEditedDuringMax = false;
 /** A build is scheduled or in flight: the summary shows a shimmer instead of stale or missing figures. */
 const isBuilding = ref<boolean>(false);
 const feePending = computed(() => isBuilding.value || isCalculatingMax.value);
@@ -488,6 +515,15 @@ watch([() => !!sweepProgress.value, () => !!sweepStop.value], ([running, stopped
   if ((running && !wasRunning) || (stopped && !wasStopped)) {
     void nextTick(() => contentRef.value?.$el?.scrollTo?.({ top: 0 }));
   }
+});
+// Both steps share this scroll area, and step 1 scrolls once the message field is open: a
+// review must start at its top (the message, when there is one), not where step 1 was left.
+// Vuetify's window puts its scroll parent back where it was after a step change, on the next
+// tick and again on the next frame, so the reset is made one frame after that.
+watch(currentStep, () => {
+  void nextTick(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+    contentRef.value?.$el?.scrollTo?.({ top: 0 });
+  })));
 });
 /** A sweep whose payment went out: the dialog shows this instead of closing. */
 const sweepDone = ref<SweepDoneSummary | null>(null);
@@ -576,7 +612,7 @@ function openVault(vaultId: string) {
 }
 
 function isSummaryReady(): boolean {
-  return props.isOpen && currentStep.value === 2 && txValid.value &&
+  return props.isOpen && currentStep.value === 2 && txValid.value && messageCurrent.value &&
     !feePending.value && !walletStore.isLocked &&
     !!summaryRef.value?.isReadyFor(tx.value);
 }
@@ -617,11 +653,14 @@ const {
     if (progress) sweepStop.value = null;
   },
   onInterrupted: (stop) => { sweepStop.value = stop; },
+  onSubmitFailed: () => trackError('send_submit_failed'),
   // The signer asks this right after onSuccess: the dialog stays open exactly when it
   // has a done panel to show, so the two can never disagree.
   closeOnSuccess: () => !sweepDone.value,
   successMessageKey: 'wallet.txSubmittedSuccess',
   onSuccess: (txId) => {
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     // Read off the sweep and payment now: the dialog's state resets behind this.
     if (sweep.value && tx.value) sweepDone.value = sweepDoneSummary(txId, tx.value, sweep.value, ownAddresses());
     // If this send swept rewards (auto-withdraw), zero the local balance so a
@@ -694,7 +733,7 @@ const isWalletEmpty = computed(() => {
 
 const isValid = computed(() => {
   if (currentStep.value === 1) {
-    if (!txValid.value || !tx.value || feePending.value || depositBlock.value) return false;
+    if (!txValid.value || !tx.value || !messageCurrent.value || feePending.value || depositBlock.value) return false;
     return recipients.value.every((r: SendRecipient) => {
       const addr = r.resolvedAddress ?? r.address;
       const rule = rules.recipientRules(loggedWallet.value?.chain, loggedWallet.value?.network);
@@ -720,6 +759,9 @@ const isValid = computed(() => {
 
 const resetData = () => {
   resetState();
+  publicMessage.value = '';
+  repriceMessageMax = false;
+  messageEditedDuringMax = false;
   currentStep.value = 1;
   tx.value = undefined;
   txValid.value = false;
@@ -1159,8 +1201,10 @@ async function buildTx(options?: { selectAll?: boolean }) {
   const confirmed = await confirmedRecipientDecimals();
   const nexusOutputs = recipients.value.map((r: SendRecipient) => recipientToNexusOutput(r, undefined, confirmed));
 
+  const draft = publicMessage.value;
   const request: BuildTxRequest = {
     outputs: nexusOutputs,
+    metadata: messageMetadata(draft),
     changeAddress: keys.value.payment[0].address,
     utxos: nexusInputs(),
     network: loggedWallet.value.network === 'Mainnet' ? 'MAINNET' : 'PREPROD',
@@ -1177,6 +1221,7 @@ async function buildTx(options?: { selectAll?: boolean }) {
 
     // Reconstruct the Cardano.Tx from CBOR for the signing composable
     const transaction = Serialization.Transaction.fromCbor(HexBlob(txCborHex));
+    if (draft !== publicMessage.value) return;
     tx.value = transaction.toCore();
     txValid.value = true;
     debugLog('Built multi-output tx via Nexus:', { txHash: txCborHex.slice(0, 20) + '...', estimated_fee });
@@ -1316,10 +1361,15 @@ async function setMax(recipientId: string, tokenIndex: number) {
     withdrawals: currentRewardWithdrawals(),
   };
 
+  // One message for the whole run: the amount taken off and the text built must be the same
+  // draft. The field stays editable meanwhile, so a later edit makes this run stale.
+  const draft = publicMessage.value;
+  const draftCost = messageCost.value;
+
   try {
     // Step 1: get the max amount preview from /api/tx/max-ada (for UI display)
     const maxResult = await nexusTxApi.calculateMaxAda(maxAdaRequest, loggedWallet.value.network, sweepCallOptions());
-    const maxLovelace = BigInt(maxResult.max_lovelace);
+    const maxLovelace = BigInt(maxResult.max_lovelace) - draftCost;
     const changeMinUtxo = BigInt(maxResult.change_min_utxo);
 
     debugLog('setMax: Nexus max =', Number(maxLovelace) / 1_000_000, 'ADA (fee:', Number(maxResult.estimated_fee) / 1_000_000, ', changeMin:', Number(changeMinUtxo) / 1_000_000, ')');
@@ -1343,8 +1393,8 @@ async function setMax(recipientId: string, tokenIndex: number) {
     }
     recipients.value.splice(recipientIdx, 1, finalRecipient);
 
-    // Step 3: build the tx — send lovelace="0" so Nexus auto-maximizes using
-    // the same calculation as max-ada (no mismatch between two separate computations)
+    // Nexus auto-maximizes a zero output without pricing metadata. For a message
+    // supply the amount after deducting its extra fee, just as shown above.
     let adjustedLovelace: bigint = maxLovelace;
     const tryBuild = async (loveOverride?: string): Promise<void> => {
       // This transaction may be signed: its token amounts convert with confirmed decimals.
@@ -1367,6 +1417,7 @@ async function setMax(recipientId: string, tokenIndex: number) {
 
       const buildRequest: BuildTxRequest = {
         outputs: buildOutputs,
+        metadata: messageMetadata(draft),
         changeAddress: changeAddr,
         utxos: nexusInputs(),
         network: loggedWallet.value.network === 'Mainnet' ? 'MAINNET' : 'PREPROD',
@@ -1375,6 +1426,8 @@ async function setMax(recipientId: string, tokenIndex: number) {
       };
       const { tx_cbor: txCborHex } = await nexusTxApi.buildTransferTx(buildRequest, loggedWallet.value.network, sweepCallOptions());
       const transaction = Serialization.Transaction.fromCbor(HexBlob(txCborHex));
+      // The message was edited while this was built: the run that follows builds the new one.
+      if (draft !== publicMessage.value) return;
       tx.value = transaction.toCore();
       txValid.value = true;
       const outs = tx.value.body.outputs;
@@ -1392,7 +1445,7 @@ async function setMax(recipientId: string, tokenIndex: number) {
     };
 
     try {
-      await tryBuild();
+      await tryBuild(draftCost ? maxLovelace.toString() : undefined);
     } catch (buildErr) {
       // Nexus sometimes disagrees with /api/tx/max-ada about change min-UTxO
       // when native tokens remain in change — parse the shortage and retry with
@@ -1593,6 +1646,8 @@ async function sendEntireWallet(recipientId: string) {
   await setMax(recipientId, 0);
 }
 
+// Counted apart from the reset below, so a dialog mounted already open counts too.
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.isOpen, (val) => {
   if (val) {
     resetData();
@@ -1619,6 +1674,14 @@ const debouncedBuild = debounce(async (recipientEditRevision?: number) => {
 
 async function runBuild(): Promise<void> {
   if (isCalculatingMax.value) return;
+
+  // Adding, shortening or removing a message changes the exact amount Max can send.
+  if (repriceMessageMax) {
+    repriceMessageMax = false;
+    const max = recipients.value.find(r => maxRecipientIds.value.has(r.id));
+    const index = max?.selectedTokens.findIndex(t => t.ticker === nativeTicker.value) ?? -1;
+    if (max && index >= 0) return setMax(max.id, index);
+  }
 
   if (!hasAnyAmount()) {
     txValid.value = false;
@@ -1741,6 +1804,7 @@ async function runBuild(): Promise<void> {
       // Anything Nexus or the client refused for a reason the hints above do not
       // cover: say what it was instead of only greying out Continue.
       buildError.value = friendlyTxError(e);
+      trackError('send_build_failed');
     }
     txValid.value = false;
     // Clear any stale tx so the summary step can't display / the user can't
@@ -1771,7 +1835,7 @@ async function runBuild(): Promise<void> {
               network: loggedWallet.value.network === 'Mainnet' ? 'MAINNET' : 'PREPROD',
               withdrawals: currentRewardWithdrawals(),
             }, loggedWallet.value.network, sweepCallOptions());
-            const maxLovelace = BigInt(maxResult.max_lovelace);
+            const maxLovelace = BigInt(maxResult.max_lovelace) - messageCost.value;
             if (maxLovelace > BigInt(0)) {
               const maxQty = Number(maxLovelace) / 1_000_000;
               const adaIdx = maxRecipient.selectedTokens.findIndex((tk: Token) => tk.ticker === nativeTicker.value);
@@ -1828,8 +1892,26 @@ async function runBuild(): Promise<void> {
   }
 }
 
+watch(publicMessage, () => {
+  repriceMessageMax = maxRecipientIds.value.size > 0;
+  if (isCalculatingMax.value) messageEditedDuringMax = true;
+  txValid.value = false;
+  tx.value = undefined;
+}, { flush: 'sync' });
+
+// The build watcher below is muted while Max is calculated, so an edit made then schedules
+// nothing. Once that run ends, whatever it built is for an older message: build again.
+watch(isCalculatingMax, (calculating) => {
+  if (calculating || !messageEditedDuringMax) return;
+  messageEditedDuringMax = false;
+  txValid.value = false;
+  tx.value = undefined;
+  isBuilding.value = hasAnyAmount();
+  debouncedBuild();
+});
+
 watch(
-  () => recipients.value,
+  [() => recipients.value, publicMessage],
   () => {
     if (isCalculatingMax.value) return;
 

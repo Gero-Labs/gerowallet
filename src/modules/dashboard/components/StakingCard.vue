@@ -18,7 +18,7 @@
                    copy, explorer) has the column's full width and nothing overlaps. -->
               <div class="stk-name-row">
                 <div class="stk-pname">{{ pool ? `[${pool.ticker}] ${pool.name}` : $t('staking.loadingPool') }}</div>
-                <div class="stk-socials">
+                <div class="stk-socials g-ink-in-light">
                   <v-btn v-if="pool?.homepage" icon variant="text" size="x-small" class="stk-soc" :href="pool.homepage" target="_blank" :aria-label="$t('staking.website')">
                     <v-icon size="15">mdi-web</v-icon>
                   </v-btn>
@@ -83,15 +83,21 @@
             </div>
           </div>
 
+          <!-- Status only: the vote delegate is a separate choice, made in Governance. Withdrawing depends on it. -->
+          <div class="stk-vote glass-tier" data-test="staking-vote">
+            <div class="stk-vote-text">
+              <span class="stk-vote-title">{{ voteLabel }}</span>
+              <span class="t-caption">{{ $t(account?.drep_id ? 'staking.voteSeparate' : 'staking.voteMissing') }}</span>
+            </div>
+            <router-link class="stk-vote-link" :to="{ name: 'governanceMe' }">{{ $t(account?.drep_id ? 'staking.voteChange' : 'staking.voteSet') }}</router-link>
+          </div>
+
           <!-- Actions -->
           <div class="stk-acts">
-            <v-btn
-              class="geroButton stk-act stk-act--pri"
-              variant="flat"
-              :disabled="!(Number(account?.withdrawable_amount) > 0)"
-              @click="withdraw"
-            >{{ $t('staking.withdraw') }}</v-btn>
-            <v-btn variant="outlined" class="stk-act stk-act--ghost" @click="unstake">{{ $t('staking.unstake') }}</v-btn>
+            <GButton tier="primary" :disabled="!(Number(account?.withdrawable_amount) > 0)" @click="withdraw">
+              {{ $t('staking.withdraw') }}
+            </GButton>
+            <GButton tier="secondary" @click="unstake">{{ $t('staking.unstake') }}</GButton>
           </div>
         </div>
       </v-col>
@@ -120,12 +126,15 @@
           <div class="stk-chartwrap" v-if="Object.keys(rewardsChartData).length">
             <RewardsChart :chart-data="rewardsChartData" />
           </div>
-          <div v-else class="stk-empty">{{ $t('staking.noRewardsYet') }}</div>
+          <div v-else class="stk-empty">
+            <span>{{ $t('staking.noRewardsYet') }}</span>
+            <span class="t-caption">{{ $t('staking.timelineDesc') }}</span>
+          </div>
         </div>
       </v-col>
     </v-row>
 
-    <UnstakeDialog :is-open="unstakeDialog" @close="closeUnstakeDialog" :tx="unstakeTxData"></UnstakeDialog>
+    <UnstakeDialog @submitted="emit('unstaked')" :is-open="unstakeDialog" @close="closeUnstakeDialog" :tx="unstakeTxData"></UnstakeDialog>
     <!-- Two withdrawal surfaces, one open at a time.
          CIP-1694 blocks a bare withdrawal until the stake key has delegated its
          vote, and `useWithdrawal` raises `withdrawalBlocked` on that branch with
@@ -148,6 +157,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import RewardsChart from './RewardsChart.vue';
 import filters from '@/shared/utils/filters';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import UnstakeDialog from '@/modules/staking/dialogs/UnstakeDialog.vue';
@@ -158,6 +168,8 @@ import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { loadingState } from '@/stores/loading';
 import stakingStoreActions from '@/stores/stakingStore';
+
+const emit = defineEmits(['unstaked']);
 
 // Use the unstake and withdrawal composables
 const { txData: unstakeTxData, unstakeDialog, unstake, closeUnstakeDialog } = useUnstake();
@@ -198,6 +210,18 @@ const nextRewards = computed(() => {
     payEpoch: tip.epoch + 1,
     earnedEpoch: tip.epoch - 1,
   };
+});
+
+// The vote delegate, as status: a DRep id, or one of the two predefined options.
+const voteLabel = computed(() => {
+  const drep = walletStore.account?.drep_id;
+  if (!drep) return t('staking.voteNone');
+  const name = drep === 'drep_always_abstain'
+    ? t('governance.status.abstaining.title')
+    : drep === 'drep_always_no_confidence'
+      ? t('governance.status.noConfidence.title')
+      : `${drep.slice(0, 10)}…${drep.slice(-6)}`;
+  return t('staking.voteIs', { name });
 });
 
 const hideZero = ref<boolean>(false);
@@ -287,6 +311,7 @@ onMounted(async () => {
    the portfolio hero cards carry); only layout here. */
 /* Both cards fill their column, so the delegation and rewards cards share one height. */
 .stk-card {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -391,19 +416,26 @@ onMounted(async () => {
 /* ── Stat tiles ── */
 .stk-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }
 
+/* Give the balance its own row when three translated tiles no longer fit. */
+@container (max-width: 25rem) {
+  .stk-stats { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .stk-tile:first-child { grid-column: 1 / -1; }
+}
+
 .stk-tile {
+  overflow-wrap: anywhere;
   /* Translucent raised tier over the glass card (nested tiers are tints,
      not opaque fills — matches the portfolio chart's control tracks). */
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-control);
   padding: 10px 12px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 var(--g-tint-035);
 }
 
 .stk-label {
@@ -487,31 +519,30 @@ onMounted(async () => {
 }
 
 /* ── Actions ── */
-/* Pinned to the card's bottom edge, level with the rewards card beside it. */
+.stk-vote {
+  border-radius: var(--g-r-in, var(--g-r-control));
+  margin-block: var(--g-s-3);
+  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3) var(--g-s-4);
+}
+.stk-vote-text { display: flex; flex-direction: column; flex: 1 1 12rem; gap: var(--g-s-1); min-width: 0; overflow-wrap: anywhere; }
+.stk-vote-title { font-size: 14px; color: var(--g-text-1); }
+.stk-vote-link { overflow-wrap: anywhere; font-size: 13px; font-weight: 600; color: var(--g-accent); text-decoration: underline; }
+.stk-vote-text .t-caption { color: var(--g-text-2); }
+.stk-vote-link:focus-visible { outline: 2px solid var(--g-accent); outline-offset: var(--g-s-1); }
 .stk-acts {
+  flex-wrap: wrap;
   display: flex;
   gap: 8px;
   margin-top: auto;
   padding-top: 14px;
 }
 
-.stk-act {
-  flex: 1;
-  height: 38px !important;
-  border-radius: var(--g-r-control) !important;
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.stk-act--pri {
-  color: var(--g-on-grad) !important;
-}
-
-.stk-act--ghost {
-  border: 1px solid var(--g-hairline-3) !important;
-  color: var(--g-text-2) !important;
-}
+.stk-acts .g-btn { flex: 1 1 auto; }
 
 /* ── Rewards history: total + column chart (RewardsChart) ── */
 .stk-rhead {
@@ -581,6 +612,9 @@ onMounted(async () => {
 }
 
 .stk-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
   padding: 28px 0;
   text-align: center;
   font-size: 13px;

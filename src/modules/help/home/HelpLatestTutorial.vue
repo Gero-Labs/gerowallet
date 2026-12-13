@@ -19,7 +19,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import i18n from '@/plugins/i18n';
-import { helpLocale } from '@/api/help.api';
+import { localeTag } from '@/plugins/i18n.config';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { kindLabelKey } from '../helpContent';
@@ -38,7 +38,7 @@ const { home } = useHelpTracking();
 // The checked-for caption claims a verification, so it needs a published article that carries one.
 const verified = computed(() => {
   const answer = props.tutorial?.answer;
-  const date = formatHelpDate(answer?.lastVerifiedAt, helpLocale(i18n.locale));
+  const date = formatHelpDate(answer?.lastVerifiedAt, localeTag(i18n.locale));
   return props.tutorial?.remote && answer?.testedWalletVersion && date ? t('help.verifiedVersion', { version: answer.testedWalletVersion, date }) : '';
 });
 </script>

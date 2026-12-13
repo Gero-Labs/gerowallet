@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import axios from 'axios';
+import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 
 describe('market-api axios instance', () => {
   beforeEach(() => {
@@ -64,5 +64,75 @@ describe('market-api launchpad feeds (read from the market host, not the Nexus p
       'https://market.example.test/api/v1/market/snekfun',
       'https://market.example.test/api/v1/market/solada',
     ]);
+  });
+});
+
+describe('market-api: a read the proxy refused with 429', () => {
+  beforeEach(() => {
+    vi.stubEnv('VITE_NEXUS_URL', 'https://nexus.example.test');
+    vi.resetModules();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  function refusal(config: InternalAxiosRequestConfig, retryAfter?: string) {
+    const headers = retryAfter === undefined ? {} : { 'retry-after': retryAfter };
+    return new AxiosError('Request failed with status code 429', 'ERR_BAD_REQUEST', config, null,
+      { status: 429, statusText: 'Too Many Requests', headers, config, data: null });
+  }
+
+  /** An adapter that refuses the first `refusals` requests, then answers 200. */
+  function adapterRefusing(refusals: number, retryAfter?: string) {
+    const calls: number[] = [];
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      calls.push(Date.now());
+      if (calls.length <= refusals) throw refusal(config, retryAfter);
+      return { data: 'ok', status: 200, statusText: 'OK', headers: {}, config };
+    });
+    return { adapter, calls };
+  }
+
+  it('asks a GET again once, after the wait the proxy names', async () => {
+    const { marketAxiosInstance } = await import('./market-api');
+    const { adapter, calls } = adapterRefusing(1, '2');
+    const read = marketAxiosInstance.get('/api/market/prices', { adapter });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(read).resolves.toMatchObject({ data: 'ok' });
+    expect(adapter).toHaveBeenCalledTimes(2);
+    expect(calls[1]! - calls[0]!).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it('gives up after one retry', async () => {
+    const { marketAxiosInstance } = await import('./market-api');
+    const { adapter } = adapterRefusing(5, '1');
+    const read = marketAxiosInstance.get('/api/market/prices', { adapter });
+    const outcome = expect(read).rejects.toMatchObject({ response: { status: 429 } });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await outcome;
+    expect(adapter).toHaveBeenCalledTimes(2);
+  });
+
+  it('never repeats a POST', async () => {
+    const { marketAxiosInstance } = await import('./market-api');
+    const { adapter } = adapterRefusing(1, '1');
+    const read = marketAxiosInstance.post('/api/wallet/pnl', {}, { adapter });
+    const outcome = expect(read).rejects.toMatchObject({ response: { status: 429 } });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await outcome;
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits 1 s without a readable Retry-After, and at most 5 s however long it asks', async () => {
+    const { rateLimitWaitMs, RATE_LIMIT_DEFAULT_WAIT_MS, RATE_LIMIT_MAX_WAIT_MS } = await import('./market-api');
+    expect(rateLimitWaitMs(undefined, 0)).toBe(RATE_LIMIT_DEFAULT_WAIT_MS);
+    expect(rateLimitWaitMs('Wed, 21 Oct 2026 07:28:00 GMT', 0)).toBe(RATE_LIMIT_DEFAULT_WAIT_MS);
+    expect(rateLimitWaitMs('0', 0)).toBe(RATE_LIMIT_DEFAULT_WAIT_MS);
+    expect(rateLimitWaitMs('3', 0)).toBe(3_000);
+    expect(rateLimitWaitMs('600', 0)).toBe(RATE_LIMIT_MAX_WAIT_MS);
+    // Spread so retries refused together do not all arrive in the same instant.
+    expect(rateLimitWaitMs('1', 1)).toBeGreaterThan(rateLimitWaitMs('1', 0));
   });
 });
