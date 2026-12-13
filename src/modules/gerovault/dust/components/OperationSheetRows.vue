@@ -1,6 +1,6 @@
 <template>
   <!-- A stake or DUST operation in plain words, every figure read from the bytes being signed. -->
-  <dl class="operation-rows">
+  <dl class="operation-rows glass-tier">
     <div class="operation-rows__row operation-rows__row--lead" data-test="sheet-operation">
       <dt class="t-body">{{ $t('gerovault.dust.sheet.operation') }}</dt>
       <dd class="t-body operation-rows__name">{{ $t(nameKey) }}</dd>
@@ -147,8 +147,9 @@ const collateralText = computed(() => {
   display: flex;
   flex-direction: column;
   margin: 0;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-control);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .operation-rows__row {
   display: flex;
@@ -169,7 +170,7 @@ const collateralText = computed(() => {
   gap: var(--g-s-2);
 }
 .operation-rows__row dt {
-  flex: none;
+  min-width: 0;
 }
 .operation-rows__row dd {
   margin: 0;
@@ -206,5 +207,13 @@ const collateralText = computed(() => {
   margin: 0;
   padding-left: var(--g-s-4);
   color: var(--g-text-2);
+}
+@container (max-width: 420px) {
+  .operation-rows__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--g-s-1);
+  }
+  .operation-rows__row dd { text-align: start; }
 }
 </style>

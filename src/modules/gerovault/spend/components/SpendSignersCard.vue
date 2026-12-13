@@ -1,5 +1,5 @@
 <template>
-  <section class="glass-panel signers-card" :aria-labelledby="headingId" data-test="signers-card">
+  <section class="glass-liquid signers-card" :aria-labelledby="headingId" data-test="signers-card">
     <header class="signers-card__header">
       <h2 :id="headingId" class="t-label signers-card__title">{{ $t('gerovault.spend.signers.title') }}</h2>
       <span class="t-body-sm g-num signers-card__count" data-test="signers-progress">
@@ -70,6 +70,7 @@ const name = (participant: VaultSpendParticipant, i: number) => participantName(
   padding: var(--g-s-4);
 }
 .signers-card__header {
+  flex-wrap: wrap;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -99,7 +100,7 @@ const name = (participant: VaultSpendParticipant, i: number) => participantName(
   border-top: 1px solid var(--g-hairline-1);
 }
 .signers-card__name {
-  flex: 1;
+  flex: 1 1 10rem;
   min-width: 0;
   color: var(--g-text-1);
   overflow-wrap: anywhere;
@@ -110,6 +111,8 @@ const name = (participant: VaultSpendParticipant, i: number) => participantName(
   overflow-wrap: anywhere;
 }
 .signers-card__status {
+  overflow-wrap: anywhere;
+  max-width: 100%;
   padding: 0 var(--g-s-2);
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
