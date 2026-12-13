@@ -1,3 +1,4 @@
+import { publicMessageText } from '@/shared/utils/cip20';
 import { displayLabel } from '@/shared/gerovault/labels';
 import type { NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import type { HistoryProposal } from './historyDisplay';
@@ -83,5 +84,5 @@ export function referencesText(r: TransactionMetadata): string {
 
 /** Koinly has one description column. Tags are already in the original text. */
 export const metadataDescription = (r: TransactionMetadata): string => [
-  r.memo, r.reference, notesText(r), r.publicMessage?.length ? `CIP-20 · ${r.publicMessage.join('\n')}` : '',
+  r.memo, r.reference, notesText(r), r.publicMessage?.length ? `CIP-20 · ${publicMessageText(r.publicMessage)}` : '',
 ].filter(Boolean).join(' · ');

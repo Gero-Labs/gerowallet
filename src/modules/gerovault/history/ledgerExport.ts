@@ -27,6 +27,7 @@ import type { TokenAmount } from '@/shared/gerovault/decode';
 import type { HistoryProposal } from './historyDisplay';
 import type { LedgerEntry } from './ledger';
 import { metadataDescription, metadataOf, notesText, type MetadataNote, type TransactionMetadata } from './transactionMetadata';
+import { publicMessageText } from '@/shared/utils/cip20';
 import { csvCell } from '@/shared/utils/csvCell';
 
 /** Received (DECISION 13): 15 blocks deep. */
@@ -240,7 +241,7 @@ export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: Ex
       '', '', options.memos ? r.reference ?? '' : '', options.memos ? r.memo ?? '' : '',
       options.memos ? notesText(r) : '',
       ...(withTags ? [r.tags?.join('; ') ?? ''] : []),
-      ...(withMessages ? [r.publicMessage?.join('\n') ?? ''] : []),
+      ...(withMessages ? [publicMessageText(r.publicMessage)] : []),
     ])));
   }
   return `${lines.join('\r\n')}\r\n`;

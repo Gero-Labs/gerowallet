@@ -49,9 +49,8 @@ const firstToken = (line: string): string => {
  * paragraph again, and a line break the sender chose stays a line break. Only a cut that shows
  * is undone: an item full to the brim (another wallet's cut inside a word, or ours), or one that
  * ends with the space `messageLines` keeps where the next word would not have fitted. Both are
- * joined with nothing, so what this wallet wrote reads back exactly as it was typed. Items
- * another wallet cut at a space it dropped stay one per line. Display only: what is signed,
- * exported and compared is always the items themselves.
+ * joined with nothing. CIP-20 does not mark explicit breaks, so a chosen break at a full item
+ * can look like a wrap. Keep the original items in signed data and structured JSON exports.
  */
 export function messageParagraphs(lines: readonly string[]): string[] {
   const out: string[] = [];
@@ -65,6 +64,11 @@ export function messageParagraphs(lines: readonly string[]): string[] {
     else out.push(line);
   });
   return out;
+}
+
+/** Plain text for CSV cells, using the same paragraph boundaries as the wallet. */
+export function publicMessageText(lines?: readonly string[]): string {
+  return messageParagraphs(lines ?? []).join('\n');
 }
 
 export function messageMetadata(text: string) {

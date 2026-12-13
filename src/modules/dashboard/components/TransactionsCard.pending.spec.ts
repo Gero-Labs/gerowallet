@@ -125,6 +125,12 @@ describe('transaction history CSV', () => {
     expect(csv).toMatch(/,-1\.250000,ordinary,$/);
   });
 
+  it('removes CIP-20 byte wraps but preserves paragraphs, quotes and Unicode in one cell', async () => {
+    const msg = ['CIP-20 Preprod QA 2013 · GeroWallet public message beyond the ', 'first 64 bytes 🧾', '', 'Test line two, "בדיקה"'];
+    walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { msg } } } }];
+    expect(await exportedHistory()).toContain(',"CIP-20 Preprod QA 2013 · GeroWallet public message beyond the first 64 bytes 🧾\n\nTest line two, ""בדיקה"""');
+  });
+
   it('keeps the four original columns for a history with no readable public messages', async () => {
     walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { enc: '1', msg: ['ciphertext'] } } } }];
     const csv = await exportedHistory();

@@ -419,11 +419,12 @@ describe('taxCsv', () => {
   });
 
   it('exports public messages by transaction and wallet, independently of owner notes', () => {
-    const metadata = { wallet: VAULT_STAKE, publicMessages: new Map([[hash(4), ['=2+2', 'Funding']]]) };
+    const wrapped = 'a'.repeat(60) + ' ';
+    const metadata = { wallet: VAULT_STAKE, publicMessages: new Map([[hash(4), ['=2+2', wrapped, 'Funding']]]) };
     const nexus = nexusTaxCsv(events, 'GBP', metadata);
     expect(nexus.split('\r\n')[0]).toBe([...NEXUS_TAX_CSV_HEADER, 'public_message'].join(','));
-    expect(nexus.split("\"'=2+2\nFunding\"")).toHaveLength(3);
-    expect(koinlyTaxCsv(events, 'GBP', VAULT_STAKE, metadata)).toContain('CIP-20 · =2+2\nFunding');
+    expect(nexus.split(`"'=2+2\n${wrapped}Funding"`)).toHaveLength(3);
+    expect(koinlyTaxCsv(events, 'GBP', VAULT_STAKE, metadata)).toContain(`CIP-20 · =2+2\n${wrapped}Funding`);
     expect(nexusTaxCsv(events, 'GBP', { ...metadata, wallet: 'other' })).not.toContain('Funding');
   });
 

@@ -48,16 +48,17 @@ const NONE: ExportOptions = { memos: false, approvers: false };
 
 describe('the ledger export', () => {
   it('includes public messages separately while keeping owner metadata private', () => {
-    const publicMessage = ['=SUM(1,2)', 'Funding'];
+    const full = '🧾'.repeat(16);
+    const publicMessage = ['=SUM(1,2)', full, 'Funding'];
     const ledger = new Map(entries).set(hash(2), { ...entries.get(hash(2))!, publicMessage });
     const rows = exportRows(history, ledger, proposals, TIP, ALL, names);
     const csv = geroCsv(rows, VAULT_ID, NONE);
     expect(csv.split('\r\n')[0]).toMatch(/,public_message$/);
-    expect(csv).toContain("\"'=SUM(1,2)\nFunding\"");
+    expect(csv).toContain(`"'=SUM(1,2)\n${full}Funding"`);
     const json = geroJson(rows, { vaultId: VAULT_ID, network: 'preprod', exportedAt: 0, tipHeight: TIP }, NONE);
     expect(JSON.parse(json).rows[2].publicMessage).toEqual(publicMessage);
     const koinly = koinlyCsv(rows, NONE, () => '');
-    expect(koinly).toContain('CIP-20 · =SUM(1,2)\nFunding');
+    expect(koinly).toContain(`CIP-20 · =SUM(1,2)\n${full}Funding`);
     for (const file of [csv, json, koinly]) expect(file).not.toContain('HYPERLINK');
   });
 
