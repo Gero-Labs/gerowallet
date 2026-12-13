@@ -1,0 +1,82 @@
+{
+  "note": "Shared by gerowallet (src/chrome/agentBridge/__fixtures__) and gero-agent (src). Change both or neither.",
+  "secretHex": "0102030405060708090a0b0c0d0e0f10",
+  "pairingId": "0a0b0c0d",
+  "code": "0a0b0c0d.aebagbafaydqqcikbmga2dqpca",
+  "keyHex": "0c501dd2bee0669410684bff5e6f6763cedc05dd57e3bb71141a090ba6eb24b5",
+  "session": "0123456789abcdef0123456789abcdef",
+  "frames": [
+    {
+      "dir": "a2w",
+      "n": 1,
+      "body": {
+        "m": "wallet_status"
+      },
+      "frame": {
+        "v": 1,
+        "p": "0a0b0c0d",
+        "s": "0123456789abcdef0123456789abcdef",
+        "n": 1,
+        "body": "{\"m\":\"wallet_status\"}",
+        "mac": "c2b94992bf64a192d50524f287a1e750c67684a875bf90a57a31826aa67105ba"
+      }
+    },
+    {
+      "dir": "a2w",
+      "n": 2,
+      "body": {
+        "m": "list_transactions",
+        "a": {
+          "limit": 5,
+          "cursor": "10"
+        }
+      },
+      "frame": {
+        "v": 1,
+        "p": "0a0b0c0d",
+        "s": "0123456789abcdef0123456789abcdef",
+        "n": 2,
+        "body": "{\"m\":\"list_transactions\",\"a\":{\"limit\":5,\"cursor\":\"10\"}}",
+        "mac": "928904c21a04f6470dc1817f91bfa372b1733df9d187e10d190a2808f7af0a7d"
+      }
+    },
+    {
+      "dir": "w2a",
+      "n": 2,
+      "body": {
+        "ok": false,
+        "code": "SCOPE_DENIED"
+      },
+      "frame": {
+        "v": 1,
+        "p": "0a0b0c0d",
+        "s": "0123456789abcdef0123456789abcdef",
+        "n": 2,
+        "body": "{\"ok\":false,\"code\":\"SCOPE_DENIED\"}",
+        "mac": "3ea8657ad78b76cac959bc713d5342dc548d0803fad53f964c9087ad23507ecf"
+      }
+    },
+    {
+      "dir": "w2a",
+      "n": 1,
+      "body": {
+        "ok": true,
+        "result": {
+          "wallet": {
+            "allowed": true,
+            "locked": false,
+            "name": "Ünïcode ✓"
+          }
+        }
+      },
+      "frame": {
+        "v": 1,
+        "p": "0a0b0c0d",
+        "s": "0123456789abcdef0123456789abcdef",
+        "n": 1,
+        "body": "{\"ok\":true,\"result\":{\"wallet\":{\"allowed\":true,\"locked\":false,\"name\":\"Ünïcode ✓\"}}}",
+        "mac": "3e190c1ce3fe8681bd513b1bd7999c5ef69c9206b20176ef22490e13258b319a"
+      }
+    }
+  ]
+}
