@@ -10,6 +10,7 @@ import { Hash28ByteBase16, Hash32ByteBase16 } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import CopyButton from '@/shared/components/CopyButton.vue';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import GerovaultVault from '@/modules/gerovault/views/GerovaultVault.vue';
 import GerovaultTabPanel from '@/modules/gerovault/views/GerovaultTabPanel.vue';
@@ -122,6 +123,9 @@ describe('the History list', () => {
     expect(address.text().startsWith(DUST_ADDRESS.slice(0, 18))).toBe(true);
     expect(address.text().endsWith(DUST_ADDRESS.slice(-8))).toBe(true);
     expect(address.attributes('title')).toBe(DUST_ADDRESS);
+    expect(address.attributes('aria-hidden')).toBe('true');
+    expect(events[0].get('.g-sr-only').text()).toBe(DUST_ADDRESS);
+    expect(events[0].getComponent(CopyButton).props('value')).toBe(DUST_ADDRESS);
     // No amount on the event: it moves no value of its own.
     expect(events[0].text()).not.toMatch(/ADA|lovelace/);
     // Each row still names its transaction.
