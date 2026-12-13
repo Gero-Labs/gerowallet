@@ -8,23 +8,25 @@ import path from 'node:path';
 export const DEFAULT_LOCALE = 'en';
 
 // Chrome's limits: name 75 characters, description 132 (store-listing.spec.mjs).
-const NAME = 'Gero Wallet: Cardano & Midnight';
+// The name names no chain, so it stays true as chains are added; the summary
+// lists the chains the wallet supports today.
+const NAME = 'Gero Wallet: Multichain Crypto Wallet';
 
 export const STORE_LISTING = {
   en: {
     extName: NAME,
     extNameBeta: `${NAME} (Beta)`,
-    extDescription: 'Non-custodial Cardano and Midnight wallet. Stake, swap, vote and connect to dApps, with Ledger, Trezor or Keystone.',
+    extDescription: 'Non-custodial wallet for Cardano, Bitcoin and Midnight. Stake, swap, vote and connect to dApps, with Ledger, Trezor or Keystone.',
   },
   de: {
     extName: NAME,
     extNameBeta: `${NAME} (Beta)`,
-    extDescription: 'Non-Custodial-Wallet für Cardano und Midnight. Staken, tauschen, abstimmen und dApps verbinden, mit Ledger, Trezor oder Keystone.',
+    extDescription: 'Non-Custodial-Wallet für Cardano, Bitcoin und Midnight: Staking, Tausch, Abstimmungen und dApps, mit Ledger, Trezor oder Keystone.',
   },
   es: {
     extName: NAME,
     extNameBeta: `${NAME} (Beta)`,
-    extDescription: 'Billetera sin custodia para Cardano y Midnight. Haz staking, intercambia, vota y conecta dApps, con Ledger, Trezor o Keystone.',
+    extDescription: 'Billetera sin custodia para Cardano, Bitcoin y Midnight: staking, intercambios, votación y dApps, con Ledger, Trezor o Keystone.',
   },
 };
 
