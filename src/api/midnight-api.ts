@@ -24,6 +24,7 @@ import { registrationNftOf, verifyDustMappingTx, type DustTxExpectation } from '
 import { backendSource, proveOutputs, type TxCborSource } from '@/shared/utils/provenInputs';
 import { TxIntentMismatchError, type TxIntentViolation } from '@/shared/utils/txIntentGuard';
 import { cardanoTwinNetwork, getMidnightEndpoints, nexusMidnightPathFor } from '@/chains/midnight/midnightConfig';
+import { sentBearerToken } from '@/api/nexusRequest';
 import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice.service';
 import { debugLog } from '@/utils/debug';
 import { recoverLostSubmit, type MidnightSubmitWatch } from './midnightSubmitRecovery';
@@ -664,12 +665,6 @@ export interface SubmitNightDustRegistrationResponse {
 
 // Cloudflare in front of Nexus gives up at 100 s, so the edge's 524 normally arrives before this fires.
 const MIDNIGHT_SUBMIT_TIMEOUT_MS = 110_000;
-
-/** The bearer token a refused request sent, so re-authentication never hands that one back. */
-function sentBearerToken(config: AxiosRequestConfig): string | undefined {
-  const header: unknown = config.headers?.Authorization;
-  return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
-}
 
 /**
  * Single shared axios instance — uses the Midnight network's Nexus URL from config.

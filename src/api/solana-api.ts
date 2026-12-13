@@ -8,6 +8,7 @@
  */
 import axios, { AxiosError, AxiosInstance, AxiosRequestConfig } from 'axios';
 import { geroClientHeaders } from '@/chains/midnight/midnightClientVersion';
+import { sentBearerToken } from '@/api/nexusRequest';
 import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice.service';
 import { debugLog } from '@/utils/debug';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
@@ -27,12 +28,6 @@ import {
   type SolanaRemoteAccount,
   type SolanaRemoteSimulation,
 } from '@/chains/solana/solanaNexusAccounts';
-
-/** The bearer token a refused request sent, so re-authentication never hands that one back. */
-function sentBearerToken(config: AxiosRequestConfig): string | undefined {
-  const header: unknown = config.headers?.Authorization;
-  return typeof header === 'string' && header.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined;
-}
 
 export type SolanaNetwork = 'mainnet' | 'devnet';
 

@@ -268,6 +268,40 @@ describe('DUST projection transport', () => {
       expect(DUST_LIGHT_SYNC_REQUESTS_PER_SECOND).toBe(4);
     });
 
+    it('keeps queued starts spaced when a suspended page wakes with several timers due', async () => {
+      vi.useFakeTimers();
+      const now = performance.now.bind(performance);
+      // Timers due before 1 s are processed together when the page can run again.
+      vi.spyOn(performance, 'now').mockImplementation(() => now() === 0 ? 0 : Math.max(1000, now()));
+      const starts: number[] = [];
+      fetchMock.mockImplementation(async () => {
+        starts.push(performance.now());
+        return page(0);
+      });
+      const transport = createDustLightTransport(endpoints, new AbortController().signal);
+      const pages = Array.from({ length: 4 }, () => transport.spends(block, ['12'], 0, 9));
+      await vi.advanceTimersByTimeAsync(2_000);
+      await Promise.all(pages);
+      expect(starts).toEqual([0, 1000, 1250, 1500]);
+    });
+
+    it('cancelling a queued request leaves the next slot available to another transport', async () => {
+      vi.useFakeTimers();
+      fetchMock.mockImplementation(async () => page(0));
+      const controller = new AbortController();
+      const first = createDustLightTransport(endpoints, new AbortController().signal);
+      const cancelled = createDustLightTransport(endpoints, controller.signal);
+      await first.spends(block, ['12'], 0, 9);
+      const pending = expect(cancelled.spends(block, ['12'], 10, 19)).rejects.toThrow('cancelled');
+      const next = first.spends(block, ['12'], 20, 29);
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort(new Error('cancelled'));
+      await pending;
+      await vi.advanceTimersByTimeAsync(150);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await next;
+    });
+
     it('keeps a quiet transport immediate: a lone request does not wait', async () => {
       vi.useFakeTimers();
       fetchMock.mockImplementationOnce(async () => Response.json({ version: 1 }));

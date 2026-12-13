@@ -43,36 +43,49 @@ const PACE_GAP_MS = 1000 / DUST_LIGHT_SYNC_REQUESTS_PER_SECOND;
  * caught up, and one stepped forward would let a burst through.
  */
 const paceNow = (): number => performance.now();
-/** Per light-sync URL: when the next request may start, and a 429's hold (`paceNow` ms). */
-const paces = new Map<string, { next: number; holdUntil: number }>();
-
-/**
- * Wait for this URL's next request slot. Slots are handed out in call order, and a hold
- * placed while a request waits (another request's 429) moves that request past it too.
- */
-async function waitForSlot(url: string, signal: AbortSignal): Promise<void> {
-  const pace = paces.get(url) ?? { next: 0, holdUntil: 0 };
-  paces.set(url, pace);
-  for (;;) {
-    signal.throwIfAborted();
-    const now = paceNow();
-    if (pace.holdUntil > now) {
-      await waitForRetry(pace.holdUntil - now, signal);
-      continue;
-    }
-    const slot = Math.max(now, pace.next);
-    pace.next = slot + PACE_GAP_MS;
-    if (slot === now) return;
-    await waitForRetry(slot - now, signal);
-    if (pace.holdUntil <= paceNow()) return;
-  }
+interface Pace {
+  next: number;
+  tail: Promise<void>;
 }
 
-/** A 429's Retry-After holds every request to this URL, not just the one that got it. */
+const paces = new Map<string, Pace>();
+
+function paceFor(url: string): Pace {
+  let pace = paces.get(url);
+  if (!pace) {
+    pace = { next: 0, tail: Promise.resolve() };
+    paces.set(url, pace);
+  }
+  return pace;
+}
+
+/**
+ * Queue only request starts. Responses can still overlap. Recheck the deadline
+ * after every wake-up in case another response extended it with Retry-After.
+ * Spacing from the actual start prevents a burst when a suspended page resumes.
+ */
+function waitForSlot(url: string, signal: AbortSignal): Promise<void> {
+  const pace = paceFor(url);
+  const slot = pace.tail.then(async () => {
+    for (;;) {
+      signal.throwIfAborted();
+      const now = paceNow();
+      if (now >= pace.next) {
+        pace.next = now + PACE_GAP_MS;
+        return;
+      }
+      await waitForRetry(Math.ceil(pace.next - now), signal);
+    }
+  });
+  // A cancelled caller leaves immediately and consumes no slot when its turn comes.
+  pace.tail = slot.catch(() => {});
+  return withMidnightAbort(slot, signal);
+}
+
+/** A 429's Retry-After holds every request to this URL, not just the one refused. */
 function holdSlots(url: string, milliseconds: number): void {
-  const pace = paces.get(url) ?? { next: 0, holdUntil: 0 };
-  pace.holdUntil = Math.max(pace.holdUntil, paceNow() + milliseconds);
-  paces.set(url, pace);
+  const pace = paceFor(url);
+  pace.next = Math.max(pace.next, paceNow() + milliseconds);
 }
 
 export function resetDustLightSyncPaceForTest(): void {
