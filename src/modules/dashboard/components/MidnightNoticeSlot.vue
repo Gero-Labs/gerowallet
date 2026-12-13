@@ -75,6 +75,7 @@ function say(id: MidnightNoticeId, text: string): void {
   if (sayTimer) return;
   sayTimer = setTimeout(() => {
     sayTimer = null;
+    if (toSay.length === 0) return;
     const order = (id: MidnightNoticeId) => MIDNIGHT_NOTICE_ORDER.indexOf(id);
     const sentences = toSay.sort((a, b) => order(a.id) - order(b.id)).map((item) => item.text);
     announcer.announce(sentences.reduce((first, next) => t('midnight.notice.sequence', { first, next })));
