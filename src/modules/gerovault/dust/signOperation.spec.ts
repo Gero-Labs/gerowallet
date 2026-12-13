@@ -2,6 +2,7 @@
 // and only when it hashes to the record's stake key; the collateral key only when the body's
 // collateral is this wallet's own first address. Keys are generated here.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { Cardano } from '@cardano-sdk/core';
 import { ROLE } from '@/shared/gerovault';
 import { WalletType } from '@/models/types';
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
@@ -13,6 +14,7 @@ import { verifyWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { reviewBundle } from '@/modules/gerovault/spend/review';
 import { fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRecord, type TestOwner } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { buildVaultOperation, type OperationRequest } from './buildOperation';
+import { recordBuiltOperation, wasBuiltHere, type BuiltOperationStorage } from './builtOperations';
 import { dustAddressOf } from './mappingValidator';
 import { witnessPlanOf } from './operations';
 import { COLLATERAL_PERCENTAGE, COST_MODEL_V3, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, measuredEvaluator, ownerOfWallet, type CollateralWallet } from './__fixtures__/dustVault';
@@ -32,9 +34,9 @@ beforeAll(async () => {
   vault = await spendContextOf(records[0]);
 });
 
-async function bundleFor(request: OperationRequest): Promise<UnsignedTxBundle> {
+async function bundleFor(request: OperationRequest, collateralAddress = wallet.address): Promise<UnsignedTxBundle> {
   const funding = fundingTransaction([lovelaceOutput(vault.baseAddress, 25_000_000n)]);
-  const walletFunding = fundingTransaction([lovelaceOutput(wallet.address, 8_000_000n)], 4);
+  const walletFunding = fundingTransaction([lovelaceOutput(collateralAddress, 8_000_000n)], 4);
   const { reader } = testReader([funding, walletFunding]);
   const built = await buildVaultOperation({
     context: vault,
@@ -43,7 +45,7 @@ async function bundleFor(request: OperationRequest): Promise<UnsignedTxBundle> {
     chain: { stakeRegistered: request.kind !== 'stake_register', rewards: 0n, registrations: [] },
     protocolParameters: OPERATION_PARAMS,
     currentSlot: TIP,
-    collateral: { address: wallet.address, utxos: walletFunding.utxos },
+    collateral: { address: collateralAddress, utxos: walletFunding.utxos },
     evaluate: measuredEvaluator,
   });
   return createUnsignedBundle(vault, built, reader.txCbor, 1_700_000_000_000);
@@ -131,13 +133,37 @@ describe('signing an operation in the background', () => {
     expect(proposer.deps.decryptRootKey).not.toHaveBeenCalled();
   });
 
-  it('never puts up this wallet\'s collateral for a transaction another device built', async () => {
+  it('requires the local build record to match both the wallet and the transaction before signing collateral', async () => {
     const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
-    const elsewhere = background(0);
-    elsewhere.deps.builtHere = async () => false;
-    await expect(signVaultBundleFlow({ walletId: elsewhere.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, elsewhere.deps))
+    const { deps, walletRecord } = background(0);
+    const input = { walletId: walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' };
+    const data = new Map<string, unknown>();
+    const storage: BuiltOperationStorage = {
+      get: async key => data.get(key),
+      set: async (key, value) => { data.set(key, value); },
+    };
+    deps.builtHere = (walletId, txId) => wasBuiltHere(walletId, txId, storage);
+    await recordBuiltOperation(walletRecord.id + 1, bundle.txId, storage);
+    await recordBuiltOperation(walletRecord.id, TX_ID, storage);
+    await expect(signVaultBundleFlow(input, deps))
       .rejects.toMatchObject({ code: 'bundle-refused', detail: 'collateral_not_built_here' });
-    expect(elsewhere.deps.decryptRootKey).not.toHaveBeenCalled();
+    expect(deps.decryptRootKey).not.toHaveBeenCalled();
+
+    await recordBuiltOperation(walletRecord.id, bundle.txId, storage);
+    const signed = await signVaultBundleFlow(input, deps);
+    expect(signed.vkeyWitnesses).toHaveLength(3);
+  });
+
+  it('checks the whole first address even for a local proposal with the same payment key', async () => {
+    const first = Cardano.Address.fromBech32(wallet.address).asBase()!;
+    const other = Cardano.Address.fromBech32((await collateralWallet()).address).asBase()!;
+    const differentStake = Cardano.BaseAddress.fromCredentials(
+      Cardano.NetworkId.Testnet, first.getPaymentCredential(), other.getStakeCredential(),
+    ).toAddress().toBech32();
+    const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) }, differentStake);
+    const { deps, walletRecord } = background(0);
+    const signed = await signVaultBundleFlow({ walletId: walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, deps);
+    expect(signed.vkeyWitnesses.map(w => w.vkey)).toEqual([owners[0].keys.payment, owners[0].keys.stake]);
   });
 
   it('refuses a body whose script data hash is not what the worker\'s own cost model gives', async () => {
