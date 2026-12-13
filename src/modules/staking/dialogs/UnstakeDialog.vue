@@ -49,12 +49,12 @@
         </ul>
       </template>
     </v-card-text>
-    <v-card-actions class="unstake-actions glass-actions pa-0" v-if="drepBlocked">
+    <v-card-actions class="unstake-actions pa-0" v-if="drepBlocked">
       <GButton tier="primary" data-test="unstake-set-vote" @click="goToGovernance()">
         {{ $t('staking.voteSet') }}
       </GButton>
     </v-card-actions>
-    <v-card-actions v-if="account && tx && !drepBlocked" class="glass-actions pa-0">
+    <v-card-actions v-if="account && tx && !drepBlocked" class="pa-0">
       <v-form ref="form" v-model="valid" class="unstake-form">
         <TransactionAuthSection
           :wallet-type="loggedWallet?.type"
@@ -122,7 +122,6 @@ import { networkStore } from '@/stores/networkStore';
 import { clearWithdrawableAmount } from '@/shared/utils/autoWithdraw';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useRouter } from 'vue-router';
-import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
 const { t } = useTranslation();

@@ -3,7 +3,7 @@
     <v-row class="align-stretch" no-gutters >
       <!-- ═══ Delegation card ═══ -->
       <v-col cols="12" md="5" class="pa-3 d-flex">
-        <div class="stk-card glass-liquid">
+        <div class="stk-card glass-panel">
           <!-- Header: identity -->
           <div class="stk-head">
             <div class="stk-avatar">
@@ -93,7 +93,7 @@
           </div>
 
           <!-- Actions -->
-          <div class="stk-acts glass-actions">
+          <div class="stk-acts">
             <GButton tier="primary" :disabled="!(Number(account?.withdrawable_amount) > 0)" @click="withdraw">
               {{ $t('staking.withdraw') }}
             </GButton>
@@ -104,7 +104,7 @@
 
       <!-- ═══ Rewards history ═══ -->
       <v-col cols="12" md="7" class="pa-3 d-flex">
-        <div class="stk-card glass-liquid">
+        <div class="stk-card glass-panel">
           <div class="stk-rhead">
             <div class="stk-label">{{ $t('staking.totalEarned') }}</div>
             <div class="stk-rtotal tnum">{{ filters.toCurrency(String(totalEarnedLovelace), false, 2, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network), '', true) }}</div>
@@ -157,7 +157,6 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import RewardsChart from './RewardsChart.vue';
 import filters from '@/shared/utils/filters';
-import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
@@ -306,7 +305,7 @@ onMounted(async () => {
   background: transparent !important;
 }
 
-/* Card boxes: surface comes from the shared .glass-liquid material (same panel
+/* Card boxes: surface comes from the shared .glass-panel material (same panel
    the portfolio hero cards carry); only layout here. */
 /* Both cards fill their column, so the delegation and rewards cards share one height. */
 .stk-card {

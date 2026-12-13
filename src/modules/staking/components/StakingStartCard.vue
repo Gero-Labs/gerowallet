@@ -1,6 +1,6 @@
 <template>
   <!-- The staking card for a wallet that is not staking yet, so every state has one (it was shown only once delegated). -->
-  <section class="ssc glass-liquid" :aria-labelledby="titleId" data-test="staking-start-card">
+  <section class="ssc glass-panel" :aria-labelledby="titleId" data-test="staking-start-card">
     <div class="ssc__col">
       <h2 :id="titleId" class="t-label ssc__eyebrow">{{ $t('staking.yourStaking') }}</h2>
       <div class="ssc__head">
@@ -18,7 +18,7 @@
         </div>
       </dl>
       <p v-if="showDeposit" class="t-caption ssc__note">{{ $t('staking.depositReturned') }}</p>
-      <div class="ssc__actions glass-actions">
+      <div class="ssc__actions">
         <GButton v-if="geroPool" tier="primary" :loading="pending" :disabled="pending" data-test="staking-start-gero" @click="emit('stake-gero')">
           {{ $t('staking.stakeWithGero') }}
         </GButton>
@@ -47,7 +47,6 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, useId } from 'vue';
-import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';

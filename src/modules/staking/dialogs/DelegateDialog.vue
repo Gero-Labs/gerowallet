@@ -75,7 +75,7 @@
         {{ $t('staking.canSwitchPools') }}
       </p>
     </v-card-text>
-    <v-card-actions v-if="pool && account && tx" class="glass-actions pa-0">
+    <v-card-actions v-if="pool && account && tx" class="pa-0">
       <v-form ref="formRef" v-model="valid" class="dlg-form">
         <TransactionAuthSection
           :wallet-type="loggedWallet?.type"
@@ -137,7 +137,6 @@ import { localeTag } from '@/plugins/i18n.config';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
-import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
