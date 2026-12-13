@@ -104,11 +104,7 @@
         :disabled="creatingWalletLoader"
       >
         <template v-slot:label>
-          <span class="t-body">
-            <i18n-t keypath="welcome.agreeToTermsLink">
-              <template #terms><a class="terms-link" @click.stop href="https://gerowallet.io/legal/terms/" target="_blank" rel="noopener">{{ $t('navigation.termsOfService') }}</a></template>
-            </i18n-t>
-          </span>
+          <TermsAgreementLabel />
         </template>
       </v-checkbox>
     </div>
@@ -149,6 +145,7 @@ import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness'
 import { useTranslation } from '@/shared/composables/useTranslation';
 import snackbar from '@/plugins/snackbar';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import TermsAgreementLabel from './TermsAgreementLabel.vue';
 import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface ConnectionPayload {
@@ -437,16 +434,6 @@ const walletCreationStep3 = (): Promise<void> => approval.run(async () => {
   margin-top: var(--g-s-3);
   padding: var(--g-s-1) var(--g-s-2);
   border-radius: var(--g-r-card);
-}
-
-// The accent, not the browser's purple link colour.
-.terms-link {
-  color: var(--g-accent);
-  text-underline-offset: 2px;
-
-  &:hover {
-    text-decoration-thickness: 2px;
-  }
 }
 
 .wallet-name-field {

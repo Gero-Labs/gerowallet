@@ -9555,4 +9555,10 @@ export default {
   "dappStaked.stakedIn": "ステーク中 · {dapp}",
   "dappStaked.unstakeHint": "これらのトークンは{dapp}のコントラクトが保有しています。送信するには、{dapp}でステークを解除してください。",
   "dappStaked.adaUnstakeHint": "このADAは{dapp}のコントラクトが保有しています。送信するには、{dapp}でステークを解除してください。",
+  "midnight.upgrade.announcement": "{title}。{message}",
+  "midnight.notice.sequence": "{first}{next}",
+  "help.reader.walletVersion": "{brand}{version}",
+  "market.poolTvl": "{dex} · TVL：{amount} {symbol}",
+  "poolOperator.bidirectional": "双方向",
+  "market.volumeShort": "出来高",
 };

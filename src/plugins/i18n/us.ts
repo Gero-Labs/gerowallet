@@ -9904,4 +9904,10 @@ export default {
   'dappStaked.stakedIn': 'Staked · {dapp}',
   'dappStaked.unstakeHint': 'These tokens are held by {dapp}\'s contract. Unstake them in {dapp} to send them.',
   'dappStaked.adaUnstakeHint': 'This ADA is held by {dapp}\'s contract. Unstake it in {dapp} to send it.',
+  'midnight.upgrade.announcement': '{title}. {message}',
+  'midnight.notice.sequence': '{first} {next}',
+  'help.reader.walletVersion': '{brand} {version}',
+  'market.poolTvl': '{dex} · TVL {amount} {symbol}',
+  'poolOperator.bidirectional': 'Bi',
+  'market.volumeShort': 'Vol',
 }

@@ -49,7 +49,7 @@
         <span>{{ $t('market.time') }}</span>
         <span>{{ $t('market.type') }}</span>
         <span class="text-right">{{ $t('common.labelParens', { label: $t('market.price'), value: currencySymbol }) }}</span>
-        <span class="text-right">Vol ({{ currencySymbol }})</span>
+        <span class="text-right">{{ $t('common.labelParens', { label: $t('market.volumeShort'), value: currencySymbol }) }}</span>
         <span class="text-right">{{ $t('market.dex') }}</span>
       </div>
       <div class="trades-body">

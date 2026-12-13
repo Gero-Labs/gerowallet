@@ -9797,4 +9797,10 @@ export default {
   'dappStaked.stakedIn': 'Gestakt · {dapp}',
   'dappStaked.unstakeHint': 'Diese Token liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
   'dappStaked.adaUnstakeHint': 'Diese ADA liegen im Vertrag von {dapp}. Holen Sie sie in {dapp} aus dem Staking, um sie zu senden.',
+  'midnight.upgrade.announcement': '{title}. {message}',
+  'midnight.notice.sequence': '{first} {next}',
+  'help.reader.walletVersion': '{brand} {version}',
+  'market.poolTvl': '{dex} · TVL {amount} {symbol}',
+  'poolOperator.bidirectional': 'Beidseitig',
+  'market.volumeShort': 'Vol.',
 }

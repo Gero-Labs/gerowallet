@@ -44,7 +44,7 @@
           <v-icon size="9" color="warning">mdi-arrow-up-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.outbound, label: $t('poolOperator.outbound') }) }}
         </span>
         <span v-if="peerData.bidirectional" class="chip chip-bi" :class="{ 'chip-active': filter === 'bi' }" @click="filter = filter === 'bi' ? 'all' : 'bi'">
-          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.bidirectional, label: 'Bi' }) }}
+          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.bidirectional, label: $t('poolOperator.bidirectional') }) }}
         </span>
         <span v-if="peerData.hotPeers" class="chip chip-hot" :class="{ 'chip-active': filter === 'hot' }" @click="filter = filter === 'hot' ? 'all' : 'hot'">
           <span class="chip-dot dot-hot" /> {{ $t('poolOperator.countLabel', { count: peerData.hotPeers, label: $t('poolOperator.hot') }) }}

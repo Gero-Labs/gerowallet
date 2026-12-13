@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import i18n, { loadLanguage } from './i18n';
 
@@ -155,9 +155,32 @@ describe('a label with a value in brackets', () => {
   });
 });
 
+describe('notices and labels use the punctuation of their language', () => {
+  it('announces a Midnight upgrade and another notice in their original order', () => {
+    for (const translate of [en, ja]) {
+      const title = translate('midnight.upgrade.title');
+      const message = translate('midnight.errors.networkUpgrading', { network: 'Mainnet' });
+      const first = translate('midnight.upgrade.announcement', { title, message });
+      const next = translate('midnight.refresh.afterUpgrade');
+      const spoken = translate('midnight.notice.sequence', { first, next });
+      expect(spoken).toBe(title + (translate === ja ? '。' : '. ') + message + (translate === ja ? '' : ' ') + next);
+    }
+  });
+
+  it('renders the pool selector and tested wallet version', () => {
+    const pool = { dex: 'DEX', amount: '123', symbol: 'ADA' };
+    expect(en('market.poolTvl', pool)).toBe('DEX · TVL 123 ADA');
+    expect(ja('market.poolTvl', pool)).toBe('DEX · TVL：123 ADA');
+    expect(en('help.reader.walletVersion', { brand: 'Gero', version: '2.8.2' })).toBe('Gero 2.8.2');
+    expect(ja('help.reader.walletVersion', { brand: 'ジロ', version: '2.8.2' })).toBe('ジロ2.8.2');
+  });
+});
+
 describe('templates', () => {
   const root = join(__dirname, '..');
-  const sources = (readdirSync(root, { recursive: true }) as string[]).filter((path) => !path.startsWith('plugins/i18n/') && !path.includes('.spec.'));
+  const sources = readdirSync(root, { recursive: true })
+    .map((path) => path.split(sep).join('/'))
+    .filter((path) => !path.startsWith('plugins/i18n/') && !path.includes('.spec.'));
   const templates = sources.filter((path) => path.endsWith('.vue'));
   const scripts = sources.filter((path) => path.endsWith('.vue') || (path.endsWith('.ts') && !path.endsWith('.d.ts')));
 

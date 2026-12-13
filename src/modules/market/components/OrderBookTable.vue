@@ -9,7 +9,7 @@
     <div v-if="poolInfo" class="ob-pool-info mb-2">
       <span class="pool-name">{{ formatDexName(poolInfo.dex) }}</span>
       <span class="pool-price">{{ formatOBPrice(poolInfo.currentPrice) }} {{ currencySymbol }}</span>
-      <span class="pool-tvl">TVL: {{ formatCompact(poolInfo.tvlAda) }} {{ currencySymbol }}</span>
+      <span class="pool-tvl">{{ $t('common.labelValue', { label: $t('market.tvl'), value: `${formatCompact(poolInfo.tvlAda)} ${currencySymbol}` }) }}</span>
     </div>
 
     <div v-if="loading" class="d-flex justify-center py-4">

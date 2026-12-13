@@ -89,7 +89,7 @@
           </div>
           <div v-if="checkedVersion" class="fact">
             <dt class="t-label">{{ t('help.reader.checkedFor') }}</dt>
-            <dd class="fact-value g-num">{{ t('common.walletBrand') }} {{ checkedVersion }}</dd>
+            <dd class="fact-value g-num">{{ t('help.reader.walletVersion', { brand: t('common.walletBrand'), version: checkedVersion }) }}</dd>
             <dd v-if="checkedDate" class="t-caption g-num fact-date">{{ checkedDate }}</dd>
           </div>
         </dl>
