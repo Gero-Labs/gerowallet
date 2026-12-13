@@ -1,6 +1,6 @@
 <template>
   <!-- Placeholder from the scaffolding: the Overview tab (balance, owners, actions, open requests). This folder's screen replaces this file. -->
-  <div class="d-flex flex-column ga-4" data-test="gvm-placeholder">
+  <div class="d-flex flex-column ga-4">
     <!-- The re-verification after an applied owner, policy or guardian change. It needs the stored
          record and a state read of the vault. No state read reaches this placeholder yet (the
          contract client is not built), so it shows nothing here: the vault screen passes its read. -->
@@ -12,16 +12,14 @@
       :state="null"
       @reverified="record = $event"
     />
-    <section class="glass-panel">
-      <EmptyState icon="mdi-shield-lock-outline" :message="$t('common.comingSoon')" />
-    </section>
+    <MidnightVaultPlaceholder icon="mdi-shield-lock-outline" :title="$t('gerovault.vault.title')" />
     <MidnightRequestList v-if="walletId !== undefined" :wallet-id="walletId" :vault-id="vaultId" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import EmptyState from '@/shared/components/feedback/EmptyState.vue';
+import MidnightVaultPlaceholder from '../MidnightVaultPlaceholder.vue';
 import MidnightRequestList from '@/modules/gerovault/midnight/approve/MidnightRequestList.vue';
 import { midnightVaultStore } from '@/db/midnightVaultStore';
 import type { MidnightVaultRecord } from '../contracts';
