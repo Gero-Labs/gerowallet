@@ -92,8 +92,7 @@ function background(who: number) {
     getVault: vi.fn(async (_walletId: number, vaultId: string) => (vaultId === records[who].vaultId ? records[who] : undefined)),
     acceptedVaults: vi.fn(async () => [records[who]]),
     currentSlot: () => TIP + 30,
-    collateralPercentage: () => COLLATERAL_PERCENTAGE,
-    plutusV3CostModel: () => COST_MODEL_V3,
+    dustProtocol: async () => ({ collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL_V3 }),
     // Owner 0's device proposed the bundles here.
     builtHere: async () => who === 0,
     now: () => 1_700_000_005_000,
@@ -126,7 +125,7 @@ describe('signing an operation in the background', () => {
   it('checks the collateral on the device before opening any key: no protocol percentage, no signature', async () => {
     const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
     const proposer = background(0);
-    proposer.deps.collateralPercentage = () => null;
+    proposer.deps.dustProtocol = async () => null;
     await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
       .rejects.toMatchObject({ code: 'bundle-refused', detail: 'collateral_shape' });
     expect(proposer.deps.decryptRootKey).not.toHaveBeenCalled();
@@ -144,10 +143,12 @@ describe('signing an operation in the background', () => {
   it('refuses a body whose script data hash is not what the worker\'s own cost model gives', async () => {
     const bundle = await bundleFor({ kind: 'dust_register', dustAddress: dustAddressOf('preprod', TEST_DUST_HEX) });
     const proposer = background(0);
-    proposer.deps.plutusV3CostModel = () => COST_MODEL_V3.map((n, i) => (i === 3 ? n + 1 : n));
+    proposer.deps.dustProtocol = async () => ({
+      collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: COST_MODEL_V3.map((n, i) => (i === 3 ? n + 1 : n)),
+    });
     await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
       .rejects.toMatchObject({ code: 'bundle-refused', detail: 'script_data_hash_shape' });
-    proposer.deps.plutusV3CostModel = () => null;
+    proposer.deps.dustProtocol = async () => ({ collateralPercentage: COLLATERAL_PERCENTAGE, plutusV3CostModel: [] });
     await expect(signVaultBundleFlow({ walletId: proposer.walletRecord.id, vaultId: records[0].vaultId, bundle, password: 'right' }, proposer.deps))
       .rejects.toMatchObject({ code: 'bundle-refused', detail: 'script_data_hash_shape' });
     expect(proposer.deps.decryptRootKey).not.toHaveBeenCalled();

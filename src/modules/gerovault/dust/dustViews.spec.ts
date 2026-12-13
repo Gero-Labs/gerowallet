@@ -31,6 +31,11 @@ import VaultDustPanel from './components/VaultDustPanel.vue';
 import { cnightAssetOf, dustAddressOf, mappingValidatorFor } from './mappingValidator';
 import { COST_MODEL_V3, OPERATION_PARAMS, TEST_DUST_HEX, collateralWallet, nexusRow, ownerOfWallet, registrationFunding, type CollateralWallet } from './__fixtures__/dustVault';
 
+vi.mock('./protocol', async original => ({
+  ...(await original<typeof import('./protocol')>()),
+  readDustProtocol: async () => ({ collateralPercentage: 150, plutusV3CostModel: COST_MODEL_V3 }),
+}));
+
 const files = vi.hoisted(() => ({ saved: [] as { name: string; text: string }[] }));
 vi.mock('@/modules/gerovault/spend/files', async (original) => ({
   ...(await original<typeof import('@/modules/gerovault/spend/files')>()),
@@ -94,8 +99,7 @@ vi.mock('@/modules/gerovault/spend/signClient', async (original) => {
           getVault: async (walletId: number, vaultId: string) => store.records.get(walletId)?.find(r => r.vaultId === vaultId),
           acceptedVaults: async (walletId: number) => store.records.get(walletId) ?? [],
           currentSlot: () => TIP,
-          collateralPercentage: () => 150,
-          plutusV3CostModel: () => fixtures.COST_MODEL_V3,
+          dustProtocol: async () => ({ collateralPercentage: 150, plutusV3CostModel: fixtures.COST_MODEL_V3 }),
           builtHere: (walletId: number, txId: string) => built.wasBuiltHere(walletId, txId),
         });
         return { data: { success: true, witnessFile } };
@@ -143,7 +147,8 @@ beforeEach(async () => {
   // The reader answers by address: the vault, the proposer's first address, the validator (empty).
   reader.utxos = vi.fn(async (address: string) => (address === base ? funding.utxos : address === wallet.address ? walletFunding.utxos : []));
   vaultUtxos = funding.utxos;
-  networkStore.epochParams = { ...OPERATION_PARAMS } as never;
+  // A new installation can have the old fallback cost model while the DB syncs.
+  networkStore.epochParams = { ...OPERATION_PARAMS, costModels: new Map([[2, [1, 2, 3]]]) } as never;
   networkStore.tip = { slot: TIP, time: 0, epoch: 1, epoch_slot: 0 } as never;
   geroStore.wallets = {
     77: { id: 77, name: 'Night', chain: Blockchain.MIDNIGHT, network: 'Preprod', publicKey: JSON.stringify({ dust: DUST_ADDRESS }) },
@@ -297,8 +302,7 @@ describe('the vault DUST panel', () => {
       getVault: async () => records[1],
       acceptedVaults: async () => [records[1]],
       currentSlot: () => TIP,
-      collateralPercentage: () => 150,
-      plutusV3CostModel: () => COST_MODEL_V3,
+      dustProtocol: async () => ({ collateralPercentage: 150, plutusV3CostModel: COST_MODEL_V3 }),
       builtHere: async () => false,
     });
 
