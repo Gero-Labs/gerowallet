@@ -145,6 +145,7 @@ import TransactionAuthSection from '@/shared/components/TransactionAuthSection.v
 import networks from '@/utils/networks';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { networkStore } from '@/stores/networkStore';
 import filters from '@/shared/utils/filters';
 import { Cardano } from '@cardano-sdk/core';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -241,8 +242,10 @@ const depositFee = computed(() => {
   const registrationCert = props.tx.body.certificates?.find(cert =>
     Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes)
   );
-  // The legacy StakeRegistration cert carries no deposit field; the Conway ones do.
-  const deposit = registrationCert && 'deposit' in registrationCert ? registrationCert.deposit : undefined;
+  if (!registrationCert) return 0;
+  // A Conway registration names its deposit. The legacy StakeRegistration, which Nexus's pool-only
+  // route registers a new key with, names none: the ledger takes the protocol's key deposit for it.
+  const deposit = 'deposit' in registrationCert ? registrationCert.deposit : networkStore.epochParams?.stakeKeyDeposit;
 
   return deposit ? Number(deposit) : 0;
 });

@@ -3,8 +3,9 @@ import { enableAutoUnmount, mount, RouterLinkStub } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { Blockchain, WalletType } from '@/models/types';
+import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
-import type { Cardano } from '@cardano-sdk/core';
+import { Cardano } from '@cardano-sdk/core';
 import DelegateDialog from './DelegateDialog.vue';
 import UnstakeDialog from './UnstakeDialog.vue';
 
@@ -73,6 +74,39 @@ describe('staking receipts', () => {
     const wrapper = mount(DelegateDialog, { props: { isOpen: true, pool, tx }, global: options() });
     expect(wrapper.find('transaction-auth-section-stub').exists()).toBe(true);
     expect(wrapper.find('form button').exists()).toBe(false);
+  });
+
+  describe('the stake deposit of a delegation', () => {
+    const stakeCredential = { type: Cardano.CredentialType.KeyHash, hash: 'a'.repeat(56) } as Cardano.Credential;
+    const poolId = 'pool1pu5jlj4q9w9jlxeu370a3c9myx47md5j5m2str0naunn2q3lkdy' as Cardano.PoolId;
+    const delegation: Cardano.Certificate = { __typename: Cardano.CertificateType.StakeDelegation, stakeCredential, poolId };
+    const receiptOf = (certificates: Cardano.Certificate[]) => {
+      const built = { body: { fee: 180000n, certificates } } as unknown as Cardano.Tx;
+      return mount(DelegateDialog, { props: { isOpen: true, pool, tx: built }, global: options() }).get('[data-test="delegate-receipt"]');
+    };
+
+    beforeEach(() => {
+      Object.assign(networkStore, { epochParams: { stakeKeyDeposit: 2_000_000 } });
+    });
+
+    // Nexus's pool-only route registers a new key with the legacy certificate, which names no deposit.
+    it('counts the deposit of a legacy registration, from the protocol parameters', () => {
+      const receipt = receiptOf([{ __typename: Cardano.CertificateType.StakeRegistration, stakeCredential }, delegation]);
+      expect(receipt.text()).toContain('staking.depositFee');
+      expect(receipt.get('.dlg-row--total').text()).toContain('2.18');
+    });
+
+    it('counts the deposit a Conway registration names', () => {
+      const receipt = receiptOf([{ __typename: Cardano.CertificateType.StakeRegistrationDelegation, stakeCredential, poolId, deposit: 3_000_000n }]);
+      expect(receipt.text()).toContain('staking.depositFee');
+      expect(receipt.get('.dlg-row--total').text()).toContain('3.18');
+    });
+
+    it('shows no deposit when the transaction registers nothing', () => {
+      const receipt = receiptOf([delegation]);
+      expect(receipt.text()).not.toContain('staking.depositFee');
+      expect(receipt.get('.dlg-row--total').text()).toContain('0.18');
+    });
   });
 
   it('only offers governance when pending rewards block unstaking', () => {
