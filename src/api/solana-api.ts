@@ -8,6 +8,7 @@
  */
 import axios, { AxiosError, AxiosInstance, AxiosRequestConfig } from 'axios';
 import { geroClientHeaders } from '@/chains/midnight/midnightClientVersion';
+import { sentBearerToken } from '@/api/nexusRequest';
 import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice.service';
 import { debugLog } from '@/utils/debug';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
@@ -105,7 +106,7 @@ export class SolanaApi {
         if ((status === 401 || status === 403) && cfg && !cfg._retried) {
           cfg._retried = true;
           try {
-            const token = await reauthenticateNexus();
+            const token = await reauthenticateNexus(sentBearerToken(cfg));
             if (cfg.headers) cfg.headers.Authorization = `Bearer ${token}`;
             return this.http.request(cfg);
           } catch (refreshErr) {

@@ -4,6 +4,7 @@
  * page-only imports, so the worker can import it.
  */
 import axios, { type AxiosAdapter, type AxiosError, type AxiosInstance, type AxiosRequestConfig } from 'axios';
+import { sentBearerToken } from '@/api/nexusRequest';
 import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice.service';
 
 /** The direct Nexus origin, as `midnightConfig.ts` and `nexusDevice.service.ts` read it. */
@@ -33,7 +34,7 @@ export function createNexusReadClient(options: { adapter?: AxiosAdapter } = {}):
       config._retried = true;
       // The request interceptor sets the header again, from the fresh token.
       try {
-        await reauthenticateNexus();
+        await reauthenticateNexus(sentBearerToken(config));
       } catch {
         throw error;
       }
