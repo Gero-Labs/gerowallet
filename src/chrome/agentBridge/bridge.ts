@@ -87,7 +87,11 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
   const windows = new Map<string, number[]>();
   // One unlock prompt at a time, whichever pairing asked; a declined one starts that pairing's cooldown.
   let prompt: UnlockPrompt | null = null;
+  // In worker memory only: a worker restart forgets them, which at worst lets one more prompt open.
   const declinedAt = new Map<string, number>();
+  // When each pairing last locked the wallet itself: it may not ask to unlock again until the
+  // cooldown has passed, so lock_wallet + request_unlock cannot keep reopening the login window.
+  const lockedAt = new Map<string, number>();
 
   function unlockedFor(walletIds: readonly number[]): boolean {
     const wallet = deps.wallet();
@@ -107,8 +111,13 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
 
   async function requestUnlock(pairingId: string, walletIds: readonly number[]): Promise<AgentResponseBody> {
     settlePrompt();
+    const now = deps.now();
     const declined = declinedAt.get(pairingId);
-    if (declined !== undefined && deps.now() - declined < AGENT_UNLOCK_COOLDOWN_MS) return { ok: false, code: 'UNLOCK_COOLDOWN' };
+    const locked = lockedAt.get(pairingId);
+    if ((declined !== undefined && now - declined < AGENT_UNLOCK_COOLDOWN_MS)
+      || (locked !== undefined && now - locked < AGENT_UNLOCK_COOLDOWN_MS)) {
+      return { ok: false, code: 'UNLOCK_COOLDOWN' };
+    }
     if (prompt) {
       return prompt.pairingId === pairingId
         ? { ok: true, result: { status: 'prompted' } }
@@ -169,6 +178,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
       if (wallet.isLocked) return { ok: true, result: { status: 'already_locked' } };
       await deps.lock();
+      lockedAt.set(pairingId, deps.now());
       return { ok: true, result: { status: 'locked' } };
     }
 
@@ -246,6 +256,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       lastSeq.delete(pairingId);
       windows.delete(pairingId);
       declinedAt.delete(pairingId);
+      lockedAt.delete(pairingId);
       if (prompt?.pairingId === pairingId) prompt = null;
     },
   };

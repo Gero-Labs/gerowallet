@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { Blockchain, Network } from '@/models/types';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, AGENT_METHODS, createAgentBridge } from './bridge';
@@ -53,9 +53,9 @@ describe('agent bridge', () => {
   let pairingId: string;
   let session: string;
   let seq: number;
-  let lock: ReturnType<typeof vi.fn>;
+  let lock: Mock<() => Promise<void>>;
   let closeWindow: () => void;
-  let openUnlock: ReturnType<typeof vi.fn>;
+  let openUnlock: Mock<(pairingId: string) => Promise<{ closed: Promise<void> }>>;
 
   async function call(m: string, a?: unknown): Promise<{ ok: boolean; result?: unknown; code?: string }> {
     seq += 1;
@@ -254,6 +254,15 @@ describe('agent bridge', () => {
       await call('request_unlock');
       clock += AGENT_UNLOCK_PROMPT_MS;
       expect(await call('request_unlock')).toEqual({ ok: false, code: 'UNLOCK_COOLDOWN' });
+    });
+
+    it('will not reopen the window right after this assistant locked the wallet', async () => {
+      wallet = walletOf();
+      expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'locked' } });
+      expect(await call('request_unlock')).toEqual({ ok: false, code: 'UNLOCK_COOLDOWN' });
+      expect(openUnlock).not.toHaveBeenCalled();
+      clock += AGENT_UNLOCK_COOLDOWN_MS;
+      expect((await call('request_unlock')).ok).toBe(true);
     });
 
     it('keeps one prompt open at a time across pairings', async () => {
