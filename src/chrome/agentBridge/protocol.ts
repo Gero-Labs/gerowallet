@@ -66,6 +66,8 @@ export type AgentErrorCode =
   | 'RATE_LIMITED'
   | 'BAD_REQUEST'
   | 'UNKNOWN_METHOD'
+  | 'UNLOCK_PENDING'
+  | 'UNLOCK_COOLDOWN'
   | 'INTERNAL';
 
 /** Why a frame was dropped before it reached a handler. Each closes the connection. */

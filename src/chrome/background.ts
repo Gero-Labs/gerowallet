@@ -3323,7 +3323,7 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 // messaging, behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
-startAgentBridge();
+startAgentBridge({ lock: () => lockWallet() });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more

@@ -1,8 +1,15 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network } from '@/models/types';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, AGENT_METHODS, createAgentBridge } from './bridge';
-import { AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS, AGENT_READS_PER_MINUTE } from './config';
+import {
+  AGENT_PAIRING_IDLE_TTL_MS,
+  AGENT_PAIRING_TOUCH_MS,
+  AGENT_PAIRING_UNUSED_TTL_MS,
+  AGENT_READS_PER_MINUTE,
+  AGENT_UNLOCK_COOLDOWN_MS,
+  AGENT_UNLOCK_PROMPT_MS,
+} from './config';
 import { createPairingStore } from './pairings';
 import { type AgentFrame, deriveMacKey, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
 import type { AgentWalletSnapshot } from './reads';
@@ -46,6 +53,9 @@ describe('agent bridge', () => {
   let pairingId: string;
   let session: string;
   let seq: number;
+  let lock: ReturnType<typeof vi.fn>;
+  let closeWindow: () => void;
+  let openUnlock: ReturnType<typeof vi.fn>;
 
   async function call(m: string, a?: unknown): Promise<{ ok: boolean; result?: unknown; code?: string }> {
     seq += 1;
@@ -59,6 +69,9 @@ describe('agent bridge', () => {
   beforeEach(async () => {
     clock = 1_000_000;
     wallet = walletOf();
+    lock = vi.fn(async () => { if (wallet) wallet = { ...wallet, isLocked: true }; });
+    closeWindow = () => undefined;
+    openUnlock = vi.fn(async () => ({ closed: new Promise<void>((resolve) => { closeWindow = resolve; }) }));
     enabled = true;
     kv = memoryKv();
     const random = countingRandom();
@@ -67,6 +80,7 @@ describe('agent bridge', () => {
     bridge = createAgentBridge({
       pairings, activity: createActivityLog(kv, now), now, random,
       enabled: async () => enabled, wallet: () => wallet,
+      lock, openUnlock,
     });
     const created = await pairings.create(7);
     if (!created.ok) throw new Error('pairing');
@@ -179,9 +193,85 @@ describe('agent bridge', () => {
     expect(JSON.stringify(entries)).not.toContain('12500000');
   });
 
+  it('locks only the wallet this pairing may read', async () => {
+    expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'locked' } });
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(await call('get_balance')).toEqual({ ok: false, code: 'LOCKED' });
+    expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'already_locked' } });
+    wallet = walletOf({ id: 8 });
+    expect(await call('lock_wallet')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    wallet = null;
+    expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'no_wallet' } });
+    expect(await call('lock_wallet', { wallet: 7 })).toEqual({ ok: false, code: 'BAD_REQUEST' });
+    expect(lock).toHaveBeenCalledTimes(1);
+  });
+
+  describe('request_unlock', () => {
+    beforeEach(async () => {
+      wallet = walletOf({ isLocked: true });
+      await pairings.setScopes(pairingId, { unlock: true });
+    });
+
+    it('is off until the person allows it', async () => {
+      await pairings.setScopes(pairingId, { unlock: false });
+      expect(await call('request_unlock')).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+      expect(openUnlock).not.toHaveBeenCalled();
+    });
+
+    it('opens Gero\'s window once and reports, never unlocks itself', async () => {
+      expect(await call('request_unlock')).toEqual({ ok: true, result: { status: 'prompted', expiresInSeconds: AGENT_UNLOCK_PROMPT_MS / 1000 } });
+      expect(openUnlock).toHaveBeenCalledWith(pairingId);
+      expect(await call('request_unlock')).toEqual({ ok: true, result: { status: 'prompted' } });
+      expect(openUnlock).toHaveBeenCalledTimes(1);
+      expect(await call('get_balance')).toEqual({ ok: false, code: 'LOCKED' });
+      // The person unlocks in the window.
+      wallet = walletOf();
+      closeWindow();
+      await Promise.resolve();
+      expect(await call('request_unlock')).toEqual({ ok: true, result: { status: 'already_unlocked' } });
+      expect((await call('get_balance')).ok).toBe(true);
+    });
+
+    it('also works with no wallet logged in, but never for another wallet', async () => {
+      wallet = null;
+      expect((await call('request_unlock')).ok).toBe(true);
+      closeWindow();
+      wallet = walletOf({ id: 8, isLocked: true });
+      expect(await call('request_unlock')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    });
+
+    it('waits out a cooldown after the person closes the window', async () => {
+      await call('request_unlock');
+      closeWindow();
+      await Promise.resolve();
+      expect(await call('request_unlock')).toEqual({ ok: false, code: 'UNLOCK_COOLDOWN' });
+      clock += AGENT_UNLOCK_COOLDOWN_MS;
+      expect((await call('request_unlock')).ok).toBe(true);
+      expect(openUnlock).toHaveBeenCalledTimes(2);
+    });
+
+    it('counts an unanswered prompt as declined', async () => {
+      await call('request_unlock');
+      clock += AGENT_UNLOCK_PROMPT_MS;
+      expect(await call('request_unlock')).toEqual({ ok: false, code: 'UNLOCK_COOLDOWN' });
+    });
+
+    it('keeps one prompt open at a time across pairings', async () => {
+      const other = await pairings.create(7);
+      if (!other.ok) throw new Error('pairing');
+      await pairings.setScopes(other.view.id, { unlock: true });
+      await call('request_unlock');
+      const parsed = parsePairingCode(other.code)!;
+      const otherKey = deriveMacKey(parsed.secret, parsed.pairingId);
+      const outcome = await bridge.handle(sealFrame(otherKey, 'a2w', parsed.pairingId, session, 1, { m: 'request_unlock' }));
+      if (!('reply' in outcome)) throw new Error('closed');
+      expect(JSON.parse(outcome.reply.body)).toEqual({ ok: false, code: 'UNLOCK_PENDING' });
+    });
+  });
+
   it('keeps no secret and no key outside the pairing record', async () => {
     const views = await pairings.list();
     expect(JSON.stringify(views)).not.toContain('keyHex');
-    expect(AGENT_METHODS).toEqual(['wallet_status', 'get_balance', 'list_tokens', 'list_transactions', 'get_receive_address', 'get_staking']);
+    expect(AGENT_METHODS).toEqual(['wallet_status', 'lock_wallet', 'request_unlock', 'get_balance', 'list_tokens', 'list_transactions', 'get_receive_address', 'get_staking']);
   });
 });

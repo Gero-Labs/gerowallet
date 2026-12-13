@@ -41,6 +41,11 @@ export const AGENT_PAIRING_TOUCH_MS = 60 * 60 * 1000;
 export const AGENT_CONNECTION_STABLE_MS = 60 * 1000;
 export const AGENT_MAX_PAIRINGS = 5;
 
+/** An unlock prompt nobody answered within this long counts as declined. */
+export const AGENT_UNLOCK_PROMPT_MS = 5 * 60_000;
+/** After a declined unlock prompt, that pairing may not open another for this long. */
+export const AGENT_UNLOCK_COOLDOWN_MS = 10 * 60_000;
+
 /** Activity entries kept per pairing, and for how long. */
 export const AGENT_ACTIVITY_MAX_ENTRIES = 500;
 export const AGENT_ACTIVITY_MAX_AGE_MS = 90 * 24 * 60 * 60_000;

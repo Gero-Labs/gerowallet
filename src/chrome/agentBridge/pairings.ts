@@ -11,16 +11,22 @@ import { deriveMacKey, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protoc
 
 export const PAIRING_PREFIX = 'agentPairing:';
 
-/** What a pairing may read. Each is a separate tick on the pairing screen. */
+/**
+ * What a pairing may do. Each is a separate tick on the pairing screen. `unlock` lets the assistant
+ * open Gero's own login window for the person to answer; it never sees what is typed there.
+ */
 export interface AgentScopes {
   balance: boolean;
   tokens: boolean;
   history: boolean;
   address: boolean;
   staking: boolean;
+  unlock: boolean;
 }
 
-export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking'] as const;
+export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'] as const;
+/** Scopes added after the first records were written: a record without one reads it as off. */
+const LATER_SCOPE_KEYS: readonly string[] = ['unlock'];
 export type AgentScope = (typeof AGENT_SCOPE_KEYS)[number];
 
 export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
@@ -29,6 +35,7 @@ export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
   history: false,
   address: true,
   staking: true,
+  unlock: false,
 });
 
 export interface PairingRecord {
@@ -77,10 +84,18 @@ function isRecord(value: unknown): value is PairingRecord {
     && typeof r.keyHex === 'string' && /^[0-9a-f]{64}$/.test(r.keyHex)
     && typeof r.createdAt === 'number'
     && (r.usedAt === null || typeof r.usedAt === 'number')
-    && (r.lastUsedAt === null || typeof r.lastUsedAt === 'number')
+    && (r.lastUsedAt === null || r.lastUsedAt === undefined || typeof r.lastUsedAt === 'number')
     && Array.isArray(r.walletIds) && r.walletIds.every(id => Number.isSafeInteger(id))
     && !!r.scopes && typeof r.scopes === 'object'
-    && AGENT_SCOPE_KEYS.every(key => typeof (r.scopes as Record<string, unknown>)[key] === 'boolean');
+    && AGENT_SCOPE_KEYS.every((key) => {
+      const value = (r.scopes as Record<string, unknown>)[key];
+      return typeof value === 'boolean' || (value === undefined && LATER_SCOPE_KEYS.includes(key));
+    });
+}
+
+/** A stored record with every scope present (a later scope missing from it reads as off). */
+function normalized(record: PairingRecord): PairingRecord {
+  return { ...record, lastUsedAt: record.lastUsedAt ?? null, scopes: { ...DEFAULT_SCOPES, unlock: false, ...record.scopes } };
 }
 
 /** A pairing no assistant used within its window, or for `AGENT_PAIRING_IDLE_TTL_MS` since, is dropped. */
@@ -103,7 +118,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
         await kv.remove(key);
         continue;
       }
-      out.push(value);
+      out.push(normalized(value));
     }
     return out.sort((a, b) => a.createdAt - b.createdAt);
   }
@@ -121,7 +136,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
         await kv.remove(`${PAIRING_PREFIX}${id}`);
         return null;
       }
-      return value;
+      return normalized(value);
     },
 
     /**

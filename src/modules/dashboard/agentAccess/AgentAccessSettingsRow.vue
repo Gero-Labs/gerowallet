@@ -117,7 +117,7 @@ import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
 import type { AgentScopes } from '@/chrome/agentBridge/pairings';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient } from './agentAccessClient';
 
-const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking'];
+const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'];
 const NATIVE_MESSAGING: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
 
 const { t } = useTranslation();

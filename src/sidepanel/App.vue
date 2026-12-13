@@ -23,6 +23,7 @@
     <!-- Wallet selection needed -->
     <template v-else-if="!hasActiveWallet">
       <PendingRequestBanner />
+      <AgentUnlockBanner />
       <WalletSelector
         :loading-wallet-id="loggingInWalletId"
         :error-message="loginError"
@@ -33,6 +34,7 @@
     <!-- Wallet locked -->
     <template v-else-if="isLocked">
       <PendingRequestBanner />
+      <AgentUnlockBanner />
       <LockScreen />
     </template>
 
@@ -101,6 +103,7 @@ import WalletSelector from './components/WalletSelector.vue';
 import LockScreen from './components/LockScreen.vue';
 import DAppOverlay from './components/DAppOverlay.vue';
 import PendingRequestBanner from './components/PendingRequestBanner.vue';
+import AgentUnlockBanner from './components/AgentUnlockBanner.vue';
 import BottomSheet from './components/BottomSheet.vue';
 import AnnouncementSheet from './components/AnnouncementSheet.vue';
 import { announcementsStore } from '@/stores/announcementsStore';

@@ -5,6 +5,7 @@
  * Never log a frame, a pairing code or a read result.
  */
 import { SENDER, TARGET } from '@/chrome/config';
+import { focusOrCreatePopup } from '@/chrome/serialization';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
 import {
@@ -96,7 +97,31 @@ const pairings = createPairingStore(kv, { now, random });
 const activity = createActivityLog(kv, now);
 const enabled = async () => (await flagOn()) && (await switchOn());
 
-const bridge = createAgentBridge({ pairings, activity, now, random, enabled, wallet: loggedWallet });
+// Set by startAgentBridge: the worker's own lock (background.ts `lockWallet`), so a lock asked for
+// by an assistant also answers waiting dApp approvals, like every other lock.
+let lockWallet: () => Promise<void> = () => Promise.reject(new Error('agent bridge not started'));
+
+/** Gero's login window (the side panel page in a popup), told which pairing asked. */
+async function openUnlock(pairingId: string): Promise<{ closed: Promise<void> }> {
+  const url = chrome.runtime.getURL(`sidepanel/index.html?agentUnlock=${encodeURIComponent(pairingId)}`);
+  const tab = await focusOrCreatePopup(url, 470, 600);
+  const windowId = tab.windowId;
+  const closed = new Promise<void>((resolve) => {
+    const onRemoved = (id: number) => {
+      if (id !== windowId) return;
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      resolve();
+    };
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+  return { closed };
+}
+
+const bridge = createAgentBridge({
+  pairings, activity, now, random, enabled, wallet: loggedWallet,
+  lock: () => lockWallet(),
+  openUnlock,
+});
 
 const port = createAgentPort({
   bridge,
@@ -124,7 +149,8 @@ const settings = createAgentSettings({
 });
 
 /** Opens the connection on worker start when everything allows it. */
-export function startAgentBridge(): void {
+export function startAgentBridge(deps: { lock: () => Promise<void> }): void {
+  lockWallet = deps.lock;
   void port.refresh().catch(() => undefined);
 }
 

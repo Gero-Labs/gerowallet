@@ -13,7 +13,8 @@ function setup(state: { flag?: boolean; on?: boolean; walletId?: number | null }
   const random = countingRandom();
   const pairings = createPairingStore(kv, { now, random });
   const activity = createActivityLog(kv, now);
-  const bridge = createAgentBridge({ pairings, activity, now, random, enabled: async () => true, wallet: () => null });
+  const bridge = createAgentBridge({ pairings, activity, now, random, enabled: async () => true, wallet: () => null,
+    lock: async () => undefined, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }) });
   let on = state.on ?? true;
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);

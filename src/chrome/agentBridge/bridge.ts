@@ -14,9 +14,12 @@
  *      pairing's rate window.
  *
  * Phase 1 has no method that builds, signs or submits anything, and nothing here reaches a signer.
+ * `lock_wallet` locks as the lock button does; `request_unlock` only opens Gero's login window, and
+ * the person unlocks there. Nothing here touches the auto-lock activity time, so assistant requests
+ * never hold off auto-lock (`autoLockTripwire.spec.ts`).
  */
 import { Blockchain } from '@/models/types';
-import { AGENT_BRIDGE_NETWORKS, AGENT_READS_PER_MINUTE } from './config';
+import { AGENT_BRIDGE_NETWORKS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
 import { needsTouch, type PairingStore } from './pairings';
 import {
@@ -52,6 +55,23 @@ export interface AgentBridgeDeps {
   /** Flag mirror AND the person's switch. */
   enabled: () => Promise<boolean>;
   wallet: () => AgentLoggedWallet | null;
+  /** Locks the logged wallet the way the lock button does. */
+  lock: () => Promise<void>;
+  /**
+   * Opens Gero's own login window for this pairing's request. `closed` settles when the person
+   * closes it. The assistant puts no text in it.
+   */
+  openUnlock: (pairingId: string) => Promise<{ closed: Promise<void> }>;
+}
+
+interface UnlockPrompt {
+  pairingId: string;
+  walletIds: readonly number[];
+  startedAt: number;
+}
+
+function noArgs(args: unknown): boolean {
+  return args === undefined || (!!args && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0);
 }
 
 export type FrameOutcome =
@@ -59,12 +79,52 @@ export type FrameOutcome =
   | { close: FrameRejection };
 
 /** The methods the bridge answers, for the tripwire spec and the helper's tool list. */
-export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', ...Object.keys(READ_TOOLS)]);
+export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS)]);
 
 export function createAgentBridge(deps: AgentBridgeDeps) {
   let session: string | null = null;
   const lastSeq = new Map<string, number>();
   const windows = new Map<string, number[]>();
+  // One unlock prompt at a time, whichever pairing asked; a declined one starts that pairing's cooldown.
+  let prompt: UnlockPrompt | null = null;
+  const declinedAt = new Map<string, number>();
+
+  function unlockedFor(walletIds: readonly number[]): boolean {
+    const wallet = deps.wallet();
+    return !!wallet && !wallet.isLocked && walletIds.includes(wallet.id);
+  }
+
+  /** Ends a prompt that was answered (the wallet is open) or left unanswered too long (declined). */
+  function settlePrompt(): void {
+    if (!prompt) return;
+    if (unlockedFor(prompt.walletIds)) {
+      prompt = null;
+    } else if (deps.now() - prompt.startedAt >= AGENT_UNLOCK_PROMPT_MS) {
+      declinedAt.set(prompt.pairingId, prompt.startedAt + AGENT_UNLOCK_PROMPT_MS);
+      prompt = null;
+    }
+  }
+
+  async function requestUnlock(pairingId: string, walletIds: readonly number[]): Promise<AgentResponseBody> {
+    settlePrompt();
+    const declined = declinedAt.get(pairingId);
+    if (declined !== undefined && deps.now() - declined < AGENT_UNLOCK_COOLDOWN_MS) return { ok: false, code: 'UNLOCK_COOLDOWN' };
+    if (prompt) {
+      return prompt.pairingId === pairingId
+        ? { ok: true, result: { status: 'prompted' } }
+        : { ok: false, code: 'UNLOCK_PENDING' };
+    }
+    const opened = await deps.openUnlock(pairingId);
+    const mine: UnlockPrompt = { pairingId, walletIds: [...walletIds], startedAt: deps.now() };
+    prompt = mine;
+    void opened.closed.then(() => {
+      if (prompt !== mine) return;
+      // Closed with the wallet still shut: the person said no.
+      if (!unlockedFor(mine.walletIds)) declinedAt.set(pairingId, deps.now());
+      prompt = null;
+    }, () => undefined);
+    return { ok: true, result: { status: 'prompted', expiresInSeconds: AGENT_UNLOCK_PROMPT_MS / 1000 } };
+  }
 
   function allowRead(pairingId: string): boolean {
     const now = deps.now();
@@ -99,6 +159,28 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
           ? { wallet: { allowed: true, locked: wallet.isLocked, name: wallet.name.slice(0, 64), chain: wallet.chain, network: wallet.network, account: wallet.accountIndex } }
           : { wallet: { allowed: false, locked: wallet.isLocked } },
       };
+    }
+
+    if (method === 'lock_wallet') {
+      // Needs no scope: it can only take access away. Only the wallet this pairing may read.
+      if (!noArgs(args)) return fail('BAD_REQUEST');
+      if (!allowRead(pairingId)) return fail('RATE_LIMITED');
+      if (!wallet) return { ok: true, result: { status: 'no_wallet' } };
+      if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      if (wallet.isLocked) return { ok: true, result: { status: 'already_locked' } };
+      await deps.lock();
+      return { ok: true, result: { status: 'locked' } };
+    }
+
+    if (method === 'request_unlock') {
+      // Opens Gero's login window; the person unlocks there or not. The assistant then reads
+      // wallet_status. Never another wallet than this pairing's.
+      if (!noArgs(args)) return fail('BAD_REQUEST');
+      if (!pairing.scopes.unlock) return fail('SCOPE_DENIED');
+      if (!allowRead(pairingId)) return fail('RATE_LIMITED');
+      if (wallet && !pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      if (wallet && !wallet.isLocked) return { ok: true, result: { status: 'already_unlocked' } };
+      return requestUnlock(pairingId, pairing.walletIds);
     }
 
     const tool = Object.prototype.hasOwnProperty.call(READ_TOOLS, method) ? READ_TOOLS[method] : undefined;
@@ -163,6 +245,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     forget(pairingId: string): void {
       lastSeq.delete(pairingId);
       windows.delete(pairingId);
+      declinedAt.delete(pairingId);
+      if (prompt?.pairingId === pairingId) prompt = null;
     },
   };
 }
