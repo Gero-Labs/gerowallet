@@ -28,7 +28,6 @@ import type { HistoryProposal } from './historyDisplay';
 import type { LedgerEntry } from './ledger';
 import { metadataDescription, metadataOf, notesText, type MetadataNote, type TransactionMetadata } from './transactionMetadata';
 import { csvCell } from '@/shared/utils/csvCell';
-export { csvCell } from '@/shared/utils/csvCell';
 
 /** Received (DECISION 13): 15 blocks deep. */
 export const SETTLED_DEPTH = 15;

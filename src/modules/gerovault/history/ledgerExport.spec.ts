@@ -10,7 +10,8 @@ import { HexBlob } from '@cardano-sdk/util';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { HistoryProposal } from './historyDisplay';
 import { verifiedSigners, type LedgerEntry } from './ledger';
-import { GERO_CSV_HEADER, csvCell, exportFileName, exportRows, exportSummary, geroCsv, geroJson, koinlyCsv, statusOf, unpricedTokens, type ExportOptions } from './ledgerExport';
+import { csvCell } from '@/shared/utils/csvCell';
+import { GERO_CSV_HEADER, exportFileName, exportRows, exportSummary, geroCsv, geroJson, koinlyCsv, statusOf, unpricedTokens, type ExportOptions } from './ledgerExport';
 
 const POLICY = 'cd'.repeat(28);
 const VAULT_ID = 'ab'.repeat(32);

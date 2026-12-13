@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
+import { minFee } from '@cardano-sdk/tx-construction';
+import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { messageLines, messageMetadata, messageParagraphs, readPublicMessage } from './cip20';
 import { auxiliaryHash, messageCbor, messageData, messageFee, verifiedVaultMessage } from './cip20Cbor';
 
@@ -69,17 +71,25 @@ describe('CIP-20', () => {
     expect(verifiedVaultMessage(cbor, auxiliaryHash(cbor))).toBeUndefined();
   });
 
-  it('charges Max for the actual extra bytes on a transfer', () => {
-    const tx: Cardano.Tx = {
+  it('prices Max by the SDK fee difference for a multi-line UTF-8 payment', () => {
+    const balance = 100_000_000n;
+    const { utxos } = fundingTransaction([lovelaceOutput(payeeAddress('b2'), balance)]);
+    const lines = messageLines('Funding for December '.repeat(5) + '🧾\n\n' + 'שלום עולם '.repeat(6));
+    expect(lines.length).toBeGreaterThan(3);
+    const feeFor = (fee: bigint, auxiliaryData?: Cardano.AuxiliaryData) => minFee({
       id: Cardano.TransactionId('1'.repeat(64)),
-      body: { inputs: [], outputs: [], fee: 200000n }, witness: { signatures: new Map() },
-    };
-    const before = Serialization.Transaction.fromCore(tx).toCbor().length;
-    const lines = messageLines('a'.repeat(81));
-    tx.auxiliaryData = messageData(lines);
-    tx.body.auxiliaryDataHash = Cardano.computeAuxiliaryDataHash(tx.auxiliaryData);
-    const after = Serialization.Transaction.fromCore(tx).toCbor().length;
-    expect(messageFee(lines, 44)).toBe(BigInt((after - before) / 2 * 44));
-    expect(messageFee([], 44)).toBe(0n);
+      body: {
+        inputs: utxos.map(([input]) => input),
+        outputs: [lovelaceOutput(payeeAddress(), balance - fee)],
+        fee,
+        auxiliaryDataHash: auxiliaryData && Cardano.computeAuxiliaryDataHash(auxiliaryData),
+      },
+      witness: { signatures: new Map() },
+      auxiliaryData,
+    }, utxos, TEST_PARAMS);
+    const baseFee = feeFor(200_000n);
+    const estimated = baseFee + messageFee(lines, TEST_PARAMS.minFeeCoefficient);
+    expect(estimated).toBe(feeFor(estimated, messageData(lines)));
+    expect(messageFee([], TEST_PARAMS.minFeeCoefficient)).toBe(0n);
   });
 });
