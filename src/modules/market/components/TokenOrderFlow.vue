@@ -91,7 +91,7 @@
 
       <div v-if="flow.bySize?.length" class="flow-sizes">
         <div class="flow-size-row flow-size-head">
-          <span>{{ $t('tokenInsights.tradeSize') }} ({{ currencySymbol }})</span>
+          <span>{{ $t('common.labelParens', { label: $t('tokenInsights.tradeSize'), value: currencySymbol }) }}</span>
           <span class="text-right">{{ $t('market.buy') }}</span>
           <span class="text-right">{{ $t('market.sell') }}</span>
           <span class="text-right">{{ $t('perpetuals.trades') }}</span>

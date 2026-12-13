@@ -23,7 +23,7 @@
     </GButton>
     <v-divider vertical></v-divider>
     <GButton tier="tertiary" compact :ripple="false" class="footer-btn" @click="changeLogDialog = true">
-      {{ $t('help.welcome.whatsNew') }} (v{{ version }})
+      {{ $t('common.labelParens', { label: $t('help.welcome.whatsNew'), value: `v${version}` }) }}
     </GButton>
 
     <!-- Dialogs -->

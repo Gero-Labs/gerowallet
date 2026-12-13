@@ -126,7 +126,7 @@ onMounted(() => {
   const website = route.query?.['website'];
   if (website) {
     const domain = filters.extractHostname(website);
-    document.title = `${t('navigation.geroDashboard')} | ${t('common.connectTo')} ${domain}`;
+    document.title = `${t('navigation.geroDashboard')} | ${t('common.connectToSite', { site: domain })}`;
   } else {
     document.title = `${t('navigation.geroDashboard')} | ${t('common.connect')}`;
   }

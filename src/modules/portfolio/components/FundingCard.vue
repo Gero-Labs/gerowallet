@@ -8,7 +8,7 @@
 
     <div class="funding-card__actions">
       <GButton v-if="buySupported" tier="primary" block class="funding-card__buy" @click="$emit('buy')">
-        {{ $t('dashboard.buy') }} {{ currencyTicker }}
+        {{ $t('emptyState.buyCurrency', { currency: currencyTicker }) }}
       </GButton>
       <GButton tier="secondary" compact block @click="$emit('receive')">
         {{ $t('dashboard.receiveAction') }}

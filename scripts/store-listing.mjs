@@ -11,7 +11,7 @@ export const DEFAULT_LOCALE = 'en';
 // The name names no chain, so it stays true as chains are added; the summary
 // lists the chains the wallet supports today.
 const NAME = 'Gero Wallet: Multichain Crypto Wallet';
-const JA_NAME = 'GERO Wallet（ジロウォレット）：マルチチェーン暗号資産ウォレット';
+const JA_NAME = 'GERO Wallet（ジェロウォレット）：マルチチェーン暗号資産ウォレット';
 
 export const STORE_LISTING = {
   en: {
@@ -29,7 +29,7 @@ export const STORE_LISTING = {
     extNameBeta: `${NAME} (Beta)`,
     extDescription: 'Billetera sin custodia para Cardano, Bitcoin y Midnight: staking, intercambios, votación y dApps, con Ledger, Trezor o Keystone.',
   },
-  // Japanese reads the brand as ジロ: the full name is GERO Wallet（ジロウォレット）
+  // Japanese reads the brand as ジェロ: the full name is GERO Wallet（ジェロウォレット）
   // (.claude/skills/gerowallet-dev/references/i18n.md).
   ja: {
     extName: JA_NAME,

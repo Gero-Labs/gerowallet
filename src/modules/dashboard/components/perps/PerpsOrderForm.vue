@@ -65,7 +65,7 @@
           </div>
           <div class="perps-modal__body text-center">
             <div class="leverage-display">{{ pendingLeverage }}x</div>
-            <div class="leverage-max">{{ $t('perpetuals.maxLeverage') }}: {{ maxLeverage }}x</div>
+            <div class="leverage-max">{{ $t('common.labelValue', { label: $t('perpetuals.maxLeverage'), value: maxLeverage + 'x' }) }}</div>
             <v-slider
               v-model="pendingLeverage"
               min="1"
@@ -90,7 +90,7 @@
             {{ $t('perpetuals.leverageWarning') }}
           </div>
           <div class="leverage-max-size mt-2 text-center">
-            {{ $t('perpetuals.maxPositionSize') }}: $5,000
+            {{ $t('common.labelValue', { label: $t('perpetuals.maxPositionSize'), value: '$5,000' }) }}
           </div>
         </v-card>
       </v-dialog>

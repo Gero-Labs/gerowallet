@@ -29,13 +29,13 @@
           <div class="font-weight-bold">{{ $t('settings.collateralAutoDetected') }}</div>
           <div class="caption mt-1">{{ $t('settings.collateralAutoDetectedDesc') }}</div>
           <v-row no-gutters class="mt-3 align-center" >
-            <v-col cols="auto" class="caption mr-2">{{ $t('settings.collateralAmount') }}:</v-col>
+            <v-col cols="auto" class="caption mr-2">{{ $t('common.labelColon', { label: $t('settings.collateralAmount') }) }}</v-col>
             <v-col cols="auto" class="font-weight-medium">
               {{ filters.toCurrency(collateral[1].value.coins.toString(), false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network), '', false, 6) }}
             </v-col>
           </v-row>
           <v-row no-gutters class="mt-1 align-center" >
-            <v-col cols="auto" class="caption mr-2">{{ $t('settings.collateralUtxoRef') }}:</v-col>
+            <v-col cols="auto" class="caption mr-2">{{ $t('common.labelColon', { label: $t('settings.collateralUtxoRef') }) }}</v-col>
             <v-col cols="auto" class="caption">
               {{ filters.truncate(`${collateral[0].txId}#${collateral[0].index}`) }}
             </v-col>
