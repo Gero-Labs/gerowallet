@@ -91,6 +91,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
   const declinedAt = new Map<string, number>();
   // When each pairing last locked the wallet itself: it may not ask to unlock again until the
   // cooldown has passed, so lock_wallet + request_unlock cannot keep reopening the login window.
+  // On purpose this holds even if the person unlocks on their own in between.
   const lockedAt = new Map<string, number>();
 
   function unlockedFor(walletIds: readonly number[]): boolean {
