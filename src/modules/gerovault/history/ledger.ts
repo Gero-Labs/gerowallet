@@ -1,3 +1,4 @@
+import type { DustPolicyEvent, PolicyEventVault } from '../dust/historyEvents';
 /**
  * What one transaction did to the vault, worked out on this device from the transaction itself:
  * its outputs as its own bytes list them, and its inputs as the transactions that created them
@@ -43,6 +44,7 @@ export interface LedgerInput {
 }
 
 export interface LedgerEntry {
+  readonly dustEvent?: DustPolicyEvent;
   readonly publicMessage?: readonly string[];
   readonly txHash: string;
   readonly kind: LedgerKind;
@@ -89,6 +91,7 @@ function policyAreasOf(certificateTypes: readonly string[], votes: number): Ledg
 }
 
 export interface LedgerContext {
+  readonly dustVault?: PolicyEventVault;
   /** The vault's base address, bech32. */
   readonly vaultAddress: string;
   /** The stake key hash of the open wallet's own account, when known: an address under it is "this wallet". */
@@ -185,7 +188,7 @@ function readTransaction(txCbor: string, txHash: string): Cardano.Tx | undefined
  * The ledger entry of transaction `txHash`, read from `txCbor` and the proven outputs its inputs
  * spend (`proveOutputs`). Undefined when the bytes are not that transaction.
  */
-export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<OutputRef, Cardano.TxOut>, context: LedgerContext): LedgerEntry | undefined {
+export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<OutputRef, Cardano.TxOut>, context: LedgerContext, event?: DustPolicyEvent): LedgerEntry | undefined {
   const tx = readTransaction(txCbor, txHash);
   if (!tx) return undefined;
 
@@ -211,7 +214,9 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   const policyAreas = policyAreasOf((tx.body.certificates ?? []).map(c => String(c.__typename)), votes);
   const donationLovelace = tx.body.donation ?? 0n;
   const publicMessage = readPublicMessage(tx.auxiliaryData?.blob);
+  const dustEvent = event?.txId === txHash.toLowerCase() ? event : undefined;
   const base = {
+    ...(dustEvent && { dustEvent }),
     ...(publicMessage && { publicMessage }),
     txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived,
     ...(withdrawnLovelace > 0n ? { withdrawnLovelace } : {}),
@@ -222,7 +227,9 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   };
 
   if (fromVault.length > 0) {
-    const paid = outputs.filter(o => o.party !== 'vault');
+    // A mapping lock is neither an external payment nor a token leaving the vault.
+    // Keep it in outputs and the net balance change, alongside the actual network fee.
+    const paid = outputs.filter(o => o.party !== 'vault' && o.index !== dustEvent?.registrationOutput);
     if (paid.length === 0) {
       return { ...base, kind: 'moved', amount: { lovelace: 0n, tokens: [] }, counterparty: { address: context.vaultAddress, party: 'vault' }, more: 0 };
     }

@@ -58,7 +58,8 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
     if (!facts.value) return undefined;
     const own = (walletStore.loggedWallet as { baseAddress?: unknown } | null | undefined)?.baseAddress;
     const ownStakeKeyHash = typeof own === 'string' ? stakeKeyHashOf(own) : undefined;
-    return { vaultAddress: facts.value.addresses.base, ...(ownStakeKeyHash ? { ownStakeKeyHash } : {}) };
+    return { vaultAddress: facts.value.addresses.base,
+      ...(record.value?.network === 'preprod' ? { dustVault: { network: record.value.network, stakeScriptHash: facts.value.stake.hash } } : {}), ...(ownStakeKeyHash ? { ownStakeKeyHash } : {}) };
   });
   const ledger = useVaultLedger(chain.history, chain.reader, ledgerContext);
   const acceptedVaultId = computed(() => (record.value?.status === 'accepted' ? record.value.vaultId : undefined));

@@ -425,9 +425,8 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   display: flex;
   flex-direction: column;
   margin: 0;
-  border-radius: var(--g-r-control);
-  overflow-wrap: anywhere;
-  container-type: inline-size;
+  border: 1px solid var(--g-hairline-1);
+  border-radius: var(--g-r-card);
 }
 .approval-sheet__row {
   display: flex;
@@ -448,7 +447,7 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   gap: var(--g-s-2);
 }
 .approval-sheet__row dt {
-  min-width: 0;
+  flex: none;
 }
 .approval-sheet__row dd {
   margin: 0;
@@ -610,12 +609,5 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
     align-items: flex-start;
     text-align: left;
   }
-@container (max-width: 420px) {
-  .approval-sheet__row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--g-s-1);
-  }
-  .approval-sheet__row dd { text-align: start; }
 }
 </style>

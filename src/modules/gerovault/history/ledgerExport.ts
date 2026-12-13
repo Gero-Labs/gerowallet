@@ -47,6 +47,7 @@ export interface ExportOptions {
 }
 
 export interface ExportRow extends TransactionMetadata {
+  readonly dustEvent?: LedgerEntry['dustEvent'];
   readonly txHash: string;
   /** Unix seconds, or null when the provider did not say. */
   readonly blockTime: number | null;
@@ -119,6 +120,7 @@ export function exportRows(
     // Names are this device's: written only when asked for, as for the approvers; the key hashes are the chain's.
     const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
     const extra = {
+      ...(entry?.dustEvent && { dustEvent: entry.dustEvent }),
       ...(entry?.publicMessage && { publicMessage: entry.publicMessage }),
       ...(options.memos ? metadataOf(proposal, notes.get(hash), ownerName) : {}),
       ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposerOf(proposal, ownerName) ? { proposer: proposerOf(proposal, ownerName) } : {}) } : {}),
@@ -222,6 +224,7 @@ export function geroCsvHeader(rows: readonly ExportRow[], options: ExportOptions
     ...GERO_CSV_HEADER,
     ...(options.memos && rows.some(r => r.tags?.length) ? ['tags'] : []),
     ...(rows.some(r => r.publicMessage?.length) ? ['public_message'] : []),
+    ...(rows.some(r => r.dustEvent) ? ['policy_event', 'dust_address', 'mapping_ada'] : []),
   ];
 }
 
@@ -235,13 +238,16 @@ export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: Ex
     const legs = legsOf(r);
     (legs.length > 0 ? legs : [{ asset: '', amount: '' }]).forEach((leg, i) => lines.push(csvLine([
       `${r.txHash}#${i}`, vaultId, isoText(r.blockTime), r.blockHeight === null ? '' : String(r.blockHeight), '',
-      r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, categoryOf(r.kind), r.counterparty, '',
+      r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, r.dustEvent ? 'policy' : categoryOf(r.kind), r.counterparty, '',
       leg.asset, leg.amount, i === 0 && r.feeLovelace > 0n ? adaText(r.feeLovelace) : '', '', '', '', '',
       options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', (r.signers ?? []).join('; '),
       '', '', options.memos ? r.reference ?? '' : '', options.memos ? r.memo ?? '' : '',
       options.memos ? notesText(r) : '',
       ...(withTags ? [r.tags?.join('; ') ?? ''] : []),
       ...(withMessages ? [publicMessageText(r.publicMessage)] : []),
+      ...(header.includes('policy_event') ? (i === 0 && r.dustEvent
+        ? [r.dustEvent.kind, r.dustEvent.dustAddress, adaText(r.dustEvent.mappingLovelace)]
+        : ['', '', '']) : []),
     ])));
   }
   return `${lines.join('\r\n')}\r\n`;
@@ -274,7 +280,8 @@ export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: 
       status: r.reconciled ? r.status : 'provider_only',
       reconciled: r.reconciled,
       kind: r.kind,
-      category: categoryOf(r.kind) || null,
+      category: r.dustEvent ? 'policy' : categoryOf(r.kind) || null,
+      ...(r.dustEvent && { policyEvent: r.dustEvent.kind, dustAddress: r.dustEvent.dustAddress, mappingLovelace: r.dustEvent.mappingLovelace.toString() }),
       lovelaceIn: r.lovelaceIn.toString(),
       lovelaceOut: r.lovelaceOut.toString(),
       tokensIn: tokens(r.tokensIn),
@@ -304,7 +311,10 @@ export function koinlyCsv(rows: readonly ExportRow[], options: Pick<ExportOption
   for (const r of [...rows].reverse()) {
     if (!r.reconciled) continue;
     const date = utcText(r.blockTime);
-    const description = metadataDescription(options.memos ? r : { publicMessage: r.publicMessage });
+    const description = [
+      r.dustEvent ? [r.dustEvent.kind === 'dust_registered' ? 'DUST registered' : 'DUST deregistered', r.dustEvent.dustAddress].join(' ') : '',
+      metadataDescription(options.memos ? r : { publicMessage: r.publicMessage }),
+    ].filter(Boolean).join(' | ');
     const fee = r.feeLovelace > 0n ? adaText(r.feeLovelace) : '';
     const legs: { sent?: [string, string]; received?: [string, string] }[] = [];
     if (r.lovelaceOut > 0n) legs.push({ sent: [adaText(r.lovelaceOut), 'ADA'] });
