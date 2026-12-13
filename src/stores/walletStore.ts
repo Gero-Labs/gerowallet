@@ -1,9 +1,9 @@
 import { reactive } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import { getContextType } from '@/utils/storageSync';
-import { StorePersister } from '@/utils/storePersistence';
+import { StorePersister, contentFingerprint, jsonFingerprint } from '@/utils/storePersistence';
 import storeMessaging from '@/services/storeMessaging.service';
-import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
+import backgroundStoreMessaging, { type StoreSnapshot } from '@/chrome/storeMessagingBg';
 import { SENDER, SOLANA_ACCOUNT_SIGNAL, TARGET } from '@/chrome/config';
 import { addConnectedDapp, getConnectedDapps, removeDapp, setWalletConfiguration } from '@/db/wallet-db';
 import { redactWalletConfig, redactWalletRecord } from '@/utils/storageRedaction';
@@ -17,6 +17,7 @@ import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
 import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
 import type { UnconfirmedFunds } from '@/chrome/utxoProofGate';
+import type { DappStakedHoldings } from '@/chrome/dappStaked';
 
 interface WhitelistedEntry {
   domain: string;
@@ -142,6 +143,16 @@ export interface WalletStore {
    *  address, so `controlled_amount` never included it: displayed and counted like
    *  programmableLockedLovelace, never subtracted. */
   programmableLockedLovelaceOutsideStake: string;
+  /** Holdings staked in a dApp (proof tokens at an allowlisted script under this wallet's stake key),
+   *  keyed by deployment. Display and locked-ADA only: never spendable, and its lovelace is inside the
+   *  provider's `controlled_amount`. Shown positions only; the netting reads dappStakedLockedLovelace. Bulk field. */
+  dappStaked: DappStakedHoldings;
+  /** Lovelace in EVERY dApp-staked UTxO (decimal string): the shown positions, and those not shown
+   *  (no verified pool yet, a receipt held elsewhere, a stray UTxO paid to the script). All of it sits
+   *  at the script under this wallet's stake key, so it is never spendable and is inside the provider's
+   *  `controlled_amount`, which spendableControlledAmount() takes it off. Unshown lovelace is shown
+   *  nowhere. Bulk field, like the holdings. */
+  dappStakedLockedLovelace: string;
   /** The wallet's own Gero NFT market listings. Their UTxOs sit at the listing script under this
    *  wallet's stake key, so the provider returns them as the user's: applyUtxos keeps them out of
    *  `utxos`, which is what coin selection and the CIP-30 handlers read, and this is what is left
@@ -215,6 +226,9 @@ export const emptySolanaState = (): SolanaWalletState => ({ lamports: null, toke
  *
  * So does the lovelace of outputs not yet proven to exist on chain (`unconfirmedFunds`): the
  * provider's total counts them, and they cannot be spent until they are proven.
+ *
+ * And so does the lovelace of every dApp-staked UTxO (`dappStakedLockedLovelace`), shown or not:
+ * it sits at the staking script under this wallet's stake key.
  */
 export function spendableControlledAmount(total: string | number | null | undefined): string {
   if (total == null) return '0';
@@ -222,6 +236,7 @@ export function spendableControlledAmount(total: string | number | null | undefi
     const remaining = BigInt(total)
       - BigInt(walletStore.programmableLockedLovelace || '0')
       - totalListedLockedLovelace()
+      - dappStakedLockedLovelace()
       - totalUnconfirmedLovelace();
     return (remaining > 0n ? remaining : 0n).toString();
   } catch {
@@ -268,6 +283,31 @@ export function totalListedLockedLovelace(): bigint {
   return listedLovelace(walletStore.listedListings ?? []);
 }
 
+/** Lovelace staked in dApps (`dappStaked`). A malformed value counts as zero. */
+export function totalDappStakedLovelace(): bigint {
+  let total = 0n;
+  for (const holding of Object.values(walletStore.dappStaked ?? {})) {
+    try {
+      total += BigInt(holding?.lovelace || '0');
+    } catch {
+      // A malformed stored value reads as nothing staked rather than throwing.
+    }
+  }
+  return total;
+}
+
+/**
+ * Lovelace in every dApp-staked UTxO, shown or not (`dappStakedLockedLovelace`): what comes off the
+ * spendable balance. A malformed value counts as zero.
+ */
+export function dappStakedLockedLovelace(): bigint {
+  try {
+    return BigInt(walletStore.dappStakedLockedLovelace || '0');
+  } catch {
+    return 0n;
+  }
+}
+
 /** Lovelace in outputs still waiting for proof (`unconfirmedFunds`). A malformed value counts as zero. */
 export function totalUnconfirmedLovelace(): bigint {
   try {
@@ -288,7 +328,8 @@ export function hasListedLockedLovelace(): boolean {
  * is spendable-only and a wallet whose ADA is all locked reads exactly '0' there.
  */
 export function hasLockedLovelace(): boolean {
-  return hasProgrammableLockedLovelace() || hasListedLockedLovelace() || totalUnconfirmedLovelace() > 0n;
+  return hasProgrammableLockedLovelace() || hasListedLockedLovelace()
+    || totalDappStakedLovelace() > 0n || totalUnconfirmedLovelace() > 0n;
 }
 
 /** Re-derive `controlled_amount` from the provider total, tolerating repeated application. */
@@ -314,6 +355,8 @@ export const walletStore = reactive<WalletStore>({
   programmableTokens: {},
   programmableLockedLovelace: '0',
   programmableLockedLovelaceOutsideStake: '0',
+  dappStaked: {},
+  dappStakedLockedLovelace: '0',
   listedListings: [],
   unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   config: {
@@ -347,15 +390,75 @@ export const walletStore = reactive<WalletStore>({
 const STORE_NAME = 'walletStore';
 const context = getContextType();
 
+/** Every field that belongs to the logged wallet, emptied: what a wallet switch clears. */
+function emptyWalletData(): Partial<WalletStore> {
+  return {
+    account: null,
+    transactions: [],
+    utxos: [],
+    collateral: null,
+    keys: null,
+    tokens: {},
+    collections: {},
+    programmableTokens: {},
+    programmableLockedLovelace: '0',
+    programmableLockedLovelaceOutsideStake: '0',
+    dappStaked: {},
+    dappStakedLockedLovelace: '0',
+    listedListings: [],
+    unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
+    rewards: [],
+    contacts: {},
+    connectedDapps: [],
+    bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
+    bitcoinHistoryTruncated: false,
+    solana: emptySolanaState(),
+    solanaTransactions: [],
+    solanaNfts: {},
+    solanaAssets: [],
+  };
+}
+
+/**
+ * Another chain's fields. A Cardano wallet never fills them, so on its resumed login they can only hold
+ * what the chrome.storage.local record says, which a content script can write (resumeRestoredWallet).
+ */
+const OTHER_CHAIN_FIELDS = [
+  'bitcoinBalance', 'bitcoinHistoryTruncated', 'solana', 'solanaTransactions', 'solanaNfts', 'solanaAssets',
+] as const satisfies readonly (keyof WalletStore)[];
+
+/** The fields only a UTxO set fills (WalletBg.applyUtxos): spendable outputs and what is derived from them. */
+const UTXO_HOLDING_FIELDS = [
+  'utxos', 'collateral', 'tokens', 'collections', 'unconfirmedFunds',
+  'programmableTokens', 'programmableLockedLovelace', 'programmableLockedLovelaceOutsideStake',
+  'dappStaked', 'dappStakedLockedLovelace', 'listedListings',
+] as const satisfies readonly (keyof WalletStore)[];
+
+function walletIdOf(wallet: unknown): string | null {
+  const id = (wallet as { id?: unknown } | null | undefined)?.id;
+  return id == null ? null : String(id);
+}
+
 /**
  * Persisted to IndexedDB, not chrome.storage (see storeCache.ts). These are the
  * multi-MB fields. Everything else stays in the small `walletStore` record that
  * new contexts read at boot.
  */
 const BULK_FIELDS: (keyof WalletStore)[] = [
-  'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'listedListings', 'rewards', 'keys',
+  'transactions', 'utxos', 'tokens', 'collections', 'programmableTokens', 'dappStaked', 'dappStakedLockedLovelace', 'listedListings', 'rewards', 'keys',
   'solanaTransactions', 'solanaNfts', 'solanaAssets',
 ];
+// Quote the fixed field names once. Only values produced by JSON.stringify
+// are ever appended to these keys.
+const bulkKeys = new Map<string, string>(BULK_FIELDS.map(field => [field, JSON.stringify(field) + ':']));
+/**
+ * Fingerprint of each bulk field's JSON as last broadcast. Every open page holds that value: it heard
+ * the broadcast, or subscribed after it and was sent the worker's state then. A setter that writes the
+ * same content again (a new block re-deriving unchanged tokens, the transaction list read again) is
+ * then not sent: for a large wallet each such field is megabytes parsed on every page.
+ * null means a setter ran without a listener. Defer comparison to the next snapshot.
+ */
+const lastBroadcast = new Map<string, string | null>();
 
 /**
  * What the compact chrome.storage.local record may hold. Content scripts can read and
@@ -393,16 +496,38 @@ if (context === 'browser') {
   // Fields the port has delivered: fresher than anything hydration reads back.
   const deliveredFields = new Set<string>();
 
-  // Browser context: Subscribe to updates from background
+  // Browser context: Subscribe to updates from background. The worker's snapshot names the bulk
+  // fields whose cached copy is its current value instead of sending them (bulkRefs): they come from
+  // the cache this page hydrates from, and only a field the cache cannot give at that fingerprint is
+  // asked for over the port.
+  const onRefs = (refs: Record<string, string>) => {
+    void persister.adoptBulkRefs(refs, hydration ?? undefined).then((missing) => {
+      if (missing.length > 0) storeMessaging.fetchFields(STORE_NAME, missing);
+    });
+  };
   storeMessaging.subscribe(STORE_NAME, (updates: Partial<WalletStore>) => {
+    // A page that missed a wallet switch (its port was down) learns of it from the next snapshot, whose
+    // bulk fields may follow by reference, read from the cache later (onRefs). Until then nothing of the
+    // previous wallet may be shown beside the new one, so its data is emptied first, as the worker's
+    // own switch does. A live switch has already sent the emptied fields before the new wallet.
+    if ('loggedWallet' in updates) {
+      const shown = walletIdOf(walletStore.loggedWallet);
+      if (shown !== null && shown !== walletIdOf(updates.loggedWallet)) {
+        const emptied = emptyWalletData() as Record<string, unknown>;
+        for (const field of Object.keys(emptied)) {
+          if (!(field in updates)) (walletStore as unknown as Record<string, unknown>)[field] = emptied[field];
+        }
+      }
+    }
     // Apply updates to the observable state
     Object.keys(updates).forEach(key => {
       if (key in walletStore) {
         deliveredFields.add(key);
+        persister.noteDelivered(key);
         (walletStore as unknown as Record<string, unknown>)[key] = updates[key as keyof WalletStore];
       }
     });
-  });
+  }, { onRefs });
 
   // Initial hydration from persisted state (fallback for initial state)
   hydration = persister.hydrate({ skip: deliveredFields }).then((stored) => {
@@ -429,13 +554,61 @@ if (context === 'background') {
   hydration = persister.hydrate({ migrate: true, skip: new Set(['connectedDapps']) })
     .then(() => {
       reviveHydratedListings();
+      noteRestoredAsBroadcast();
       return restoreConnectedDapps();
     });
-  backgroundStoreMessaging.registerSnapshot(
-    STORE_NAME,
-    () => JSON.parse(JSON.stringify(walletStore, serializeValue)),
-    hydration,
-  );
+  backgroundStoreMessaging.registerBulkSnapshot(STORE_NAME, pageSnapshot, hydration, (fields) => {
+    const values: Record<string, unknown> = {};
+    for (const field of fields) {
+      if (bulkKeys.has(field)) values[field] = (walletStore as unknown as Record<string, unknown>)[field];
+    }
+    return values;
+  }, serializeValue);
+}
+
+/**
+ * What a page that subscribes is sent: every small field, and each bulk field either by value or,
+ * when the store cache holds exactly the worker's current value, by the fingerprint of that copy.
+ * The page hydrates from the same cache, so the multi-MB fields (transactions, UTxOs, tokens, NFT
+ * collections) are not serialized here and parsed there a second time.
+ */
+function pageSnapshot(): StoreSnapshot {
+  const refs = persister.bulkRefs();
+  const updates: Record<string, unknown> = {};
+  const encoded: string[] = [];
+  for (const [field, value] of Object.entries(walletStore)) {
+    if (field in refs) {
+      lastBroadcast.set(field, contentFingerprint(refs[field]));
+      continue;
+    }
+    const key = bulkKeys.get(field);
+    if (!key || lastBroadcast.get(field) !== null) {
+      updates[field] = value;
+      continue;
+    }
+    // Nobody was listening when this field changed. If the next page arrives
+    // before persistence runs, compare once and reuse the JSON on a cache miss.
+    const json = JSON.stringify(value, serializeValue);
+    if (json === undefined) continue;
+    const fp = jsonFingerprint(json);
+    const cached = persister.matchingBulkRef(field, fp);
+    if (cached) refs[field] = cached;
+    else encoded.push(key + json);
+    lastBroadcast.set(field, fp);
+  }
+  return { updates, refs, encoded };
+}
+
+/**
+ * What the worker restored from the cache counts as sent: no page has heard this worker yet, and each
+ * page that subscribes is sent its state (these fields by reference, see pageSnapshot). So when login
+ * reads the same data back from the wallet's database, it is not sent to every page again. A field a
+ * setter already broadcast, or one whose cached copy is not the store's value, keeps what it has.
+ */
+function noteRestoredAsBroadcast(): void {
+  for (const [field, fp] of Object.entries(persister.bulkRefs())) {
+    if (!lastBroadcast.has(field)) lastBroadcast.set(field, contentFingerprint(fp));
+  }
 }
 
 /**
@@ -499,16 +672,38 @@ export function serializeValue(key: string, value: unknown): unknown {
  * Broadcast updates from background context
  */
 function broadcastFromBackground(updates: Partial<WalletStore>) {
-  if (context === 'background') {
-    // Serialize data for broadcasting (handle BigInt, Maps, etc.)
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
+  if (context !== 'background') return;
+  if (!backgroundStoreMessaging.hasConnections()) {
+    const fields = Object.keys(updates);
+    for (const field of fields) if (bulkKeys.has(field)) lastBroadcast.set(field, null);
+    persister.markDirty(fields);
+    return;
+  }
 
-    // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
-
-    // Persist only what changed. The persister reads the in-memory store when it
-    // writes, so rapid updates still coalesce into one write per debounce window.
-    persister.markDirty(Object.keys(updates));
+  const changed: string[] = [];
+  const small: Record<string, unknown> = {};
+  const encoded: string[] = [];
+  for (const [field, value] of Object.entries(updates)) {
+    const key = bulkKeys.get(field);
+    if (!key || value === undefined) {
+      changed.push(field);
+      if (value !== undefined) small[field] = value;
+      continue;
+    }
+    const json = JSON.stringify(value, serializeValue);
+    if (json === undefined) {
+      changed.push(field);
+      continue;
+    }
+    const fp = jsonFingerprint(json);
+    if (!persister.adoptIfCached(field, fp)) changed.push(field);
+    if (lastBroadcast.get(field) === fp) continue;
+    lastBroadcast.set(field, fp);
+    encoded.push(key + json);
+  }
+  if (changed.length) persister.markDirty(changed);
+  if (encoded.length || Object.keys(small).length) {
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, small, serializeValue, encoded);
   }
 }
 
@@ -682,6 +877,18 @@ export default {
     broadcastFromBackground({ programmableTokens, programmableLockedLovelace, programmableLockedLovelaceOutsideStake });
     // A SYNC push carries the account and the UTxOs together, so the account can land
     // before this partition is known. Re-derive it against the stake-owned share just set.
+    this.setAccount(walletStore.account);
+  },
+
+  /**
+   * dApp-staked holdings (display only) and the lovelace of every dApp-staked UTxO, shown or not
+   * (netted from the spendable balance; defaults to the shown sum). Re-derives the account like
+   * setProgrammableTokens.
+   */
+  setDappStaked(dappStaked: DappStakedHoldings, lockedLovelace?: string) {
+    walletStore.dappStaked = dappStaked;
+    walletStore.dappStakedLockedLovelace = lockedLovelace ?? totalDappStakedLovelace().toString();
+    broadcastFromBackground({ dappStaked, dappStakedLockedLovelace: walletStore.dappStakedLockedLovelace });
     this.setAccount(walletStore.account);
   },
 
@@ -864,6 +1071,8 @@ export default {
       programmableTokens: {},
       programmableLockedLovelace: '0',
       programmableLockedLovelaceOutsideStake: '0',
+      dappStaked: {},
+      dappStakedLockedLovelace: '0',
       listedListings: [],
       unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
       config: {},
@@ -887,6 +1096,44 @@ export default {
     clearWalletSpecificAlarms();
   },
 
+  /**
+   * Login of the Cardano wallet this store was restored for, when the worker starts again: what
+   * clearForWalletSwitch does besides emptying the wallet's data, which stays. That data is this
+   * wallet's (bulk fields are restored only under its id), and login replaces every field from the
+   * wallet's database (a loader that finds nothing empties its fields: loadCachedUtxos); emptying it
+   * first sent every open page an empty wallet and then the whole wallet again. Other chains' fields
+   * are still emptied: a Cardano wallet never fills them. walletManager decides when this applies
+   * (keepsRestoredWallet).
+   */
+  resumeRestoredWallet() {
+    priceService.disconnect();
+    clearWalletSpecificAlarms();
+    // Only what is not empty already, so a restart with nothing planted sends nothing.
+    const empty = emptyWalletData();
+    const json = (value: unknown) => JSON.stringify(value, serializeValue);
+    const otherChains = Object.fromEntries(OTHER_CHAIN_FIELDS
+      .filter((field) => json(walletStore[field]) !== json(empty[field]))
+      .map((field) => [field, empty[field]])) as Partial<WalletStore>;
+    if (Object.keys(otherChains).length > 0) {
+      Object.assign(walletStore, otherChains);
+      broadcastFromBackground(otherChains);
+    }
+    LoadingState.setLoadingTxs(false);
+  },
+
+  /**
+   * Empty what only a UTxO set fills, for a login whose wallet database gives no complete set
+   * (WalletBg.loadCachedUtxos). A resumed login keeps what the worker restored, and that must not
+   * outlive the set it came from: the previous worker's outputs, or small fields read back from
+   * chrome.storage.local, which a content script can write.
+   */
+  clearUtxoHoldings() {
+    const empty = emptyWalletData();
+    const cleared = Object.fromEntries(UTXO_HOLDING_FIELDS.map((field) => [field, empty[field]])) as Partial<WalletStore>;
+    Object.assign(walletStore, cleared);
+    broadcastFromBackground(cleared);
+  },
+
   clearForWalletSwitch() {
     // Reconnect price service for the new wallet context
     priceService.disconnect();
@@ -896,29 +1143,7 @@ export default {
 
     // Clear all wallet-specific data immediately during wallet switching
     // This prevents cross-wallet data contamination
-    const clearedState: Partial<WalletStore> = {
-      account: null,
-      transactions: [],
-      utxos: [],
-      collateral: null,
-      keys: null,
-      tokens: {},
-      collections: {},
-      programmableTokens: {},
-      programmableLockedLovelace: '0',
-      programmableLockedLovelaceOutsideStake: '0',
-      listedListings: [],
-      unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
-      rewards: [],
-      contacts: {},
-      connectedDapps: [],
-      bitcoinBalance: { available: BigInt(0), total: BigInt(0), locked: BigInt(0) },
-      bitcoinHistoryTruncated: false,
-      solana: emptySolanaState(),
-      solanaTransactions: [],
-      solanaNfts: {},
-      solanaAssets: [],
-    };
+    const clearedState = emptyWalletData();
 
     // Apply to a local state
     Object.assign(walletStore, clearedState);

@@ -56,6 +56,7 @@ vi.mock('@/utils/storageSync', () => ({ getContextType: () => env.context }));
 vi.mock('@/chrome/storeMessagingBg', () => ({
   default: {
     registerSnapshot: (store: string, read: () => Record<string, unknown>) => env.snapshots.set(store, read),
+    hasConnections: () => true, registerBulkSnapshot: (store: string, read: () => { updates: Record<string, unknown> }) => env.snapshots.set(store, () => read().updates),
     broadcastUpdate: () => undefined,
   },
 }));

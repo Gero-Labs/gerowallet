@@ -11,6 +11,7 @@
 import { Serialization } from '@cardano-sdk/core';
 import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { verifiedVaultMessage } from '@/shared/utils/cip20Cbor';
 import {
   SIGNING_FILE_VERSION,
   UNSIGNED_BUNDLE_EXTENSION,
@@ -44,9 +45,15 @@ export function bodyTxId(bodyCbor: string): string {
   return blake2b.hash(HexBlob(bodyCbor), 32).toString();
 }
 
-/** The body wrapped as a transaction with an empty witness set: `[body, {}, true, null]`. */
-export function unsignedTransaction(bodyCbor: string): string {
-  return `84${bodyCbor}a0f5f6`;
+/** The original body and auxiliary bytes with an empty witness set. */
+export function unsignedTransaction(bodyCbor: string, auxiliaryDataCbor?: string): string {
+  return `84${bodyCbor}a0f5${auxiliaryDataCbor ?? 'f6'}`;
+}
+
+export function checkBundleMessage(bodyCbor: string, data: unknown): void {
+  const hash = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor)).auxiliaryDataHash();
+  if (hash === undefined && data === undefined) return;
+  if (!hash || typeof data !== 'string' || !HEX_CBOR.test(data) || !verifiedVaultMessage(data, hash)) invalid('auxiliary_data');
 }
 
 /** Every input a body names (spent, collateral, reference), in body order. */
@@ -63,11 +70,12 @@ export function bodyInputRefs(bodyCbor: string): BundleInputRef[] {
  */
 export async function createUnsignedBundle(
   context: Pick<VaultSpendContext, 'vaultId' | 'network'>,
-  built: Pick<BuiltSpend, 'bodyCbor' | 'txId'>,
+  built: Pick<BuiltSpend, 'bodyCbor' | 'txId' | 'auxiliaryDataCbor'>,
   source: TxCborSource,
   now: number = Date.now(),
 ): Promise<UnsignedTxBundle> {
   const inputs = bodyInputRefs(built.bodyCbor);
+  checkBundleMessage(built.bodyCbor, built.auxiliaryDataCbor);
   const ids = [...new Set(inputs.map(ref => ref.txId))];
   let served: Map<string, string>;
   try {
@@ -89,6 +97,7 @@ export async function createUnsignedBundle(
     vaultId: context.vaultId,
     txId: bodyTxId(built.bodyCbor),
     bodyCbor: built.bodyCbor,
+    ...(built.auxiliaryDataCbor && { auxiliaryDataCbor: built.auxiliaryDataCbor }),
     inputs: Object.freeze(inputs.map(ref => Object.freeze(ref))),
     sourceTransactions: Object.freeze(sourceTransactions),
     createdAt: now,
@@ -126,7 +135,7 @@ export function parseUnsignedBundle(text: string): UnsignedTxBundle {
     return invalid('json');
   }
   if (!isPlainObject(parsed)) invalid('shape');
-  exactKeys(parsed, BUNDLE_KEYS, 'bundle');
+  exactKeys(parsed, Object.hasOwn(parsed, 'auxiliaryDataCbor') ? [...BUNDLE_KEYS, 'auxiliaryDataCbor'] : BUNDLE_KEYS, 'bundle');
   const raw = parsed as { readonly [K in keyof UnsignedTxBundle]?: unknown };
   if (raw.type !== UNSIGNED_BUNDLE_TYPE) invalid('type');
   if (raw.version !== SIGNING_FILE_VERSION) invalid('version');
@@ -157,6 +166,7 @@ export function parseUnsignedBundle(text: string): UnsignedTxBundle {
   }
 
   if (!isPlainObject(raw.sourceTransactions)) invalid('sources');
+  checkBundleMessage(raw.bodyCbor, raw.auxiliaryDataCbor);
   const wanted = new Set(inputs.map(ref => ref.txId));
   const sources: Record<string, string> = {};
   for (const [id, cbor] of Object.entries(raw.sourceTransactions)) {
@@ -173,6 +183,7 @@ export function parseUnsignedBundle(text: string): UnsignedTxBundle {
     vaultId: raw.vaultId,
     txId: raw.txId,
     bodyCbor: raw.bodyCbor,
+    ...(typeof raw.auxiliaryDataCbor === 'string' && { auxiliaryDataCbor: raw.auxiliaryDataCbor }),
     inputs: Object.freeze(inputs),
     sourceTransactions: Object.freeze(sources),
     createdAt: raw.createdAt as number,

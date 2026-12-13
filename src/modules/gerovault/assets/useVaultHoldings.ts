@@ -52,22 +52,21 @@ export function resetVaultFloors(): void {
 }
 
 export function useVaultHoldings(balance: Ref<Pick<VaultBalance, 'lovelace' | 'assets'> | undefined>) {
-  const { allTokens } = useMarketData();
+  const { getTokenByUnit } = useMarketData();
   const { currencyName, currencyTicker } = useNativeCurrency();
   const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
   const { t } = useTranslation();
 
   const { meta, resolving } = useVaultAssetMeta(() => balance.value?.assets.map(a => a.assetId) ?? []);
 
-  const nativePriceUsd = computed(() => allTokens.value.find(token => token.unit === 'lovelace')?.price || 0);
+  const nativePriceUsd = computed(() => getTokenByUnit('lovelace')?.price || 0);
 
   const holdings = computed(() => {
     const current = balance.value;
     if (!current) return null;
-    const market = new Map(allTokens.value.map(token => [token.unit, token]));
     const registry = (tokenMetadataStore.tokens || {}) as Record<string, RegistryToken | undefined>;
     const context: HoldingContext = {
-      marketToken: unit => market.get(unit),
+      marketToken: getTokenByUnit,
       registryToken: unit => registry[unit],
       adaPriceUsd: priceStore.adaUsd?.lastPrice || 0,
       nativeName: currencyName.value,

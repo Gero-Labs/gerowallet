@@ -244,6 +244,10 @@
                     <span class="t-body-sm tax-panel__title">{{ row.title }}</span>
                   </span>
                   <span v-if="row.note" class="t-caption tax-panel__title">{{ row.note }}</span>
+                  <span v-if="row.metadataPreview" class="t-caption tax-panel__title" data-test="tax-metadata-preview">
+                    <v-icon size="14" aria-hidden="true">mdi-tag-outline</v-icon>
+                    {{ row.metadataPreview }}
+                  </span>
                 </span>
                 <span class="g-mono t-body-sm tax-panel__amount tax-panel__wide">
                   <span v-for="a in row.amounts" :key="a" class="tax-panel__block">{{ a }}</span>
@@ -282,6 +286,12 @@
                   <div v-if="row.pools"><dt>{{ $t('tax.fact.pool') }}</dt><dd class="g-mono tax-panel__break" data-test="tax-pool">{{ row.pools }}</dd></div>
                 </dl>
                 <p v-for="f in row.flagTexts" :key="f" class="t-caption tax-panel__flag">{{ f }}</p>
+                <PublicMessage :lines="row.publicMessage" />
+                <div v-if="row.vaultTx" class="tax-panel__metadata" data-test="tax-metadata">
+                  <p v-if="row.memo" class="t-body-sm">{{ $t('gerovault.proposals.memoLabel') }} · {{ displayLabel(row.memo) }}</p>
+                  <p v-if="row.reference" class="t-caption">{{ $t('gerovault.notes.reference', { reference: displayLabel(row.reference) }) }}</p>
+                  <slot name="transaction" :tx-hash="row.vaultTx" />
+                </div>
               </div>
             </li>
           </ul>
@@ -305,6 +315,7 @@
       :title-label="`${countryName} ${yearName}`"
       :pages="donePages"
       :summary="summary"
+      :metadata="metadata"
       :save="save"
       @close="exportOpen = false"
     />
@@ -317,8 +328,7 @@
  * add-on read through gero-backend's Nexus proxy for this wallet (and the mainnet wallets the owner
  * adds), a window by country preset and tax year. What is shown is Nexus's classification and its
  * values at the time, and sums of those values; the wallet never works out a gain or tax due
- * (DECISION 11). Memos and proposal titles come from this device only, and never go into a request
- * or a file.
+ * (DECISION 11). Vault metadata is joined locally, outside the request and the shared page cache.
  */
 import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -328,10 +338,13 @@ import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
+import { metadataPreview } from '@/modules/gerovault/history/transactionMetadata';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
 import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import HistoryViewSwitch, { type HistoryView } from './HistoryViewSwitch.vue';
 import TaxExportDialog from './TaxExportDialog.vue';
 import type { TaxTransport } from './taxClient';
+import { taxMetadataFor, type TaxMetadata } from './taxCsv';
 import { subtractDecimals } from './taxDecimal';
 import { adaLovelace, endsEarly, eventDay, formatAmountBothWays, formatFiat, formatQuantity, poolIdText, windowDays, windowEnd } from './taxDisplay';
 import type { TaxStopReason, TaxWaitReason } from './taxReader';
@@ -349,8 +362,8 @@ const props = withDefaults(defineProps<{
   wallet: TaxOwnWallet;
   /** Other mainnet wallets the owner may read together with this one. */
   others?: readonly TaxWallet[];
-  /** Proposals by transaction (this device's, a vault's): their memos title the rows. */
-  proposals?: ReadonlyMap<string, { readonly memo: string }>;
+  /** Public messages for the selected account or vault, plus this vault's owner notes. */
+  metadata?: TaxMetadata;
   /** A line under the window, about wallets not offered to read together yet. */
   togetherHint?: string;
   /** Tests hand these in. */
@@ -358,7 +371,7 @@ const props = withDefaults(defineProps<{
   now?: () => number;
   debounceMs?: number;
   save?: (bytes: Uint8Array, fileName: string) => void;
-}>(), { others: () => [], proposals: () => new Map(), togetherHint: undefined, transport: undefined, now: undefined, save: undefined, debounceMs: undefined });
+}>(), { others: () => [], metadata: undefined, togetherHint: undefined, transport: undefined, now: undefined, save: undefined, debounceMs: undefined });
 const emit = defineEmits<{ view: [view: HistoryView] }>();
 
 const { t } = useTranslation();
@@ -595,7 +608,9 @@ const KNOWN_FLAGS = new Set(['MULTI_TOKEN_TX', 'SHARED_FEE_TX', 'LIKELY_SWAP_UNC
 function rowView(row: TaxRow) {
   const tz = summary.value?.window.timezone ?? 'UTC';
   const day = eventDay(row.blockTimeUnix, tz);
-  const memo = row.txHash ? props.proposals.get(row.txHash)?.memo : undefined;
+  const vaultTx = props.subject === 'vault' && row.wallet === ownStake.value && !row.rewardCount ? row.txHash : null;
+  const data = row.wallet === ownStake.value && !row.rewardCount ? taxMetadataFor(row, props.metadata) : undefined;
+  const memo = data?.memo;
   const parts = row.amounts.flatMap(a => formatAmountBothWays(a, nameOf(a)));
   const title = memo ? displayLabel(memo)
     : row.rewardCount > 0 ? t('tax.row.rewards', { from: row.firstEpoch ?? '', to: row.lastEpoch ?? '', n: row.rewardCount })
@@ -614,6 +629,11 @@ function rowView(row: TaxRow) {
     when: row.rewardCount > 0 ? day.month : day.day,
     sub: row.rewardCount > 0 ? t('tax.row.epochs', { n: row.rewardCount }) : day.time,
     title,
+    vaultTx,
+    publicMessage: data?.publicMessage,
+    memo,
+    reference: data?.reference,
+    metadataPreview: data ? metadataPreview(data, data.notes ?? []) : '',
     note: notes.filter(Boolean).join(' · '),
     amounts: parts.length > 2 ? [...parts.slice(0, 2), t('tax.moreAssets', { n: parts.length - 2 })] : parts,
     value: row.group === 'withdrawal' ? '—' : row.value === null ? t('tax.noValue') : isOneWay(row.group) ? fiat(row.value, true) : bothWays(row.fiatIn, row.fiatOut),
@@ -946,6 +966,14 @@ const shownRows = computed(() => filteredRows.value.slice(0, limit.value).map(ro
   border: 1px solid var(--g-hairline-1);
   background: var(--g-surface);
   overflow-x: auto;
+}
+.tax-panel__metadata {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+  padding: var(--g-s-3) var(--g-s-4) 0;
+  border-top: 1px solid var(--g-hairline-1);
+  overflow-wrap: anywhere;
 }
 .tax-panel__facts {
   display: flex;

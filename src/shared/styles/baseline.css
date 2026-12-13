@@ -161,7 +161,7 @@ html .v-alert :is(.t-body, .t-body-sm, .t-caption) {
   position: absolute;
   inset: 0;
   transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+  background: linear-gradient(90deg, transparent, var(--g-shimmer), transparent);
   animation: g-skeleton-shimmer 1.4s infinite;
 }
 @keyframes g-skeleton-shimmer { 100% { transform: translateX(100%); } }
@@ -275,7 +275,7 @@ html:lang(ja) .t-label { font-size: 12px; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--g-hairline-3); border-radius: var(--g-r-pill); }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.22); }
+::-webkit-scrollbar-thumb:hover { background: var(--g-scrollbar-hover); }
 
 /* ---- Reduced motion: everything collapses to a 150ms crossfade ---- */
 @media (prefers-reduced-motion: reduce) {
@@ -423,3 +423,35 @@ html:lang(ja) .t-label { font-size: 12px; }
 .g-prose--compact blockquote { margin: var(--g-s-2) 0; padding: var(--g-s-1) var(--g-s-3); }
 .g-prose--compact hr { margin: var(--g-s-3) 0; }
 .g-prose--compact th, .g-prose--compact td { padding: var(--g-s-1) var(--g-s-2); }
+
+/* Light: the bundled Cardano mark (chain logo, ADA) is pale on a transparent ground,
+   so on a light surface it vanishes. An ink plate behind it keeps it visible; the
+   selector needs the light theme, so dark is untouched. */
+:root[data-theme='light'] img[src$='/cardano.svg'] {
+  background: var(--g-logo-plate);
+  border-radius: 50%;
+}
+
+/* Light: the Midnight mark (the bundled file, or NIGHT's logo from market data, which
+   carries .g-logo-mono) is a pale ring on a transparent ground; in light it is drawn
+   black, as the mark is printed on white. */
+:root[data-theme='light'] img[src$='/midnight.svg'],
+:root[data-theme='light'] .g-logo-mono img,
+:root[data-theme='light'] img.g-logo-mono {
+  filter: brightness(0);
+}
+
+/* Light: pale SVG icons drawn as <img> (the header's Mini mode and Settings, and any
+   icon marked .g-ink-in-light, such as the drawer's Log out) cannot take a text
+   colour; draw them as ink. Dark keeps the files as they are. */
+:root[data-theme='light'] .toolbar-icon-btn img,
+:root[data-theme='light'] .g-ink-in-light img,
+:root[data-theme='light'] img.g-ink-in-light,
+/* The bundled hardware-wallet marks (wallet list badge, Keystone sign sheet and
+   dialog) are white files too. */
+:root[data-theme='light'] img[src$='/ledger.svg'],
+:root[data-theme='light'] img[src$='/trezor.svg'],
+:root[data-theme='light'] img[src$='/keystone.svg'] {
+  filter: brightness(0);
+  opacity: 0.8;
+}

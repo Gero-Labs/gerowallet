@@ -57,6 +57,7 @@
         </div>
       </section>
 
+      <PublicMessage :lines="review.summary?.publicMessage" context="approval" />
       <dl class="approval-sheet__rows">
         <!-- A proposal that pays nobody (staking, a vote, a revoke): what leaves is its fee and deposits. -->
         <div v-if="outgoing.length === 0" class="approval-sheet__row approval-sheet__row--lead">
@@ -238,6 +239,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessage from '@/shared/components/PublicMessage.vue';
 import { computed, ref, useId, watch } from 'vue';
 import type { CertificateView } from '@/shared/gerovault/decode';
 import GNote from '@/shared/components/GNote.vue';
@@ -369,6 +371,13 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
+  /* The sheet's own cards have the card radius, so what it nests (the public message) does too:
+     the concentric default is the smallest corner, which sat boxed between two rounder cards. */
+  --g-r-in: var(--g-r-card);
+}
+/* The message card's text starts where the text of the cards around it starts. */
+.approval-sheet :deep(.public-message) {
+  padding-inline: var(--g-s-4);
 }
 .approval-sheet--nested {
   border-radius: var(--g-r-card);

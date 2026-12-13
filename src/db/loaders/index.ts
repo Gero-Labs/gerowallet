@@ -9,7 +9,6 @@ import {
   ConnectedDappsLoader,
   TransactionsLoader,
 } from './walletLoader';
-import { StoredTransaction } from '@/models/transaction.types';
 
 /**
  * Factory for creating and managing all wallet loaders
@@ -29,7 +28,6 @@ export class LoaderFactory {
       networkId: () => number;
       getDb: () => Promise<Dexie>;
       getBlockchainDb: () => Promise<Dexie>;
-      setUtxosAndAddresses: (transactions: StoredTransaction[]) => Promise<void>;
       triggerResync?: () => Promise<void>;
     }
   ) {}

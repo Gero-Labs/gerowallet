@@ -2,6 +2,7 @@ import { decodeVotingProcedures, type VoteView } from './governance';
 import { Serialization } from '@cardano-sdk/core';
 import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { verifiedVaultMessage } from '@/shared/utils/cip20Cbor';
 import { outputRef, type TxCborSource } from '@/shared/utils/provenInputs';
 import { MAX_BUILT_TX_FEE_LOVELACE } from '@/shared/utils/txIntentGuard';
 import type { NetworkId } from './address';
@@ -45,6 +46,7 @@ export interface DecodeVaultTxOptions {
 }
 
 export interface VaultTxSummary {
+  publicMessage?: readonly string[];
   /** blake2b-256 of the body bytes: the id every witness signs. */
   txId: string;
   /** The network every address in the transaction is on. */
@@ -84,6 +86,7 @@ function txBytes(tx: VaultTxInput): Bytes {
 }
 
 interface Envelope {
+  auxiliaryData?: Bytes;
   bytes: Bytes;
   body: Bytes;
 }
@@ -109,9 +112,8 @@ function readEnvelope(tx: VaultTxInput, refusals: Refusals): Envelope | null {
   } catch {
     refusals.add('tx_undecodable', 'tx.is_valid', 'expected_boolean');
   }
-  if (!isNull(parts[3])) refusals.add('auxiliary_data_unsupported', 'tx.auxiliary_data');
   checkWitnessSet(parts[1], refusals);
-  return { bytes, body: parts[0] };
+  return { bytes, body: parts[0], auxiliaryData: isNull(parts[3]) ? undefined : parts[3] };
 }
 
 /** Witness set keys a vault transaction may carry: vkey witnesses and native scripts. */
@@ -204,6 +206,15 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   const txId = blake2b.hash(HexBlob.fromBytes(envelope.body), 32).toString();
   const raw = walkBody(envelope.body, refusals);
   if (!raw) return { status: 'refused', txId, refusals: refusals.list };
+  const commitment = raw.auxiliary_data_hash;
+  let publicMessage: string[] | undefined;
+  if (commitment) {
+    const encoded = toHex(commitment.item);
+    if (envelope.auxiliaryData && encoded.startsWith('5820')) {
+      publicMessage = verifiedVaultMessage(toHex(envelope.auxiliaryData), encoded.slice(4));
+    }
+    if (!publicMessage) refusals.add('auxiliary_data_unsupported', commitment.path, 'auxiliary_data_hash');
+  } else if (envelope.auxiliaryData) refusals.add('auxiliary_data_unsupported', 'tx.auxiliary_data');
 
   const field = <T>(name: BodyField, read: (item: Bytes, path: string) => T): T | undefined => {
     const entry = raw[name];
@@ -273,6 +284,7 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
     status: 'decoded',
     summary: {
       txId,
+      ...(publicMessage && { publicMessage }),
       networkId: options.networkId,
       bodyNetworkId,
       inputs: inputViews,

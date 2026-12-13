@@ -193,7 +193,7 @@
             :total-realized-pnl="isMainnetCardano ? (pnlSummary?.totalRealizedPnlAda ?? null) : null"
             :total-unrealized-pnl="isMainnetCardano ? (pnlSummary?.totalUnrealizedPnlAda ?? null) : null"
             :pnl-incomplete="isMainnetCardano && (pnlSummary?.tokens?.some(to => to.costBasisComplete === false) ?? false)"
-            :pnl-loading="isMainnetCardano && (pnlLoading || pnlPending)"
+            :pnl-loading="pnlShimmer"
             :history-pending="historyPending"
             @refresh="refreshPortfolioChart"
             @timeframe-change="handleChartTimeframeChange"
@@ -246,9 +246,7 @@
               <!-- Visible search bar (primary) — sits left, right after the chips -->
               <v-text-field
                 v-model="searchQuery"
-                :placeholder="activeView === 'collectibles'
-                  ? $t('assets.searchCollections')
-                  : $t('market.searchPlaceholder')"
+                :placeholder="searchPlaceholder"
                 prepend-inner-icon="mdi-magnify"
                 density="compact"  variant="solo" rounded hide-details clearable
                 bg-color="var(--g-hairline-1)"
@@ -267,8 +265,8 @@
                 </v-btn>
               </div>
 
-              <!-- Live indicator -->
-              <v-tooltip location="bottom" v-if="isMainnetCardano"  content-class="custom-tooltip">
+              <!-- Live indicator (the price feed of the token tables; the card views poll on their own) -->
+              <v-tooltip location="bottom" v-if="isMainnetCardano && !isMarketCardView(activeView)"  content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
                   <div class="live-indicator flex-shrink-0 d-flex align-center" v-bind="activatorProps" >
                     <span class="live-dot" :class="{ 'live-dot--active': marketWsConnected }"></span>
@@ -278,8 +276,9 @@
                 <span>{{ marketWsConnected ? $t('market.liveUpdates') : $t('market.connecting') }}</span>
               </v-tooltip>
 
-              <!-- Unified filter menu (filters + columns) -->
-              <v-menu location="start"
+              <!-- Unified filter menu (filters + columns). The Liquidity, Orders, Pools and Large trades
+                   views are not token tables: none of its entries applies to them. -->
+              <v-menu v-if="!isMarketCardView(activeView)" location="start"
                 v-model="filterMenuOpen"
 
 
@@ -291,7 +290,7 @@
               >
                 <template v-slot:activator="{ props: activatorProps }">
                   <v-btn icon variant="text" size="small" v-bind="activatorProps"  class="flex-shrink-0 filter-menu-btn" :aria-label="$t('common.filter')">
-                    <v-badge :model-value="(isMainnetCardano && !verifiedOnly) || !showSnekfun || !showSolada || hasCustomColumns" dot color="primary" overlap>
+                    <v-badge :model-value="(isMainnetCardano && !verifiedOnly) || !showSnekfun || !showSolada || (newListingsOnly && isMarketListView) || hasCustomColumns" dot color="primary" overlap>
                       <v-icon size="small">mdi-tune</v-icon>
                     </v-badge>
                   </v-btn>
@@ -315,7 +314,7 @@
                         </v-icon>
                       </div>
                       <v-list-item-title style="font-size: 13px;">
-                        <v-icon size="x-small" color="#A3E635" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
+                        <v-icon size="x-small" color="var(--g-snek-lime)" class="mr-1" :icon="LAUNCHPADS.snekfun.icon" />{{ $t(LAUNCHPADS.snekfun.labelKey) }}
                       </v-list-item-title>
                     </v-list-item>
                     <!-- Solada tokens (curve-stage and graduated): same contract as snek.fun -->
@@ -328,6 +327,15 @@
                       <v-list-item-title style="font-size: 13px;">
                         <v-icon size="x-small" color="var(--g-info)" class="mr-1" :icon="LAUNCHPADS.solada.icon" />{{ $t(LAUNCHPADS.solada.labelKey) }}
                       </v-list-item-title>
+                    </v-list-item>
+                    <!-- New listings only (Market and Watchlist views) -->
+                    <v-list-item v-if="isMarketListView" data-testid="new-listings-filter" @click="newListingsOnly = !newListingsOnly">
+                      <div class="mr-2 g-list-action">
+                        <v-icon size="small" :color="newListingsOnly ? 'primary' : ''">
+                          {{ newListingsOnly ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline' }}
+                        </v-icon>
+                      </div>
+                      <v-list-item-title style="font-size: 13px;">{{ $t('market.newListingsOnly') }}</v-list-item-title>
                     </v-list-item>
 
                     <!-- Column preferences -->
@@ -364,17 +372,42 @@
               @token-click="openTokenByUnit"
             />
 
-            <!-- Token table (all views except collectibles) -->
+            <!-- Token table (holdings, market, watchlist) -->
             <MarketTokenTable
-              v-if="activeView !== 'collectibles'"
+              v-if="activeView !== 'collectibles' && !isMarketCardView(activeView)"
               :tokens="displayedTokens"
               :show-holdings-columns="activeView === 'holdings'"
               :show-owned-badge="activeView !== 'holdings'"
               :loading="isMainnetCardano && marketLoading"
-              :pnl-loading="isMainnetCardano && (pnlLoading || pnlPending)"
+              :pnl-loading="pnlShimmer"
               @token-click="openToken"
               @dust-setup="cnightDialogOpen = true"
             />
+
+            <!-- Market card views (Cardano mainnet, each only once its route answered). Until the
+                 availability probe answers, a thin bar; an unavailable view falls back (script). -->
+            <template v-else-if="isMarketCardView(activeView)">
+              <MarketLiquidityView
+                v-if="activeView === 'liquidity' && marketCardViewOffered('liquidity')"
+                :search-term="debouncedSearchQuery"
+              />
+              <MarketOrdersView
+                v-else-if="activeView === 'orders' && marketCardViewOffered('orders')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <MarketPoolsView
+                v-else-if="activeView === 'pools' && marketCardViewOffered('pools')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <MarketLargeTradesView
+                v-else-if="activeView === 'largeTrades' && marketCardViewOffered('largeTrades')"
+                :search-term="debouncedSearchQuery"
+                @token-click="openTokenByUnit"
+              />
+              <v-progress-linear v-else indeterminate color="primary" height="2" />
+            </template>
 
             <!-- Collectibles: Table view (default) -->
             <NftCollectionTable
@@ -442,6 +475,9 @@
 <script setup lang="ts">
 import { ref, computed, watch, toRefs, onMounted, onBeforeUnmount, getCurrentInstance } from 'vue';
 import { tokenRowKey } from '@/shared/utils/tokenRowKey';
+// Shared by displayedTokens and hiddenByFilterCount: both must agree on which rows the verified
+// filter keeps, or the hidden count drifts from the table.
+import { passesVerifiedFilter } from '@/shared/utils/holdingsVerifiedFilter';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 import { useNarrowerThan } from '@/shared/composables/useNarrowerThan';
@@ -450,6 +486,8 @@ import { LAUNCHPADS } from '@/modules/market/utils/launchpads';
 import { useWatchlist } from '@/modules/market/composables/useWatchlist';
 import { useWalletPnl } from '@/modules/market/composables/useWalletPnl';
 import { useColumnPreferences, type ColumnKey } from '@/modules/market/composables/useColumnPreferences';
+import { useMarketTableData } from '@/modules/market/composables/useMarketTableData';
+import { marketColumnAvailable } from '@/modules/market/utils/marketTableColumns';
 import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
@@ -488,6 +526,14 @@ import BitcoinEcosystemWidget from '@/modules/dashboard/components/BitcoinEcosys
 import DustRegistrationDialog from '@/modules/dashboard/dialogs/DustRegistrationDialog.vue';
 import MarketTokenTable from '@/modules/market/components/MarketTokenTable.vue';
 import MarketStatBar from '@/modules/market/components/MarketStatBar.vue';
+import MarketOrdersView from '@/modules/market/components/views/MarketOrdersView.vue';
+import MarketPoolsView from '@/modules/market/components/views/MarketPoolsView.vue';
+import MarketLargeTradesView from '@/modules/market/components/views/MarketLargeTradesView.vue';
+import MarketLiquidityView from '@/modules/market/components/views/MarketLiquidityView.vue';
+import { useMarketViewAvailability } from '@/modules/market/composables/useMarketViewAvailability';
+import {
+  cardChipViews, isMarketCardView, shouldLeaveMarketCardView, type CardChipView, type MarketCardView,
+} from '@/modules/market/utils/marketCardViews';
 import TokenDetailPanel from '@/modules/market/components/TokenDetailPanel.vue';
 import CollectiblesTab from '@/modules/assets/components/CollectiblesTab.vue';
 import NftCollectionTable from '@/modules/market/components/NftCollectionTable.vue';
@@ -511,9 +557,10 @@ const {
   wsConnected: marketWsConnected,
 } = useMarketData();
 const { isWatched, watchlistCount } = useWatchlist();
-const { pnlSummary, pnlLoading, pnlPending, fetchPnl, getTokenPnl } = useWalletPnl();
+const { pnlSummary, pnlLoading, pnlPending, ensurePnl, getTokenPnl } = useWalletPnl();
 const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
 const { columns: columnPrefs, hasCustomColumns, toggleColumn, resetToDefaults } = useColumnPreferences();
+const { rsiReady: marketRsiReady, flowsReady: marketFlowsReady } = useMarketTableData();
 
 const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
   const opts: { key: ColumnKey; label: string }[] = [
@@ -521,9 +568,12 @@ const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
     { key: 'change24h', label: t('market.change24h') },
     { key: 'change7d', label: t('market.change7d') },
     { key: 'change30d', label: t('market.change30d') },
+    { key: 'rsi1h', label: t('market.rsi') },
     { key: 'sparkline', label: t('market.sparkline') },
     { key: 'volume24h', label: t('market.volume24h') },
+    { key: 'organicShare24h', label: t('market.organicShare') },
     { key: 'volume7d', label: t('market.volume7d') },
+    { key: 'netFlowAda24h', label: t('market.netFlow24h') },
     { key: 'txnCount24h', label: t('market.txnCount') },
     { key: 'makerCount24h', label: t('market.makerCount') },
     { key: 'totalSupply', label: t('market.totalSupply') },
@@ -538,7 +588,10 @@ const columnOptions = computed<{ key: ColumnKey; label: string }[]>(() => {
       { key: 'totalPnl', label: t('market.totalPnl') },
     );
   }
-  return opts;
+  // Market-only columns stay out of the holdings view, and an API-backed one is offered only
+  // once its route has answered (MarketTokenTable applies the same rule).
+  const ready = { rsiReady: marketRsiReady.value, flowsReady: marketFlowsReady.value };
+  return opts.filter(opt => marketColumnAvailable(opt.key, activeView.value === 'holdings', ready));
 });
 
 // ── Store refs ────────────────────────────────────────────────────────────────
@@ -568,6 +621,8 @@ const isSolana = computed(() => loggedWallet.value?.chain === Blockchain.SOLANA)
 const isMainnetCardano = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network === Network.MAINNET
 );
+// A P&L already shown (the last-known one while a fresh one loads) stays; only an empty one shimmers.
+const pnlShimmer = computed(() => isMainnetCardano.value && ((pnlLoading.value && !pnlSummary.value) || pnlPending.value));
 
 // ── cNIGHT → DUST registration (Path B) ──────────────────────────────────────
 // The inline DUST line under the NIGHT holdings row (and the token drawer) is
@@ -582,8 +637,18 @@ const isCardanoNonMainnet = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network !== Network.MAINNET
 );
 
-type ViewMode = 'holdings' | 'collectibles' | 'market' | 'watchlist' | 'snekfun';
+// Liquidity, Orders, Pools and Large trades: the card's market views that are not token tables.
+// Each is offered only on Cardano mainnet and once its route answered (useMarketViewAvailability:
+// the routes may not be deployed, and then the view stays hidden). Liquidity also needs at least
+// one position worth listing (LIQUIDITY_DUST_MIN_ADA); its positions are never added to the total.
+type ViewMode = 'holdings' | 'collectibles' | 'market' | 'watchlist' | 'snekfun' | MarketCardView;
 const activeView = ref<ViewMode>('holdings');
+
+const marketViewAvailability = useMarketViewAvailability();
+
+function marketCardViewOffered(view: MarketCardView): boolean {
+  return isMainnetCardano.value && marketViewAvailability[view].value;
+}
 
 // Stuck items at a closed marketplace (NFT rescue): the card on the Collectibles view lists them
 // and hands the picked refs here; the dialog gets them back. The lookup itself is gated on the
@@ -672,6 +737,9 @@ const verifiedFilterActive = computed(() => verifiedOnly.value && isMainnetCarda
 const showSnekfun = ref(true);
 // Same for Solada; independent of the snek.fun toggle.
 const showSolada = ref(true);
+// Market and Watchlist views only: keep just the tokens the feed marks as new listings (default off).
+const newListingsOnly = ref(false);
+const isMarketListView = computed(() => activeView.value === 'market' || activeView.value === 'watchlist');
 const nftViewMode = ref<'table' | 'gallery'>('table');
 type NftCollection = NonNullable<InstanceType<typeof TokensDialog>['$props']['modalData']>;
 const nftDialogData = ref<NftCollection | null>(null);
@@ -833,19 +901,27 @@ const myHoldings = computed<MarketToken[]>(() => {
 
 // ── Computed: Filter chips ─────────────────────────────────────────────────────
 
-const filterChips = computed(() => {
-  const chips = [
-    { value: 'holdings' as ViewMode, label: t('portfolio.myHoldings'), icon: 'mdi-wallet' },
-    { value: 'collectibles' as ViewMode, label: t('portfolio.collectibles'), icon: 'mdi-image-multiple' },
-  ];
-  // Market tabs only available on Cardano Mainnet
-  if (isMainnetCardano.value) {
-    chips.push(
-      { value: 'market' as ViewMode, label: t('navigation.market'), icon: 'mdi-chart-line' },
-      { value: 'watchlist' as ViewMode, label: t('portfolio.watchlist'), icon: 'mdi-star' },
-    );
-  }
-  return chips;
+// Labels and icons of the card's chips; which chips show, and in which order, is
+// cardChipViews (Liquidity right after Holdings; market views only on Cardano mainnet).
+const CHIP_META: Record<CardChipView, { labelKey: string; icon: string }> = {
+  holdings: { labelKey: 'portfolio.myHoldings', icon: 'mdi-wallet' },
+  liquidity: { labelKey: 'marketViews.chip.liquidity', icon: 'mdi-water-percent' },
+  collectibles: { labelKey: 'portfolio.collectibles', icon: 'mdi-image-multiple' },
+  market: { labelKey: 'navigation.market', icon: 'mdi-chart-line' },
+  watchlist: { labelKey: 'portfolio.watchlist', icon: 'mdi-star' },
+  orders: { labelKey: 'tokenInsights.ordersTab', icon: 'mdi-clipboard-list-outline' },
+  pools: { labelKey: 'marketViews.chip.pools', icon: 'mdi-waves' },
+  largeTrades: { labelKey: 'marketViews.chip.largeTrades', icon: 'mdi-swap-horizontal' },
+};
+
+const filterChips = computed(() => cardChipViews(isMainnetCardano.value, marketCardViewOffered)
+  .map(value => ({ value: value as ViewMode, label: t(CHIP_META[value].labelKey), icon: CHIP_META[value].icon })));
+
+const searchPlaceholder = computed(() => {
+  if (activeView.value === 'collectibles') return t('assets.searchCollections');
+  // The Pools and Liquidity views also match the DEX name.
+  if (activeView.value === 'pools' || activeView.value === 'liquidity') return t('marketViews.pools.search');
+  return t('market.searchPlaceholder');
 });
 
 const watchlistedTokens = computed(() => allTokens.value.filter(tok => isWatched(tok.unit)));
@@ -898,7 +974,12 @@ const displayedTokens = computed(() => {
       tokens = [...allTokens.value.filter(t => t.isSnekFun && !t.isNative), ...snekTokens.value];
       break;
     case 'collectibles':
-      // Collectibles use NftCollectionTable, not MarketTokenTable
+    case 'liquidity':
+    case 'orders':
+    case 'pools':
+    case 'largeTrades':
+      // Collectibles use NftCollectionTable and the market card views their own tables,
+      // not MarketTokenTable.
       tokens = [];
       break;
     default:
@@ -919,6 +1000,10 @@ const displayedTokens = computed(() => {
   // against, so both together could silently hide real holdings (issue 1003).
   if (activeView.value !== 'snekfun' && verifiedFilterActive.value) {
     tokens = tokens.filter(passesVerifiedFilter);
+  }
+
+  if (newListingsOnly.value && isMarketListView.value) {
+    tokens = tokens.filter(tok => tok.isNew);
   }
 
   // Dedupe by unit — a token can appear in both the registered market list and the
@@ -948,14 +1033,6 @@ function applySearchFilter(tokens: MarketToken[]): MarketToken[] {
   );
 }
 
-// Shared by displayedTokens and hiddenByFilterCount — both must agree on which
-// rows the verified filter keeps, or the hidden count drifts from the table.
-// CIP-113 tokens are exempt for the same reason launchpad (snek.fun, Solada) ones are: legitimate holdings that
-// are inherently unverified. Only registered ones, though: anything can be sent to the PLB
-// address, and an unregistered token there is an ordinary unverified one (issue 1267).
-const passesVerifiedFilter = (tok: MarketToken): boolean =>
-  tok.verified || tok.isSnekFun || tok.isSolada || (!!tok.isProgrammable && tok.cip113Registered === true);
-
 // Rows the verified filter removed from the holdings view — surfaced under the
 // table so a real balance never silently disappears (issue 1003).
 const hiddenByFilterCount = computed(() => {
@@ -976,7 +1053,12 @@ function openToken(token: MarketToken) {
 function openTokenByUnit(unit: string) {
   // Holdings first: a held token the market feed does not list has no row in
   // allTokens, and global search links to it all the same.
-  const token = myHoldings.value.find(t => t.unit === unit) ?? allTokens.value.find(t => t.unit === unit);
+  // A unit can have several holdings rows (locked CIP-113, listed ADA): open
+  // the plain spendable one, the row whose key is the unit alone, before any of those.
+  const holdingsOfUnit = myHoldings.value.filter(t => t.unit === unit);
+  const token = holdingsOfUnit.find(t => tokenRowKey(t.unit, t.isProgrammable, t.isListed) === unit)
+    ?? holdingsOfUnit[0]
+    ?? allTokens.value.find(t => t.unit === unit);
   if (token) {
     selectedToken.value = token;
     panelOpen.value = true;
@@ -1104,8 +1186,9 @@ onMounted(() => {
   document.addEventListener('pointerdown', handlePointerDown, true);
   document.addEventListener('click', handleOutsideClick);
   loadExchangeRate();
+  // The wallet watcher in useWalletPnl has usually asked already: ask only if it has not.
   if (isMainnetCardano.value) {
-    fetchPnl();
+    ensurePnl();
   }
 });
 
@@ -1182,7 +1265,7 @@ watch(() => transactions.value?.length, (len, oldLen) => {
 });
 
 // Handle /?view= deep-link and nav drawer clicks
-const validViews: ViewMode[] = ['holdings', 'collectibles', 'market', 'watchlist'];
+const validViews: ViewMode[] = ['holdings', 'liquidity', 'collectibles', 'market', 'watchlist', 'orders', 'pools', 'largeTrades'];
 watch(
   () => instance?.proxy?.$route?.query?.['view'],
   (view) => {
@@ -1215,6 +1298,31 @@ watch(isEmptyMainnet, (empty) => {
     autoDefaulted = false;
   }
 }, { immediate: true });
+
+// A market card view that is not offered here (a deep link or a kept-alive page after a wallet
+// switch): leave it for the page's default view once that is known. Off Cardano mainnet at once;
+// on mainnet only when its probe answered "unavailable" (while it is still checking, the card
+// shows a thin bar; a probe that failed counts as available, and the view shows its own error).
+watch(
+  () => {
+    const view = activeView.value;
+    return shouldLeaveMarketCardView(view, {
+      walletKnown: !!loggedWallet.value,
+      mainnetCardano: isMainnetCardano.value,
+      state: isMarketCardView(view) ? marketViewAvailability.state(view) : null,
+    });
+  },
+  (leave) => {
+    if (!leave) return;
+    const fallback: ViewMode = isEmptyMainnet.value ? 'market' : 'holdings';
+    activeView.value = fallback;
+    const query = instance?.proxy?.$route?.query;
+    if (query?.['view'] && query['view'] !== fallback) {
+      instance?.proxy?.$router?.replace({ query: { ...query, view: fallback } }).catch(() => {});
+    }
+  },
+  { immediate: true },
+);
 
 // Cardano unit/policyId validation — only hex characters, reasonable length
 const CARDANO_ID_RE = /^[0-9a-f]{1,120}$/i;
@@ -1295,7 +1403,7 @@ function closeDustRegistration() {
   height: 28px !important;
   /* Match the table/search control radius (8px) instead of Vuetify's fully
      rounded chip pill, which clashed with the card's rounding. */
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
 }
 
 /* Neutral tabs used the theme divider before Vuetify's outlined variant
@@ -1331,7 +1439,7 @@ function closeDustRegistration() {
 }
 
 .header-search :deep(.v-field) {
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
   padding: 0 12px !important;
 }
 
@@ -1496,9 +1604,9 @@ function closeDustRegistration() {
 
 .skeleton-line {
   background: linear-gradient(90deg,
-    rgba(255, 255, 255, 0.04) 25%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(255, 255, 255, 0.04) 75%
+    var(--g-tint-04) 25%,
+    var(--g-tint-08) 50%,
+    var(--g-tint-04) 75%
   );
   background-size: 200% 100%;
   animation: shimmer 1.2s ease infinite;
@@ -1535,17 +1643,16 @@ function closeDustRegistration() {
   min-width: 220px;
   padding-bottom: 4px !important;
   background:
-    linear-gradient(135deg, rgba(19, 22, 27, 0.75) 0%, rgba(19, 22, 27, 0.65) 100%),
+    linear-gradient(135deg, var(--g-panel-fill-75) 0%, var(--g-panel-fill-65) 100%),
     radial-gradient(circle at 20% 50%, rgba(45, 240, 247, 0.04) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(255, 255, 255, 0.03) 0%, transparent 50%) !important;
+    radial-gradient(circle at 80% 20%, var(--g-tint-03) 0%, transparent 50%) !important;
   background-color: transparent !important;
   backdrop-filter: blur(24px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(24px) saturate(1.8) !important;
   border: 1px solid var(--g-hairline-3) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--g-shadow-glass),
     inset -1px 0 0 rgba(45, 240, 247, 0.08) !important;
   isolation: isolate !important;
 }
@@ -1554,7 +1661,7 @@ function closeDustRegistration() {
   min-height: 34px !important;
   font-size: 13px;
   background: var(--g-hairline-1) !important;
-  border-radius: var(--g-r-control) !important;
+  border-radius: var(--g-r-in, var(--g-r-control)) !important;
   color: var(--g-text-1) !important;
 }
 

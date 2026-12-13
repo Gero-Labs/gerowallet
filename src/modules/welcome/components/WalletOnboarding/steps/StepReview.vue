@@ -149,6 +149,7 @@ import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness'
 import { useTranslation } from '@/shared/composables/useTranslation';
 import snackbar from '@/plugins/snackbar';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface ConnectionPayload {
   publicKey: string;
@@ -313,6 +314,7 @@ const walletCreationStep3 = (): Promise<void> => approval.run(async () => {
         method: MessageTypes.LOGIN,
         data: { wallet },
       }) as { error?: string } | undefined;
+      trackWalletReady('hardware', wallet);
       if (!current()) return;
 
       if (response && !response.error) {

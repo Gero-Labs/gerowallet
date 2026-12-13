@@ -3,9 +3,48 @@ import { PortfolioCacheService, PortfolioDataPoint } from '@/db/portfolio-cache'
 import { pendingRetryDelayMs, WALLET_PENDING_MAX_WAIT_MS } from '@/api/market-api';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { debugLog } from '@/utils/debug';
+import { isPointSeries, readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 
 // Singleton service — shared across all composable callers
 let sharedService: PortfolioCacheService | null = null;
+
+/** How much of a series each chart timeframe shows (PortfolioChart's tabs, by API timeframe). */
+const TIMEFRAME_WINDOW_MS: Record<string, number> = {
+  '24h': 24 * 3_600_000,
+  '7d': 7 * 86_400_000,
+  '30d': 30 * 86_400_000,
+  '90d': 90 * 86_400_000,
+  '1y': 365 * 86_400_000,
+};
+
+interface LastKnownHistory {
+  ada: PortfolioDataPoint[];
+  usd: PortfolioDataPoint[];
+  eur: PortfolioDataPoint[];
+}
+
+function isLastKnownHistory(value: unknown): value is LastKnownHistory {
+  const v = value as Partial<LastKnownHistory> | null;
+  return !!v && isPointSeries(v.ada) && isPointSeries(v.usd) && isPointSeries(v.eur)
+    && (v.ada.length > 0 || v.usd.length > 0);
+}
+
+const historyKey = (address: string, timeframe: string, adaOnly: boolean) =>
+  `${address}|${timeframe}|${adaOnly ? 'ada' : 'full'}`;
+
+/**
+ * The part of a series the chart draws for `timeframe`: the points in the window before the newest
+ * one, plus the last point before it (the chart anchors the window's left edge on it). The server
+ * answers a wallet's whole history, which is far more than is worth keeping.
+ */
+export function lastWindow(series: PortfolioDataPoint[], timeframe: string): PortfolioDataPoint[] {
+  const span = TIMEFRAME_WINDOW_MS[timeframe];
+  if (!span || series.length === 0) return series;
+  const sorted = [...series].sort((a, b) => a[0] - b[0]);
+  const cutoff = sorted[sorted.length - 1][0] - span;
+  const first = sorted.findIndex(([ts]) => ts >= cutoff);
+  return sorted.slice(Math.max(0, first - 1));
+}
 
 // Module-level EUR rate sync (runs once, not per component)
 const { usdToEurRate: _usdToEurRate, loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
@@ -52,6 +91,18 @@ export function usePortfolioData() {
 
   // Track first loaded currency for progressive loading
   const firstLoadedCurrency = ref<string | null>(null);
+  // Which wallet and view the shown series belong to (null: nothing, or a pending answer's).
+  let shownKey: string | null = null;
+
+  const show = (ada: PortfolioDataPoint[], usd: PortfolioDataPoint[], eur: PortfolioDataPoint[]) => {
+    adaData.value = ada;
+    usdData.value = usd;
+    eurData.value = eur;
+    if (!firstLoadedCurrency.value) {
+      if (ada.length > 0) firstLoadedCurrency.value = 'ADA';
+      else if (usd.length > 0) firstLoadedCurrency.value = 'USD';
+    }
+  };
 
   // Latest portfolio values from data
   const latestPortfolioValues = computed(() => {
@@ -76,14 +127,35 @@ export function usePortfolioData() {
     clearRetry();
     const seq = ++requestSeq;
     isLoading.value = true;
+    const key = historyKey(address, timeframe, adaOnly);
+    // The last series this wallet got for this view, drawn at once; the answer replaces it.
+    if (shownKey !== key) {
+      const lastKnown = readLastKnown('walletHistory', key, isLastKnownHistory);
+      if (lastKnown) {
+        show(lastKnown.ada, lastKnown.usd, lastKnown.eur);
+        shownKey = key;
+      }
+    }
     try {
       const result = await service.loadForTimeframe(address, timeframe, adaOnly);
       if (seq !== requestSeq || disposed) return;
       debugLog(`📊 composable: received adaData=${result.adaData.length}, usdData=${result.usdData.length}`);
 
-      adaData.value = result.adaData;
-      usdData.value = result.usdData;
-      eurData.value = result.eurData;
+      // A failed read says nothing about the history: keep what is shown.
+      if (result.failed) return;
+      const pending = result.pendingRetryAfterSeconds != null;
+      // Still being fetched upstream: a last-known series of this view stays until it is ready.
+      if (!pending || shownKey !== key) {
+        show(result.adaData, result.usdData, result.eurData);
+        shownKey = pending ? null : key;
+      }
+      if (!pending) {
+        writeLastKnown('walletHistory', key, {
+          ada: lastWindow(result.adaData, timeframe),
+          usd: lastWindow(result.usdData, timeframe),
+          eur: lastWindow(result.eurData, timeframe),
+        });
+      }
 
       if (result.pendingRetryAfterSeconds != null) {
         historyPending.value = true;
@@ -103,11 +175,6 @@ export function usePortfolioData() {
         historyPending.value = false;
         pendingSince = null;
         pendingAddress = null;
-      }
-
-      if (!firstLoadedCurrency.value) {
-        if (result.adaData.length > 0) firstLoadedCurrency.value = 'ADA';
-        else if (result.usdData.length > 0) firstLoadedCurrency.value = 'USD';
       }
     } catch (error) {
       console.error('Error loading portfolio data:', error);

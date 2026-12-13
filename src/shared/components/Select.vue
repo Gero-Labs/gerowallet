@@ -55,8 +55,8 @@ defineEmits<{ (event: 'update:modelValue', value: Props['modelValue']): void }>(
   }
 
   .v-field {
-    background-color: #0F0F0F !important;
-    border: 1px solid #272930 !important;
+    background-color: var(--g-field) !important;
+    border: 1px solid var(--g-field-line) !important;
     border-radius: 10px;
 
     --v-field-padding-start: 0px;

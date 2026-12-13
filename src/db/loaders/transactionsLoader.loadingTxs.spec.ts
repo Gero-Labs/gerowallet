@@ -26,13 +26,6 @@ function closeGate() {
   gate = new Promise(resolve => { openGate = resolve; });
 }
 
-/**
- * Each pass ends by awaiting setUtxosAndAddresses. A test that fills
- * `holdPasses` parks each pass there until it resolves that pass by hand.
- */
-let holdPasses = false;
-const parkedPasses: Array<() => void> = [];
-
 const tx = (hash: string) => ({ tx_hash: hash, tx_timestamp: 1, utxo: { inputs: [], outputs: [] } });
 
 async function until(condition: () => boolean, what: string) {
@@ -46,8 +39,6 @@ async function until(condition: () => boolean, what: string) {
 describe('TransactionsLoader: loadingTxs covers the whole pass, from the read', () => {
   beforeEach(async () => {
     setTransactions.mockReset();
-    holdPasses = false;
-    parkedPasses.length = 0;
     loadingState.loadingTxs = false;
     loadingState.syncPending = false;
     db = new Dexie(`transactions-loader-spec-${++sequence}`);
@@ -71,8 +62,6 @@ describe('TransactionsLoader: loadingTxs covers the whole pass, from the read', 
       network: 'Mainnet',
       isEnterpriseAddress: () => false,
       networkId: () => 1,
-      setUtxosAndAddresses: () =>
-        holdPasses ? new Promise<void>(resolve => { parkedPasses.push(resolve); }) : Promise.resolve(),
     });
     await loader.load();
     await until(() => !loadingState.loadingTxs, 'the initial pass');
@@ -121,7 +110,12 @@ describe('TransactionsLoader: loadingTxs covers the whole pass, from the read', 
     // Dexie does not wait for an async subscriber: a second commit starts a new
     // read while the first pass is still running. The first pass finishing must
     // not announce rows only the second pass will put in the store.
-    holdPasses = true;
+    // Hold the existing asynchronous format check after each read.
+    const parkedPasses: Array<() => void> = [];
+    const checks = loader as unknown as { detectAndHandleOldTransactionFormat: () => Promise<boolean> };
+    vi.spyOn(checks, 'detectAndHandleOldTransactionFormat').mockImplementation(
+      () => new Promise<boolean>(resolve => { parkedPasses.push(() => resolve(false)); }),
+    );
     await db.table('transactions').put(tx('t1'));
     await until(() => parkedPasses.length === 1, 'the first pass to park');
     await db.table('transactions').put(tx('t2'));

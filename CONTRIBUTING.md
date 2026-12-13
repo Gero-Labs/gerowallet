@@ -121,7 +121,10 @@ We follow [Conventional Commits](https://www.conventionalcommits.org/):
   activator props, and `await form.validate()` with its `{ valid }` result.
 - After asynchronous validation or authentication, recheck the approval scope
   before signing or submitting. Use the shared freshness helpers.
-- Use i18n for all user-facing text: `$t('key')`
+- Use i18n for all user-facing text. Add or update English (`us.ts`), German
+  (`de.ts`), Spanish (`es.ts`) and Japanese (`jp.ts`) together in
+  `src/plugins/i18n/`. Keep placeholders and plural forms in sync. Run
+  `npx vitest run src/plugins/i18n.parity.spec.ts` before opening a PR.
 - Keep templates readable with proper indentation
 
 ### Security

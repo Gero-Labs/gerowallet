@@ -176,6 +176,7 @@ import { confirmTokenDecimals, TokenDecimalsError } from '@/shared/utils/verifie
 import { useSwapTokenResolver, buildHeldBalanceMap } from '../composables/useSwapTokenResolver';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import { refreshSwapTokensIfStale } from '../swapTokenRefresh';
+import { swapWidgetLocale } from '../swapWidgetLocale';
 import { getTokenByUnit, marketTokensRef } from '@/modules/market/composables/useMarketData';
 import { resolveAsset, resolvePaymentKeyHash } from '@/shared/utils/resolver';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -192,6 +193,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
 import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
 import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 interface Props {
   tokenIn?: string;
@@ -496,9 +498,9 @@ const canMerge = computed(() =>
 const mergeOffered = computed(() => mergeNeeded.value && canMerge.value);
 // The drawer holds the offer and then the merge landing: named for the merge, it fits both.
 const mergeDrawerLabel = computed(() => String(i18n.t('swap.mergeTitle')));
-// The widget renders its own copy (issue 1591): hand it the wallet's language
-// ('us' | 'de' | 'es'; the widget maps 'us' to English), and follow a change.
-const widgetLocale = computed(() => i18n.locale);
+// The widget renders its own copy (issue 1591): hand it the wallet's language where it
+// ships one, else English (swapWidgetLocale.ts), and follow a change.
+const widgetLocale = computed(() => swapWidgetLocale(i18n.locale));
 
 function swapUtxos(): Cardano.Utxo[] {
   return paymentUtxos((walletStore.utxos ?? []) as Cardano.Utxo[], walletStore.collateral as Cardano.Utxo | null | undefined, walletStore.transactions);
@@ -778,6 +780,7 @@ function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
   const detail = widgetPayload(e);
+  trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
   registerSwapForAlerts(detail);
 }

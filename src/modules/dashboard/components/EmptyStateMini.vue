@@ -105,7 +105,7 @@ const primaryColor = computed(() => 'var(--g-accent)');
 
 /* Simple transparent card - minimal overrides */
 .empty-state-mini.simple-transparent-card {
-  background-color: rgba(0, 0, 0, 0.6) !important;
+  background-color: var(--g-veil-60) !important;
   border: 1px solid var(--g-hairline-3) !important;
 }
 

@@ -4,7 +4,7 @@
     <div v-if="loading" class="d-flex justify-center py-4">
       <v-progress-circular indeterminate size="24" color="primary" />
     </div>
-    <div v-else-if="errorMsg" class="text-center py-4 text-caption" style="color: #F97066">{{ errorMsg }}</div>
+    <div v-else-if="errorMsg" class="text-center py-4 text-caption" style="color: var(--g-error)">{{ errorMsg }}</div>
     <v-table v-else-if="prices.length" density="compact" class="transparent dex-table">
       <thead>
         <tr>
@@ -86,12 +86,12 @@ onMounted(() => loadPrices());
 
 <style scoped>
 .cross-dex-container {
-  border: 1px solid rgba(255,255,255,0.06);
+  border: 1px solid var(--g-tint-06);
   border-radius: 8px;
   padding: 12px;
 }
 .dex-table :deep(td), .dex-table :deep(th) {
-  border-bottom: 1px solid rgba(255,255,255,0.04) !important;
+  border-bottom: 1px solid var(--g-tint-04) !important;
   padding: 6px 8px !important;
 }
 .dex-table :deep(tr:last-child td) { border-bottom: none !important; }

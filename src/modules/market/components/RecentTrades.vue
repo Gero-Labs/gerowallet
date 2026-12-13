@@ -57,7 +57,9 @@
           v-for="(trade, i) in trades"
           :key="trade.txHash + i"
           class="trade-row"
-          :class="{ 'new-trade': trade.isNew, 'own-trade': trade.isOwn }"
+          :class="{ 'new-trade': trade.isNew, 'own-trade': trade.isOwn, 'large-trade': trade.isLarge }"
+          :title="trade.isLarge ? $t('tokenInsights.largeTrade', { amount: largeTradeLabel }) : undefined"
+          :data-test="trade.isLarge ? 'large-trade' : undefined"
         >
           <span class="trade-time">
             {{ formatTime(trade.blockTime) }}
@@ -70,7 +72,7 @@
           </span>
           <span
             class="trade-type"
-            :style="{ color: trade.type === 'BUY' ? '#47CD89' : '#F97066' }"
+            :style="{ color: trade.type === 'BUY' ? 'var(--g-success)' : 'var(--g-error)' }"
           >{{ trade.type === 'BUY' ? $t('market.buy') : $t('market.sell') }}</span>
           <span class="text-right">{{ formatTradePrice(trade.priceAda) }}</span>
           <span class="text-right">{{ formatCompact(trade.volumeAda) }}</span>
@@ -89,6 +91,8 @@ import marketApi, { type SwapHistory } from '@/api/market-api';
 import { walletStore } from '@/stores/walletStore';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import timeAgo from '@/plugins/time';
+import { LARGE_TRADE_ADA, isLargeTrade } from '@/modules/market/composables/useTokenInsightFormat';
+import { formatInt } from '@/shared/utils/format';
 
 const { currencySymbol } = useNativeCurrency();
 
@@ -100,7 +104,11 @@ const props = defineProps<{
 interface TradeRow extends SwapHistory {
   isNew: boolean;
   isOwn: boolean;
+  /** At least LARGE_TRADE_ADA (10,000 ADA): the row is set in a heavier weight. */
+  isLarge: boolean;
 }
+
+const largeTradeLabel = computed(() => `${formatInt(LARGE_TRADE_ADA)} ${currencySymbol.value}`);
 
 // Build a Set of the user's tx hashes for fast lookup
 const ownTxHashes = computed(() => {
@@ -115,7 +123,8 @@ const trades = ref<TradeRow[]>([]);
 const loading = ref(false);
 const autoRefresh = ref(false);
 const newTradeCount = ref(0);
-const lastSeenTime = ref('');
+/** blockTime (epoch seconds) of the newest trade shown; 0 before the first load. */
+const lastSeenTime = ref(0);
 let pollInterval: ReturnType<typeof setInterval> | null = null;
 
 async function loadTrades() {
@@ -128,6 +137,7 @@ async function loadTrades() {
       ...t,
       isNew: lastSeenTime.value ? t.blockTime > lastSeenTime.value : false,
       isOwn: hashes.has(t.txHash),
+      isLarge: isLargeTrade(t.volumeAda),
     }));
     trades.value = newTrades;
     newTradeCount.value = 0;
@@ -221,7 +231,7 @@ watch(autoRefresh, (enabled) => {
 });
 
 watch([() => props.policyId, () => props.assetName], () => {
-  lastSeenTime.value = '';
+  lastSeenTime.value = 0;
   newTradeCount.value = 0;
   loadTrades();
 });
@@ -246,9 +256,9 @@ onBeforeUnmount(() => {
   grid-template-columns: 1fr 0.6fr 1fr 0.8fr 1fr;
   gap: 4px;
   padding: 4px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--g-tint-08);
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--g-text-a40);
 }
 
 .trades-body {
@@ -263,12 +273,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   padding: 3px 0;
   font-size: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  border-bottom: 1px solid var(--g-tint-03);
   transition: background 0.2s;
 }
 
 .trade-row:hover {
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--g-tint-03);
 }
 
 .trade-row.new-trade {
@@ -281,7 +291,7 @@ onBeforeUnmount(() => {
 }
 
 .trade-time {
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
 }
 
 .trade-type {
@@ -295,6 +305,11 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A large trade (10,000 ADA or more) stands out by weight alone, not by colour. */
+.trade-row.large-trade {
+  font-weight: 700;
 }
 
 .trade-row.own-trade {

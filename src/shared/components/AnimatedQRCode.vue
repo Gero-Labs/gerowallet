@@ -4,7 +4,7 @@
       :style="{
         width: `${qrCodeSize}px`,
         height: `${qrCodeSize}px`,
-        backgroundColor: 'white',
+        backgroundColor: 'white', /* theme-invariant: scanners need the QR on white */
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'center',
@@ -102,8 +102,8 @@ const drawQRCode = () => {
       margin: 5,
       errorCorrectionLevel: 'L',
       color: {
-        dark: '#000000',
-        light: '#ffffff00'
+        dark: '#000000', // theme-invariant: QR modules stay black
+        light: '#ffffff00' // theme-invariant: transparent, the white box shows through
       }
     },
     (error) => {

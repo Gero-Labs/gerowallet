@@ -12,7 +12,7 @@ Built IIFE bundle of the Gero DEX aggregator widget. Self-registers `<gero-swap>
   - Offered only when the server marks the two-hop route through ADA `verified: true`.
   - The wallet's signer accepts the two-hop order's Minswap V2 routing step (`src/shared/utils/orderRecipients.ts`).
   - This line does NOT include main's auto slippage, swap following, stale-quote re-fetch, network parameter, dapp-mode token list, discount removal, overlay keyboard changes, host-signer changes or box-sizing CSS fixes.
-- Language: the wallet passes `locale` = `us` | `de` | `es` (`GeroSwapEmbed.vue`); the widget maps `us` to English.
+- Language: the wallet passes `locale` = `us` | `de` | `es` (`swapWidgetLocale.ts`, read by `GeroSwapEmbed.vue`); the widget maps `us` to English. A wallet language this build does not carry (Japanese) is passed as `us`, so Swap reads in English there until a build with that language is vendored.
 - Rebuild: `pnpm --filter @gero/dex-widget build` then copy `dist/gero-swap.js` + `dist/style.css` (as `gero-swap.css`) here.
   Use Node 22 or 24 and the repo's pinned `pnpm@10.8.1`. On Windows, build from a short path: esbuild fails with `ENOENT` once its binary path passes 260 characters.
 - CSP: runtime-only (no template compiler), enforced by the widget's `verify:csp` build guard.

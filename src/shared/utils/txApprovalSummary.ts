@@ -1,5 +1,7 @@
-import { Cardano } from '@cardano-sdk/core';
+import { Cardano, Serialization } from '@cardano-sdk/core';
 import { formatLovelace } from './lovelace';
+import { readPublicMessage } from './cip20';
+import { auxiliaryHash } from './cip20Cbor';
 import { decodeListingDatum, sellerShare, type ListingFeeParams, type Payee } from '@/chrome/nftMarket/listingDatum';
 import { paymentScriptHash } from '@/chrome/nftMarket/marketGuard';
 import { reviveOwnListings, singleNftUnit, verifyOwnListing, type OwnListing } from '@/chrome/nftMarket/ownListings';
@@ -55,6 +57,12 @@ export interface ApprovalContext {
   ownUtxos?: readonly Cardano.Utxo[];
   /** Protocol deposits for certificates that do not carry their own amount. */
   deposits?: ApprovalDeposits;
+  /**
+   * The transaction as it was handed over, hex CBOR. With it a public message is checked
+   * against the bytes the body commits to (`committedPublicMessage`); without it only a
+   * message in the canonical encoding can be shown.
+   */
+  txCbor?: string;
   /**
    * The wallet's own, verified Gero listings by `txId#index` (lower case), read from
    * `walletStore.listedListings` and revived (`approvalMarketContext`). An input in this map is
@@ -274,6 +282,7 @@ export interface TxApprovalSummary {
   referenceInputCount: number;
   requiredSigners: Array<{ keyHash: string; isOwn: boolean }>;
   hasMetadata: boolean;
+  publicMessage?: readonly string[];
   validityStartSlot: number | null;
   ttlSlot: number | null;
   /** body.network_id is set and differs from the wallet's network. */
@@ -711,6 +720,30 @@ function marketEffects(
   return { listedInputs, createdListings };
 }
 
+/**
+ * The CIP-20 message this transaction will put on chain, or nothing. A signature covers the
+ * body, and the body commits to the metadata only by its hash: text that does not hash to that
+ * commitment is not what gets published, so it is never shown as if it were (the caller still
+ * says the transaction includes metadata). With the transaction's own bytes the hash is taken
+ * over the metadata exactly as it was sent. Without them it is taken over the canonical
+ * encoding, which leaves out a message written in another encoding rather than trust it.
+ */
+function committedPublicMessage(tx: Cardano.Tx, txCbor?: string): string[] | undefined {
+  const commitment = tx.body.auxiliaryDataHash;
+  if (!commitment) return undefined;
+  try {
+    if (txCbor) {
+      const data = Serialization.Transaction.fromCbor(Serialization.TxCBOR(txCbor)).auxiliaryData();
+      if (!data || auxiliaryHash(data.toCbor()) !== commitment) return undefined;
+      return readPublicMessage(data.toCore().blob);
+    }
+    if (!tx.auxiliaryData || Cardano.computeAuxiliaryDataHash(tx.auxiliaryData) !== commitment) return undefined;
+    return readPublicMessage(tx.auxiliaryData.blob);
+  } catch {
+    return undefined;
+  }
+}
+
 export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): TxApprovalSummary {
   const body = tx.body;
 
@@ -918,6 +951,7 @@ export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): Tx
     referenceInputCount,
     requiredSigners,
     hasMetadata,
+    publicMessage: committedPublicMessage(tx, ctx.txCbor),
     validityStartSlot,
     ttlSlot,
     bodyNetworkMismatch,
@@ -956,7 +990,7 @@ export function approvalContextFromKeys(
   } | null | undefined,
   walletNetworkId: Cardano.NetworkId | null,
   resolveAsset: (unit: string) => ApprovalAssetInfo,
-  extras: { ownUtxos?: readonly Cardano.Utxo[]; deposits?: ApprovalDeposits; market: ApprovalMarketContext },
+  extras: { ownUtxos?: readonly Cardano.Utxo[]; deposits?: ApprovalDeposits; txCbor?: string; market: ApprovalMarketContext },
 ): ApprovalContext {
   const addrs = (list?: Array<{ address?: string }>) => new Set((list ?? []).map((k) => k.address).filter((a): a is string => !!a));
   return {
@@ -973,6 +1007,7 @@ export function approvalContextFromKeys(
     resolveAsset,
     ownUtxos: extras.ownUtxos,
     deposits: extras.deposits,
+    txCbor: extras.txCbor,
     ownListings: extras.market.ownListings,
     listingScriptHashes: extras.market.listingScriptHashes,
     listingFees: extras.market.listingFees,

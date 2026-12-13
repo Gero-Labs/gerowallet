@@ -31,7 +31,7 @@
       <div class="token-left">
         <v-avatar size="36" class="token-avatar" :class="{ 'ada-avatar': !row.image }">
           <img v-if="row.image" :src="row.image" :alt="row.ticker" />
-          <v-icon v-else size="20" color="grey">mdi-circle-multiple-outline</v-icon>
+          <v-icon v-else size="20" color="var(--g-icon-faint)">mdi-circle-multiple-outline</v-icon>
         </v-avatar>
         <div class="token-info">
           <div class="token-name text-body-2 text-truncate" style="font-weight: 600">{{ row.ticker }}</div>
@@ -71,6 +71,17 @@
           <div class="token-amount text-caption grey--text">
             {{ hideBalances ? '••••••' : formattedAdaBalance }}
           </div>
+          <!-- The ADA above locked with dApp staking positions: shown, never sendable. -->
+          <template v-if="!hideBalances">
+            <DappStakedChip
+              v-for="part in adaToken.stakedInDapps ?? []"
+              :key="part.dappName"
+              :dapp-name="part.dappName"
+              :balance="wholeUnits(adaToken, part.quantity)"
+              :ticker="nativeTicker"
+              class="token-staked-chip"
+            />
+          </template>
         </div>
       </div>
       <div class="token-right">
@@ -92,7 +103,7 @@
     <template v-if="filteredTokens.length > 0">
       <div
         v-for="token in filteredTokens"
-        :key="tokenRowKey(token.unit, token.isProgrammable)"
+        :key="tokenRowKey(token.unit ?? '', token.isProgrammable, token.isListed)"
         class="token-item"
         @click="handleSelect(token)"
       >
@@ -135,6 +146,17 @@
             <div class="token-amount text-caption grey--text">
               {{ hideBalances ? '••••••' : formatTokenAmount(token) }}
             </div>
+            <!-- The part of the amount above staked in a dApp: shown, never sendable. -->
+            <template v-if="!hideBalances">
+              <DappStakedChip
+                v-for="part in token.stakedInDapps ?? []"
+                :key="part.dappName"
+                :dapp-name="part.dappName"
+                :balance="wholeUnits(token, part.quantity)"
+                :ticker="getTokenName(token)"
+                class="token-staked-chip"
+              />
+            </template>
           </div>
         </div>
         <div class="token-right">
@@ -177,7 +199,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { resolveIcon, applyTokenImageOverride } from '@/shared/utils/resolver';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
-import { useMarketData } from '@/modules/market/composables/useMarketData';
+import { getTokenByUnit, useMarketData } from '@/modules/market/composables/useMarketData';
 import assetsUtil from '@/utils/assets';
 import networks from '@/utils/networks';
 import midnightLogo from '@/assets/svg/midnight.svg';
@@ -186,10 +208,12 @@ import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
-import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
-import { listedTokens, tokenRowDecimals } from '../composables/listedTokens';
+import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, withStakedLovelace } from '../composables/listedTokens';
+import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
+import type { StakedPart } from '@/shared/utils/holdingRow';
+import DappStakedChip from '@/shared/components/DappStakedChip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t } = useTranslation();
@@ -297,6 +321,9 @@ interface TokenLike {
   isProgrammable?: boolean;
   /** Locked at the PLB address AND listed in the CIP-113 registry (issue 1267). */
   cip113Registered?: boolean;
+  isListed?: boolean;
+  /** Raw quantities of the unit staked in dApps (listedTokens); `quantity` stays the available part. */
+  stakedInDapps?: StakedPart[];
   metadata?: TokenMetadata;
   [key: string]: unknown;
 }
@@ -318,14 +345,15 @@ const hasProgrammableHoldings = computed(() => {
   return Object.keys(rawProgrammableTokens.value || {}).length > 0;
 });
 const hideBalances = computed(() => walletStore.config?.hideBalances || false);
-const { allTokens: marketTokens, adaData } = useMarketData();
+const { adaData } = useMarketData();
 
 const adaPrice = computed(() => adaData.value?.priceUsd || priceStore.adaUsd?.lastPrice || 0);
 
 // ADA balance from UTXOs (in lovelace) — shared composable
 const { adaLovelace: adaBalanceLovelace } = useAdaLovelace();
 
-const adaBalanceAda = computed(() => adaBalanceLovelace.value / 1_000_000);
+// Spendable plus what is staked in dApps (adaToken), as the dashboard's ADA row counts it.
+const adaBalanceAda = computed(() => wholeUnits(adaToken.value, rowTotalQuantity(adaToken.value)));
 
 const formattedAdaBalance = computed(() => {
   const val = adaBalanceAda.value;
@@ -351,7 +379,9 @@ const adaPriceChange = computed<number | null>(() => {
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
 });
 
-const adaToken = computed(() => ({
+// ADA locked with dApp staking positions folds in as `stakedInDapps` (withStakedLovelace), as on
+// the dashboard; `quantity` stays the spendable lovelace. The Send sheet reads its own balance.
+const adaToken = computed(() => withStakedLovelace({
   unit: 'lovelace',
   policy_id: '',
   name: nativeTicker.value,
@@ -362,26 +392,31 @@ const adaToken = computed(() => ({
   verified: true,
   price: adaPrice.value,
   change: adaPriceChange.value,
-}));
+}, walletStore.dappStaked));
 
 // walletStore.tokens (enriched with img, verified, isScam from resolver) plus the CIP-113
-// holdings, filtered by the rule HomePage's header count uses too (listedTokens).
+// holdings and the tokens staked in dApps, filtered by the rule HomePage's header count uses too
+// (listedTokens). The rows are copies: the store's records, which Send reads, are untouched.
 const filteredTokens = computed(() =>
   listedTokens(
     rawTokens.value as Record<string, TokenLike> | null,
     rawProgrammableTokens.value as Record<string, TokenLike> | null,
+    stakedPartsByUnit(walletStore.dappStaked),
+    // A unit held only staked has no wallet record: its decimals, ticker and logo come from the
+    // network store, then this market data, then the registry (stakedOnlyToken).
+    { market: getTokenByUnit },
   ).sort((a: TokenLike, b: TokenLike) => getTokenFiatValue(b) - getTokenFiatValue(a)),
 );
 
 // A truly empty wallet holds no ADA and no other tokens. In that case we hide
 // the pinned ADA-0 row and show a single empty state instead of a "0" holding.
-const isEmpty = computed(() => adaBalanceLovelace.value === 0 && filteredTokens.value.length === 0);
+const isEmpty = computed(() => rowTotalQuantity(adaToken.value) === 0 && filteredTokens.value.length === 0);
 
 function getTokenImg(token: TokenLike): string {
   const name = token.metadata?.ticker || token.name || token.metadata?.name;
   // Prefer main-page market data logo (single source of truth, keyed by unit),
   // then fall back to the token's own / on-chain metadata image.
-  const marketImg = marketTokens.value.find(t => t.unit === token.unit)?.img;
+  const marketImg = getTokenByUnit(token.unit)?.img;
   const baseImg = marketImg || token.img || (token.metadata?.logo ? resolveIcon(token.metadata.logo) : '') || (token.metadata?.image ? resolveIcon(token.metadata.image) : '') || '';
   return applyTokenImageOverride(name, baseImg);
 }
@@ -391,30 +426,25 @@ function getTokenName(token: TokenLike): string {
 }
 
 function getTokenPrice(token: TokenLike): number {
-  const marketToken = marketTokens.value.find(t => t.unit === token.unit);
+  const marketToken = getTokenByUnit(token.unit);
   if (marketToken?.price) return marketToken.price;
   return 0;
 }
 
 function getTokenChange(token: TokenLike): number | null {
-  const marketToken = marketTokens.value.find(t => t.unit === token.unit);
+  const marketToken = getTokenByUnit(token.unit);
   return marketToken?.change24h ?? null;
 }
 
+// A row's amount and value count what is staked in dApps too, as the dashboard's holdings do.
 function getTokenFiatValue(token: TokenLike): number {
   const price = getTokenPrice(token);
   if (!price) return 0;
-  const decimals = tokenRowDecimals(token) ?? 0;
-  let amount = Number(token.quantity || 0);
-  if (decimals > 0) amount = amount / Math.pow(10, decimals);
-  return amount * price;
+  return wholeUnits(token, rowTotalQuantity(token)) * price;
 }
 
 function formatTokenAmount(token: TokenLike): string {
-  const decimals = tokenRowDecimals(token) ?? 0;
-  let amount = Number(token.quantity || 0);
-  if (decimals > 0) amount = amount / Math.pow(10, decimals);
-  return formatTokenQuantity(amount, decimals);
+  return formatTokenQuantity(wholeUnits(token, rowTotalQuantity(token)), tokenRowDecimals(token) ?? 0);
 }
 
 function formatFiatValue(token: TokenLike): string {
@@ -514,6 +544,10 @@ function onImgError(event: Event) {
 
 .token-amount {
   font-size: 11px !important;
+}
+
+.token-staked-chip {
+  margin-top: 2px;
 }
 
 .token-right {

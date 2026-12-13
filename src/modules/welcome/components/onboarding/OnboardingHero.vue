@@ -7,8 +7,18 @@
   <div class="onb-hero glass-liquid">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
-        <img :src="geroDashboard" class="onb-hero__logo" alt="Gero Wallet" />
-        <h1 class="onb-hero__title t-display">{{ $t('welcome.welcomeMessage') }}</h1>
+        <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        <i18n-t
+          v-if="i18n.locale === 'jp'"
+          keypath="welcome.welcomeWithBrand"
+          scope="global"
+          tag="h1"
+          class="onb-hero__title t-display"
+          :aria-label="$t('welcome.welcomeWithBrand', { brand: $t('common.walletBrand') })"
+        >
+          <template #brand><ruby>GERO<rt>{{ $t('common.walletBrand') }}</rt></ruby></template>
+        </i18n-t>
+        <h1 v-else class="onb-hero__title t-display">{{ $t('welcome.welcomeMessage') }}</h1>
         <p class="onb-hero__sub t-body-lg">{{ $t('welcome.slideMultichainTitle') }}</p>
       </template>
       <h1 v-else class="onb-hero__title t-display">{{ $t('welcome.slideMultichainTitle') }}</h1>
@@ -50,6 +60,7 @@
 import IsoMultichainScene from './IsoMultichainScene.vue';
 import IsoFeatureScene from './IsoFeatureScene.vue';
 import { geroDashboard } from '@/utils/assets';
+import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
 withDefaults(defineProps<{ variant?: 'first-run' | 'storefront' }>(), {
@@ -104,6 +115,10 @@ defineEmits<{ (e: 'get-started'): void }>();
   width: clamp(56px, calc(28vh - 100px), 140px);
   height: auto;
   margin-bottom: var(--g-s-1);
+}
+
+.onb-hero__title rt {
+  font-weight: 500;
 }
 
 .onb-hero__title {

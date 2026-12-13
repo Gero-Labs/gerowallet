@@ -34,6 +34,9 @@
         <span class="t-caption">{{ $t('gerovault.payout.format') }}</span>
       </div>
 
+      <PublicMessageField v-model="publicMessage" vault :disabled="signing" />
+      <p v-if="publicMessage.trim()" class="t-caption payout__text">{{ $t('publicMessage.batch') }}</p>
+
       <!-- What blocks the list, before anything is built. -->
       <GNote v-if="firstProblem" role="alert" data-test="payout-problem">
         <i18n-t keypath="gerovault.payout.rowProblem">
@@ -138,6 +141,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
 /**
  * A batch payout from the vault (GV-94): a pasted or imported list, every row checked
  * (`payoutList.ts`), split into as few proposals as fit (`payoutSplit.ts`, each spending its own
@@ -193,6 +197,7 @@ const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 
 const text = ref('');
 const memo = ref('');
+const publicMessage = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 const utxos = ref<Cardano.Utxo[]>([]);
 const list = ref<PayoutList | null>(null);
@@ -266,6 +271,7 @@ async function check(): Promise<void> {
   splitting.value = true;
   try {
     const split = await splitPayout(parsed.rows, {
+      publicMessage: publicMessage.value,
       context: current.context,
       utxos: utxos.value,
       protocolParameters: params as Parameters<typeof splitPayout>[1]['protocolParameters'],
@@ -299,7 +305,7 @@ async function check(): Promise<void> {
   }
 }
 const checkSoon = debounce(() => { void check(); }, 400);
-watch(text, () => {
+watch([text, publicMessage], () => {
   progress.value = '';
   signError.value = null;
   // The list on screen is no longer the one built: nothing stays signable until it is built again,
@@ -446,6 +452,7 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
 function reset(): void {
   text.value = '';
   memo.value = '';
+  publicMessage.value = '';
   list.value = null;
   parts.value = [];
   reviews.value = [];

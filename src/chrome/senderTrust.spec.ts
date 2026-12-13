@@ -60,6 +60,16 @@ describe('isOwnExtensionPageSender', () => {
     }
   });
 
+  it('gates the usage page-opened report (a web page must not count itself as the user opening the wallet)', () => {
+    expect(EXTENSION_PAGE_ONLY_METHODS.has('USAGE_PAGE_OPENED')).toBe(true);
+    expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('USAGE_PAGE_OPENED')).toBe(false);
+  });
+
+  it('gates the usage funnel step (a web page must not close the onboarding funnel or count a first send)', () => {
+    expect(EXTENSION_PAGE_ONLY_METHODS.has('USAGE_FUNNEL')).toBe(true);
+    expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('USAGE_FUNNEL')).toBe(false);
+  });
+
   it('gates the support-chat handshake (it takes spending auth and signs with the stake key)', () => {
     expect(EXTENSION_PAGE_ONLY_METHODS.has('SUPPORT_CHAT_AUTH')).toBe(true);
   });

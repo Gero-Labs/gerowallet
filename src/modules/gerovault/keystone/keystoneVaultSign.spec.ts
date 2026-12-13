@@ -7,6 +7,7 @@
 // firmware is refused before the QR code: keystoneVaultDevice.spec.)
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
+import { CardanoSignRequest } from '@keystonehq/bc-ur-registry-cardano';
 import { Ed25519KeyHashHex } from '@cardano-sdk/crypto';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
@@ -70,6 +71,7 @@ beforeAll(async () => {
     context: proposer,
     utxos: await reader.utxos(proposer.baseAddress),
     recipients: [{ address: payeeAddress(), lovelace: 10_000_000n }],
+    publicMessage: 'December funding',
     protocolParameters: TEST_PARAMS,
     currentSlot: TIP,
     random: seededRandom(4),
@@ -143,6 +145,8 @@ describe('signing a vault transaction on the Keystone', () => {
     expect(device.lastSigned()).toEqual([`1854'/1815'/0'/0/${INDEX}`]);
     expect(h.shown[0]).toMatchObject({ step: 'sign', request: { type: 'cardano-sign-request' }, answerTypes: ['cardano-signature'] });
     expect(h.shown[0].sign?.outputs.some(o => o.change)).toBe(true);
+    const request = CardanoSignRequest.fromCBOR(NativeBuffer.from(h.shown[0].request.cbor, 'hex'));
+    expect(request.getSignData().toString('hex')).toBe(`84${bundle.bodyCbor}a0f5${bundle.auxiliaryDataCbor}`);
     expect(h.shown[0].sign?.outputs.some(o => o.address === payeeAddress())).toBe(true);
     const proposer = await spendContextOf(records[1]);
     expect((await verifyWitnessFile(file, bundle, proposer)).signer.credential).toBe((await spendContextOf(records[0])).self.credential);

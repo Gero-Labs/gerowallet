@@ -21,7 +21,7 @@
         <div class="stepper-step" :class="{ active: step === 1, done: step > 1 }">
           <div class="step-header" @click="editStep(1)">
             <div class="step-circle" :class="step > 1 ? 'done' : step === 1 ? 'active' : ''">
-              <v-icon v-if="step > 1" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 1" size="x-small">mdi-check</v-icon>
               <span v-else>1</span>
             </div>
             <div class="step-info">
@@ -57,7 +57,6 @@
                 :placeholder="isMainnet ? $t('wallet.enterRecipientOrHandle') : $t('wallet.enterRecipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 rows="2"
                 no-resize
                 hide-details="auto"
@@ -118,7 +117,7 @@
         <div class="stepper-step" :class="{ active: step === 2, done: step > 2, locked: step < 2 }">
           <div class="step-header" @click="editStep(2)">
             <div class="step-circle" :class="step > 2 ? 'done' : step === 2 ? 'active' : ''">
-              <v-icon v-if="step > 2" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 2" size="x-small">mdi-check</v-icon>
               <span v-else>2</span>
             </div>
             <div class="step-info">
@@ -148,7 +147,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(adaAmount, 6) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -189,7 +187,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(token.sendAmount, token.decimals ?? 0) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -217,7 +214,6 @@
                     :placeholder="$t('assets.searchAssets')"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details
                     class="mini-input mb-1"
                     prepend-inner-icon="mdi-magnify"
@@ -260,7 +256,6 @@
                       :placeholder="$t('assets.searchAssets')"
                       variant="outlined"
                       density="compact"
-                      theme="dark"
                       hide-details
                       class="mini-input mb-1"
                       prepend-inner-icon="mdi-magnify"
@@ -298,6 +293,7 @@
                 </v-expand-transition>
               </div>
 
+              <PublicMessageField v-model="publicMessage" :disabled="buildingTx || step !== 2" class="mt-3" />
               <div class="step-actions-row mt-4">
                 <v-btn variant="text" size="small" color="var(--g-text-3)" @click="editStep(1)">{{ $t('miniGero.back') }}</v-btn>
                 <v-btn :color="primaryColor" class="black--text font-weight-bold flex-grow-1 ml-2" :disabled="!isAssetsValid" :loading="buildingTx" @click="goToStep(3)">
@@ -312,7 +308,7 @@
         <div class="stepper-step" :class="{ active: step === 3, done: step > 3, locked: step < 3 }">
           <div class="step-header" @click="editStep(3)">
             <div class="step-circle" :class="step > 3 ? 'done' : step === 3 ? 'active' : ''">
-              <v-icon v-if="step > 3" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 3" size="x-small">mdi-check</v-icon>
               <span v-else>3</span>
             </div>
             <div class="step-info">
@@ -323,6 +319,7 @@
           <v-expand-transition>
             <div v-show="step === 3" class="step-body">
               <div class="review-card">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="review-row">
                   <span class="detail-label">{{ $t('miniGero.to') }}</span>
                   <span class="detail-value">
@@ -378,13 +375,13 @@
             <div v-show="step === 4" class="step-body">
               <!-- ── Normal wallet (password) ── -->
               <template v-if="isNormalWallet && !isPrfWallet">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="text-caption grey--text mb-2">{{ $t('miniGero.spendingPassword') }}</div>
                 <v-text-field
                   v-model="spendingPassword"
                   :type="showPassword ? 'text' : 'password'"
                   variant="outlined"
                   density="compact"
-                  theme="dark"
                   hide-details="auto"
                   :error-messages="passwordError"
                   class="mini-input"
@@ -556,7 +553,14 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { messageMetadata, readPublicMessage } from '@/shared/utils/cip20';
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
 import BottomSheet from '../BottomSheet.vue';
@@ -663,6 +667,8 @@ const stepperEl = ref<HTMLElement | null>(null);
 // Step 1: Recipient
 const address = ref('');
 const paymentAddress = ref('');
+const publicMessage = ref('');
+const builtMessage = computed(() => readPublicMessage(tx.value?.auxiliaryData?.blob));
 const addressError = ref('');
 const handleLoading = ref(false);
 const handleResolved = ref<boolean | undefined>(undefined);
@@ -762,7 +768,7 @@ let keystoneApproval: { attempt: SendApproval; requestId: string; txHash: string
 const approval = useApprovalFreshness(() => [
   loggedWallet.value?.id, loggedWallet.value?.chain, loggedWallet.value?.network,
   loggedWallet.value?.webAuthnCredentialId, walletStore.isLocked,
-  address.value, paymentAddress.value, adaAmount.value, extraTokens.value,
+  address.value, paymentAddress.value, adaAmount.value, extraTokens.value, publicMessage.value,
   selectedNfts.value, tx.value, step.value, requiresRemoteForSend.value,
 ], () => props.modelValue && !!loggedWallet.value?.id && !walletStore.isLocked, () => {
   authorizedSend = null;
@@ -1205,6 +1211,7 @@ async function buildTransaction() {
     const nexusOutputs = outputs.map(txOutToNexusOutput);
     const request: BuildTxRequest = {
       outputs: nexusOutputs,
+      metadata: messageMetadata(publicMessage.value),
       changeAddress: loggedWallet.value.baseAddress,
       utxos: walletUtxosToNexusInputs(withoutPendingSpends(utxos.value as Cardano.Utxo[], walletStore.transactions), walletStore.collateral, true, {
         requiredAssets: requiredAssetsFromOutputs(nexusOutputs),
@@ -1239,6 +1246,7 @@ async function buildTransaction() {
       txBuildError.value = 'Not enough UTxOs. Try reducing the amount slightly.';
     } else {
       txBuildError.value = msg;
+      trackError('send_build_failed');
     }
     console.error('Build tx error:', e);
     return false;
@@ -1359,6 +1367,7 @@ function onPassKeyError(error: Error) {
 }
 
 async function signLedger() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Ledger', i18n.t('wallet.ledgerPreparingTransaction') as string);
     try {
@@ -1376,6 +1385,7 @@ async function signLedger() {
 }
 
 async function signTrezor() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Trezor', i18n.t('wallet.confirmOnTrezor') as string);
     try {
@@ -1394,6 +1404,7 @@ async function signTrezor() {
 }
 
 async function signKeystone() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   if (submitting.value) return;
   const attempt = captureSend();
   if (!attempt) return;
@@ -1461,7 +1472,14 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     if (typeof submittedId !== 'string' || !submittedId.trim()) throw new Error(i18n.t('errors.submitUnconfirmed') as string);
     txId.value = submittedId;
     txSuccess.value = true;
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    if (signsOnDevice(attempt.wallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
+  } catch (error) {
+    // Dispatched and failed (a stale approval is not a failure): counted by code, then handled as before.
+    if (!(error instanceof StaleApprovalError)) trackError('send_submit_failed');
+    throw error;
   } finally {
     broadcasting.value = false;
   }
@@ -1521,6 +1539,7 @@ function onClose(val: boolean) {
 }
 
 function resetAll() {
+  publicMessage.value = '';
   approval.invalidate();
   // A new payment: a vault warning confirmed for the last one asks again.
   deposits.reset();
@@ -1567,8 +1586,11 @@ function resetAll() {
 }
 
 // ── Watchers ──
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
-  if (val) resetAll();
+  if (!val) return;
+  resetAll();
 });
 
 function clearBuiltTransaction() {
@@ -1580,7 +1602,7 @@ function clearBuiltTransaction() {
 // clear the approved transaction. Asset edits still need synchronous deep watches.
 watch([
   () => loggedWallet.value?.id, () => loggedWallet.value?.chain, () => loggedWallet.value?.network,
-  address, paymentAddress, adaAmount,
+  address, paymentAddress, adaAmount, publicMessage,
 ], clearBuiltTransaction, { flush: 'sync' });
 watch([extraTokens, selectedNfts], clearBuiltTransaction, { deep: true, flush: 'sync' });
 onScopeDispose(() => { resolveAdaHandle.cancel(); teardownNftObserver(); });
@@ -1700,11 +1722,11 @@ function teardownNftObserver() {
 }
 .step-circle.active {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 .step-circle.done {
   background: var(--g-success);
-  color: var(--g-on-grad);
+  color: var(--g-canvas);
 }
 
 .step-info {
@@ -1943,7 +1965,7 @@ function teardownNftObserver() {
 }
 .nft-badge {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
   border-radius: var(--g-r-control);
   padding: 0 6px;
   font-size: 11px;

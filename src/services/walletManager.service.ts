@@ -1,4 +1,4 @@
-import { WalletBg, alarmListener } from '@/chrome/walletBg';
+import { WalletBg } from '@/chrome/walletBg';
 import LoadingState from '@/stores/loading';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
@@ -99,6 +99,25 @@ const RECORD_IDENTITY_FIELDS: readonly string[] = [
   'publicKey', 'accountIndex', 'parentWalletId', 'type', 'chain', 'network', 'addressType', 'watchAddress', 'xfp',
   'firmwareVersion', 'trezorDerivationType',
 ];
+
+/**
+ * True when a login keeps walletStore's data rather than emptying it: the worker has started again
+ * (no wallet instance yet) and the store was restored for this same Cardano wallet. Its bulk fields
+ * were restored only under this wallet's id, and login reads every field back from the wallet's
+ * database. Any other case is cleared as a switch, as before: a different wallet (a logout or switch
+ * empties `loggedWallet` first), and other chains, whose history lives only in the store and whose
+ * sync resumes from a cursor that may be ahead of what the store last wrote (the wipe is what sends
+ * Bitcoin back to a full catch-up then: sync.service resetStaleBitcoinCheckpoint).
+ */
+export function keepsRestoredWallet(current: WalletBg | null, wallet: { id?: unknown; chain?: unknown }): boolean {
+  const restored = walletStore.loggedWallet as { id?: unknown; chain?: unknown } | null;
+  return current === null
+    && restored != null
+    && typeof wallet.id === 'number'
+    && restored.id === wallet.id
+    && wallet.chain === Blockchain.CARDANO
+    && restored.chain === Blockchain.CARDANO;
+}
 
 /**
  * WalletManager service to handle wallet login/logout and lifecycle management
@@ -253,7 +272,8 @@ export class WalletManager {
         this.walletBg = walletBg;
         if (!walletStore.isLocked) void activateMidnightPrivateSession(walletBg.id, walletBg.network).catch(() => {});
 
-        await walletBg.syncService.resync();
+        // A restore can still open the last complete cache while the server is offline.
+        await walletBg.syncService.resync().catch(error => debugLog('Restore refresh failed', error));
 
         LoadingState.setText('Wallet ready');
 
@@ -380,8 +400,10 @@ export class WalletManager {
 
       // Create a new wallet instance if needed
       if (!this.walletBg || this.currentWalletId !== wallet.id) {
-        // Clear wallet store data immediately to prevent cross-wallet contamination
-        WalletStore.clearForWalletSwitch();
+        // Clear wallet store data immediately to prevent cross-wallet contamination, unless the
+        // worker is starting again with this same wallet (keepsRestoredWallet).
+        if (keepsRestoredWallet(this.walletBg, wallet)) WalletStore.resumeRestoredWallet();
+        else WalletStore.clearForWalletSwitch();
         // NOTE: do NOT clear mpcSessionCache / mpcLoginShareCache here. Login runs
         // right AFTER UNLOCK_MPC_WALLET has populated them for THIS wallet, so
         // clearing here would wipe the just-established session (breaking signing
@@ -773,9 +795,10 @@ export class WalletManager {
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
         onSocketOpen: () => this.xdevSession.onSocketOpen(),
-        onSync: async (data: WsSyncMessage) => {
+        onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
-            await walletBg.syncService.setSync(data);
+            if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
+            else await walletBg.syncService.setSync(data);
           });
         },
         onRollback: async (data: WsSyncMessage) => {
@@ -786,32 +809,7 @@ export class WalletManager {
           }
         },
         onForceResync: async () => {
-          debugLog('Force resync: clearing sync state and resubscribing via gero-sync');
-          const startTime = Date.now();
-          LoadingState.setRestoring(true);
-          LoadingState.setProgress(5);
-          LoadingState.setText('Syncing wallet data...');
-          webSocketService.pauseSyncCheck();
-          try {
-            const db = await walletBg.getDb();
-            await db.table('sync').clear();
-            await db.table('transactions').clear();
-            await db.table('account').clear();
-            const syncPromise = webSocketService.waitForSync();
-            webSocketService.resubscribe(0);
-            await syncPromise;
-            // Ensure overlay is visible for at least 1.5s so user sees progress
-            const elapsed = Date.now() - startTime;
-            if (elapsed < 1500) {
-              await new Promise(r => setTimeout(r, 1500 - elapsed));
-            }
-          } finally {
-            LoadingState.setProgress(0);
-            LoadingState.setRestoring(false);
-            LoadingState.setText('');
-            webSocketService.resumeSyncCheck();
-          }
-          debugLog('Force resync complete');
+          await walletBg.syncService.resync().catch(error => debugLog('Force resync failed', error));
         },
       }, credentials, undefined, undefined, programmableAddresses);
     } else if (btcWsEnabled) {
@@ -1021,10 +1019,6 @@ export class WalletManager {
 
       // Close extension popups and cleanup subscriptions
       this.closeAllOtherExtensionPopups();
-      // Clean up alarms
-      if (chrome?.alarms?.onAlarm?.hasListeners()) {
-        chrome.alarms.onAlarm.removeListener(alarmListener);
-      }
 
       // Clean up WebSocket service
       try {

@@ -28,8 +28,8 @@ import { walletStore } from '@/stores/walletStore';
 import staking from '@/stores/stakingStore';
 import blockchainApi from '@/api/blockchain-api';
 
-function mountHistory() {
-  return mount(TransactionsCard, { global: { config: { globalProperties: mockGlobalProperties({ $route: { path: '/transactions' }, $t: (key: string, params?: { pool?: string }) => params?.pool ? `${key}:${params.pool}` : key }) }, stubs: {
+function mountHistory(isFullList = false) {
+  return mount(TransactionsCard, { props: { isFullList }, global: { config: { globalProperties: mockGlobalProperties({ $route: { path: '/transactions' }, $t: (key: string, params?: { pool?: string }) => params?.pool ? `${key}:${params.pool}` : key }) }, stubs: {
         'v-data-table': { props: ['items'], template: '<div><div v-for="item in items" :key="item.id" :data-id="item.id"><slot name="item.tx_timestamp" :item="item" /></div></div>' },
         'v-tooltip': { template: '<span><slot name="activator" :on="{}" :attrs="{}" /></span>' },
         'v-menu': true, 'v-select': true, 'v-text-field': true, 'v-pagination': true,
@@ -92,6 +92,54 @@ describe('recent pending rows', () => {
 });
 
 
+describe('transaction history CSV', () => {
+  const approved = {
+    id: 'approved', pending: false, tx_timestamp: 1700000000, ada: -1250000, sentAmount: 1250000, receivedAmount: 0,
+    assets: [], sentAssets: [], receivedAssets: [], utxo: { inputs: [], outputs: [] }, body: { inputs: [], outputs: [] },
+  };
+
+  async function exportedHistory() {
+    let file!: Blob;
+    const view = mountHistory();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.stubGlobal('URL', { createObjectURL: (blob: Blob) => { file = blob; return 'blob:history'; }, revokeObjectURL: vi.fn() });
+    try {
+      (view.vm as unknown as { exportToCsv: () => void }).exportToCsv();
+      expect(click).toHaveBeenCalledOnce();
+      return await file.text();
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      view.unmount();
+    }
+  }
+
+  it('exports a public message in one quoted column and leaves the other row blank', async () => {
+    walletStore.transactions = [
+      { ...approved, auxiliaryData: { blob: { 674: { msg: ['=sum(1,2)', 'paid "today"'] } } } },
+      { ...approved, id: 'ordinary', tx_timestamp: 1699999999 },
+    ];
+    const csv = await exportedHistory();
+    expect(csv.split('\n')[0]).toBe('Date,Type,Amount (ADA),Transaction ID,Public message');
+    expect(csv).toContain(",-1.250000,approved,\"'=sum(1,2)\npaid \"\"today\"\"\"");
+    expect(csv).toMatch(/,-1\.250000,ordinary,$/);
+  });
+
+  it('removes CIP-20 byte wraps but preserves paragraphs, quotes and Unicode in one cell', async () => {
+    const msg = ['CIP-20 Preprod QA 2013 · GeroWallet public message beyond the ', 'first 64 bytes 🧾', '', 'Test line two, "בדיקה"'];
+    walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { msg } } } }];
+    expect(await exportedHistory()).toContain(',"CIP-20 Preprod QA 2013 · GeroWallet public message beyond the first 64 bytes 🧾\n\nTest line two, ""בדיקה"""');
+  });
+
+  it('keeps the four original columns for a history with no readable public messages', async () => {
+    walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { enc: '1', msg: ['ciphertext'] } } } }];
+    const csv = await exportedHistory();
+    expect(csv.split('\n')[0]).toBe('Date,Type,Amount (ADA),Transaction ID');
+    expect(csv).not.toContain('ciphertext');
+    expect(csv).toMatch(/,-1\.250000,approved$/);
+  });
+});
+
 describe('pool lookup isolation', () => {
   it('returns each concurrent request own pool even when currentPool changes before callers resume', async () => {
     let resolveA!: (value: { ticker: string }) => void;
@@ -152,4 +200,155 @@ it('keeps labels tied to their pool across overlapping history batches', async (
     for (const resolve of resolvers.values()) resolve({ ticker: 'cleanup' });
     wrapper.unmount();
   }
+});
+
+
+function historyRow(id: string, offset = 0) {
+  return {
+    id, tx_timestamp: Math.floor(Date.now() / 1000) - offset, pending: false,
+    ada: -3_000_000, sentAmount: 3_000_000, receivedAmount: 0,
+    assets: [], sentAssets: [], receivedAssets: [], utxo: { inputs: [], outputs: [] },
+    body: { inputs: [], outputs: [] },
+  };
+}
+
+describe('history refresh', () => {
+  it('refreshes a confirmed row and reacts to late body data under the same ID', async () => {
+    walletStore.transactions = [{ ...historyRow('same'), pending: true }];
+    const view = mountHistory();
+    try {
+      await nextTick();
+      await nextTick();
+      const row = () => view.get('[data-id="same"]');
+      expect(row().text()).toContain('transactions.sentFunds');
+      walletStore.transactions = [{ ...historyRow('same'), sentAmount: 0, receivedAmount: 3_000_000 }];
+      await nextTick();
+      expect(row().find('.pending-indicator').exists()).toBe(false);
+      expect(row().text()).toContain('transactions.receivedFunds');
+      walletStore.transactions[0].body.certificates = [{ __typename: Cardano.CertificateType.VoteDelegation }];
+      await nextTick();
+      expect(row().text()).toContain('transactions.voteDelegation');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('does not attach a late pool ticker to a replacement under the same ID', async () => {
+    let finish!: (value: { ticker: string }) => void;
+    vi.mocked(blockchainApi.getPoolById).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const row = historyRow('replace');
+    walletStore.transactions = [{ ...row, body: { ...row.body, certificates: [
+      { __typename: Cardano.CertificateType.StakeDelegation, poolId: 'retired' },
+    ] } }];
+    const view = mountHistory();
+    try {
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      walletStore.transactions = [row];
+      await nextTick();
+      finish({ ticker: 'OLD' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(view.get('[data-id="replace"]').text()).toContain('transactions.sentFunds');
+      expect(view.text()).not.toContain('OLD');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('shares a pool lookup across rows and ignores a response from the previous wallet', async () => {
+    const previous = walletStore.loggedWallet;
+    const lookup = vi.mocked(blockchainApi.getPoolById);
+    lookup.mockClear();
+    let finish!: (value: { ticker: string }) => void;
+    lookup.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    lookup.mockResolvedValueOnce({ ticker: 'NEW' });
+    walletStore.transactions = ['one', 'two'].map(id => ({
+      ...historyRow(id),
+      body: { inputs: [], outputs: [], certificates: [
+        { __typename: Cardano.CertificateType.StakeDelegation, poolId: 'same-pool' },
+      ] },
+    }));
+    const view = mountHistory();
+    try {
+      await nextTick();
+      expect(lookup).toHaveBeenCalledTimes(1);
+      walletStore.loggedWallet = { ...previous, id: 17, network: 'Mainnet' };
+      await vi.waitFor(() => expect(view.text()).toContain('transactions.delegatingTo:NEW'));
+      finish({ ticker: 'OLD' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(view.text()).not.toContain('transactions.delegatingTo:OLD');
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
+      walletStore.loggedWallet = previous;
+    }
+  });
+
+  it('keeps a scrolled batch on data replacement and resets once for a filter, sort or wallet change', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    const previous = walletStore.loggedWallet;
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      ...historyRow('row-' + i, i),
+      ...(i % 2 === 0 ? { sentAmount: 0, receivedAmount: 3_000_000 } : {}),
+    }));
+    walletStore.transactions = rows;
+    const view = mountHistory(true);
+    const vm = view.vm as unknown as { filterTypes: string[]; sortDesc: boolean; loadMoreTransactions: () => void };
+    try {
+      await nextTick();
+      await nextTick();
+      const scroller = view.get('.tx-list__scroll').element;
+      const setTop = vi.fn();
+      Object.defineProperty(scroller, 'scrollTop', { get: () => 300, set: setTop, configurable: true });
+      vm.loadMoreTransactions();
+      await nextTick();
+      expect(view.findAll('[data-id]')).toHaveLength(40);
+      walletStore.transactions = rows.map(row => ({ ...row }));
+      await nextTick();
+      expect(view.findAll('[data-id]')).toHaveLength(40);
+      expect(setTop).not.toHaveBeenCalled();
+      vm.filterTypes = ['received'];
+      await nextTick();
+      expect(view.findAll('[data-id]')).toHaveLength(20);
+      expect(setTop).toHaveBeenCalledExactlyOnceWith(0);
+      vm.loadMoreTransactions();
+      await nextTick();
+      expect(view.findAll('[data-id]')).toHaveLength(30);
+      vm.sortDesc = false;
+      await nextTick();
+      expect(view.find('[data-id]').attributes('data-id')).toBe('row-58');
+      expect(setTop).toHaveBeenCalledTimes(2);
+      vm.loadMoreTransactions();
+      walletStore.loggedWallet = { ...previous, id: 21 };
+      await nextTick();
+      expect(view.findAll('[data-id]')).toHaveLength(20);
+      expect(setTop).toHaveBeenCalledTimes(3);
+    } finally {
+      view.unmount();
+      walletStore.loggedWallet = previous;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not traverse offscreen bodies on a sort of 2,000 transactions', async () => {
+    let reads = 0;
+    walletStore.transactions = Array.from({ length: 2000 }, (_, i) => {
+      const row = historyRow('id-' + i, i);
+      if (i === 1000) Object.defineProperty(row.body, 'extra', { enumerable: true, get() { ++reads; return 1; } });
+      return row;
+    });
+    const view = mountHistory();
+    try {
+      await nextTick();
+      const vm = view.vm as unknown as { sortDesc: boolean; currentPage: number };
+      vm.sortDesc = false;
+      await nextTick();
+      expect(view.find('[data-id]').attributes('data-id')).toBe('id-1999');
+      expect(reads).toBe(0);
+      vm.currentPage = 2;
+      await nextTick();
+      expect(view.find('[data-id]').attributes('data-id')).toBe('id-1989');
+    } finally {
+      view.unmount();
+    }
+  });
 });

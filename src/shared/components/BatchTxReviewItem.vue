@@ -36,7 +36,7 @@
       <div>
         <div class="batch-tx-item__banner-title">{{ $t('signTx.decodeFailedTitle') }}</div>
         <div class="batch-tx-item__banner-body">{{ $t('signTx.decodeFailedBody') }}</div>
-        <v-checkbox v-model="decodeFailedAck" color="error" hide-details theme="dark" density="compact" class="mt-2" :label="$t('signTx.decodeFailedAck')" />
+        <v-checkbox v-model="decodeFailedAck" color="error" hide-details density="compact" class="mt-2" :label="$t('signTx.decodeFailedAck')" />
       </div>
     </div>
 
@@ -45,7 +45,7 @@
       <div>
         <div class="batch-tx-item__banner-title">{{ $t('signTx.highRiskTitle') }}</div>
         <div class="batch-tx-item__banner-body">{{ $t('signTx.risk.highTooltip') }}</div>
-        <v-checkbox v-model="highRiskAck" color="error" hide-details theme="dark" density="compact" class="mt-2" :label="$t('signTx.highRiskAck')" />
+        <v-checkbox v-model="highRiskAck" color="error" hide-details density="compact" class="mt-2" :label="$t('signTx.highRiskAck')" />
       </div>
     </div>
 
@@ -141,6 +141,8 @@ const summary = computed<TxApprovalSummary | null>(() => {
     return buildTxApprovalSummary(tx, approvalContextFromKeys(WalletStore.state.keys, walletNetworkId, props.tokenInfo, {
       ownUtxos: provenOwnUtxos.value,
       deposits: deposits.value,
+      // A public message is shown only when these bytes hash to the body's commitment.
+      txCbor: props.txCbor,
       market: approvalMarketContext(
         WalletStore.state.listedListings,
         wallet ? networks.resolveNftMarketDeployments(wallet.chain, wallet.network) : [],

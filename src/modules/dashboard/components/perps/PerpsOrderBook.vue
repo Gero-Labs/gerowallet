@@ -53,7 +53,7 @@
               <v-icon size="12" class="ml-1">mdi-chevron-down</v-icon>
             </span>
           </template>
-          <v-list density="compact" theme="dark" class="ob-tick-list">
+          <v-list density="compact" class="ob-tick-list">
             <v-list-item
               v-for="ts in tickSizeOptions"
               :key="ts"

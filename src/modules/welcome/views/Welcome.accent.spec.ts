@@ -9,10 +9,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   stubChild: (name: string) => ({ name, render: () => null }),
+  theme: null as unknown as import('vue').Ref<'dark' | 'light'>,
 }));
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }));
 vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
+vi.mock('@/shared/appearance/useAppearance', async () => {
+  const { ref } = await import('vue');
+  h.theme = ref<'dark' | 'light'>('dark');
+  return { resolvedTheme: h.theme };
+});
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: null as { chain: string } | null }) };
@@ -34,6 +40,8 @@ vi.mock('@/shared/components/GButton/GButton.vue', () => ({ default: h.stubChild
 
 import { walletStore } from '@/stores/walletStore';
 import { chainAccents } from '@/config/themes';
+import { useChainAccent } from '@/shared/composables/useChainAccent';
+import { updateVuetifyTheme } from '@/plugins/vuetify';
 import Welcome from './Welcome.vue';
 
 const accent = (): string => document.documentElement.style.getPropertyValue('--g-accent');
@@ -73,5 +81,39 @@ describe('welcome page accent preview', () => {
     const wrapper = render();
     wrapper.unmount();
     expect(accent()).toBe(chainAccents.cardano.accent);
+  });
+});
+
+// A theme flip re-runs useChainAccent's watcher, which (no wallet signed in)
+// writes Cardano. The previewed chain must survive it in both the CSS slots and
+// Vuetify, here and in the onboarding (add account) preview, which share the
+// welcome page's selected network.
+describe('welcome page accent preview across a theme flip', () => {
+  afterEach(() => {
+    h.theme.value = 'dark';
+    delete document.documentElement.dataset['theme'];
+  });
+
+  it('keeps a previewed Bitcoin accent when the theme flips', async () => {
+    useChainAccent();
+    const wrapper = render();
+    wrapper.findComponent({ name: 'WalletCreation' }).vm.$emit('network-change', { blockchain: 'Bitcoin' });
+    await Vue.nextTick();
+    expect(accent()).toBe(chainAccents.bitcoin.accent);
+
+    document.documentElement.dataset['theme'] = 'light';
+    h.theme.value = 'light';
+    await Vue.nextTick();
+    await Vue.nextTick();
+    expect(accent()).toBe(chainAccents.bitcoin.light.accent);
+    expect(updateVuetifyTheme).toHaveBeenLastCalledWith('Bitcoin', 'light');
+
+    document.documentElement.dataset['theme'] = 'dark';
+    h.theme.value = 'dark';
+    await Vue.nextTick();
+    await Vue.nextTick();
+    expect(accent()).toBe(chainAccents.bitcoin.accent);
+    expect(updateVuetifyTheme).toHaveBeenLastCalledWith('Bitcoin', 'dark');
+    wrapper.unmount();
   });
 });

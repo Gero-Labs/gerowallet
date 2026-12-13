@@ -11,17 +11,17 @@
             :model-value="progress"
             :indeterminate="progress === 0"
             color="#16d9f3"
-            bg-color="rgba(255,255,255,0.15)"
+            :bg-color="loadingTrack"
             height="20"
             rounded
             class="glow-bar"
             style="width: 220px"
         >
-          <span v-if="progress > 0" style="color: black; font-size: 11px; font-weight: 700;">{{ progress }}%</span>
+          <span v-if="progress > 0" class="loading-percent">{{ progress }}%</span>
         </v-progress-linear>
         <!-- Plain text only: the sync server feeds this overlay, so it must never
              render markup. Line breaks are "\n" (pre-line). -->
-        <v-card-text style="color: white; height: 76px; white-space: pre-line">{{ text }}</v-card-text>
+        <v-card-text class="loading-text">{{ text }}</v-card-text>
       </v-card>
     </v-overlay>
     <!-- Global, so every hardware-wallet signing path gets the "continue on
@@ -36,7 +36,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, toRefs, watch, onMounted } from 'vue'
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import i18n, { updateI18nLocale } from '@/plugins/i18n';
 import assts from '@/utils/assets';
 import { loadingState } from '@/stores/loading';
@@ -44,14 +44,18 @@ import { geroStore } from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ContentLayout from '@/modules/navigation/layouts/ContentLayout.vue';
+import PopupLayout from '@/modules/navigation/layouts/PopupLayout.vue';
 import HardwareSignPrompt from '@/shared/components/HardwareSignPrompt.vue';
 import NotifyPendingOpen from '@/shared/components/NotifyPendingOpen.vue';
 import { useChainAccent } from '@/shared/composables/useChainAccent';
+import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { useGovernanceHydration } from '@/shared/composables/useGovernanceHydration';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
 import { useNotifyPresent } from '@/shared/composables/useNotifyPresent';
 import { debugLog } from '@/utils/debug';
+import { setUsageSurface } from '@/services/usageCounters/trackUsage';
+import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 // Answer the worker's NOTIFY_PRESENT when this page is the focused one (B8).
 useNotifyPresent('dashboard');
@@ -60,6 +64,8 @@ useNotifyPresent('dashboard');
 // rather than in ContentLayout because ContentLayout unmounts on the welcome
 // route, which would strand the module-level latch as a permanent no-op.
 useChainAccent();
+// Keeps data-theme in step with the stored appearance and the system scheme.
+startAppearanceSync();
 // Token names on Midnight screens come from Nexus's catalog (midnightTokenCatalog.ts).
 useMidnightTokenCatalog();
 // Same root, same reason: the CIP-149 hydration must be live from login, not
@@ -71,6 +77,9 @@ const { loading, isRestoring, text, progress } = toRefs(loadingState);
 const geroConfig = toRefs(geroStore).config;
 
 const assetsUtil = ref(assts);
+// The loading overlay dims with Vuetify's black scrim in both appearances, so
+// its track, text and percent stay light-on-black.
+const loadingTrack = 'rgba(255,255,255,0.15)'; // theme-invariant: on the black loading scrim
 const route = useRoute();
 
 const isLoading = computed(() => {
@@ -87,6 +96,17 @@ const isLoading = computed(() => {
 // gated here too; it now lives inside ContentLayout's <v-app>, where Vuetify's
 // overlay stacking and scroll lock can see it.
 const isDashboardShell = computed(() => route.meta?.['layout'] === ContentLayout);
+
+// Anonymous usage counters. The same layout test: an approval window is a PopupLayout route, any
+// other screen of this entry counts as the dashboard. The app mounts before the first route
+// resolves, so the surface is named once the router is ready.
+const router = useRouter();
+onMounted(() => {
+  void router.isReady().then(() => {
+    setUsageSurface(route.meta?.['layout'] === PopupLayout ? 'popup' : 'dashboard');
+    reportPageOpened();
+  }).catch(() => debugLog('usage counters: router not ready'));
+});
 
 // Check auto-lock immediately when page loads/becomes visible
 onMounted(async () => {
@@ -129,6 +149,17 @@ watch(() => geroConfig.value?.locale, async (newLocale, oldLocale) => {
 }, { immediate: true });
 </script>
 <style lang="scss">
+/* The loading overlay sits on Vuetify's black scrim in both appearances. */
+.loading-percent {
+  color: black; /* theme-invariant: on the fixed cyan progress fill */
+  font-size: 11px;
+  font-weight: 700;
+}
+.loading-text {
+  color: white; /* theme-invariant: on the black loading scrim */
+  height: 76px;
+  white-space: pre-line;
+}
 .v-application {
   background-color: var(--v-background-base) !important;
 }
@@ -152,25 +183,18 @@ watch(() => geroConfig.value?.locale, async (newLocale, oldLocale) => {
 .dialogStyle {
   -webkit-backdrop-filter: blur(12px) brightness(0.2);
   backdrop-filter: blur(12px);
-  background: #000000ab;
-  border: solid 2px #ffffff44;
+  background: var(--g-veil-67);
+  border: solid 2px var(--g-tint-27);
 }
 
 .dialogStyle.darken {
-  background: #000000e0;
+  background: var(--g-veil-88);
 }
 
 .v-dialog:not(.v-dialog--fullscreen) > .v-overlay__content {
   max-height: 100%;
 }
 
-.smallToolTip {
-  padding: 1px 2px;
-  background-color: rgba(30, 30, 30, 0.88);
-  border: 1px solid #404040;
-  font-size: 10px !important;
-  opacity: 0.9 !important;
-}
 .v-text-field--outlined.no-margin-append-outer .v-input__append-outer {
   margin: 0 0 0 4px !important;
 }
@@ -180,18 +204,18 @@ watch(() => geroConfig.value?.locale, async (newLocale, oldLocale) => {
 }
 
 .custom-tooltip {
-  background-color: rgba(0, 0, 0, 0.4) !important;
+  background-color: var(--g-glass-fill) !important;
   backdrop-filter: blur(20px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(20px) saturate(1.8) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  border: 1px solid var(--g-tint-15) !important;
   border-radius: 12px !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  box-shadow: var(--g-shadow-glass) !important;
   isolation: isolate !important;
   padding: 12px 16px !important;
   max-width: 300px !important;
 }
 .v-snack:not(.v-snack--has-background) .v-snack__wrapper {
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  box-shadow: var(--g-shadow-glass) !important;
   background-color: transparent;
   border-radius: 12px !important;
 }
@@ -199,22 +223,22 @@ watch(() => geroConfig.value?.locale, async (newLocale, oldLocale) => {
 .voerro-notification-theme-error {
   border-radius: 12px !important;
   border: 1px solid #ff6464d1!important;
-  color: #f5fff6;
+  color: var(--g-note-text-error);
 }
 
 .voerro-notification-theme-success {
   border-radius: 12px !important;
   border: 1px solid #47cd89d1!important;
-  color: #f5fbf8;
+  color: var(--g-note-text-success);
 }
 
 .voerro-notification {
-  background-color: rgba(0, 0, 0, 0.4) !important;
+  background-color: var(--g-glass-fill) !important;
   backdrop-filter: blur(20px) saturate(1.8) !important;
   -webkit-backdrop-filter: blur(20px) saturate(1.8) !important;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid var(--g-tint-15);
   border-radius: 12px !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  box-shadow: var(--g-shadow-glass) !important;
   isolation: isolate !important;
   padding: 12px 16px !important;
   font-size: 14px !important;
@@ -240,7 +264,7 @@ watch(() => geroConfig.value?.locale, async (newLocale, oldLocale) => {
 
 .glow-bar {
   border: 1px solid rgba(22, 217, 243, 0.3) !important;
-  background: rgba(255, 255, 255, 0.05) !important;
+  background: rgba(255, 255, 255, 0.05) !important; /* theme-invariant: loading bar on the black scrim */
 }
 
 .glow-bar .v-progress-linear__background {

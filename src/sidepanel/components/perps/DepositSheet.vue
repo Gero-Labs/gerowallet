@@ -127,7 +127,6 @@
           :label="$t('perpetuals.spendingPassword')"
           variant="outlined"
           density="compact"
-          theme="dark"
           hide-details
           class="perp-input mt-3"
           :type="showPassword ? 'text' : 'password'"

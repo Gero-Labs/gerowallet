@@ -1,11 +1,8 @@
 <template>
   <div class="depth-chart-container">
-    <div class="d-flex align-center justify-space-between mb-2">
+    <!-- The AMM / Orders source toggle lives in TokenDepthPanel, above the chart. -->
+    <div class="mb-2">
       <span class="text-caption text--secondary">{{ $t('market.depthChart') }}</span>
-      <v-btn-toggle v-model="depthSource" density="compact" mandatory class="depth-toggle">
-        <v-btn size="x-small" value="simulated">AMM</v-btn>
-        <v-btn size="x-small" value="real">Orders</v-btn>
-      </v-btn-toggle>
     </div>
     <div v-if="loading" class="d-flex justify-center py-6">
       <v-progress-circular indeterminate size="24" color="primary" />
@@ -19,68 +16,65 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { createChart, AreaSeries, type IChartApi, type SolidColor, type UTCTimestamp } from 'lightweight-charts';
-import marketApi, { type OrderBook } from '@/api/market-api';
+import { ref, watch, onBeforeUnmount, nextTick } from 'vue';
+import { createChart, AreaSeries, type IChartApi, type ISeriesApi, type SolidColor, type UTCTimestamp } from 'lightweight-charts';
+import type { OrderBook } from '@/api/market-api';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { depthSeriesColors } from '@/modules/market/utils/depthChartColors';
+import { formatCompact } from '@/shared/utils/format';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 const { currencySymbol } = useNativeCurrency();
 
 const LOVELACE = 1_000_000;
 
+// The book (pool and source) is loaded once for the Depth tab (useTokenOrderBook) and shared
+// with the table; TokenDepthPanel holds the one source toggle.
 const props = defineProps<{
-  policyId: string;
-  assetName: string;
+  orderBook: OrderBook | null;
+  loading: boolean;
 }>();
 
-const depthSource = ref('simulated');
-const orderBook = ref<OrderBook | null>(null);
-const loading = ref(false);
 const chartEl = ref<HTMLElement>();
 let chart: IChartApi | null = null;
+let bidSeries: ISeriesApi<'Area'> | null = null;
+let askSeries: ISeriesApi<'Area'> | null = null;
 
-async function loadOrderBook() {
-  loading.value = true;
-  try {
-    const pools = await marketApi.getPoolsByToken(props.policyId, props.assetName);
-    if (!pools.length) { if (chart) { try { chart.remove(); } catch { /* */ } chart = null; } orderBook.value = null; return; }
-
-    const topPool = pools.sort((a, b) => (b.tvlAda || 0) - (a.tvlAda || 0))[0];
-
-    const fetcher = depthSource.value === 'real'
-      ? marketApi.getOrderBook
-      : marketApi.getSimulatedOrderBook;
-    const ob = await fetcher(topPool.poolId, 20);
-
-    // No data (e.g. real order book has empty bids/asks)
-    if (!ob.bids?.length && !ob.asks?.length) { if (chart) { try { chart.remove(); } catch { /* */ } chart = null; } orderBook.value = null; return; }
-
-    orderBook.value = ob;
-    await nextTick();
-    // Double-RAF ensures the DOM is fully laid out after v-if tab switch
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => renderChart());
-    });
-  } catch (err) {
-    console.warn('DepthChart: failed to load order book', err);
-    if (chart) { try { chart.remove(); } catch { /* */ } chart = null; }
-    orderBook.value = null;
-  } finally {
-    loading.value = false;
-  }
+function removeChart() {
+  if (chart) { try { chart.remove(); } catch { /* already gone */ } chart = null; }
+  bidSeries = null;
+  askSeries = null;
 }
 
-import { formatCompact } from '@/modules/market/utils/formatters';
+async function onBook(book: OrderBook | null) {
+  if (!book) { removeChart(); return; }
+  await nextTick();
+  // Double-RAF ensures the DOM is fully laid out after v-if tab switch
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => renderChart());
+  });
+}
+
+// Axis text, grid and scale border: the dark values the chart always had, the
+// same light values as the shared TradingViewChart.
+function chartChrome() {
+  const dark = resolvedTheme.value === 'dark';
+  return {
+    layout: { textColor: dark ? '#D1D4DC' : '#3C4955' },
+    grid: { horzLines: { color: dark ? 'rgba(197,203,206,0.07)' : 'rgba(197, 203, 206, 0.5)' } },
+    rightPriceScale: { borderColor: dark ? 'rgba(197,203,206,0.2)' : 'rgba(197, 203, 206, 0.8)' },
+  };
+}
 
 function renderChart() {
-  if (!chartEl.value || !orderBook.value) return;
+  if (!chartEl.value || !props.orderBook) return;
 
   const width = chartEl.value.clientWidth;
   if (width <= 0) return;
 
-  if (chart) { try { chart.remove(); } catch { /* */ } chart = null; }
+  removeChart();
 
-  const ob = orderBook.value;
+  const ob = props.orderBook;
 
   // Bids: sort ascending by price (left = lowest bid, right = market price)
   // Cumulate from outside in: lowest price has the largest cumulative depth
@@ -125,12 +119,10 @@ function renderChart() {
     layout: {
       attributionLogo: false,
       background: { type: 'solid', color: 'transparent' } as SolidColor,
-      textColor: '#D1D4DC',
+      textColor: chartChrome().layout.textColor,
     },
-    grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(197,203,206,0.07)' } },
-    rightPriceScale: {
-      borderColor: 'rgba(197,203,206,0.2)',
-    },
+    grid: { vertLines: { visible: false }, horzLines: chartChrome().grid.horzLines },
+    rightPriceScale: chartChrome().rightPriceScale,
     timeScale: { visible: false },
     crosshair: { mode: 0 },
     localization: {
@@ -138,20 +130,18 @@ function renderChart() {
     },
   });
 
-  const bidSeries = chart.addSeries(AreaSeries, {
-    lineColor: '#26FAB0',
-    topColor: 'rgba(38,250,176,0.3)',
-    bottomColor: 'rgba(38,250,176,0.02)',
+  // Bids and asks in the theme's tokens (the dark values are the colours this chart always drew).
+  const colors = depthSeriesColors();
+  bidSeries = chart.addSeries(AreaSeries, {
+    ...colors.bid,
     lineWidth: 2,
     priceLineVisible: false,
     lastValueVisible: false,
     crosshairMarkerVisible: false,
   });
 
-  const askSeries = chart.addSeries(AreaSeries, {
-    lineColor: '#FF5252',
-    topColor: 'rgba(255,82,82,0.3)',
-    bottomColor: 'rgba(255,82,82,0.02)',
+  askSeries = chart.addSeries(AreaSeries, {
+    ...colors.ask,
     lineWidth: 2,
     priceLineVisible: false,
     lastValueVisible: false,
@@ -163,8 +153,15 @@ function renderChart() {
   chart.timeScale().fitContent();
 }
 
-watch([() => props.policyId, () => props.assetName], () => loadOrderBook());
-watch(depthSource, () => loadOrderBook());
+watch(() => props.orderBook, book => { void onBook(book); }, { immediate: true });
+// A theme flip re-colours the drawn chart in place: axes and grid, then both series.
+watch(resolvedTheme, () => {
+  if (!chart) return;
+  chart.applyOptions(chartChrome());
+  const colors = depthSeriesColors();
+  bidSeries?.applyOptions(colors.bid);
+  askSeries?.applyOptions(colors.ask);
+});
 
 // Re-render chart when container becomes visible / resizes (tab switch)
 let resizeObserver: ResizeObserver | null = null;
@@ -173,7 +170,7 @@ watch(chartEl, (el) => {
   if (resizeObserver) resizeObserver.disconnect();
   if (el) {
     resizeObserver = new ResizeObserver(() => {
-      if (el.clientWidth > 0 && orderBook.value && !chart) {
+      if (el.clientWidth > 0 && props.orderBook && !chart) {
         renderChart();
       }
     });
@@ -181,20 +178,17 @@ watch(chartEl, (el) => {
   }
 });
 
-onMounted(() => loadOrderBook());
 onBeforeUnmount(() => {
-  if (chart) { try { chart.remove(); } catch { /* */ } }
+  removeChart();
   if (resizeObserver) resizeObserver.disconnect();
 });
 </script>
 
 <style scoped>
 .depth-chart-container {
-  border: 1px solid rgba(255,255,255,0.06);
+  border: 1px solid var(--g-tint-06);
   border-radius: 8px;
   padding: 12px;
 }
 .depth-area { border-radius: 6px; overflow: hidden; }
-.depth-toggle { background: rgba(255,255,255,0.04) !important; }
-.depth-toggle :deep(.v-btn) { font-size: 10px !important; text-transform: none !important; letter-spacing: 0; }
 </style>

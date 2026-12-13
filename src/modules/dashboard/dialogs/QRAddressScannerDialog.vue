@@ -275,7 +275,7 @@ onBeforeUnmount(() => {
   position: relative;
   border-radius: 8px;
   overflow: hidden;
-  background: #000;
+  background: #000; /* theme-invariant: behind the camera video */
   height: 340px;
 }
 
@@ -287,7 +287,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: #000;
+  /* The status text (white--text) follows the theme, so the cover does too. */
+  background: var(--g-scrim-cover);
 }
 
 .scanner-video {
