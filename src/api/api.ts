@@ -72,7 +72,7 @@ export class Api {
     }
   }
 
-  async getAccountTransactions(stakeAddress: string, fromBlockHeight: number) {
+  async getAccountTransactions(stakeAddress: string, fromBlockHeight: number, requireSuccess = false) {
     try {
       const { data, status } = await this.axiosInstance.get(
         `/api/account/txs?chain=${this.chain}&network=${this.network}&provider=${this.provider}&stakeAddress=${stakeAddress}&from=${fromBlockHeight}`
@@ -80,7 +80,7 @@ export class Api {
       if (status === 200) return data;
       throw parseHttpError(data);
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 404) {
+      if (!requireSuccess && axios.isAxiosError(error) && error.response?.status === 404) {
         return [];
       }
       throw parseHttpError(error);

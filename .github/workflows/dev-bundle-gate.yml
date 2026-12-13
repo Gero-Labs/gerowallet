@@ -82,7 +82,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           cache: 'npm'
@@ -109,6 +109,17 @@ jobs:
       - name: Stored-secret formats, writers and migration (every historical format must still open)
         run: npx vitest run src/shared/utils/secretEnvelope.spec.ts src/shared/utils/secretReaders.spec.ts src/shared/utils/secretWriters.spec.ts src/chrome/secretMigration.spec.ts src/shared/utils/legacyCryptoJs.spec.ts src/shared/utils/mpc/deviceShareCipher.spec.ts scripts/check-secret-envelope-readers.spec.mjs
 
+      - name: Cardano ownership build defaults and proof workers
+        run: >-
+          npx vitest run --maxWorkers=2 scripts/ownership-build.spec.mjs scripts/dev-ownership.spec.mjs
+          scripts/ownership-cpu-worker.spec.mjs scripts/ownership-go-bridge.spec.mjs
+          scripts/env-defaults.spec.mjs scripts/write-production-env.spec.mjs
+          src/chains/cardano/ownership/ src/chrome/ownershipUpgrade.spec.ts
+          src/chrome/ownershipProof.spec.ts src/chrome/ownershipRunner.spec.ts
+          src/offscreen/midnightProverOffscreen.spec.ts
+          src/modules/dashboard/components/OwnershipProofBuildFlags.spec.ts
+          src/modules/dashboard/components/OwnershipProofSettingsRow.spec.ts
+
       - name: Pending transaction visibility regressions
         run: npx vitest run src/chrome/pendingTransactions.spec.ts src/chrome/injectCip30Extensions.spec.ts src/modules/dashboard/components/TransactionsCard.pending.spec.ts
 
@@ -116,7 +127,7 @@ jobs:
         run: npx vitest run src/modules/dashboard/components/CollateralTab.runtime.spec.ts src/modules/dashboard/components/CollateralTab.spec.ts src/shared/composables/useTransactionSigning.spec.ts
 
       - name: Submit API settings and routing
-        run: npx vitest run src/shared/utils/submitApiConfig.spec.ts src/chrome/submitApiStore.spec.ts src/chrome/submitRouter.spec.ts src/shared/utils/txErrors.spec.ts src/db/loaders/walletLoader.spec.ts src/chrome/submitRouting.walletBg.spec.ts src/chrome/submitApiSettings.spec.ts src/stores/featureFlagsStore.spec.ts src/shared/composables/useFeatureNotifications.spec.ts src/modules/dashboard/composables/useSubmitApiForm.spec.ts
+        run: npx vitest run src/shared/utils/submitApiConfig.spec.ts src/chrome/submitApiStore.spec.ts src/chrome/submitRouter.spec.ts src/shared/utils/txErrors.spec.ts src/db/loaders/walletLoader.spec.ts src/chrome/submitRouting.walletBg.spec.ts src/chrome/submitApiSettings.spec.ts src/stores/featureFlagsStore.spec.ts src/shared/composables/useFeatureNotifications.spec.ts src/shared/composables/useFeatureNotifications.unreleased.spec.ts src/modules/dashboard/composables/useSubmitApiForm.spec.ts
 
       - name: Token metadata persistence regressions
         run: npx vitest run src/stores/tokenMetadataPersistence.spec.ts src/utils/storePersistence.spec.ts
@@ -151,12 +162,12 @@ jobs:
       # that keeps app chunks out of the offscreen Midnight prover page (it fails
       # the same build:web step): its spec rebuilds the regression with Vite.
       - name: Bundle TDZ, remote-code and offscreen prover guard logic
-        run: npx vitest run scripts/check-bundle-tdz.spec.mjs scripts/remote-code-guard.spec.mjs scripts/offscreen-prover-guard.spec.mjs scripts/precommit-lint.spec.mjs
+        run: npx vitest run scripts/check-bundle-tdz.spec.mjs scripts/remote-code-guard.spec.mjs scripts/offscreen-prover-guard.spec.mjs scripts/worker-listener-guard.spec.mjs scripts/precommit-lint.spec.mjs
 
       # The release gate and the Chrome Web Store step run only when a release is
       # cut, so a regression in either would otherwise surface on release day.
       - name: Release artifact and Chrome Web Store logic
-        run: npx vitest run scripts/check-release-artifact.spec.mjs scripts/chrome-web-store.spec.mjs
+        run: npx vitest run scripts/check-release-artifact.spec.mjs scripts/chrome-web-store.spec.mjs scripts/check-gerovault-switch.spec.mjs
 
       # The background bundle is built here but never run, and unit tests use
       # Node's own `assert`, so a CommonJS interop mistake in the worker build
@@ -166,13 +177,14 @@ jobs:
       - name: Background CommonJS interop
         run: npx vitest run scripts/check-background-interop.spec.mjs
 
-      # i18n parity. vue-i18n renders English (or the raw key) for a missing
-      # translation and its warnings are silenced, so a key added to us.ts
-      # without de/es ships unseen. These fail on a missing key, placeholder or
-      # plural drift in any READY_LANGUAGES locale, and on advice-worded
-      # Copilot narration in any language.
-      - name: i18n parity and Copilot no-advice copy
-        run: npx vitest run src/plugins/i18n.parity.spec.ts src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
+      # Catch silent English fallback in every ready language, from install
+      # through the page and worker bundles, as well as catalog drift.
+      - name: i18n parity, locale loading and Copilot no-advice copy
+        run: >-
+          npx vitest run --maxWorkers=2
+          src/plugins/i18n.parity.spec.ts src/plugins/i18n.joins.spec.ts src/plugins/localeWiring.spec.ts
+          src/plugins/i18n.runtime.spec.ts src/chrome/installLocale.spec.ts
+          src/services/copilot/noAdvice.spec.ts src/modules/realfi/i18n.spec.ts
 
       # Design ratchet. Unlike tsc/eslint (see the header note) these gates are
       # green today and may only get greener: audit.mjs fails if any style-debt
@@ -193,9 +205,17 @@ jobs:
           # removed (it carried MANIFEST_KEY), and hard-depending on it made this
           # gate fail for a reason unrelated to buildability. Deriving the list
           # from src/ also keeps it correct as new vars are added.
-          grep -rhoE 'VITE_[A-Z0-9_]+' src/ scripts/ 2>/dev/null             | sort -u | sed 's/$/=placeholder/' > .env.production
+          # Let the real ownership defaults package the in-browser provers.
+          grep -rhoE 'VITE_[A-Z0-9_]+' src/ scripts/ 2>/dev/null \
+            | grep -vE '^VITE_OWNERSHIP_(ENABLED|PARALLEL|GUIDE_PUBLISHED)$' \
+            | sort -u | sed 's/$/=placeholder/' > .env.production
           echo "Wrote placeholder .env.production ($(grep -c '^VITE_' .env.production) vars)"
           npm run build:web -- --mode production
           # The build plugin only sees Rollup output; this also covers the
           # vendored SDKs build:web copies into extension/.
           node scripts/remote-code-guard.mjs extension
+          # GeroVault's local test switch (VITE_GEROVAULT_FORCE_ON) is off in this
+          # bundle, and the check still finds it: a source change that turned it
+          # on by default, or that hid it from the release artifact check
+          # (check-release-artifact.mjs refuses it on), fails here first.
+          node scripts/check-gerovault-switch.mjs extension --require-off

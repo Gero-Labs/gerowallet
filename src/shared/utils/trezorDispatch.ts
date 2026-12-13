@@ -1,5 +1,5 @@
 import { Cardano } from '@cardano-sdk/core';
-import { Blockchain, coin_type, purpose } from '@/models/types';
+import { Blockchain } from '@/models/types';
 import networks from '@/utils/networks';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { SENDER, TARGET } from '@/chrome/config';
@@ -8,6 +8,7 @@ import i18n from '@/plugins/i18n';
 import WalletStore from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 import { assertAccountIndices } from '@/shared/utils/walletAccount';
+import { isTrezorDerivationType, TREZOR_DERIVATION_PROBE_ORDER, trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
 
 /**
@@ -40,12 +41,14 @@ export async function dispatchTrezor(data: any): Promise<any> {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let coldWalletProps: any;
-      if (network.blockchain === Blockchain.CARDANO && data.accountIndices !== undefined) {
-        // Multi-account pairing; mirrors the background handler.
-        coldWalletProps = await trezor.getAccountXpubs(assertAccountIndices(data.accountIndices));
-      } else if (network.blockchain === Blockchain.CARDANO) {
-        const path = `m/${purpose.hdwallet}'/${coin_type.cardano}'/0'`;
-        coldWalletProps = await trezor.getXpub(path);
+      if (network.blockchain === Blockchain.CARDANO) {
+        // { productName, btSupported, derivations }. The indices and the type come from a page,
+        // so they are checked before the device is asked. Without a type, pairing asks for all
+        // three and the page keeps the one with history (issue 1495, trezorDerivation.ts).
+        const accountIndices = assertAccountIndices(data.accountIndices ?? [0]);
+        const asked = data.derivationType;
+        if (asked !== undefined && !isTrezorDerivationType(asked)) throw new Error('Unknown Trezor derivation type');
+        coldWalletProps = await trezor.getCardanoAccounts(accountIndices, asked === undefined ? TREZOR_DERIVATION_PROBE_ORDER : [asked]);
       } else if (network.blockchain === Blockchain.BITCOIN) {
         // Bitcoin wallet - use default SegWit address type
         coldWalletProps = await trezor.initBitcoinTrezor('segwit', 0, network.network);
@@ -82,7 +85,10 @@ export async function dispatchTrezor(data: any): Promise<any> {
         signatureHex: string;
         signingPublicKeyHex: string;
         addressFieldHex: string;
-      } = await trezor.signData(address, payload, network.networkId, WalletStore.state.keys);
+      } = data.rewardAddressHeader === true
+        // Only Gero's own proofs ask for it (History › Tax); a dApp's signData never does.
+        ? await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(loggedWallet), { protocolMagic: network.networkParams.networkMagic })
+        : await trezor.signData(address, payload, network.networkId, WalletStore.state.keys, trezorDerivationOf(loggedWallet));
 
       return {
         data: { success: true, signatureData },
@@ -126,6 +132,8 @@ export async function dispatchTrezor(data: any): Promise<any> {
         false,
         network,
         WalletStore.state.loggedWallet.publicKey,
+        // The logged wallet's own type (a trusted field), never the request's.
+        trezorDerivationOf(loggedWallet),
         txCbor  // Pass original CBOR for correct hash computation
       );
 

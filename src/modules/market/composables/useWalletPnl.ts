@@ -6,6 +6,7 @@ import marketApi, {
   type WalletPnlToken,
 } from '@/api/market-api';
 import { walletStore } from '@/stores/walletStore';
+import { readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 
 const pnlSummary: Ref<WalletPnlSummary | null> = ref(null);
 const pnlByUnit = ref<Record<string, WalletPnlToken>>({});
@@ -22,6 +23,19 @@ let requestSeq = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSince: number | null = null;
 let consumers = 0;
+// Whose P&L pnlSummary holds (a server answer or the last-known one), and the last server answer.
+let summaryStake: string | null = null;
+let answeredStake: string | null = null;
+let answeredAt = 0;
+let inFlightStake: string | null = null;
+/** ensurePnl() asks again only when the last answer is older than this. */
+export const PNL_FRESH_MS = 60_000;
+
+function isPnlSummary(value: unknown): value is WalletPnlSummary {
+  const v = value as Partial<WalletPnlSummary> | null;
+  return !!v && Number.isFinite(v.totalRealizedPnlAda) && Number.isFinite(v.totalUnrealizedPnlAda)
+    && Array.isArray(v.tokens);
+}
 
 function clearRetry() {
   if (retryTimer) clearTimeout(retryTimer);
@@ -36,7 +50,8 @@ watch(() => walletStore.loggedWallet?.stakeAddress, (addr) => {
   if (addr) fetchPnl();
 });
 
-function setPnl(data: WalletPnlSummary | null) {
+function setPnl(data: WalletPnlSummary | null, stakeAddress: string | null) {
+  summaryStake = data ? stakeAddress : null;
   pnlSummary.value = data;
   // Build lookup by unit for fast access in table
   const lookup: Record<string, WalletPnlToken> = {};
@@ -66,13 +81,18 @@ async function fetchPnl() {
   const seq = ++requestSeq;
   pnlLoading.value = true;
   pnlError.value = null;
+  inFlightStake = stakeAddress;
+  // This wallet's last-known P&L is shown at once (another wallet's never); the answer replaces it.
+  if (summaryStake !== stakeAddress) {
+    setPnl(readLastKnown('walletPnl', stakeAddress, isPnlSummary), stakeAddress);
+  }
 
   try {
     const result = await marketApi.getWalletPnl(stakeAddress);
     if (seq !== requestSeq || walletStore.loggedWallet?.stakeAddress !== stakeAddress) return;
 
     if (result.state === 'pending') {
-      setPnl(null);
+      setPnl(null, null);
       pnlPending.value = true;
       scheduleRetry(result.retryAfterSeconds);
       return;
@@ -91,7 +111,10 @@ async function fetchPnl() {
       });
     }
 
-    setPnl(data);
+    setPnl(data, stakeAddress);
+    answeredStake = stakeAddress;
+    answeredAt = Date.now();
+    writeLastKnown('walletPnl', stakeAddress, data);
   } catch (err: unknown) {
     if (seq !== requestSeq) return;
     const message = err instanceof Error ? err.message : '';
@@ -100,8 +123,22 @@ async function fetchPnl() {
     pnlPending.value = false;
     pendingSince = null;
   } finally {
-    if (seq === requestSeq) pnlLoading.value = false;
+    if (seq === requestSeq) {
+      pnlLoading.value = false;
+      inFlightStake = null;
+    }
   }
+}
+
+/**
+ * Asks for the logged wallet's P&L unless it is already being asked for or was answered in the
+ * last PNL_FRESH_MS. A page opening calls this: the wallet watcher above has usually asked already.
+ */
+function ensurePnl(): void {
+  const stakeAddress = walletStore.loggedWallet?.stakeAddress;
+  if (!stakeAddress || inFlightStake === stakeAddress) return;
+  if (answeredStake === stakeAddress && summaryStake === stakeAddress && Date.now() - answeredAt < PNL_FRESH_MS) return;
+  void fetchPnl();
 }
 
 export function useWalletPnl() {
@@ -130,6 +167,7 @@ export function useWalletPnl() {
     pnlError,
     pnlPending,
     fetchPnl,
+    ensurePnl,
     getTokenPnl,
     getTotalPnl,
   };

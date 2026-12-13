@@ -187,6 +187,81 @@ describe('StorePersister redaction and trusted fields', () => {
     expect(trusted.data.size).toBe(0);
   });
 
+  it('hydrate() leaves an old record alone when the private store could not be read', async () => {
+    // What the private store holds is unknown, so the record may be the only copy of the secret.
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    trusted.failReads = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'light' });
+    expect(trusted.data.size).toBe(0);
+
+    // A setter's write is redacted all the same.
+    worker.theme = 'dark';
+    p.markDirty(['theme']);
+    await p.flush();
+    expect(JSON.stringify(compact.data.get('testStore'))).not.toContain('cipher-1');
+    vi.restoreAllMocks();
+  });
+
+  it('hydrate() takes a secret out of the old record only once the private store holds it', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    const write = trusted.write.bind(trusted);
+    let failing = true;
+    trusted.write = async (entries) => {
+      if (failing) throw new Error('IndexedDB unavailable');
+      await write(entries);
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    // The first private write failed: the record still holds the only copy.
+    expect(trusted.data.size).toBe(0);
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'light' });
+
+    // Another field's write in that window leaves the wallet's copy as it was stored.
+    worker.theme = 'dark';
+    p.markDirty(['theme']);
+    await p.flush();
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: WALLET, isLocked: true, theme: 'dark' });
+
+    // The retry lands: the private store holds the wallet, and only then does the record lose the secret.
+    failing = false;
+    await p.flush();
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+    expect(trusted.data.get('store:testStore@adopted')).toBe('true');
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: { id: 1, name: 'Main' }, isLocked: true, theme: 'dark' });
+    vi.restoreAllMocks();
+  });
+
+  it('a logout while the first private write keeps failing still reaches the record', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: false, theme: 'light' });
+    trusted.write = async () => { throw new Error('IndexedDB unavailable'); };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrate({ migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+    worker.loggedWallet = null;
+    worker.isLocked = true;
+    p.markDirty(['loggedWallet', 'isLocked']);
+    await p.flush();
+    // The old wallet's copy is held only while the store still has that wallet.
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: null, isLocked: true, theme: 'light' });
+    vi.restoreAllMocks();
+  });
+
   it('a page never takes the store over', async () => {
     compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: false, theme: 'dark' });
     const page = fresh();
@@ -208,6 +283,71 @@ describe('StorePersister redaction and trusted fields', () => {
     let applied: Record<string, unknown> | null = null;
     await persisterFor(fresh(), compact, bulk, trusted).hydrateWith((stored) => { applied = stored; });
     expect(applied!['loggedWallet']).toEqual(WALLET);
+  });
+
+  it('hydrateWith rewrites an old record without the secrets, and keeps the fields the store did not restore', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+
+    // A store that restores some fields only: `theme` stays at its default ('dark').
+    const worker = fresh();
+    const p = persisterFor(worker, compact, bulk, trusted);
+    await p.hydrateWith((stored) => {
+      worker.loggedWallet = (stored?.['loggedWallet'] as Wallet | undefined) ?? null;
+      worker.isLocked = stored?.['isLocked'] === true;
+    }, { migrate: true });
+    await new Promise((r) => setTimeout(r, 10));
+    await p.flush();
+
+    const record = compact.data.get('testStore') as Store;
+    expect(JSON.stringify(record)).not.toContain('cipher-1');
+    expect(record.loggedWallet).toEqual({ id: 1, name: 'Main' });
+    // As stored, not the default this store happens to hold.
+    expect(record.theme).toBe('light');
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+  });
+
+  it('hydrateWith takes a secret out of the old record only once the private store holds it', async () => {
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    const restore = (worker: Store) => (stored: Record<string, unknown> | null) => {
+      worker.loggedWallet = (stored?.['loggedWallet'] as Wallet | undefined) ?? null;
+      worker.isLocked = stored?.['isLocked'] === true;
+    };
+
+    // What the private store held at the moment the record was rewritten.
+    let heldAtRewrite: string | undefined;
+    const set = compact.set.bind(compact);
+    compact.set = async (key, value) => {
+      heldAtRewrite = trusted.data.get('store:testStore.loggedWallet');
+      await set(key, value);
+    };
+    const first = fresh();
+    await persisterFor(first, compact, bulk, trusted).hydrateWith(restore(first), { migrate: true });
+    expect(JSON.parse(heldAtRewrite!)).toEqual(WALLET);
+    expect(JSON.stringify(compact.data.get('testStore'))).not.toContain('cipher-1');
+
+    // A private store that cannot be written: the record keeps the only copy.
+    compact = new MemoryCompact();
+    trusted = new MemoryTrusted();
+    compact.data.set('testStore', { loggedWallet: { ...WALLET }, isLocked: true, theme: 'light' });
+    const write = trusted.write.bind(trusted);
+    let failing = true;
+    trusted.write = async (entries) => {
+      if (failing) throw new Error('IndexedDB unavailable');
+      await write(entries);
+    };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const second = fresh();
+    const p = persisterFor(second, compact, bulk, trusted);
+    await p.hydrateWith(restore(second), { migrate: true });
+    expect((compact.data.get('testStore') as Store).loggedWallet).toEqual(WALLET);
+
+    // The retry that lands the private copy also takes the secret out of the record, every
+    // other field as stored (this store never restored `theme`).
+    failing = false;
+    await p.flush();
+    expect(JSON.parse(trusted.data.get('store:testStore.loggedWallet')!)).toEqual(WALLET);
+    expect(compact.data.get('testStore')).toEqual({ loggedWallet: { id: 1, name: 'Main' }, isLocked: true, theme: 'light' });
+    vi.restoreAllMocks();
   });
 
   it('hydrateWith({ bulk }) hands back the bulk fields as stored, before any write can replace them', async () => {

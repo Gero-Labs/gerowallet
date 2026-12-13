@@ -44,7 +44,7 @@
               <span v-if="activeFilterCount > 0" class="tx-icon-btn__badge g-num">{{ activeFilterCount }}</span>
             </button>
           </template>
-          <v-card class="glass-popover" theme="dark">
+          <v-card class="glass-popover">
             <v-card-text class="pa-3">
               <!-- Date range -->
               <div class="filter-section-label t-label">{{ $t('transactions.dateRange') }}</div>
@@ -83,7 +83,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />
@@ -122,7 +121,6 @@
                     :events="transactionDates"
                     event-color="var(--g-accent)"
                     hide-header
-                    theme="dark"
                     color="var(--g-accent)"
                     class="filter-date-picker"
                   />
@@ -194,7 +192,7 @@
       </label>
     </div>
 
-    <div ref="listScroller" class="tx-list__scroll">
+    <div ref="listScroller" class="tx-list__scroll" @scroll.passive="handleScroll">
       <!-- Nothing to show yet and the loader is still writing: placeholders, not
            "no transactions", which would be a claim. -->
       <div v-if="showSkeleton" aria-hidden="true">
@@ -224,11 +222,51 @@
             <span>{{ group.label }}</span>
             <span v-if="group.net" class="tx-day__net g-num">{{ group.net }}</span>
           </h3>
+          <template v-for="entry in group.entries" :key="entry.key">
+          <div v-if="entry.chain" :class="['tx-row', 'tx-row--chain', { 'tx-row--open': entry.open }]">
+            <button
+              type="button"
+              class="tx-row__main"
+              :aria-expanded="entry.open ? 'true' : 'false'"
+              @click="toggleChain(entry.key)"
+            >
+              <TxGlyph :icon="view(entry.chain[0]).icon" :tone="view(entry.chain[0]).tone" />
+              <span class="tx-row__text">
+                <span class="tx-row__title">
+                  <span class="tx-row__title-text">{{ chainView(entry.key).title }}</span>
+                </span>
+                <span class="tx-row__meta">
+                  <span :title="absoluteTime(entry.chain[0])">{{ relativeTime(entry.chain[0]) }}</span>
+                  <span class="tx-row__steps">{{ $t('transactions.swapSteps', { count: entry.chain.length }) }}</span>
+                  <TxTag v-for="tag in chainView(entry.key).tags" :key="tag.key" :tag="tag" />
+                </span>
+              </span>
+              <span v-if="chainView(entry.key).tokens.length" class="tx-row__tokens">
+                <span v-for="token in chainView(entry.key).tokens" :key="token.key" class="tx-row__token">
+                  <img :src="token.img" :alt="token.name" />
+                </span>
+                <span v-if="chainView(entry.key).moreTokens" class="tx-row__token tx-row__token--more g-num">
+                  +{{ chainView(entry.key).moreTokens }}
+                </span>
+              </span>
+              <span v-if="loggedWallet" class="tx-row__value">
+                <span :class="['tx-row__amount', 'g-num', chainAmountClass(entry.key)]">
+                  <template v-if="hideBalances">••••••</template>
+                  <template v-else>{{ formatChainAmount(entry.key) }}</template>
+                </span>
+                <span v-if="nativePrice > 0 && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
+                  <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
+                  <template v-else>{{ formatChainFiat(entry.key) }}</template>
+                </span>
+              </span>
+              <v-icon size="small" class="tx-row__chevron" aria-hidden="true">mdi-chevron-down</v-icon>
+            </button>
+          </div>
           <div
-            v-for="item in group.items"
+            v-for="item in entry.items"
             :key="item.id"
             :data-id="item.id"
-            :class="['tx-row', { 'selected-transaction': isSelected(item) }]"
+            :class="['tx-row', { 'selected-transaction': isSelected(item), 'tx-row--step': !!entry.chain }]"
           >
             <button
               type="button"
@@ -271,7 +309,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatRowAmount(item) }}</template>
                 </span>
-                <span v-if="nativePrice > 0" class="tx-row__fiat g-num">
+                <span v-if="nativePrice > 0 && !noBalanceChange(item)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatRowFiat(item) }}</template>
                 </span>
@@ -288,13 +326,10 @@
               <v-icon size="small">mdi-delete-outline</v-icon>
             </button>
           </div>
+          </template>
         </section>
 
-        <div v-if="isFullList && isLoadingMore" class="tx-list__footer">
-          <v-progress-circular indeterminate :size="14" :width="2" color="var(--g-text-3)" />
-          {{ $t('transactions.loadingMoreTransactions') }}
-        </div>
-        <div v-else-if="isFullList && hasReachedEnd && !debouncedSearch" class="tx-list__footer">
+        <div v-if="isFullList && hasReachedEnd && !debouncedSearch" class="tx-list__footer">
           {{ $t('transactions.noMoreTransactions') }}
         </div>
       </template>
@@ -313,7 +348,6 @@
         :total-visible="7"
         circle
         class="compact-pagination ma-0"
-        @update:model-value="handlePageChange"
       ></v-pagination>
     </v-card-actions>
     <BitcoinTransactionDetailsDialog
@@ -329,8 +363,10 @@
   </v-card>
 </template>
 <script setup lang="ts">
+import { publicMessageText, readPublicMessage } from '@/shared/utils/cip20';
+import { csvCell } from '@/shared/utils/csvCell';
 import '@/shared/styles/compact-pagination.css';
-import { computed, getCurrentInstance, nextTick, onMounted, onUnmounted, ref, shallowRef, toRefs, watch, type PropType } from 'vue';
+import { computed, getCurrentInstance, onUnmounted, reactive, ref, shallowRef, toRefs, watch, type ComputedRef, type PropType } from 'vue';
 import { toPickerDay } from '@/shared/utils/format';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import filters from '@/shared/utils/filters';
@@ -353,11 +389,9 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import debounce from 'lodash/debounce';
 import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.types';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
-import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
 import {
-  addFundTransferStatus,
   buildClassifyContext,
   buildTxTags,
   buildTxTitle,
@@ -369,7 +403,9 @@ import {
   isGeroSwap,
   isInternalTransfer,
   isJpgStore,
+  isDexOrderCancellation,
   isMinswap,
+  isMinswapForward,
   isMuesliSwap,
   isPendingTooLong,
   isSplash,
@@ -386,6 +422,7 @@ import {
   TxTone,
   withMinusSign,
 } from '@/modules/dashboard/utils/transactionClassifier';
+import { groupSwapChains } from '@/modules/dashboard/utils/swapChains';
 
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
@@ -519,11 +556,14 @@ function exportToCsv() {
   filterMenuOpen.value = false;
   const rows = transactions.value;
   const csvHeaders = ['Date', 'Type', 'Amount (ADA)', 'Transaction ID'];
-  const csvRows = rows.map(tx => {
+  const messages = rows.map(tx => isCardanoTx(tx) ? publicMessageText(readPublicMessage(tx.auxiliaryData?.blob)) : '');
+  const withMessages = messages.some(Boolean);
+  if (withMessages) csvHeaders.push('Public message');
+  const csvRows = rows.map((tx, index) => {
     const date = new Date(tx.tx_timestamp * 1000).toISOString();
-    const status = transactionStatuses.value[tx.id] || buildTxTitle(tx, classifyCtx.value, t);
+    const status = titleFor(tx);
     const ada = (tx.ada / 1_000_000).toFixed(6);
-    return [date, `"${status}"`, ada, tx.id].join(',');
+    return [date, status, ada, tx.id, ...(withMessages ? [messages[index]] : [])].map(csvCell).join(',');
   });
   const csv = [csvHeaders.join(','), ...csvRows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv' });
@@ -535,16 +575,7 @@ function exportToCsv() {
   URL.revokeObjectURL(url);
 }
 
-// Version counter to detect and cancel stale async loads (prevents race conditions when typing fast)
-const loadVersion = ref(0);
-
-// Infinite scroll variables
-const displayedTransactions = shallowRef<StoredTransaction[]>([]);
-const currentIndex = ref<number>(0);
-const isLoadingMore = ref<boolean>(false);
-const hasReachedEnd = ref<boolean>(false);
 const intersectionTarget = ref<HTMLElement | null>(null);
-const intersectionObserver = ref<IntersectionObserver | null>(null);
 const listScroller = ref<HTMLElement | null>(null);
 
 // Pagination variables (for non-full list mode)
@@ -658,85 +689,94 @@ const transactions = computed<StoredTransaction[]>(() => {
   return result.sort((a, b) => (sortDesc.value ? b.tx_timestamp - a.tx_timestamp : a.tx_timestamp - b.tx_timestamp));
 });
 
-// Store for transaction statuses with loaded pool data
-const transactionStatuses = ref<Record<string, string>>({});
+// The store replaces history on sync. Derive the visible slice directly so a
+// replacement with the same count retains the page and scroll position.
+const batchCount = ref(1);
+const hasReachedEnd = computed(() => batchCount.value * itemsPerBatch.value >= transactions.value.length);
+const displayedTransactions = computed(() => {
+  const size = itemsPerBatch.value;
+  if (props.isFullList) return transactions.value.slice(0, batchCount.value * size);
+  const start = (currentPage.value - 1) * size;
+  return transactions.value.slice(start, start + size);
+});
 
-// Preload statuses for displayed transactions
-const preloadTransactionStatuses = async (transactions: StoredTransaction[]): Promise<void> => {
-  const version = loadVersion.value;
-  const promises = transactions.map(async (item) => {
-    const txId = item.id;
+const walletScope = computed(() => {
+  const wallet = loggedWallet.value;
+  return JSON.stringify([wallet?.id, wallet?.chain, wallet?.network]);
+});
 
-    // Skip if already loaded
-    if (transactionStatuses.value[txId]) {
-      return;
-    }
+// Coalesce a filter change and its resulting count change into one reset.
+watch(
+  [walletScope, debouncedSearch, filterDateFrom, filterDateTo, () => filterTypes.value.join(','),
+    filterTokenMode, sortDesc, itemsPerBatch, () => transactions.value.length],
+  () => {
+    batchCount.value = 1;
+    currentPage.value = 1;
+    if (listScroller.value) listScroller.value.scrollTop = 0;
+  },
+);
 
-    // Load status with pool data
-    const statuses: string[] = [];
+// A title belongs to this row instance. Its computed dependencies include
+// late body data, classification context, translations and the relevant pool.
+const titles = new WeakMap<StoredTransaction, ComputedRef<string>>();
+const poolTickers = reactive(new Map<string, string>());
+const requestedPools = new Set<string>();
+let loadVersion = 0;
 
-    if (isCardanoTx(item) && item.body?.certificates?.length) {
-      for (const certificate of item.body?.certificates ?? []) {
-        const status = await processCertificate(certificate, true);
-        if (status) statuses.push(status);
+function titleFor(item: StoredTransaction): string {
+  let title = titles.get(item);
+  if (!title) {
+    title = computed(() => buildTxTitle(item, classifyCtx.value, t, poolTickers));
+    titles.set(item, title);
+  }
+  return title.value;
+}
+
+function getTransactionStatus(item: StoredTransaction): string {
+  return isPendingTooLong(item) ? t('transactions.failedTransaction') : titleFor(item);
+}
+
+watch(walletScope, () => {
+  ++loadVersion;
+  requestedPools.clear();
+  poolTickers.clear();
+});
+
+async function requestTicker(poolId: string) {
+  if (!poolId || requestedPools.has(poolId)) return;
+  requestedPools.add(poolId);
+  const version = loadVersion;
+  try {
+    const pool = await stakingStoreActions.loadPoolById(loggedWallet.value, poolId);
+    if (version !== loadVersion) return;
+    if (pool?.ticker) poolTickers.set(poolId, pool.ticker);
+    else requestedPools.delete(poolId);
+  } catch (error) {
+    if (version === loadVersion) requestedPools.delete(poolId);
+    console.error('Error loading pool by ID:', error);
+  }
+}
+
+// Only visible certificates need metadata. Watch the pool IDs, so an in-place
+// certificate change also issues a lookup without traversing unrelated fields.
+const visiblePools = computed(() => {
+  const ids = new Set<string>();
+  for (const row of displayedTransactions.value) {
+    if (!isCardanoTx(row)) continue;
+    for (const cert of row.body?.certificates ?? []) {
+      if (cert.__typename === Cardano.CertificateType.StakeDelegation ||
+          cert.__typename === Cardano.CertificateType.StakeRegistrationDelegation) {
+        ids.add(cert.poolId);
       }
     }
-
-    addFundTransferStatus(item, statuses, t, classifyCtx.value);
-
-    if (version === loadVersion.value) {
-      transactionStatuses.value = { ...transactionStatuses.value, [txId]: statuses.join(', ') };
-    }
-  });
-
-  await Promise.all(promises);
-};
-
-// Get transaction status (reactive)
-const getTransactionStatus = (item: StoredTransaction): string => {
-  // Pending for more than an hour: it never reached the chain
-  if (isPendingTooLong(item)) {
-    return t('transactions.failedTransaction');
   }
+  return ids;
+});
 
-  // Cached status (with pool ticker) or the basic status as fallback
-  return transactionStatuses.value[item.id] || buildTxTitle(item, classifyCtx.value, t);
-};
-
-// Process single certificate and return status
-const processCertificate = async (certificate: Cardano.Certificate, loadPoolData = false): Promise<string> => {
-  const baseStatus = getCertificateBaseStatus(certificate.__typename, t);
-
-  // For delegation certificates, try to get enhanced status with pool ticker
-  if (
-    (certificate.__typename === Cardano.CertificateType.StakeRegistrationDelegation ||
-      certificate.__typename === Cardano.CertificateType.StakeDelegation) &&
-    loadPoolData
-  ) {
-    const pool = await getPoolByIdFromApi(certificate.poolId);
-    if (pool && pool.ticker) {
-      return t('transactions.delegatingTo', { pool: pool.ticker });
-    }
-  } else if (
-    certificate.__typename === Cardano.CertificateType.Unregistration ||
-    certificate.__typename === Cardano.CertificateType.StakeDeregistration
-  ) {
-    return t('transactions.stakeDeregistration');
-  }
-
-  return baseStatus;
-};
-
-const getPoolByIdFromApi = async (poolId: string) => {
-  if (!poolId) return null;
-
-  try {
-    return await stakingStoreActions.loadPoolById(loggedWallet.value, poolId);
-  } catch (error) {
-    console.error('Error loading pool by ID:', error);
-    return null;
-  }
-};
+watch([walletScope, visiblePools], ([, ids]) => {
+  if (!loggedWallet.value) return;
+  for (const id of ids) void requestTicker(id);
+}, { immediate: true });
 
 // ---------------------------------------------------------------------------
 // Row presentation: glyph, tags and token stack, derived once per displayed row
@@ -764,7 +804,10 @@ const rowToken = (asset: TxAsset): RowToken => {
     // Gero's market logo first, as the holdings list shows it: a token's own metadata can
     // carry an old image (GERO's did). Then that image, then the placeholder.
     const img = getTokenByUnit(asset.unit)?.img || resolved?.img || assts.questionMarkDark;
-    return { key: asset.unit, img, name: resolved?.name || '' };
+    // NIGHT wears the bundled Midnight mark (as the holdings list shows it), which the
+    // light theme draws black; the market logo is a pale ring that vanishes on white.
+    const overridden = applyTokenImageOverride(resolved?.ticker || resolved?.name, img);
+    return { key: asset.unit, img: overridden, name: resolved?.name || '' };
   } catch {
     return { key: asset.unit, img: assts.questionMarkDark, name: '' };
   }
@@ -801,7 +844,13 @@ const currencySymbol = computed(() =>
 const formatNativeAmount = (amount: number): string =>
   withMinusSign(filters.toCurrency(amount, true, isBitcoin.value ? 8 : 0, currencySymbol.value, '', false, nativeDecimals.value));
 
-const formatRowAmount = (item: StoredTransaction): string => formatNativeAmount(item.ada ?? 0);
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): "+ ₳0 / + $0" would read as a zero-value receipt.
+const noBalanceChange = (item: StoredTransaction): boolean =>
+  !item.pending && (item.ada ?? 0) === 0 && view(item).tokens.length === 0;
+
+const formatRowAmount = (item: StoredTransaction): string =>
+  noBalanceChange(item) ? t('transactions.noBalanceChange') : formatNativeAmount(item.ada ?? 0);
 
 const formatRowFiat = (item: StoredTransaction): string =>
   withMinusSign(filters.toCurrency(convertFiat((item.ada ?? 0) * nativePrice.value), true, 0, getCurrencySymbol(), '', false, nativeDecimals.value));
@@ -809,6 +858,7 @@ const formatRowFiat = (item: StoredTransaction): string =>
 const amountClass = (item: StoredTransaction): string => {
   if (isPendingTooLong(item)) return 'tx-row__amount--failed';
   if (item.pending) return 'tx-row__amount--pending';
+  if (noBalanceChange(item)) return 'tx-row__amount--none';
   return item.ada > 0 ? 'tx-row__amount--in' : '';
 };
 
@@ -816,7 +866,7 @@ const relativeTime = (item: StoredTransaction): string => time.format(new Date(i
 
 const absoluteTime = (item: StoredTransaction): string => {
   const when = new Date(item.tx_timestamp * 1000).toLocaleString();
-  return item.epoch_no ? `${when} · ${t('transactions.epoch')} ${item.epoch_no}` : when;
+  return item.epoch_no ? `${when} · ${t('gerovault.gov.status.epoch', { n: item.epoch_no })}` : when;
 };
 
 const isSelected = (item: StoredTransaction): boolean => props.selectedTransaction?.id === item.id;
@@ -856,9 +906,98 @@ const dayNets = computed(() => {
   return nets;
 });
 
+// ---------------------------------------------------------------------------
+// Swap chains: the steps of one order (placed, forwarded, re-created, filled) as one
+// row that opens to its steps. The middle steps move nothing for the wallet's keys.
+// ---------------------------------------------------------------------------
+interface ListEntry {
+  key: string;
+  /** The chain's steps, newest first; absent for a lone transaction. */
+  chain?: StoredTransaction[];
+  open: boolean;
+  /** The transaction rows drawn under this entry. */
+  items: StoredTransaction[];
+}
+
+interface ChainView {
+  title: string;
+  tags: TxTagData[];
+  tokens: RowToken[];
+  moreTokens: number;
+  ada: number;
+}
+
+const openChains = ref<Set<string>>(new Set());
+const swapEntries = computed(() => groupSwapChains(displayedTransactions.value));
+
+const toggleChain = (key: string): void => {
+  const next = new Set(openChains.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  openChains.value = next;
+};
+
+// A chain holding the transaction shown in the details pane stays open, so its row is visible.
+const chainHoldsSelection = (items: StoredTransaction[]): boolean =>
+  !!props.selectedTransaction && items.some((item) => item.id === props.selectedTransaction?.id);
+
+// One tag per venue: a routed step's "SundaeSwap via Minswap" wins over the plain tag,
+// and then names Minswap already.
+const chainTags = (items: StoredTransaction[]): TxTagData[] => {
+  const routed = items.filter((item) => isMinswapForward(item));
+  const tags = new Map<string, TxTagData>();
+  for (const item of [...routed, ...items]) {
+    for (const tag of view(item).tags) if (!tags.has(tag.key)) tags.set(tag.key, tag);
+  }
+  const minswapLabel = t('transactions.minswap');
+  if (routed.length && [...tags.values()].some((tag) => tag.key !== 'minswap' && tag.label.includes(minswapLabel))) {
+    tags.delete('minswap');
+  }
+  return [...tags.values()];
+};
+
+const chainViews = computed(() => {
+  const views = new Map<string, ChainView>();
+  for (const entry of swapEntries.value) {
+    if (entry.kind !== 'chain') continue;
+    const cancelled = entry.items.find((item) => isDexOrderCancellation(item));
+    const net = new Map<string, { asset: TxAsset; quantity: number }>();
+    for (const item of entry.items) {
+      for (const asset of item.assets ?? []) {
+        if (asset.unit === 'lovelace' || asset.policy_id === '') continue;
+        const sum = net.get(asset.unit) ?? { asset, quantity: 0 };
+        sum.quantity += Number(asset.quantity);
+        net.set(asset.unit, sum);
+      }
+    }
+    const moved = [...net.values()].filter((sum) => sum.quantity !== 0).map((sum) => sum.asset);
+    views.set(entry.key, {
+      title: cancelled ? getTransactionStatus(cancelled) : t('transactions.swap'),
+      tags: chainTags(entry.items),
+      tokens: moved.slice(0, ROW_TOKEN_LIMIT).map(rowToken),
+      moreTokens: Math.max(0, moved.length - ROW_TOKEN_LIMIT),
+      ada: entry.items.reduce((total, item) => total + (item.ada ?? 0), 0),
+    });
+  }
+  return views;
+});
+
+const EMPTY_CHAIN: ChainView = { title: '', tags: [], tokens: [], moreTokens: 0, ada: 0 };
+const chainView = (key: string): ChainView => chainViews.value.get(key) ?? EMPTY_CHAIN;
+const chainNoChange = (key: string): boolean => chainView(key).ada === 0 && chainView(key).tokens.length === 0;
+const formatChainAmount = (key: string): string =>
+  chainNoChange(key) ? t('transactions.noBalanceChange') : formatNativeAmount(chainView(key).ada);
+const formatChainFiat = (key: string): string =>
+  withMinusSign(filters.toCurrency(convertFiat(chainView(key).ada * nativePrice.value), true, 0, getCurrencySymbol(), '', false, nativeDecimals.value));
+const chainAmountClass = (key: string): string => {
+  if (chainNoChange(key)) return 'tx-row__amount--none';
+  return chainView(key).ada > 0 ? 'tx-row__amount--in' : '';
+};
+
 const groupedTransactions = computed(() => {
-  const groups: { key: string; label: string; net: string; items: StoredTransaction[] }[] = [];
-  for (const item of displayedTransactions.value) {
+  const groups: { key: string; label: string; net: string; entries: ListEntry[] }[] = [];
+  for (const swapEntry of swapEntries.value) {
+    const item = swapEntry.kind === 'tx' ? swapEntry.item : swapEntry.items[0];
     const key = dayKey(item.tx_timestamp);
     let group = groups[groups.length - 1];
     if (!group || group.key !== key) {
@@ -869,11 +1008,16 @@ const groupedTransactions = computed(() => {
         net: hideBalances.value || !loggedWallet.value
           ? ''
           : formatNativeAmount(net),
-        items: [],
+        entries: [],
       };
       groups.push(group);
     }
-    group.items.push(item);
+    if (swapEntry.kind === 'tx') {
+      group.entries.push({ key: item.id, open: false, items: [item] });
+    } else {
+      const open = openChains.value.has(swapEntry.key) || chainHoldsSelection(swapEntry.items);
+      group.entries.push({ key: swapEntry.key, chain: swapEntry.items, open, items: open ? swapEntry.items : [] });
+    }
   }
   return groups;
 });
@@ -883,187 +1027,26 @@ const showSkeleton = computed(
   () => !!loadingTxs.value && displayedTransactions.value.length === 0 && !hasActiveQuery.value,
 );
 
-// Load more transactions
-const loadMoreTransactions = async () => {
-  if (isLoadingMore.value || hasReachedEnd.value) return;
+function loadMoreTransactions() {
+  if (props.isFullList && !hasReachedEnd.value) batchCount.value++;
+}
 
-  isLoadingMore.value = true;
+// The sentinel is conditional. Observe its actual lifetime, including when
+// a shorter filter removes it and a later query makes it reappear.
+watch(intersectionTarget, (target, _previous, onCleanup) => {
+  if (!target || typeof IntersectionObserver === 'undefined') return;
+  const observer = new IntersectionObserver(entries => {
+    if (intersectionTarget.value === target && entries.some(entry => entry.isIntersecting)) loadMoreTransactions();
+  }, { root: listScroller.value, rootMargin: '100px', threshold: [0, 0.1, 1.0] });
+  observer.observe(target);
+  onCleanup(() => observer.disconnect());
+}, { flush: 'post' });
 
-  try {
-    let newTransactions: StoredTransaction[];
-
-    if (props.isFullList) {
-      // Infinite scroll mode
-      const endIndex = currentIndex.value + itemsPerBatch.value;
-      newTransactions = transactions.value.slice(currentIndex.value, endIndex);
-
-      displayedTransactions.value = [...displayedTransactions.value, ...newTransactions];
-      currentIndex.value = endIndex;
-
-      // Check if we've reached the end
-      if (endIndex >= transactions.value.length) {
-        hasReachedEnd.value = true;
-      }
-    } else {
-      // Pagination mode
-      const start = (currentPage.value - 1) * itemsPerPage.value;
-      const end = start + itemsPerPage.value;
-      newTransactions = transactions.value.slice(start, end);
-      displayedTransactions.value = newTransactions;
-
-      // Check if we've reached the end
-      if (end >= transactions.value.length) {
-        hasReachedEnd.value = true;
-      }
-    }
-
-    // Pool metadata enhances the label; it must not hold up rows or pagination.
-    if (newTransactions.length > 0) void preloadTransactionStatuses(newTransactions);
-  } finally {
-    isLoadingMore.value = false;
-  }
-};
-
-// Reset infinite scroll when search changes
-const resetInfiniteScroll = async () => {
-  // Increment version to invalidate any in-progress loadMoreTransactions calls
-  loadVersion.value++;
-  isLoadingMore.value = false;
-
-  currentIndex.value = 0;
-  hasReachedEnd.value = false;
-  currentPage.value = 1;
-
-  // Clear cached transaction statuses
-  transactionStatuses.value = {};
-
-  // Load first batch and replace atomically to prevent flicker
-  const endIndex = itemsPerBatch.value;
-  const firstBatch = transactions.value.slice(0, endIndex);
-  currentIndex.value = endIndex;
-  if (endIndex >= transactions.value.length) {
-    hasReachedEnd.value = true;
-  }
-  displayedTransactions.value = firstBatch;
-  isLoadingMore.value = false;
-  // Publish pending rows immediately, using the existing basic status fallback.
-  void preloadTransactionStatuses(firstBatch);
-};
-
-// Watch for debounced search term changes to reset infinite scroll
-watch(
-  () => debouncedSearch.value,
-  async () => {
-    if (props.isFullList) {
-      await resetInfiniteScroll();
-    }
-  }
-);
-
-// Watch for filter and sort changes to reset infinite scroll
-watch(
-  [filterDateFrom, filterDateTo, filterTypes, filterTokenMode, sortDesc],
-  async () => {
-    if (props.isFullList) {
-      await resetInfiniteScroll();
-    }
-  }
-);
-
-// Watch for transactions changes to reset infinite scroll
-// Only reset if the transaction count changes (not for status updates)
-const transactionCount = ref(0);
-watch(
-  () => transactions.value.length,
-  async (newLength, oldLength) => {
-    // Only reset if transaction count actually changed
-    if (newLength !== oldLength) {
-      transactionCount.value = newLength;
-      await resetInfiniteScroll();
-
-      // Recreate intersection observer after reset
-      if (props.isFullList) {
-        if (intersectionObserver.value) {
-          intersectionObserver.value.disconnect();
-        }
-        await nextTick();
-        await new Promise(resolve => setTimeout(resolve, 100));
-        setupIntersectionObserver();
-      }
-    }
-  }
-);
-
-// Watch for changes in transaction data (e.g., pending status updates)
-// This updates displayed transactions without clearing the list
-watch(
-  () => transactions.value,
-  (newTransactions, oldTransactions) => {
-    // Only update if it's a data change (not a count change)
-    if (newTransactions.length === oldTransactions?.length) {
-      // Update displayed transactions to reflect changes (like pending -> confirmed)
-      if (!props.isFullList) {
-        // Pagination mode - update the current page
-        const start = (currentPage.value - 1) * itemsPerPage.value;
-        const end = start + itemsPerPage.value;
-        displayedTransactions.value = transactions.value.slice(start, end);
-      } else {
-        // Infinite scroll mode - update existing items while maintaining scroll position
-        const currentLength = displayedTransactions.value.length;
-        displayedTransactions.value = transactions.value.slice(0, currentLength);
-      }
-    }
-    // If length changed, the other watcher will handle it
-  },
-  { deep: true }
-);
-
-// Setup intersection observer for infinite scroll
-const setupIntersectionObserver = () => {
-  if (!intersectionTarget.value || !props.isFullList) {
-    return;
-  }
-
-  // Disconnect existing observer
-  if (intersectionObserver.value) {
-    intersectionObserver.value.disconnect();
-  }
-
-  intersectionObserver.value = new IntersectionObserver(
-    entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting && !isLoadingMore.value && !hasReachedEnd.value) {
-          loadMoreTransactions();
-        }
-      });
-    },
-    {
-      root: listScroller.value, // The list's own scroll container
-      rootMargin: '100px', // Start loading when 100px away from the target
-      threshold: [0, 0.1, 1.0], // Multiple thresholds for better detection
-    }
-  );
-
-  intersectionObserver.value.observe(intersectionTarget.value);
-};
-
-// Fallback scroll handler
-const handleScroll = () => {
-  if (!listScroller.value || !props.isFullList || isLoadingMore.value || hasReachedEnd.value) return;
-
+function handleScroll() {
+  if (!listScroller.value || !props.isFullList || hasReachedEnd.value) return;
   const { scrollTop, scrollHeight, clientHeight } = listScroller.value;
-  const scrolledToBottom = scrollTop + clientHeight >= scrollHeight - 100; // 100px threshold
-
-  if (scrolledToBottom) {
-    loadMoreTransactions();
-  }
-};
-
-// Setup scroll fallback
-const setupScrollFallback = () => {
-  if (!props.isFullList || !listScroller.value) return;
-  listScroller.value.addEventListener('scroll', handleScroll, { passive: true });
-};
+  if (scrollTop + clientHeight >= scrollHeight - 100) loadMoreTransactions();
+}
 
 const handleOnTransactionsRowClick = (row: StoredTransaction) => {
   transactionInfo.value = row;
@@ -1072,13 +1055,6 @@ const handleOnTransactionsRowClick = (row: StoredTransaction) => {
 
 const handleTransactionModalClose = () => {
   transactionInfo.value = null;
-};
-
-// Handle page change for pagination
-const handlePageChange = async (page: number) => {
-  currentPage.value = page;
-  hasReachedEnd.value = false;
-  await loadMoreTransactions();
 };
 
 // Remove pending transaction
@@ -1100,26 +1076,8 @@ const handleRemovePendingTransaction = async (item: StoredTransaction) => {
   }
 };
 
-// Lifecycle hooks
-onMounted(async () => {
-  await nextTick();
-  await resetInfiniteScroll();
-
-  if (props.isFullList) {
-    // Wait for DOM to fully render before setting up observers
-    await new Promise(resolve => setTimeout(resolve, 100));
-    setupIntersectionObserver();
-    setupScrollFallback();
-  }
-});
-
 onUnmounted(() => {
-  loadVersion.value++;
-  if (intersectionObserver.value) {
-    intersectionObserver.value.disconnect();
-  }
-  listScroller.value?.removeEventListener('scroll', handleScroll);
-  // Cancel pending debounce to prevent state mutation after teardown
+  ++loadVersion;
   debouncedUpdateSearch.cancel();
 });
 </script>
@@ -1200,7 +1158,7 @@ a.tx-list__title:hover {
   padding: 0 3px;
   border-radius: var(--g-r-pill);
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
   font-size: 11px;
   font-weight: 700;
   line-height: 14px;
@@ -1272,7 +1230,7 @@ a.tx-list__title:hover {
   margin: 0;
   padding: var(--g-s-3) var(--g-s-3) var(--g-s-2);
   /* Tinted so the label stays legible over the rows scrolling beneath it */
-  background: rgba(6, 8, 10, 0.72);
+  background: var(--g-sticky-head);
   color: var(--g-text-2);
   font-size: 12px;
   font-weight: 600;
@@ -1413,6 +1371,32 @@ a.tx-list__title:hover {
 
 .tx-row__amount--in {
   color: var(--g-success);
+}
+
+.tx-row__steps {
+  color: var(--g-text-3);
+  white-space: nowrap;
+}
+
+.tx-row__chevron {
+  flex: 0 0 auto;
+  color: var(--g-text-3);
+  transition: transform var(--g-dur-fast) var(--g-ease);
+}
+
+.tx-row--open .tx-row__chevron {
+  transform: rotate(180deg);
+}
+
+/* A step of an open swap chain, set in under its chain row. */
+.tx-row--step {
+  margin-left: var(--g-s-5);
+  border-left: 1px solid var(--g-hairline-2);
+}
+
+.tx-row__amount--none {
+  color: var(--g-text-3);
+  font-weight: 500;
 }
 
 .tx-row__amount--pending {
@@ -1608,9 +1592,12 @@ a.tx-list__title:hover {
   background: color-mix(in srgb, var(--g-accent) 8%, transparent) !important;
 }
 
+/* Vuetify marks a selected day on its wrapper, months and years on the button. */
+.filter-date-picker :deep(.v-date-picker-month__day--selected .v-btn),
 .filter-date-picker :deep(.v-btn--active) {
+  --v-activated-opacity: 0;
   background-color: var(--g-accent) !important;
-  color: var(--g-on-grad) !important;
+  color: var(--g-on-accent) !important;
 }
 
 .filter-date-picker :deep(.v-date-picker-table--date .v-btn--disabled) {

@@ -1,6 +1,6 @@
 import { createI18n, type LocaleMessageValue } from 'vue-i18n';
 import us from 'virtual:gero-locales/us';
-import { READY_LANGUAGES } from './i18n.config';
+import { READY_LANGUAGES, localeTag } from './i18n.config';
 
 type Messages = Record<string, LocaleMessageValue<string>>;
 type Parameters = Record<string, unknown> | unknown[];
@@ -18,6 +18,7 @@ const composer = i18nPlugin.global;
 const loaders: Record<string, () => Promise<{ default: Messages }>> = {
   de: () => import('virtual:gero-locales/de'),
   es: () => import('virtual:gero-locales/es'),
+  jp: () => import('virtual:gero-locales/jp'),
 };
 const pending = new Map<string, Promise<void>>();
 
@@ -35,7 +36,7 @@ export async function loadLanguage(locale: string): Promise<void> {
   await pending.get(locale);
 }
 export function getLocaleCode(locale: string): string {
-  return ({ us: 'en-US', de: 'de-DE', es: 'es-419' } as Record<string, string>)[locale] || 'en-US';
+  return localeTag(locale);
 }
 let localeRequest = 0;
 export async function updateI18nLocale(locale: string): Promise<boolean> {

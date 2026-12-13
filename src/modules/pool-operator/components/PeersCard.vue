@@ -35,37 +35,37 @@
       <!-- Summary chips -->
       <div class="peer-chips">
         <span class="chip" :class="{ 'chip-active': filter === 'all' }" @click="filter = 'all'">
-          {{ $t('common.all') }} {{ peerData.peers?.length || 0 }}
+          {{ $t('poolOperator.allPeersCount', { count: peerData.peers?.length || 0 }) }}
         </span>
         <span v-if="peerData.inbound" class="chip chip-in" :class="{ 'chip-active': filter === 'in' }" @click="filter = filter === 'in' ? 'all' : 'in'">
-          <v-icon size="9" color="var(--g-accent)">mdi-arrow-down-bold</v-icon> {{ peerData.inbound }} {{ $t('poolOperator.inbound') }}
+          <v-icon size="9" color="var(--g-accent)">mdi-arrow-down-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.inbound, label: $t('poolOperator.inbound') }) }}
         </span>
         <span v-if="peerData.outbound" class="chip chip-out" :class="{ 'chip-active': filter === 'out' }" @click="filter = filter === 'out' ? 'all' : 'out'">
-          <v-icon size="9" color="warning">mdi-arrow-up-bold</v-icon> {{ peerData.outbound }} {{ $t('poolOperator.outbound') }}
+          <v-icon size="9" color="warning">mdi-arrow-up-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.outbound, label: $t('poolOperator.outbound') }) }}
         </span>
         <span v-if="peerData.bidirectional" class="chip chip-bi" :class="{ 'chip-active': filter === 'bi' }" @click="filter = filter === 'bi' ? 'all' : 'bi'">
-          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ peerData.bidirectional }} Bi
+          <v-icon size="9" color="var(--g-info)">mdi-swap-vertical-bold</v-icon> {{ $t('poolOperator.countLabel', { count: peerData.bidirectional, label: $t('poolOperator.bidirectional') }) }}
         </span>
         <span v-if="peerData.hotPeers" class="chip chip-hot" :class="{ 'chip-active': filter === 'hot' }" @click="filter = filter === 'hot' ? 'all' : 'hot'">
-          <span class="chip-dot dot-hot" /> {{ peerData.hotPeers }} {{ $t('poolOperator.hot') }}
+          <span class="chip-dot dot-hot" /> {{ $t('poolOperator.countLabel', { count: peerData.hotPeers, label: $t('poolOperator.hot') }) }}
         </span>
         <span v-if="peerData.warmPeers" class="chip chip-warm" :class="{ 'chip-active': filter === 'warm' }" @click="filter = filter === 'warm' ? 'all' : 'warm'">
-          <span class="chip-dot dot-warm" /> {{ peerData.warmPeers }} {{ $t('poolOperator.warm') }}
+          <span class="chip-dot dot-warm" /> {{ $t('poolOperator.countLabel', { count: peerData.warmPeers, label: $t('poolOperator.warm') }) }}
         </span>
         <span v-if="peerData.coldPeers" class="chip chip-cold" :class="{ 'chip-active': filter === 'cold' }" @click="filter = filter === 'cold' ? 'all' : 'cold'">
-          <span class="chip-dot dot-cold" /> {{ peerData.coldPeers }} {{ $t('poolOperator.cold') }}
+          <span class="chip-dot dot-cold" /> {{ $t('poolOperator.countLabel', { count: peerData.coldPeers, label: $t('poolOperator.cold') }) }}
         </span>
         <span v-if="relayCount" class="chip chip-relay" :class="{ 'chip-active': filter === 'relay' }" @click="filter = filter === 'relay' ? 'all' : 'relay'">
-          <v-icon size="9" color="var(--g-accent)">mdi-access-point</v-icon> {{ relayCount }} {{ $t('poolOperator.myRelays') }}
+          <v-icon size="9" color="var(--g-accent)">mdi-access-point</v-icon> {{ $t('poolOperator.countLabel', { count: relayCount, label: $t('poolOperator.myRelays') }) }}
         </span>
         <span v-if="configuredCount" class="chip chip-cfg" :class="{ 'chip-active': filter === 'cfg' }" @click="filter = filter === 'cfg' ? 'all' : 'cfg'">
-          <v-icon size="9" color="success">mdi-check-circle</v-icon> {{ configuredCount }} {{ $t('poolOperator.configured') }}
+          <v-icon size="9" color="success">mdi-check-circle</v-icon> {{ $t('poolOperator.countLabel', { count: configuredCount, label: $t('poolOperator.configured') }) }}
         </span>
       </div>
 
       <!-- Sort controls -->
       <div class="sort-row">
-        <span class="sort-label">{{ $t('common.sortBy') }}:</span>
+        <span class="sort-label">{{ $t('common.labelColon', { label: $t('common.sortBy') }) }}</span>
         <span v-for="opt in sortOptions" :key="opt.key" class="sort-opt" :class="{ 'sort-active': sortBy === opt.key }" @click="toggleSort(opt.key)">
           {{ opt.label }}
           <v-icon v-if="sortBy === opt.key" size="x-small" :style="{ transform: sortAsc ? '' : 'rotate(180deg)' }">mdi-arrow-up</v-icon>
@@ -252,7 +252,7 @@ function rttClass(rtt: number): string {
   border-radius: var(--g-r-control);
 }
 .mode-p2p { background: rgba(160,120,255,0.15); color: var(--g-info); }
-.mode-legacy { background: rgba(255,255,255,0.06); color: var(--g-text-3); }
+.mode-legacy { background: var(--g-tint-06); color: var(--g-text-3); }
 
 .peers-offline {
   display: flex; align-items: center; gap: 8px;
@@ -274,12 +274,12 @@ function rttClass(rtt: number): string {
   display: inline-flex; align-items: center; gap: 3px;
   font-size: 11px; font-weight: 600; padding: 3px 8px;
   border-radius: var(--g-r-card); cursor: pointer; white-space: nowrap;
-  background: rgba(255,255,255,0.04); color: var(--g-text-3);
+  background: var(--g-tint-04); color: var(--g-text-3);
   border: 1px solid transparent;
   transition: color var(--g-dur-fast), background-color var(--g-dur-fast), border-color var(--g-dur-fast);
 }
-.chip:hover { background: rgba(255,255,255,0.08); color: var(--g-text-2); }
-.chip-active { border-color: var(--g-hairline-3); color: var(--g-text-1); background: rgba(255,255,255,0.08); }
+.chip:hover { background: var(--g-tint-08); color: var(--g-text-2); }
+.chip-active { border-color: var(--g-hairline-3); color: var(--g-text-1); background: var(--g-tint-08); }
 
 .chip-in.chip-active { border-color: rgba(45,240,247,0.3); background: rgba(45,240,247,0.08); }
 .chip-out.chip-active { border-color: rgba(253,176,34,0.3); background: rgba(253,176,34,0.08); }
@@ -322,7 +322,7 @@ function rttClass(rtt: number): string {
 }
 
 .peer-list::-webkit-scrollbar { width: 3px; }
-.peer-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
+.peer-list::-webkit-scrollbar-thumb { background: var(--g-tint-10); border-radius: 2px; }
 
 .peer-row {
   display: flex;
@@ -330,10 +330,10 @@ function rttClass(rtt: number): string {
   gap: 6px;
   padding: 4px 6px;
   border-radius: var(--g-r-control);
-  background: rgba(255,255,255,0.02);
+  background: var(--g-tint-02);
   transition: background var(--g-dur-fast);
 }
-.peer-row:hover { background: rgba(255,255,255,0.05); }
+.peer-row:hover { background: var(--g-tint-05); }
 
 .peer-dir { flex-shrink: 0; display: flex; align-items: center; }
 

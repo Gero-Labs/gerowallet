@@ -168,3 +168,67 @@ describe('notifyStore concurrent updates', () => {
     expect((await s.getInbox()).map((i) => i.e)).toEqual(['e2']);
   });
 });
+
+describe('vault request rows follow the request (GV-30)', () => {
+  const V = 'c3'.repeat(32);
+  const row = (e: string, t: string, proposalId: string, need?: string) => ({
+    e, t, c: 'vault_proposal', d: 'vault', x: { vaultId: V, proposalId, ...(need ? { need } : {}) }, walletId: null, walletName: null, title: 'T', body: 'B', ts: 1, readAt: null, needsYou: true,
+  });
+
+  it('moves a push row out of Needs you, drops a reminder, and updates what a still-open request asks', async () => {
+    const store = createNotifyStore(memoryNotifyStorage());
+    await store.addInbox(row('p1', 'vault_proposal', 'aa'.repeat(16), 'sign'));
+    await store.addInbox(row('r1', 'vault_reminder', 'aa'.repeat(16), 'sign'));
+    await store.addInbox(row('p2', 'vault_proposal', 'bb'.repeat(16), 'sign'));
+    await store.addInbox(row('r2', 'vault_reminder', 'bb'.repeat(16), 'sign'));
+    await store.addInbox({ ...row('k', 'vault_proposal', ''), x: { vaultId: V, vaultTab: 'governance' } });
+    await store.settleVaultRows(async () => new Map([[`${V}:${'bb'.repeat(16)}`, 'submit']]));
+    const byE = new Map((await store.getInbox()).map((i) => [i.e, i]));
+    expect(byE.get('p1')).toMatchObject({ needsYou: false, x: { vaultId: V, proposalId: 'aa'.repeat(16) } });
+    expect(byE.get('p1')?.x).not.toHaveProperty('need');
+    expect(byE.has('r1')).toBe(false);
+    expect(byE.get('p2')).toMatchObject({ needsYou: true, x: { need: 'submit' } });
+    // A reminder asks for a signature only.
+    expect(byE.has('r2')).toBe(false);
+    // A DRep key row names no request: left alone.
+    expect(byE.get('k')?.needsYou).toBe(true);
+  });
+
+  it('keeps one Needs you row per request, the newest, and gives a row stored before `need` what it asks', async () => {
+    const store = createNotifyStore(memoryNotifyStorage());
+    await store.addInbox({ ...row('p1', 'vault_proposal', 'aa'.repeat(16), 'sign'), ts: 1 });
+    await store.addInbox({ ...row('r1', 'vault_reminder', 'aa'.repeat(16), 'sign'), ts: 2 });
+    await store.addInbox({ ...row('p2', 'vault_proposal', 'bb'.repeat(16)), ts: 1 });
+    await store.settleVaultRows(async () => new Map([[`${V}:${'aa'.repeat(16)}`, 'sign'], [`${V}:${'bb'.repeat(16)}`, 'sign']]));
+    const byE = new Map((await store.getInbox()).map((i) => [i.e, i]));
+    expect(byE.get('r1')?.needsYou).toBe(true);
+    expect(byE.get('p1')?.needsYou).toBe(false);
+    expect(byE.get('p2')).toMatchObject({ needsYou: true, x: { need: 'sign' } });
+
+    // A push after the reminder: the push is the row now, and the reminder goes.
+    await store.addInbox({ ...row('p3', 'vault_proposal', 'aa'.repeat(16), 'sign'), ts: 3 });
+    await store.settleVaultRows(async () => new Map([[`${V}:${'aa'.repeat(16)}`, 'sign'], [`${V}:${'bb'.repeat(16)}`, 'sign']]));
+    const after = new Map((await store.getInbox()).map((i) => [i.e, i]));
+    expect(after.get('p3')?.needsYou).toBe(true);
+    expect(after.has('r1')).toBe(false);
+  });
+
+  it('changes nothing when what waits cannot be read, and does not ask when no row needs it', async () => {
+    const store = createNotifyStore(memoryNotifyStorage());
+    let asked = 0;
+    await store.settleVaultRows(async () => { asked++; return new Map(); });
+    expect(asked).toBe(0);
+    await store.addInbox(row('p1', 'vault_proposal', 'aa'.repeat(16), 'sign'));
+    await store.settleVaultRows(async () => null);
+    expect((await store.getInbox())[0].needsYou).toBe(true);
+  });
+
+  it('never judges a row added while the answer was being read on that older answer', async () => {
+    const store = createNotifyStore(memoryNotifyStorage());
+    await store.addInbox(row('p1', 'vault_proposal', 'aa'.repeat(16), 'sign'));
+    const settling = store.settleVaultRows(async () => new Map([[`${V}:${'aa'.repeat(16)}`, 'sign']]));
+    const added = store.addInbox(row('p2', 'vault_proposal', 'bb'.repeat(16), 'sign'));
+    await Promise.all([settling, added]);
+    expect((await store.getInbox()).find((i) => i.e === 'p2')?.needsYou).toBe(true);
+  });
+});

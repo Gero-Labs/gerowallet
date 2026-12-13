@@ -42,6 +42,7 @@ describe('useWalletPnl: 202 PENDING', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.useFakeTimers();
+    localStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -119,5 +120,71 @@ describe('useWalletPnl: 202 PENDING', () => {
 
     expect(pnl.pnlSummary.value).toBeNull();
     expect(pnl.pnlPending.value).toBe(true);
+  });
+});
+
+// The P&L showed only once the server answered, and was asked for twice on open (the wallet
+// watcher and the page). The wallet's last P&L is shown at once, and the page asks only if the
+// watcher has not.
+describe('useWalletPnl: last-known P&L', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows the wallet\'s last P&L while a fresh one loads', async () => {
+    const first = await load();
+    first.getWalletPnl.mockResolvedValue(ready(STAKE));
+    await first.pnl.fetchPnl();
+    first.scope.stop();
+    vi.resetModules(); // a page opened again: fresh module state, the stored P&L kept
+
+    const { getWalletPnl, pnl } = await load();
+    let reply!: (value: unknown) => void;
+    getWalletPnl.mockReturnValue(new Promise(resolve => { reply = resolve; }));
+    const loading = pnl.fetchPnl();
+
+    expect(pnl.pnlSummary.value?.totalRealizedPnlAda).toBe(1);
+    expect(pnl.pnlLoading.value).toBe(true);
+
+    reply({ ...ready(STAKE), data: { ...ready(STAKE).data, totalRealizedPnlAda: 9 } });
+    await loading;
+    expect(pnl.pnlSummary.value?.totalRealizedPnlAda).toBe(9);
+  });
+
+  it('never shows the previous wallet\'s P&L for the next one', async () => {
+    const { getWalletPnl, pnl, walletStore } = await load();
+    getWalletPnl.mockResolvedValueOnce(ready(STAKE)).mockReturnValue(new Promise(() => undefined));
+    await pnl.fetchPnl();
+    expect(pnl.pnlSummary.value?.stakeAddress).toBe(STAKE);
+
+    walletStore.loggedWallet = { stakeAddress: OTHER };
+    await nextTick();
+
+    expect(pnl.pnlSummary.value).toBeNull();
+  });
+
+  it('ensurePnl asks only when nothing is in flight and the last answer is over a minute old', async () => {
+    const { getWalletPnl, pnl } = await load();
+    let reply!: (value: unknown) => void;
+    getWalletPnl.mockReturnValueOnce(new Promise(resolve => { reply = resolve; }));
+    getWalletPnl.mockResolvedValue(ready(STAKE));
+
+    const loading = pnl.fetchPnl();
+    pnl.ensurePnl(); // in flight
+    expect(getWalletPnl).toHaveBeenCalledTimes(1);
+
+    reply(ready(STAKE));
+    await loading;
+    pnl.ensurePnl(); // answered just now
+    expect(getWalletPnl).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(61_000);
+    pnl.ensurePnl();
+    expect(getWalletPnl).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,10 +1,10 @@
 <template>
   <div class="col-account">
     <div class="of-deposit-row">
-      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="#26FAB0" @click="showDepositDialog = true">
+      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="var(--g-perps-up)" @click="showDepositDialog = true">
         {{ $t('perpetuals.deposit') }}
       </v-btn>
-      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="#848e9c" @click="showWithdrawDialog = true">
+      <v-btn size="small" variant="outlined" class="of-deposit-btn" color="var(--g-perps-muted)" @click="showWithdrawDialog = true">
         {{ $t('perpetuals.withdraw') }}
       </v-btn>
     </div>
@@ -107,7 +107,7 @@ function onWithdrawn() {
   display: flex;
   flex-direction: column;
   padding: 10px;
-  border-top: 1px solid #2b2f36;
+  border-top: 1px solid var(--g-perps-line);
   overflow-y: auto;
   max-width: 230px;
 }
@@ -126,7 +126,7 @@ function onWithdrawn() {
 
 /* Account overview */
 .of-account-section {
-  background: rgba(255,255,255,0.02);
+  background: var(--g-tint-02);
   border-radius: 4px;
   padding: 8px;
 }
@@ -134,7 +134,7 @@ function onWithdrawn() {
 .of-account-header {
   font-size: 11px;
   font-weight: 600;
-  color: #848e9c;
+  color: var(--g-perps-muted);
   margin-bottom: 6px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -144,7 +144,7 @@ function onWithdrawn() {
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  color: #5e6673;
+  color: var(--g-perps-faint);
   line-height: 20px;
 }
 
@@ -152,10 +152,10 @@ function onWithdrawn() {
 .form-value {
   font-size: 11px;
   font-weight: 600;
-  color: #eaecef;
+  color: var(--g-text-cool);
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.clr-green { color: #26FAB0 !important; }
-.clr-red { color: #F6465D !important; }
+.clr-green { color: var(--g-perps-up) !important; }
+.clr-red { color: var(--g-perps-down) !important; }
 </style>

@@ -33,7 +33,7 @@
       <div class="tx-hero__value">
         <div class="tx-hero__amount">
           <span v-if="verb" class="t-caption">{{ verb }}</span>
-          <span :class="['t-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
+          <span :class="[noBalanceChange ? 't-title' : 't-display', 'g-num', 'tx-hero__amount-value', amountClass]">{{ heroAmount }}</span>
           <span v-if="fiatLine" class="t-caption g-num">{{ fiatLine }}</span>
         </div>
         <span :class="['tx-status', `tx-status--${status}`]">
@@ -85,6 +85,8 @@
         </div>
       </dl>
     </header>
+    <!-- Only a transaction that came in carries someone else's words: the caution is for those. -->
+    <PublicMessage :lines="readPublicMessage(liveTx?.auxiliaryData?.blob)" :context="kind === 'in' ? 'history' : 'sent'" />
 
     <!-- Balance change: only when tokens moved (ADA alone is the hero amount) -->
     <section v-if="ledger.length" class="tx-ledger">
@@ -185,7 +187,7 @@
             <div class="tx-flow">
               <span class="tx-flow__rule"></span>
               <v-icon size="x-small" class="tx-flow__icon">mdi-arrow-down</v-icon>
-              <span v-if="networkFee">{{ $t('signTx.networkFee') }} {{ networkFee }}</span>
+              <span v-if="networkFee">{{ $t('signTx.networkFeeAmount', { fee: networkFee }) }}</span>
               <span class="tx-flow__rule"></span>
             </div>
 
@@ -439,6 +441,8 @@
   </div>
 </template>
 <script setup lang="ts">
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { readPublicMessage } from '@/shared/utils/cip20';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, ref, toRefs, watch } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
@@ -448,10 +452,10 @@ import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import TxGlyph from '@/modules/transactions/components/TxGlyph.vue';
 import TxTag from '@/modules/transactions/components/TxTag.vue';
-import TxFlowDiagram, { type FlowTokenInfo } from '@/shared/components/TxFlowDiagram.vue';
-import { buildTxFlow } from '@/shared/utils/txFlow';
+import TxFlowDiagram from '@/shared/components/TxFlowDiagram.vue';
+import { useTxFlow } from '@/shared/composables/useTxFlow';
 import filters from '@/shared/utils/filters';
-import { resolveAsset } from '@/shared/utils/resolver';
+import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
 import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import ReportDialog from '@/shared/dialogs/ReportDialog.vue';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -634,13 +638,20 @@ const verb = computed(() => {
   return '';
 });
 
+// Settled, with no ADA and no token moved for the wallet's own keys (an order moving
+// between DEX contracts, say): said in words instead of "+ ₳0".
+const noBalanceChange = computed(() => status.value === 'confirmed' && adaDelta.value === 0 && ledger.value.length === 0);
+
 const heroAmount = computed(() =>
-  withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
+  noBalanceChange.value
+    ? t('transactions.noBalanceChange')
+    : withMinusSign(filters.toCurrency(adaDelta.value, true, 0, currencySymbol.value, '', false))
 );
 
 const amountClass = computed(() => {
   if (status.value === 'failed') return 'tx-hero__amount-value--failed';
   if (status.value === 'pending') return 'tx-hero__amount-value--pending';
+  if (noBalanceChange.value) return 'tx-hero__amount-value--none';
   return adaDelta.value > 0 ? 'tx-hero__amount-value--in' : '';
 });
 
@@ -673,7 +684,11 @@ const ioSummary = computed(() =>
  */
 const withMarketImage = (info: ReturnType<typeof resolveAsset>) => {
   const marketImg = info?.unit ? getTokenByUnit(info.unit)?.img : undefined;
-  return marketImg ? { ...info, img: marketImg } : info;
+  const withMarket = marketImg ? { ...info, img: marketImg } : info;
+  // NIGHT wears the bundled Midnight mark, which the light theme draws black.
+  if (!withMarket?.img) return withMarket;
+  const img = applyTokenImageOverride(withMarket.ticker || withMarket.name, withMarket.img);
+  return img === withMarket.img ? withMarket : { ...withMarket, img };
 };
 
 const txAssets = computed(() => {
@@ -819,20 +834,7 @@ const outputViews = computed<UtxoView[]>(() => {
 });
 
 // The flow diagram: Cardano records only (Bitcoin, Midnight and Solana have their own views)
-const flowModel = computed(() =>
-  loggedWallet.value?.chain === Blockchain.CARDANO
-    ? buildTxFlow(liveTx.value, classifyCtx.value.walletAddresses)
-    : null
-);
-
-const flowTokenInfo = (unit: string): FlowTokenInfo => {
-  const info = assetInfo({ unit, quantity: 0 });
-  return {
-    name: info?.name || filters.truncate(unit),
-    img: info?.img,
-    decimals: assetDecimals(info),
-  };
-};
+const { flowModel, tokenInfo: flowTokenInfo } = useTxFlow(liveTx);
 
 function toggleTokens(key: string) {
   expandedTokens.value = { ...expandedTokens.value, [key]: !expandedTokens.value[key] };

@@ -33,7 +33,7 @@
            once for every method (not duplicated per-branch below). Network
            badge only appears off mainnet, so the common case stays quiet. -->
       <div v-if="loggedWallet" class="wallet-identity-strip mb-2">
-        <v-icon size="13" color="rgba(255,255,255,0.45)" class="mr-1">mdi-wallet-outline</v-icon>
+        <v-icon size="13" color="var(--g-text-a45)" class="mr-1">mdi-wallet-outline</v-icon>
         <span class="grey--text text-caption">{{ walletDisplayName(loggedWallet, geroStore.wallets) }}</span>
         <span v-if="loggedWallet.network !== Network.MAINNET" class="network-badge ml-2">{{ loggedWallet.network }}</span>
       </div>
@@ -92,7 +92,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="reject()">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="reject()">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approve(connectApproval())">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -160,7 +160,6 @@
               v-model="decodeFailedAck"
               color="error"
               hide-details
-              theme="dark"
               density="compact"
               class="mt-2"
               :label="$t('signTx.decodeFailedAck')"
@@ -179,7 +178,6 @@
               v-model="highRiskAck"
               color="error"
               hide-details
-              theme="dark"
               density="compact"
               class="mt-2"
               :label="$t('signTx.highRiskAck')"
@@ -197,6 +195,19 @@
           </div>
         </div>
 
+        <!-- Display only, after every warning above: inputs to outputs, an input the wallet can't
+             resolve shown as unknown. Drawn only beside a summary: when the summary could not be built,
+             the decode-failed warning stands alone rather than next to a simpler, confident picture. -->
+        <TxApprovalFlow
+          class="mb-3"
+          :tx="approvalSummary ? approvalTx : null"
+          :own-addresses="flowOwnAddresses"
+          :own-utxos="provenOwnUtxos"
+          :deposits="approvalDeposits"
+          :token-info="resolveAssetInfo"
+          :currency-symbol="networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)"
+        />
+
         <!-- Normal wallet: password input -->
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <v-text-field
@@ -206,7 +217,7 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signNormal"
@@ -264,6 +275,55 @@
         </template>
       </div>
 
+      <!-- CIP-103 batch (issue 1108): every transaction reviewed in order, one approval for all.
+           Software wallets only: the worker refuses a batch for a hardware wallet before the prompt. -->
+      <div v-else-if="currentRequest.method === 'signTxs'" class="dapp-sign-tx" data-test="dapp-sign-txs">
+        <div class="dapp-identity mb-4">
+          <div class="favicon-wrapper">
+            <img
+              :src="faviconUrl"
+              class="favicon-img"
+              @error="onFaviconError"
+              v-if="!faviconFailed"
+            />
+            <v-icon v-else size="32" color="warning">mdi-file-document-edit-outline</v-icon>
+          </div>
+          <div class="dapp-domain-info">
+            <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('signTxs.title') }}</h3>
+            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+          </div>
+        </div>
+
+        <BatchTxReview
+          :tx-cbors="signTxsCbors"
+          :website="String(currentRequest.payload?.website ?? '')"
+          :token-info="resolveAssetInfo"
+          :primary-color="primaryColor"
+          @update:blocked="(value: boolean) => { signTxsBlocked = value; }"
+        />
+
+        <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
+          <v-text-field
+            v-if="!isPrfWallet && !isMpcWallet"
+            v-model="spendingPassword"
+            :type="showPassword ? 'text' : 'password'"
+            :label="$t('miniGero.spendingPassword')"
+            :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
+            :error-messages="signError"
+            variant="outlined" density="compact"
+            class="password-input"
+            @click:append-inner="showPassword = !showPassword"
+            @keyup.enter="signNormal"
+          />
+          <p v-else-if="isMpcWallet && signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
+          <template v-else-if="isPrfWallet">
+            <p class="grey--text text-body-2 text-center mb-2">{{ $t('miniGero.passKeyRequired') }}</p>
+            <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
+          </template>
+        </template>
+        <p v-else class="error--text text-caption text-center mb-2" data-test="sign-txs-hardware">{{ $t('signTxs.hardwareUnsupported') }}</p>
+      </div>
+
       <!-- Sign Data -->
       <div v-else-if="currentRequest.method === 'signData'" class="dapp-sign-data">
         <!-- Favicon + domain (same style as connect) -->
@@ -309,13 +369,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signDataNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword || signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -326,7 +386,7 @@
         <template v-else-if="isMpcWallet">
           <p v-if="signError" class="error--text text-caption text-center mb-2 mt-3">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!!signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -338,7 +398,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataPrf">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -353,7 +413,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataHw">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -368,7 +428,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataHw">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -383,7 +443,7 @@
           </div>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataKeystone">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -394,7 +454,7 @@
         <template v-else>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signDataDecodeError" @click="signDataNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -425,7 +485,7 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signBtcPsbtNormal"
@@ -471,13 +531,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signBtcMessageNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword" @click="signBtcMessageNormal">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -487,7 +547,7 @@
           <p class="grey--text text-body-2 text-center mb-2">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" @click="runBtcPrf(signBtcMessagePrf)">
               {{ $t('miniGero.sign') }}
             </v-btn>
@@ -499,7 +559,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('bitcoin.hardwareMessageSigningNotSupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -537,7 +597,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightConnect">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectMidnightConnect">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approveMidnightConnect">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -577,7 +637,7 @@
         <ConnectAccountPicker v-model="connectAccountId" :accounts="connectAccounts" :logged-id="connectLoggedId" class="mb-4" />
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSolanaConnect">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSolanaConnect">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="approveSolanaConnect">
             {{ $t('miniGero.approve') }}
           </v-btn>
@@ -734,13 +794,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightDataNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -758,7 +818,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -777,7 +837,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightSignData">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -849,13 +909,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightTransferNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -873,7 +933,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -890,7 +950,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightMakeTransfer">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -953,13 +1013,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightBalanceNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -977,7 +1037,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -994,7 +1054,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightBalance">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1070,13 +1130,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="signMidnightIntentNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1094,7 +1154,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('miniGero.passKeyRequired') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               class="geroButton"
               rounded
@@ -1111,7 +1171,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightIntent">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1141,7 +1201,7 @@
 
         <template v-if="privateBalanceMode === 'syncing'">
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" @click="continueMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceContinue') }}</v-btn>
           </div>
         </template>
@@ -1153,13 +1213,13 @@
             :label="$t('miniGero.spendingPassword')"
             :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
             :error-messages="signError"
-            variant="outlined" density="compact" theme="dark"
+            variant="outlined" density="compact"
             class="password-input"
             @click:append-inner="showPassword = !showPassword"
             @keyup.enter="unlockMidnightPrivateBalanceNormal"
           />
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword" @click="unlockMidnightPrivateBalanceNormal">
               {{ $t('midnight.connector.privateBalanceUnlock') }}
             </v-btn>
@@ -1170,7 +1230,7 @@
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.privateBalancePassKey') }}</p>
           <p v-if="signError" class="error--text text-caption text-center mb-2">{{ signError }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectMidnightPrivateBalance">{{ $t('midnight.connector.privateBalanceDecline') }}</v-btn>
             <v-btn class="geroButton" rounded variant="flat" :loading="signing" @click="unlockMidnightPrivateBalancePrf">
               {{ $t('midnight.connector.privateBalanceUnlock') }}
             </v-btn>
@@ -1180,7 +1240,7 @@
         <template v-else>
           <p class="grey--text text-body-2 text-center mb-2 mt-3">{{ $t('midnight.connector.walletTypeUnsupported') }}</p>
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" block @click="rejectMidnightPrivateBalance">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded block @click="rejectMidnightPrivateBalance">{{ $t('miniGero.reject') }}</v-btn>
           </div>
         </template>
       </div>
@@ -1199,8 +1259,8 @@
         </div>
 
         <div class="sign-data-message">
-          <p class="grey--text text-caption mb-2">{{ $t(provingServerBodyKey, { domain: makeTransferDomain, url: provingServerPayload.url }) }}</p>
-          <p v-if="(provingServerPayload.attempt || 1) > 1" class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerStillDown', { url: provingServerPayload.url }) }}</p>
+          <p class="grey--text text-caption mb-2">{{ $t(provingServerBodyKey, { domain: makeTransferDomain, url: provingServerPayload.url, detail: provingServerPayload.detail }) }}</p>
+          <p v-if="(provingServerPayload.attempt || 1) > 1 && provingServerPayload.source !== 'browser'" class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerStillDown', { url: provingServerPayload.url }) }}</p>
           <p class="grey--text text-caption mb-2">{{ $t('midnight.connector.provingServerHint') }}</p>
           <v-btn variant="text" size="small" class="px-0" :color="primaryColor" @click="openProofServerSettings">
             {{ $t('midnight.proofServer.openSettings') }}
@@ -1209,7 +1269,7 @@
         </div>
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="cancelMidnightProving">{{ $t('common.cancel') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="cancelMidnightProving">{{ $t('common.cancel') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" @click="retryMidnightProving">{{ $t('midnight.connector.provingServerRetry') }}</v-btn>
         </div>
       </div>
@@ -1250,7 +1310,7 @@
         </div>
 
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
           <!-- The consent gate is gone, the CAPABILITY gate stays: an unsupported
                chain means we genuinely cannot honour the session. -->
           <v-btn
@@ -1291,11 +1351,11 @@
          time-critical value are never scrolled out of view on a long
          decoded transaction. Other methods (enable/signData/midnight_*) have
          short enough content that this wasn't the ergonomics problem. -->
-    <template v-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'btcSignPsbt')" #footer>
+    <template v-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
       <template v-if="currentRequest.method === 'signTx'">
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <div class="action-buttons">
-            <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+            <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
             <v-btn
               v-if="!isPrfWallet"
               class="geroButton" rounded variant="flat" :loading="signing"
@@ -1309,19 +1369,19 @@
           </div>
         </template>
         <div v-else-if="walletType === WalletType.Ledger" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signLedger">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
         <div v-else-if="walletType === WalletType.Trezor" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signTrezor">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
         <div v-else-if="walletType === WalletType.Keystone" class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="signTxBlocked" @click="signKeystone">
             {{ $t('miniGero.sign') }}
           </v-btn>
@@ -1345,10 +1405,29 @@
         </v-tooltip>
       </template>
 
+      <!-- CIP-103 batch: software wallets only (see the pane above) -->
+      <template v-else-if="currentRequest.method === 'signTxs'">
+        <div class="action-buttons">
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
+            <v-btn
+              v-if="!isPrfWallet"
+              class="geroButton" rounded variant="flat" :loading="signing"
+              :disabled="(!spendingPassword && !isMpcWallet) || signTxsBlocked" data-test="sign-txs-sign" @click="signNormal"
+            >{{ $t('miniGero.sign') }}</v-btn>
+            <v-btn
+              v-else
+              class="geroButton" rounded variant="flat" :loading="signing"
+              :disabled="signTxsBlocked" data-test="sign-txs-sign" @click="signPrf"
+            >{{ $t('miniGero.sign') }}</v-btn>
+          </template>
+        </div>
+      </template>
+
       <!-- Bitcoin PSBT: Normal/PRF only, matching the pane above -->
       <template v-else-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet">
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="!spendingPassword || btcPsbtBlocked" @click="signBtcPsbtNormal">
             {{ $t('miniGero.sign') }}
           </v-btn>
@@ -1356,14 +1435,14 @@
       </template>
       <template v-else-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && isPrfWallet">
         <div class="action-buttons">
-          <v-btn variant="outlined" rounded theme="dark" @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+          <v-btn variant="outlined" rounded @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
           <v-btn class="geroButton" rounded variant="flat" :loading="signing" :disabled="btcPsbtBlocked" @click="runBtcPrf(signBtcPsbtPrf)">
             {{ $t('miniGero.sign') }}
           </v-btn>
         </div>
       </template>
       <div v-else class="action-buttons">
-        <v-btn variant="outlined" rounded theme="dark" block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
+        <v-btn variant="outlined" rounded block @click="rejectSign">{{ $t('miniGero.reject') }}</v-btn>
       </div>
     </template>
     <ShieldedProvingConsentDialog
@@ -1393,6 +1472,8 @@ import TransactionDetailsCard, {
   type TxDetailsTotals,
 } from '@/shared/components/TransactionDetailsCard.vue';
 import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
+import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
+import BatchTxReview from '@/shared/components/BatchTxReview.vue';
 import BitcoinPsbtReview from '@/shared/components/BitcoinPsbtReview.vue';
 import { useBitcoinPsbtReview } from '@/shared/composables/useBitcoinPsbtReview';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
@@ -2275,6 +2356,9 @@ const { ownUtxos: provenOwnUtxos, misreported: inputsMisreported } = useProvenAp
 
 // The full approval summary. Shared builder (txApprovalSummary.ts) so the popup
 // fallback shows the same effects.
+// One object while the parameters stand: an inline call made a new one on every render (the
+// expiry countdown ticks each second), which rebuilt the diagram and folded "+N more" again.
+const approvalDeposits = computed(() => approvalDepositsFrom(networkStore.epochParams));
 const approvalSummary = computed<TxApprovalSummary | null>(() => {
   const tx = approvalTx.value;
   if (!tx) return null;
@@ -2286,6 +2370,9 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
     return buildTxApprovalSummary(tx, approvalContextFromKeys(WalletStore.state.keys, walletNetworkId, resolveAssetInfo, {
       ownUtxos: provenOwnUtxos.value,
       deposits: approvalDepositsFrom(networkStore.epochParams),
+      // The bytes `tx` was decoded from: a public message is shown only when they hash to
+      // the body's commitment.
+      txCbor: txCborForSummary.value ?? undefined,
       // The wallet's own Gero listings and the listing scripts, so a transaction that spends
       // one or creates one is called out (never gated on the isNftMarketEnabled flag).
       market: approvalMarketContext(
@@ -2298,6 +2385,13 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
     return null;
   }
 });
+
+// The flow diagram's view of the same wallet (display only).
+const flowOwnAddresses = computed(() => new Set(
+  [...(WalletStore.state.keys?.payment ?? []), ...(WalletStore.state.keys?.change ?? [])]
+    .map((key) => key.address)
+    .filter((address): address is string => !!address),
+));
 
 const signTxSummary = computed<SignTxSummary | null>(() => {
   const s = approvalSummary.value;
@@ -2552,10 +2646,47 @@ function rejectSign() {
 // ── Normal wallet: password signing ──
 // MPC (Google) wallets reach here too — they carry no spending password (the
 // background resolves the session-cached key), so only require one for non-MPC.
+// ── CIP-103 batch (issue 1108) ──
+// The batch's transactions as the worker will sign them, and whether any of them is blocked
+// (BatchTxReview: every gate of the single-transaction screen, per transaction).
+const signTxsCbors = computed<string[]>(() => {
+  if (currentRequest.value?.method !== 'signTxs') return [];
+  const txs = (currentRequest.value.payload as { txs?: unknown } | undefined)?.txs;
+  return Array.isArray(txs) ? txs.map((t) => String((t as { tx?: unknown })?.tx ?? '')) : [];
+});
+const signTxsBlocked = ref(true);
+// The gate of whichever sign request is up, for the entries that are not the button.
+const currentSignBlocked = computed(() =>
+  currentRequest.value?.method === 'signTxs' ? signTxsBlocked.value : signTxBlocked.value);
+
+/** The SIGN_TX or SIGN_TXS message for the request on screen, and how its answer reaches the dApp. */
+function signMessageFor(request: NonNullable<typeof currentRequest.value>, password: string, privateKeyBytes?: number[]) {
+  const payload = request.payload as ApprovalPayload;
+  if (request.method === 'signTxs') {
+    return {
+      method: MessageTypes.SIGN_TXS,
+      data: { txCbors: signTxsCbors.value, password, ...(privateKeyBytes ? { privateKeyBytes } : {}) },
+    };
+  }
+  return {
+    method: MessageTypes.SIGN_TX,
+    data: {
+      cip45Authorization: payload?.cip45Authorization,
+      txCbor: payload.tx,
+      partialSign: payload.partialSign,
+      password,
+      utxos: utxos.value,
+      addresses: keys.value,
+      mergeWitnesses: payload.mergeWitnesses || false,
+      ...(privateKeyBytes ? { privateKeyBytes } : {}),
+    },
+  };
+}
+
 async function signNormal() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  if (currentSignBlocked.value) return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2567,19 +2698,9 @@ async function signNormal() {
 
   try {
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
-    const payload = signingRequest.payload;
-    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SIGN_TX,
-      data: {
-        cip45Authorization: signingRequest?.payload?.cip45Authorization,
-        txCbor: payload.tx,
-        partialSign: payload.partialSign,
-        password: spendingPassword.value,
-        utxos: utxos.value,
-        addresses: keys.value,
-        mergeWitnesses: payload.mergeWitnesses || false,
-      }
-    })), approvalCurrent) as { data: { witnesses?: string; error?: string } };
+    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions(
+      signMessageFor(signingRequest, spendingPassword.value),
+    )), approvalCurrent) as { data: { witnesses?: string | string[]; error?: string } };
 
     if (witnessResult.data.error) throw new Error(witnessResult.data.error);
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
@@ -2601,7 +2722,7 @@ async function signNormal() {
 async function signPrf() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  if (currentSignBlocked.value) return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2633,20 +2754,9 @@ async function signPrf() {
       }, 60000);
     })), approvalCurrent);
 
-    const payload = signingRequest.payload;
-    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SIGN_TX,
-      data: {
-        cip45Authorization: signingRequest?.payload?.cip45Authorization,
-        txCbor: payload.tx,
-        partialSign: payload.partialSign,
-        password: '',
-        utxos: utxos.value,
-        addresses: keys.value,
-        mergeWitnesses: payload.mergeWitnesses || false,
-        privateKeyBytes: Array.from(pkBytes),
-      }
-    })), approvalCurrent) as { data: { witnesses?: string; error?: string } };
+    const witnessResult = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions(
+      signMessageFor(signingRequest, '', Array.from(pkBytes)),
+    )), approvalCurrent) as { data: { witnesses?: string | string[]; error?: string } };
 
     if (witnessResult.data.error) throw new Error(witnessResult.data.error);
     await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
@@ -2760,7 +2870,8 @@ async function signLedgerViaBleWindow(txCbor: string, cip45Authorization?: Cip45
 async function signLedger() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2803,7 +2914,9 @@ async function signLedger() {
     if (e instanceof StaleApprovalError) return;
     ledgerUtils.ledgerErrorHandling(e);
     console.error('[DApp] Ledger sign error:', e);
-    signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Ledger signing failed';
+    signError.value = ledgerUtils.ledgerSignErrorText(
+      e, (e instanceof Error ? friendlyDappTxError(e) : '') || t('wallet.ledgerSigningFailed'),
+    );
   } finally {
     signing.value = false;
     hardwareLoading.end();
@@ -2816,7 +2929,8 @@ async function signLedger() {
 async function signTrezor() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -2840,7 +2954,7 @@ async function signTrezor() {
       })), approvalCurrent)) as BackgroundResponse<SignTxResponse>;
 
     if (!response.data.success) {
-      throw new Error(response.data.error || 'Trezor signing failed');
+      throw new Error(response.data.error || t('wallet.trezorSigningFailed'));
     }
 
     const signaturesArray = response.data.signatures as unknown as Array<[string, string]>;
@@ -2854,9 +2968,9 @@ async function signTrezor() {
     console.error('[DApp] Trezor sign error:', e);
     const message = e instanceof Error ? e.message : '';
     if (message.includes('Failure_ActionCancelled') || message.includes('cancelled')) {
-      signError.value = 'Transaction cancelled on Trezor';
+      signError.value = t('wallet.trezorTransactionCancelled');
     } else {
-      signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Trezor signing failed';
+      signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || t('wallet.trezorSigningFailed');
     }
   } finally {
     signing.value = false;
@@ -2870,7 +2984,8 @@ async function signTrezor() {
 async function signKeystone() {
   // The Sign button is disabled while the gate holds, but Enter in the password field and every
   // other entry into this function are not the button: check it here, before anything is awaited.
-  if (signTxBlocked.value) return;
+  // Hardware wallets sign single transactions only: a CIP-103 batch is software-only (issue 1108).
+  if (signTxBlocked.value || currentRequest.value?.method !== 'signTx') return;
   return approval.run(async () => {
   const approvalCurrent = approval.capture();
   if (!approvalCurrent()) throw new StaleApprovalError();
@@ -3211,7 +3326,7 @@ async function signDataHw() {
         })), approvalCurrent)) as BackgroundResponse<{ success: boolean; signatureData?: { signatureHex: string; signingPublicKeyHex: string }; error?: string }>;
 
       if (!response.data.success || !response.data.signatureData) {
-        throw new Error(response.data.error || 'Trezor signing failed');
+        throw new Error(response.data.error || t('wallet.trezorSigningFailed'));
       }
       await awaitFreshApproval(async () => (validateCip45Signing(signingRequest?.payload)), approvalCurrent);
       if (currentRequest.value !== signingRequest) return;
@@ -3245,7 +3360,9 @@ async function signDataHw() {
     if (e instanceof StaleApprovalError) return;
     if (!isTrezor) ledgerUtils.ledgerErrorHandling(e);
     console.error('[DApp] HW sign data error:', e);
-    signError.value = (e instanceof Error ? friendlyDappTxError(e) : '') || 'Signing failed';
+    const fallback = (e instanceof Error ? friendlyDappTxError(e) : '')
+      || t(isTrezor ? 'wallet.trezorSigningFailed' : 'wallet.ledgerSigningFailed');
+    signError.value = isTrezor ? fallback : ledgerUtils.ledgerSignErrorText(e, fallback);
   } finally {
     signing.value = false;
     hardwareLoading.end();
@@ -3431,7 +3548,7 @@ const solanaTxFee = computed(() => {
   return fee && /^\d+$/.test(fee) ? `${formatSol(fee)} SOL` : '';
 });
 const solanaTxPrograms = computed(() => (solanaTxPreview.value?.programs ?? [])
-  .map((p) => p.name ?? `${t('solana.dapp.unknownProgram')} ${shortSolanaId(p.address)}`)
+  .map((p) => p.name ?? t('solana.dapp.unknownProgramId', { id: shortSolanaId(p.address) }))
   .join(', '));
 const solanaTxAcknowledged = ref(false);
 watch(() => currentRequest.value?.requestId, () => { solanaTxAcknowledged.value = false; });
@@ -4238,7 +4355,7 @@ async function unlockMidnightPrivateBalancePrf() {
 interface ProvingServerPayload {
   website?: string;
   url?: string;
-  source?: 'default' | 'local' | 'zkpaas';
+  source?: 'default' | 'local' | 'zkpaas' | 'browser';
   detail?: string;
   attempt?: number;
 }
@@ -4247,6 +4364,8 @@ const provingServerBodyKey = computed(() => ({
   default: 'midnight.connector.provingServerBodyDefault',
   local: 'midnight.connector.provingServerBodyLocal',
   zkpaas: 'midnight.connector.provingServerBodyZkpaas',
+  // The browser prover timed out or stopped: no URL to name, only what failed.
+  browser: 'midnight.connector.provingServerBodyBrowser',
 }[provingServerPayload.value.source ?? 'default']));
 
 function retryMidnightProving() {
@@ -4312,8 +4431,8 @@ function approveWcSession() {
 }
 
 .queue-strip {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 6px 10px;
 }
@@ -4391,8 +4510,8 @@ function approveWcSession() {
   width: 48px;
   height: 48px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--g-tint-06);
+  border: 1px solid var(--g-tint-10);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4463,16 +4582,16 @@ function approveWcSession() {
 
 /* Decoded tx details panel */
 .tx-details {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   overflow: hidden;
 }
 
 .tx-details-header {
   padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--g-tint-02);
+  border-bottom: 1px solid var(--g-tint-06);
   letter-spacing: 0.5px;
   display: flex;
   align-items: center;
@@ -4488,7 +4607,7 @@ function approveWcSession() {
   padding: 2px 6px;
   border-radius: 10px;
   border: 1px solid;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--g-tint-02);
   text-transform: uppercase;
   letter-spacing: 0.3px;
 }
@@ -4514,7 +4633,7 @@ function approveWcSession() {
 }
 
 .tx-details-divider {
-  border-color: rgba(255, 255, 255, 0.06) !important;
+  border-color: var(--g-tint-06) !important;
 }
 
 .tx-output-row {
@@ -4613,7 +4732,7 @@ function approveWcSession() {
 }
 
 .tx-ttl-footer-value {
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--g-text-a85);
   font-weight: 600;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Cascadia Mono", "Roboto Mono", monospace;
   font-variant-numeric: tabular-nums;
@@ -4638,8 +4757,8 @@ function approveWcSession() {
 }
 
 .tx-intents {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 8px 12px;
   display: flex;
@@ -4730,8 +4849,8 @@ function approveWcSession() {
 
 .sign-data-message {
   padding: 12px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   max-height: 40vh;
   overflow-y: auto;

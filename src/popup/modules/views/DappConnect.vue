@@ -1,24 +1,24 @@
 <template>
   <PopupHeader :title="t('navigation.connectWithGeroDashboard')" ref="popupHeader">
     <v-card-text class="d-flex flex-column align-content-space-between pa-0 fill-height">
-      <v-card-title class="justify-center text-center pt-0" style="color: white; font-size: 14px; word-break: break-word">
+      <v-card-title class="justify-center text-center pt-0" style="color: var(--g-text-0); font-size: 14px; word-break: break-word">
         {{ $t('navigation.confirmUrlBeforeGranting') }}
       </v-card-title>
       <EmbeddedSiteWarning class="mb-2" :embedded-in="embeddedIn" />
-          <section style="font-weight: bold; color: white; font-size: 16px">
+          <section style="font-weight: bold; color: var(--g-text-0); font-size: 16px">
             {{ $t('navigation.allowTheSiteTo') }}
           </section>
           <section style="font-size: 16px">
             <div id="dapp-consent-check">
               <v-checkbox
                 class="check"
-                color="#00DFF3"
+                color="var(--g-cyan-bright)"
                 v-model="consent"
                 hide-details
                 :label="$t('navigation.viewAddressAndBalance')"
               ></v-checkbox>
             </div>
-            <div style="color: white">
+            <div style="color: var(--g-text-0)">
               <br/>
               <p class="ml-9">{{ $t('miniGero.futureTransactionsNote') }}</p>
             </div>
@@ -53,6 +53,7 @@ import { APIError } from '@/chrome/config';
 import filters from '@/shared/utils/filters';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
 import { useConnectAccount } from '@/shared/composables/useConnectAccount';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
 
@@ -97,6 +98,7 @@ const confirm = async () => {
   // first when it isn't the logged one), as for the side panel.
   try {
     await controller.value?.returnData({ data: connectApproval(), error: {} });
+    trackUsage({ type: 'feature_done', subject: 'dapp_connect' });
   } catch (e) {
     console.warn('[DappConnect] returnData failed:', e);
   }
@@ -105,6 +107,7 @@ const confirm = async () => {
 
 // Lifecycle
 onMounted(() => {
+  trackUsage({ type: 'feature_open', subject: 'dapp_connect' });
   // This view is only ever opened inside a standalone popup window (see the
   // Cardano/Bitcoin enable() popup fallbacks in background.ts, which always
   // target index.html) — never inside the side panel, which renders
@@ -123,9 +126,9 @@ onMounted(() => {
   const website = route.query?.['website'];
   if (website) {
     const domain = filters.extractHostname(website);
-    document.title = `Gero Dashboard | ${t('common.connectTo')} ${domain}`;
+    document.title = `${t('navigation.geroDashboard')} | ${t('common.connectToSite', { site: domain })}`;
   } else {
-    document.title = `Gero Dashboard | ${t('common.connect')}`;
+    document.title = `${t('navigation.geroDashboard')} | ${t('common.connect')}`;
   }
 });
 </script>

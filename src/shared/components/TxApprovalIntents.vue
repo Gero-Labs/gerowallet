@@ -158,6 +158,7 @@
         <v-icon size="14" color="var(--g-text-3)" class="mr-1">mdi-tag-text-outline</v-icon>
         <span class="white--text text-caption">{{ $t('signTx.includesMetadata') }}</span>
       </div>
+      <PublicMessage :lines="summary.publicMessage" context="approval" />
 
       <div v-if="summary.unmatchedInputCount > 0" class="tx-intent-row" data-testid="tx-intent-unmatched-inputs">
         <v-icon size="14" color="warning" class="mr-1">mdi-help-circle-outline</v-icon>
@@ -178,7 +179,6 @@
           :model-value="marketAck"
           color="error"
           hide-details
-          theme="dark"
           density="compact"
           class="mt-2"
           :label="$t('signTx.highRiskAck')"
@@ -199,7 +199,6 @@
           :model-value="foreignValueAck"
           color="error"
           hide-details
-          theme="dark"
           density="compact"
           class="mt-2"
           :label="$t('signTx.highRiskAck')"
@@ -220,7 +219,6 @@
           :model-value="inputsMisreportedAck"
           color="error"
           hide-details
-          theme="dark"
           density="compact"
           class="mt-2"
           :label="$t('signTx.highRiskAck')"
@@ -241,7 +239,6 @@
           :model-value="networkAck"
           color="error"
           hide-details
-          theme="dark"
           density="compact"
           class="mt-2"
           :label="$t('signTx.networkMismatchAck')"
@@ -254,6 +251,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import PublicMessage from './PublicMessage.vue';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { Cardano } from '@cardano-sdk/core';
 import filters from '@/shared/utils/filters';
@@ -354,10 +352,13 @@ function certificateLabel(certificateType: Cardano.CertificateType): string {
 
 <style scoped lang="scss">
 .tx-intents {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-03);
+  border: 1px solid var(--g-tint-08);
   border-radius: 8px;
   padding: 8px 12px;
+  /* What this box holds (the public message card) takes the smallest nested corner: a card's
+     own radius would be rounder than the box around it. */
+  --g-r-in: var(--g-r-nested-min);
   display: flex;
   flex-direction: column;
   gap: 6px;

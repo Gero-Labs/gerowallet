@@ -76,6 +76,12 @@ export interface StorePersisterOptions {
 /** The longest a bulk read at hydration may hold writes back (hydrateWith's `bulk`). */
 export const BULK_HYDRATE_TIMEOUT_MS = 3_000;
 
+/**
+ * The longest a page waits for its own hydration and store-cache read before it asks the worker for
+ * the fields a snapshot named (adoptBulkRefs). A stalled IndexedDB must not leave a page without them.
+ */
+export const BULK_REFS_WAIT_MS = 10_000;
+
 /** `promise`'s value, or null when it takes longer than `ms` (or fails). */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -133,9 +139,31 @@ function hash53(str: string): number {
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
 
-function fingerprint(scope: string | null, json: string): string {
-  return `${scope ?? ''}|${json.length}|${hash53(json)}`;
+/** Fingerprint of a JSON string alone, for telling a repeated value from a changed one. */
+export function jsonFingerprint(json: string): string {
+  return `${json.length}|${hash53(json)}`;
 }
+
+function fingerprint(scope: string | null, json: string): string {
+  return fingerprintOfContent(scope, jsonFingerprint(json));
+}
+
+function fingerprintOfContent(scope: string | null, content: string): string {
+  return `${scope ?? ''}|${content}`;
+}
+
+/** The jsonFingerprint part of a cache fingerprint (bulkRefs): its content without its scope. */
+export function contentFingerprint(cacheFingerprint: string): string {
+  return cacheFingerprint.split('|').slice(-2).join('|');
+}
+
+/** An entry's fingerprint: as written with it, or worked out for an entry from before that. */
+function entryFingerprint(entry: StoreCacheEntry): string {
+  return typeof entry.fp === 'string' ? entry.fp : fingerprint(entry.scope, entry.json);
+}
+
+/** Stands for a value written in place of the store's own (stand-in, held legacy value). */
+const NOT_THE_STORE_VALUE = Symbol('not the store value');
 
 /** What the private store holds for a store's trusted fields. */
 interface TrustedCopy {
@@ -163,6 +191,18 @@ export class StorePersister {
   private readonly trustedDirty = new Set<string>();
   /** Write the adoption marker with the next trusted write (see TrustedCopy.adopted). */
   private adoptionPending = false;
+  /**
+   * An old record still holds what `redact` takes out, and the write that takes the
+   * trusted fields over has not landed. The record is redacted by the write that lands
+   * it, never before: from the store's state (hydrate) or as stored (hydrateWith).
+   */
+  private redactOnAdoption: 'state' | 'stored' | null = null;
+  /**
+   * A trusted field as the old record holds it, where `redact` would take part of it
+   * out. Until the private store has the field, every compact write carries this copy
+   * instead of the redacted one, while the store still holds the same value.
+   */
+  private readonly heldUntilAdopted = new Map<string, unknown>();
   /** JSON of each trusted field as last written to (or read from) the private store. */
   private readonly lastTrusted = new Map<string, string>();
   private compactDirty = false;
@@ -171,6 +211,16 @@ export class StorePersister {
   private lastCompactJson: string | null = null;
   /** Fingerprint of each bulk field as last written (or hydrated) successfully. */
   private readonly lastBulk = new Map<string, string>();
+  /**
+   * The store's own value that `lastBulk` describes: the object written or hydrated. While the store
+   * still holds that same object, its cached copy is exactly the store's value (bulkRefs). Setters
+   * replace a bulk field's value, never change it in place, which is what makes identity enough.
+   */
+  private readonly lastBulkValue = new Map<string, unknown>();
+  /** Per bulk field, how many values the port has delivered (a page's context; see adoptBulkRefs). */
+  private readonly deliveries = new Map<string, number>();
+  /** Bulk fields whose IndexedDB write has started and not ended. */
+  private readonly bulkWriting = new Set<string>();
   /** Fields set while a hydration is awaiting storage; it must not overwrite them. */
   private readonly hydrationWatchers = new Set<Set<string>>();
   /**
@@ -253,6 +303,109 @@ export class StorePersister {
     this.schedule(immediate ? 0 : this.options.debounceMs ?? 300);
   }
 
+  /**
+   * The bulk fields whose copy in the store cache is exactly the store's current value, each with that
+   * copy's fingerprint. The owner (the worker) names these in its startup snapshot instead of sending
+   * them: the page reads them from the cache (adoptBulkRefs). A field with a write pending, or whose
+   * cached copy is a stand-in or a held legacy value, is left out and goes as a value.
+   */
+  bulkRefs(): Record<string, string> {
+    const refs: Record<string, string> = {};
+    for (const field of this.bulkFields) {
+      const fp = this.lastBulk.get(field);
+      if (fp === undefined || this.bulkDirty.has(field) || this.legacyHeld.has(field) || this.legacyInline.has(field)) continue;
+      if (!this.lastBulkValue.has(field) || !Object.is(this.lastBulkValue.get(field), this.state[field])) continue;
+      refs[field] = fp;
+    }
+    return refs;
+  }
+
+  /**
+   * A page connected before the next flush. A pending value can refer to the
+   * previous cache entry only if its content and wallet scope still match.
+   * Never name an entry that an outstanding write could replace.
+   */
+  matchingBulkRef(field: string, content: string): string | undefined {
+    if (!this.bulkFields.has(field) || this.bulkWriting.has(field)) return undefined;
+    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return undefined;
+    const fp = this.lastBulk.get(field);
+    if (fp !== fingerprintOfContent(this.scope(), content)) return undefined;
+    const own = this.state[field];
+    return Object.is(this.standInFor(field, own), own) ? fp : undefined;
+  }
+
+  /**
+   * `field` was just set to a value whose JSON has fingerprint `content` (jsonFingerprint). When that is
+   * exactly the cached copy of this session, the new value is taken as that copy and nothing needs
+   * writing: true, and the caller does not mark the field dirty. Login and every block set fields to
+   * what they already were; marking them dirty kept them out of bulkRefs until a write found nothing to
+   * do, and a page opening in that time was sent them whole. False for anything else, a field with a
+   * write pending or under way included.
+   */
+  adoptIfCached(field: string, content: string): boolean {
+    if (this.bulkDirty.has(field) || !this.matchingBulkRef(field, content)) return false;
+    this.lastBulkValue.set(field, this.state[field]);
+    return true;
+  }
+
+  /** A page's port delivered `field`: newer than any cached copy a snapshot named before it. */
+  noteDelivered(field: string): void {
+    if (!this.bulkFields.has(field)) return;
+    this.deliveries.set(field, (this.deliveries.get(field) ?? 0) + 1);
+    this.lastBulkValue.delete(field);
+  }
+
+  /**
+   * On a page: take the bulk fields a snapshot named (`refs`, see bulkRefs) from the store cache. Waits
+   * for `after` (the page's own hydration, which usually holds them already). A field the port
+   * delivered after the snapshot is left alone; that value is newer. Returns the fields that could not
+   * be read with the named fingerprint (the worker wrote a newer copy, or the cache failed): the
+   * caller asks the worker for those. Hydration and the read together get BULK_REFS_WAIT_MS; past
+   * that the fields still wanted count as missing, and a read that answers later is not applied.
+   */
+  async adoptBulkRefs(refs: Record<string, string>, after?: Promise<unknown>): Promise<string[]> {
+    const named = Object.entries(refs).filter(([field, fp]) => this.bulkFields.has(field) && typeof fp === 'string');
+    const seen = new Map(named.map(([field]) => [field, this.deliveries.get(field) ?? 0]));
+    const unchanged = (field: string) => (this.deliveries.get(field) ?? 0) === seen.get(field);
+    const deadline = Date.now() + BULK_REFS_WAIT_MS;
+    // A hydration that fails or does not end: the cache read below decides.
+    if (after) await withTimeout(after, BULK_REFS_WAIT_MS);
+    const wanted = named.filter(([field, fp]) => unchanged(field) && this.heldFingerprint(field) !== fp);
+    if (wanted.length === 0) return [];
+    const left = deadline - Date.now();
+    if (left <= 0) return wanted.map(([field]) => field);
+    const read = this.bulk.read(wanted.map(([field]) => this.bulkKey(field))).catch((error: unknown) => {
+      console.error(`Failed to read cached ${this.options.storeName}:`, error);
+      return null;
+    });
+    const entries = (await withTimeout(read, left)) ?? new Map<string, StoreCacheEntry>();
+    const missing: string[] = [];
+    for (const [field, fp] of wanted) {
+      if (!unchanged(field)) continue;
+      const entry = entries.get(this.bulkKey(field));
+      if (!entry || entryFingerprint(entry) !== fp) {
+        missing.push(field);
+        continue;
+      }
+      try {
+        this.state[field] = JSON.parse(entry.json);
+      } catch (error) {
+        console.error(`Discarding unreadable cached ${this.options.storeName}.${field}:`, error);
+        missing.push(field);
+        continue;
+      }
+      this.lastBulk.set(field, fp);
+      this.lastBulkValue.set(field, this.state[field]);
+    }
+    return missing;
+  }
+
+  /** The fingerprint of the cached copy the store holds for `field`, if it still holds one. */
+  private heldFingerprint(field: string): string | undefined {
+    if (!this.lastBulkValue.has(field) || !Object.is(this.lastBulkValue.get(field), this.state[field])) return undefined;
+    return this.lastBulk.get(field);
+  }
+
   private schedule(delayMs: number): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -305,10 +458,13 @@ export class StorePersister {
       const scope = this.scope();
       const entries: StoreCacheEntry[] = [];
       const pending = new Map<string, string>();
+      const written = new Map<string, unknown>();
       for (const field of bulkFields) {
         // A held legacy value is what the field still is on disk; the store's copy may
         // have been emptied without a setter (clearForWalletSwitch at login).
-        const value = this.legacyHeld.has(field) ? this.legacyHeld.get(field) : this.standInFor(field, this.state[field]);
+        const own = this.state[field];
+        const value = this.legacyHeld.has(field) ? this.legacyHeld.get(field) : this.standInFor(field, own);
+        const stored = this.legacyHeld.has(field) || !Object.is(value, own) ? NOT_THE_STORE_VALUE : own;
         let json: string;
         try {
           json = JSON.stringify(value ?? null, replacer);
@@ -321,16 +477,20 @@ export class StorePersister {
           // Already in IndexedDB as-is, so an inline legacy copy is now redundant.
           this.legacyHeld.delete(field);
           if (this.legacyInline.delete(field)) writeCompact = true;
+          this.lastBulkValue.set(field, stored);
           continue;
         }
-        entries.push({ key: this.bulkKey(field), scope, json, savedAt: Date.now() });
+        entries.push({ key: this.bulkKey(field), scope, json, savedAt: Date.now(), fp });
         pending.set(field, fp);
+        written.set(field, stored);
       }
       if (entries.length > 0) {
+        pending.forEach((_fp, field) => this.bulkWriting.add(field));
         try {
           await this.bulk.write(entries);
           pending.forEach((fp, field) => {
             this.lastBulk.set(field, fp);
+            this.lastBulkValue.set(field, written.get(field));
             // IndexedDB now holds the field, so the old record's copy is no longer the only one.
             this.legacyHeld.delete(field);
             if (this.legacyInline.delete(field)) writeCompact = true;
@@ -340,6 +500,8 @@ export class StorePersister {
           // A field still carried inline takes its latest value there instead.
           if (failedBulk.some((field) => this.legacyInline.has(field))) writeCompact = true;
           console.error(`Failed to persist ${storeName} (${failedBulk.join(', ')}):`, error);
+        } finally {
+          pending.forEach((_fp, field) => this.bulkWriting.delete(field));
         }
       }
     }
@@ -347,6 +509,7 @@ export class StorePersister {
     // The authoritative copies first: the compact record may name a wallet or a lock
     // state only once the private store knows it too.
     const adopting = this.adoptionPending;
+    let redactFrom: 'state' | 'stored' | null = null;
     if (trustedFields.length > 0 || adopting) {
       const entries: Array<{ key: string; json: string }> = [];
       const pending = new Map<string, string>();
@@ -368,13 +531,24 @@ export class StorePersister {
         try {
           await this.trusted.write(entries);
           pending.forEach((json, field) => this.lastTrusted.set(field, json));
-          if (adopting) this.adoptionPending = false;
+          if (adopting) {
+            this.adoptionPending = false;
+            // The private store holds the trusted fields now, so the old record may lose
+            // what `redact` takes out: in this flush, and not in one before it.
+            this.heldUntilAdopted.clear();
+            redactFrom = this.redactOnAdoption;
+            this.redactOnAdoption = null;
+          }
         } catch (error) {
           failedTrusted = [...pending.keys()];
           console.error(`Failed to persist ${storeName} (${failedTrusted.join(', ')}):`, error);
         }
       }
     }
+    if (redactFrom === 'state') writeCompact = true;
+    // As stored, for a store that restores some fields only (see rewriteStoredRedacted).
+    // A compact write in this flush is redacted already.
+    else if (redactFrom === 'stored' && !writeCompact) await this.redactStoredRecord();
 
     // Never held back by a failed bulk write: a lock or logout must persist regardless.
     if (writeCompact) {
@@ -406,10 +580,27 @@ export class StorePersister {
     for (const key of Object.keys(this.state)) {
       if (!this.bulkFields.has(key)) {
         const value = this.redactCompact(key, this.standInFor(key, this.state[key]));
-        if (value !== undefined) view[key] = value;
+        // The old record's own copy, until the private store has the field: it holds what
+        // `redact` takes out, and nothing else does yet. Only while the store still has
+        // the same value, so a logout or another wallet reaches the record regardless.
+        if (this.heldUntilAdopted.has(key) && this.sameCompact(value, this.redactCompact(key, this.heldUntilAdopted.get(key)))) {
+          view[key] = this.heldUntilAdopted.get(key);
+        } else if (value !== undefined) view[key] = value;
       } else if (this.legacyInline.has(key)) view[key] = this.legacyHeld.has(key) ? this.legacyHeld.get(key) : this.state[key];
     }
     return view;
+  }
+
+  /** Whether two values are the same once stored, however each object's keys are ordered. */
+  private sameCompact(a: unknown, b: unknown): boolean {
+    const ordered = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(ordered);
+      if (!value || typeof value !== 'object') return value;
+      const entries = Object.keys(value).sort().map((key) => [key, ordered((value as State)[key])] as const);
+      return Object.fromEntries(entries);
+    };
+    const canonical = (value: unknown) => JSON.stringify(ordered(JSON.parse(JSON.stringify(value ?? null, this.options.replacer))));
+    return canonical(a) === canonical(b);
   }
 
   private standInFor(field: string, value: unknown): unknown {
@@ -460,22 +651,102 @@ export class StorePersister {
   /**
    * After the owner (the worker) has read the stored record: copy a trusted field the
    * private store does not hold yet into it, and rewrite a record that still holds
-   * what `redact` takes out. Both happen once, on the first start of a release.
+   * what `redact` takes out. Both happen once, on the first start of a release, and
+   * neither from a private store that could not be read (as in hydrateWith): what it
+   * holds is unknown, so the hydration alone changes neither copy. The record is left
+   * alone only until a setter writes it, and that write is redacted. An old-format
+   * record (bulk fields inline) is rewritten whatever the private store said: its bulk
+   * fields move out on that path (see hydrate).
+   *
+   * The two are ordered: where the same start does both, the record is rewritten by
+   * the write that lands the trusted fields in the private store, and by none before
+   * it. A first write that fails leaves the record's copy of them in place until the
+   * retry lands (heldUntilAdopted), so no stop in between leaves the profile with neither.
    */
   private adoptStoredRecord(stored: State | null, trusted: TrustedCopy): void {
-    let dirty = false;
-    if (this.trustedFields.size > 0 && !trusted.adopted && !trusted.failed) {
-      // Every trusted field, as hydration left it: from the private store, the record
-      // an older release wrote, or the default.
-      this.trustedFields.forEach((field) => this.trustedDirty.add(field));
-      this.adoptionPending = true;
-      dirty = true;
-    }
-    if (stored && this.holdsRedacted(stored)) {
-      this.compactDirty = true;
-      dirty = true;
+    const adopting = this.adoptTrusted(trusted);
+    let dirty = adopting;
+    if (stored && !trusted.failed && this.holdsRedacted(stored)) {
+      if (adopting) {
+        // The private store first: the write that lands the trusted fields redacts the
+        // record (see write). Until then the record keeps its copy of them, also through
+        // another field's write, or a worker that stops before the retry starts with
+        // neither copy.
+        this.redactOnAdoption = 'state';
+        this.holdUntilAdopted(stored);
+      } else {
+        this.compactDirty = true;
+        dirty = true;
+      }
     }
     if (dirty) this.schedule(0);
+  }
+
+  /** Keep the old record's copy of each trusted field that `redact` would change (see heldUntilAdopted). */
+  private holdUntilAdopted(stored: State): void {
+    for (const field of this.trustedFields) {
+      if (field in stored && !this.sameCompact(this.redactCompact(field, stored[field]), stored[field])) {
+        this.heldUntilAdopted.set(field, stored[field]);
+      }
+    }
+  }
+
+  /**
+   * Take what `redact` removes out of the record as it is stored now, every other field
+   * as stored. For the retry that lands a hydrateWith() store's trusted fields after the
+   * first write failed: the record read at hydration may have been written since.
+   */
+  private async redactStoredRecord(): Promise<void> {
+    const current = await this.readCompactRecord();
+    if (current && this.holdsRedacted(current)) await this.rewriteStoredRedacted(current);
+  }
+
+  /** Mark the trusted fields for their first write to the private store. True when there is one to make. */
+  private adoptTrusted(trusted: TrustedCopy): boolean {
+    if (this.trustedFields.size === 0 || trusted.adopted || trusted.failed) return false;
+    // Every trusted field, as hydration left it: from the private store, the record
+    // an older release wrote, or the default.
+    this.trustedFields.forEach((field) => this.trustedDirty.add(field));
+    this.adoptionPending = true;
+    return true;
+  }
+
+  /**
+   * Write the trusted fields marked by adoptTrusted() to the private store now. For
+   * hydrateWith(), which holds every other write back while it runs. A failed write
+   * leaves `adoptionPending` set and is retried like any other.
+   */
+  private async adoptNow(): Promise<void> {
+    while (this.inFlight) await this.inFlight;
+    const fields = [...this.trustedDirty];
+    this.trustedDirty.clear();
+    this.inFlight = this.write([], false, fields).finally(() => {
+      this.inFlight = null;
+    });
+    await this.inFlight;
+  }
+
+  /**
+   * Write `stored` back with what `redact` takes out removed, and every other field as
+   * it was stored. For hydrateWith(): its store restores some fields only, so a write
+   * from the store's state would save defaults over the rest of the record.
+   */
+  private async rewriteStoredRedacted(stored: State): Promise<void> {
+    const record: State = {};
+    for (const [field, value] of Object.entries(stored)) {
+      // An inline bulk field (old format) is not redacted, and moves out on its own path.
+      const kept = this.bulkFields.has(field) ? value : this.redactCompact(field, value);
+      if (kept !== undefined) record[field] = kept;
+    }
+    try {
+      await this.compact.set(this.options.storeName, JSON.parse(JSON.stringify(record, this.options.replacer)));
+    } catch (error) {
+      // Not retried from here: a write from the store's state would put its defaults
+      // over the fields it did not restore. The record keeps what `redact` takes out
+      // until a setter writes it (that write is redacted) or the next worker start
+      // finds it again (holdsRedacted).
+      console.error(`Failed to rewrite ${this.options.storeName}:`, error);
+    }
   }
 
   /**
@@ -556,11 +827,22 @@ export class StorePersister {
           value = legacy[field];
           fromLegacy.push(field);
         } else if (entry && entry.scope === scope) {
-          try {
-            value = JSON.parse(entry.json);
-            this.lastBulk.set(field, fingerprint(entry.scope, entry.json));
-          } catch (error) {
-            console.error(`Discarding unreadable cached ${storeName}.${field}:`, error);
+          const fp = entryFingerprint(entry);
+          // A field the port already delivered (or a setter wrote) is not read back: on a page
+          // that is a multi-MB parse thrown away. lastBulk then names a copy the store does not
+          // hold; lastBulkValue (left unset, or cleared by noteDelivered) is what says so, so read
+          // the two together (heldFingerprint, bulkRefs), never lastBulk alone.
+          if (!keep(field)) this.lastBulk.set(field, fp);
+          else {
+            try {
+              value = JSON.parse(entry.json);
+              this.lastBulk.set(field, fp);
+              this.state[field] = value;
+              this.lastBulkValue.set(field, this.state[field]);
+              continue;
+            } catch (error) {
+              console.error(`Discarding unreadable cached ${storeName}.${field}:`, error);
+            }
           }
         }
         if (value !== undefined && keep(field)) this.state[field] = value;
@@ -619,7 +901,24 @@ export class StorePersister {
       } catch (error) {
         console.error(`Failed to hydrate ${this.options.storeName}:`, error);
       }
-      if (migrate) this.adoptStoredRecord(stored, trusted);
+      if (migrate) {
+        const adopting = this.adoptTrusted(trusted);
+        // Not from a private store that could not be read: what it holds is unknown.
+        if (stored && !trusted.failed && this.holdsRedacted(stored)) {
+          // The private store first, as in write(): what `redact` takes out of a trusted
+          // field must be held there before it leaves the record.
+          if (adopting) {
+            this.holdUntilAdopted(stored);
+            await this.adoptNow();
+          }
+          // Still inside the read no write may overtake (see flush), so this is the
+          // record as stored, changed only by what `redact` takes out.
+          if (!this.adoptionPending) await this.rewriteStoredRedacted(stored);
+          // The first write failed: the retry that lands it redacts the record (see write).
+          else this.redactOnAdoption = 'stored';
+        }
+        if (this.adoptionPending || this.trustedDirty.size > 0) this.schedule(0);
+      }
       if (bulk && record) {
         const full = await withTimeout(this.withBulk(record), BULK_HYDRATE_TIMEOUT_MS);
         if (full) {

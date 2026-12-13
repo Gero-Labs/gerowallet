@@ -290,12 +290,6 @@ onMounted(async () => {
 });
 </script>
 <style>
-.v-application--is-ltr .v-timeline--dense:not(.v-timeline--reverse)::before {
-  left: calc(48px - 1px);
-  right: initial;
-  border-left: dotted 2px #65656582;
-}
-
 .theme--dark.v-timeline .v-timeline-item__dot {
   border-radius: 28px;
   background-color: rgb(16, 61, 65);

@@ -12,11 +12,19 @@ import { debugLog } from '@/utils/debug';
 import { notifyHooks } from '@/services/notify/notifyHooks';
 import blockchainApi from '@/api/blockchain-api';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
+import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
+import {
+  BITCOIN_WATCHED_TYPE_COUNT,
+  requiredBitcoinWatchDepth,
+  usedBitcoinDerivations,
+} from '@/chains/bitcoin/bitcoinWatchDepth';
 import { convertNexusUtxos } from '@/services/nexusUtxo';
 import WalletStore, {
+  dappStakedLockedLovelace,
   emptySolanaState,
   flushWalletStorePersistence,
   totalListedLockedLovelace,
+  totalUnconfirmedLovelace,
   walletStore,
   type SolanaWalletState,
 } from '@/stores/walletStore';
@@ -65,81 +73,28 @@ export class SyncService {
     this.api = walletBg.api;
   }
 
-  /**
-   * Main sync method that handles tip synchronization
-   * @param tip - Optional blockchain tip to sync to
-   */
-  async sync(tip?: Tip) {
-    // Bitcoin and Solana wallets don't use the Gero backend (Cardano) sync service
-    if (this.walletBg?.chain === Blockchain.BITCOIN || this.walletBg?.chain === Blockchain.SOLANA) {
-      return;
-    }
+  private rebuilding: Promise<void> | null = null;
 
-    try {
-      if (!tip) {
-        tip = await this.api.getTip();
-      }
-      const lastSyncInfo = await this.walletBg.getLastSyncInfo();
-      if (!lastSyncInfo) {
-        LoadingState.setRestoring(true);
-        try {
-          await this.walletBg.restore(tip);
-        } finally {
-          LoadingState.setRestoring(false);
-        }
-      } else if (!lastSyncInfo || tip.height > lastSyncInfo['height']) {
-        const promises = [];
-        promises.push(this.syncGenesis());
-        if (promises.length > 0) {
-          await Promise.all(promises);
-        }
-        const prevAccountInfo = await this.walletBg.getAccountInfo();
-        const latestTxBlockHeight = await this.getLatestTransactionBlockHeight();
-        const from = latestTxBlockHeight + 1 || 0
-        let address: string;
-        if (this.walletBg.isEnterpriseAddress() || this.walletBg.type == 'Google') {
-          address = this.walletBg.baseAddress;
-        } else {
-          address = this.walletBg.stakeAddress;
-        }
-        const rewards_sum = prevAccountInfo?.rewards_sum ? prevAccountInfo?.rewards_sum : "0";
-        const controlled_amount = prevAccountInfo?.controlled_amount ? prevAccountInfo?.controlled_amount : "0";
-        const withdrawable_amount = prevAccountInfo?.withdrawable_amount ? prevAccountInfo?.withdrawable_amount : "0";
+  private historyAddress(): string {
+    return this.walletBg.isEnterpriseAddress() || this.walletBg.type === 'Google'
+      ? this.walletBg.baseAddress
+      : this.walletBg.stakeAddress;
+  }
 
-        const epoch = await this.walletBg.getEpochProtocolIfNotExists(tip.epoch)
-        const chainEnum: string = Object.keys(Blockchain).find(key => Blockchain[key] === this.walletBg.chain);
-        const networkEnum: string = Object.keys(Network).find(key => Network[key] === this.walletBg.network);
-
-        // Use REST API instead of Ably publish to avoid rate limiting
-        // (Multiple wallet instances publishing to same Ably channel causes 429 errors)
-        const syncResponse = await blockchainApi.syncRest({
-          chain: chainEnum,
-          network: networkEnum,
-          provider: Provider[this.walletBg.provider],
-          from,
-          to: tip,
-          address,
-          rewards_sum,
-          controlled_amount,
-          withdrawable_amount,
-          epoch,
-        });
-
-        // Process the sync response immediately
-        if (syncResponse && syncResponse.success) {
-          await this.setSync(syncResponse);
-        } else {
-          console.error('Sync failed: REST sync returned unsuccessful response', {
-            success: syncResponse?.success,
-            address,
-            from,
-            toHeight: tip.height,
-          });
-        }
-      }
-    } catch (err) {
-      debugLog(err);
-    }
+  private async requestRest(tip: Tip, from: number, account?: Awaited<ReturnType<WalletBg['getAccountInfo']>>) {
+    await this.syncGenesis();
+    return blockchainApi.syncRest({
+      chain: Object.keys(Blockchain).find(key => Blockchain[key] === this.walletBg.chain),
+      network: Object.keys(Network).find(key => Network[key] === this.walletBg.network),
+      provider: Provider[this.walletBg.provider],
+      from,
+      to: tip,
+      address: this.historyAddress(),
+      rewards_sum: account?.rewards_sum || '0',
+      controlled_amount: account?.controlled_amount || '0',
+      withdrawable_amount: account?.withdrawable_amount || '0',
+      epoch: await this.walletBg.getEpochProtocolIfNotExists(tip.epoch),
+    });
   }
 
   /**
@@ -186,41 +141,9 @@ export class SyncService {
         return;
       }
 
-      const promises = [];
-      promises.push(this.syncGenesis());
-      if (promises.length > 0) {
-        await Promise.all(promises);
-      }
-
-      const prevAccountInfo = await this.walletBg.getAccountInfo();
-      const latestTxBlockHeight = await this.getLatestTransactionBlockHeight();
-      const from = latestTxBlockHeight + 1 || 0;
-      let address: string;
-      if (this.walletBg.isEnterpriseAddress() || this.walletBg.type == 'Google') {
-        address = this.walletBg.baseAddress;
-      } else {
-        address = this.walletBg.stakeAddress;
-      }
-      const rewards_sum = prevAccountInfo?.rewards_sum ? prevAccountInfo?.rewards_sum : "0";
-      const controlled_amount = prevAccountInfo?.controlled_amount ? prevAccountInfo?.controlled_amount : "0";
-      const withdrawable_amount = prevAccountInfo?.withdrawable_amount ? prevAccountInfo?.withdrawable_amount : "0";
-
-      const epoch = await this.walletBg.getEpochProtocolIfNotExists(tip.epoch);
-      const chainEnum: string = Object.keys(Blockchain).find(key => Blockchain[key] === this.walletBg.chain);
-      const networkEnum: string = Object.keys(Network).find(key => Network[key] === this.walletBg.network);
-
-      const syncResponse = await blockchainApi.syncRest({
-        chain: chainEnum,
-        network: networkEnum,
-        provider: Provider[this.walletBg.provider],
-        from,
-        to: tip,
-        address,
-        rewards_sum,
-        controlled_amount,
-        withdrawable_amount,
-        epoch,
-      });
+      const account = await this.walletBg.getAccountInfo();
+      const from = (await this.getLatestTransactionBlockHeight()) + 1 || 0;
+      const syncResponse = await this.requestRest(tip, from, account);
       // Process the sync response
       if (syncResponse && syncResponse.success) {
         await this.setSync(syncResponse);
@@ -233,50 +156,80 @@ export class SyncService {
     }
   }
 
-  /**
-   * Resync wallet by clearing sync data and triggering full catch-up via gero-sync.
-   * Clears transactions, sync checkpoint, and account tables, then resubscribes
-   * with lastSyncedBlock=0 so gero-sync fetches everything from Nexus.
-   */
-  async resync() {
-    debugLog('Resync: refreshing UTxOs and account from server');
+  /** Explicit refreshes may run at the current tip. Never discard history while fetching. */
+  resync(): Promise<void> {
+    if (!this.rebuilding) {
+      this.rebuilding = this.rebuildHistory().finally(() => { this.rebuilding = null; });
+    }
+    return this.rebuilding;
+  }
+
+  private async rebuildHistory(): Promise<void> {
     const startTime = Date.now();
     LoadingState.setRestoring(true);
     LoadingState.setProgress(5);
     LoadingState.setText('Syncing wallet data...');
     try {
-      if (this.walletBg) {
-        const db = await this.walletBg.getDb();
-        const txTable = db.table('transactions');
-        if (txTable) {
-          await txTable.clear();
-          debugLog('Resync: cleared transactions table');
-        }
-      }
-
       if (webSocketService.isConnected()) {
         webSocketService.pauseSyncCheck();
-        const syncPromise = webSocketService.waitForSync();
-        webSocketService.resubscribe(0);
-        await syncPromise;
-        webSocketService.resumeSyncCheck();
-        // Ensure overlay is visible for at least 1.5s
-        const elapsed = Date.now() - startTime;
-        if (elapsed < 1500) {
-          await new Promise(r => setTimeout(r, 1500 - elapsed));
+        try {
+          if (this.walletBg.chain === Blockchain.CARDANO) {
+            await webSocketService.rebuildCardanoHistory();
+          } else {
+            const synced = webSocketService.waitForSync();
+            webSocketService.resubscribe(0);
+            await synced;
+          }
+        } finally {
+          if (webSocketService.isConnected()) webSocketService.resumeSyncCheck();
         }
-        debugLog('Resync: complete');
-      } else {
-        debugLog('Resync: WebSocket not connected, falling back to REST sync');
-        await this.sync();
+        const elapsed = Date.now() - startTime;
+        if (elapsed < 1500) await new Promise(r => setTimeout(r, 1500 - elapsed));
+      } else if (this.walletBg.chain === Blockchain.CARDANO) {
+        await this.rebuildViaRest();
       }
-    } catch (err) {
-      console.error('Resync error:', err);
     } finally {
       LoadingState.setProgress(0);
       LoadingState.setRestoring(false);
       LoadingState.setText('');
     }
+  }
+
+  private async rebuildViaRest(): Promise<void> {
+    const generation = webSocketService.subscriptionGeneration;
+    const current = () => generation === webSocketService.subscriptionGeneration && !webSocketService.isConnected();
+    const tip = await this.api.getTip();
+    // Sending the cached balance would let /sync2 skip fetching unchanged history.
+    const response = await this.requestRest(tip, 0);
+    // /sync2 sends no `transactions` at all when it has none to send: an address that
+    // never transacted, and equally one whose reads all failed. Only a value that is
+    // there and is not a list is malformed.
+    const transactions = response?.transactions ?? [];
+    if (response?.success !== true || response.block?.height !== tip.height ||
+        response.block?.hash !== tip.hash || !Array.isArray(transactions)) {
+      throw new Error('Incomplete REST history');
+    }
+    // /sync2 can omit a failed CBOR chunk even on success. Check the independent
+    // transaction list before accepting a destructive replacement, including none.
+    if (!current() || walletStore.loggedWallet?.id !== this.walletBg.id) throw new Error('Resync superseded');
+    const history = await this.api.getAccountTransactions(this.historyAddress(), 0, true);
+    const hashes = new Set(transactions.map(tx => tx?.tx_hash || tx?.id || tx?.hash));
+    if (!Array.isArray(history) || history.length !== hashes.size || history.some(tx => !hashes.delete(tx.tx_hash))) {
+      throw new Error('Incomplete REST transaction batch');
+    }
+    await this.applyHistory({ ...response, transactions }, current);
+  }
+
+  /** The socket caller holds the same tip mutex used by incremental updates. */
+  async applyHistory(snapshot: WsSyncMessage, current: () => boolean): Promise<void> {
+    const { transactions, block, history_truncated, totalTransactions } = snapshot;
+    if (!block?.hash || !Number.isSafeInteger(block.height) || block.height < 0 || history_truncated ||
+        !Array.isArray(transactions) || (totalTransactions != null && totalTransactions !== transactions.length)) {
+      throw new Error('Incomplete history snapshot');
+    }
+    const isCurrent = () => current() && walletStore.loggedWallet?.id === this.walletBg.id;
+    await this.walletBg.replaceHistory(transactions, block, isCurrent);
+    if (isCurrent()) await this.setSync(snapshot, true);
   }
 
   /**
@@ -321,7 +274,7 @@ export class SyncService {
    * Process sync object received from sync channel
    * @param syncObject - Sync data object containing various blockchain data
    */
-  async setSync(syncObject) {
+  async setSync(syncObject, historyCommitted = false) {
     if (syncObject && (syncObject.success || syncObject.type === 'SYNC')) {
       const promises: Promise<unknown>[] = [];
       // gero-sync sends a zero-filled account object (controlled_amount "0", not
@@ -342,13 +295,13 @@ export class SyncService {
       if (syncObject.rewards) {
         promises.push(this.walletBg.setAccountRewards(syncObject.rewards));
       }
-      if (syncObject.transactions) {
+      if (!historyCommitted && syncObject.transactions) {
         promises.push(this.walletBg.setAccountTransactions(syncObject.transactions));
       }
       if (syncObject.epoch_params) {
         promises.push(this.walletBg.setEpochParams(syncObject.epoch_params));
       }
-      if (syncObject.block) {
+      if (!historyCommitted && syncObject.block) {
         promises.push(this.walletBg.setLastSyncInfo(syncObject.block));
       }
       // Wire server-provided addresses from CATCH_UP_COMPLETE for key derivation
@@ -455,9 +408,11 @@ export class SyncService {
     // 1) Transactions — convert + merge (pending→confirmed by txid; keep history).
     if (Array.isArray(payload['transactions'])) {
       const converted = convertBtcTransactions(payload['transactions'] as BtcTx[], tipHeight);
+      // Every list but a catch-up batch holds the wallet's whole mempool.
       const merged = mergeBtcTransactions(
         walletStore.transactions as UnifiedTransaction[],
         converted,
+        { mempoolComplete: payload['catch_up_total'] == null },
       );
       WalletStore.setTransactions(merged);
     }
@@ -476,7 +431,9 @@ export class SyncService {
 
     // 3) Tip — height-only BitcoinTip. `time` stored in ms for consistency with the
     //    Cardano tip.time convention (no BTC consumer reads it yet).
-    if (payload.block && typeof payload.block.height === 'number') {
+    // A catch-up batch's block is its last transaction's, not the tip: it is neither a
+    // display tip nor a cursor (gero-sync docs/bitcoin-wire.md, "Cursor").
+    if (payload.block && typeof payload.block.height === 'number' && isBitcoinCursorFrame(payload)) {
       // Only update the DISPLAY tip when the block carries a real timestamp. SYNC_CHECK_OK /
       // catch-up carry the chain tip with `time`; the realtime tx-push carries a height-only
       // block (the tx's own block, no time/hash). Applying the latter would blank "Last Sync"
@@ -501,6 +458,17 @@ export class SyncService {
         await db.table('sync').put({ ...(syncInfo || {}), id: 1, height: payload.block.height, hash: payload.block.hash || '' });
       }
     }
+
+    // 4) Truncated history. Set by any frame that hit a ceiling; cleared only by the answer to
+    //    a SUBSCRIBE (it carries `addresses`), which for the extension is always a full read.
+    if (payload['history_truncated'] === true) {
+      WalletStore.setBitcoinHistoryTruncated(true);
+    } else if (Array.isArray(payload['addresses'])) {
+      WalletStore.setBitcoinHistoryTruncated(false);
+    }
+
+    // 5) Grow the watched set when history reaches within a gap limit of its end.
+    await this.growBitcoinWatchedSet(payload);
 
     debugLog('🔶 [BTC gero-sync] applyBitcoinSync applied', {
       txs: Array.isArray(payload['transactions']) ? (payload['transactions'] as unknown[]).length : 0,
@@ -548,6 +516,58 @@ export class SyncService {
   }
 
   /**
+   * Deepen the watched address set when the wallet's history or coins reach within
+   * {@link DEFAULT_BITCOIN_GAP_LIMIT} addresses of its end, and SUBSCRIBE again on the same
+   * connection with the larger set: gero-sync back-fills the added addresses' older
+   * history only for a re-SUBSCRIBE on the connection it already serves (docs/bitcoin-wire.md).
+   * The depth is persisted, so the next session subscribes with the whole set at once.
+   */
+  private async growBitcoinWatchedSet(payload: WsSyncMessage): Promise<void> {
+    if (this.walletBg?.chain !== Blockchain.BITCOIN) return;
+    // Not mid catch-up: a re-SUBSCRIBE would restart it from its first batch. The frame
+    // that ends it (or any later one) sees every batch in the store and grows then.
+    if (payload['catch_up_total'] != null) return;
+    const current = this.walletBg.getBitcoinWatchDepth();
+    const { derivationMap } = this.walletBg.deriveBitcoinAddressSet();
+    const utxoAddresses = Array.isArray(payload['utxos'])
+      ? (payload['utxos'] as BtcUtxo[]).map((utxo) => utxo?.address)
+      : [];
+    const used = usedBitcoinDerivations(
+      derivationMap,
+      (walletStore.transactions as UnifiedTransaction[] | undefined) ?? [],
+      utxoAddresses,
+    );
+    const next = requiredBitcoinWatchDepth(current, used, BITCOIN_WATCHED_TYPE_COUNT);
+    if (!(await this.walletBg.growBitcoinWatchDepth(next))) return;
+    const grown = this.walletBg.deriveBitcoinAddressSet();
+    debugLog(`🔶 [BTC gero-sync] watched set grew to ${grown.addresses.length} addresses; re-subscribing`);
+    webSocketService.setBitcoinAddresses(grown.addresses);
+    webSocketService.resubscribe(webSocketService.getLastSyncedBlock());
+  }
+
+  /**
+   * The Bitcoin cursor to SUBSCRIBE with, after resetting a stale checkpoint: this
+   * WRITES the `sync` row. A checkpoint may only claim history the transaction store
+   * holds, and logout clears the store but not the per-wallet `sync`
+   * row, so after a login or a wallet switch the old height would ride every
+   * SYNC_CHECK while the catch-up rebuilds a history the store does not have.
+   * With an empty store the checkpoint is reset to 0 (a full catch-up).
+   */
+  async resetStaleBitcoinCheckpoint(): Promise<number> {
+    if (this.walletBg?.chain !== Blockchain.BITCOIN) return 0;
+    const syncInfo = await this.walletBg.getLastSyncInfo();
+    const height = syncInfo && !Array.isArray(syncInfo) && typeof syncInfo.height === 'number' ? syncInfo.height : 0;
+    const held = (walletStore.transactions as UnifiedTransaction[] | undefined)?.length ?? 0;
+    if (height > 0 && held === 0) {
+      const db = await this.walletBg.getDb();
+      await db.table('sync').put({ ...syncInfo, id: 1, height: 0, hash: '' });
+      debugLog('🔶 [BTC gero-sync] no transactions held; checkpoint reset to 0');
+      return 0;
+    }
+    return height;
+  }
+
+  /**
    * Full BTC re-sync (Phase 4), triggered by FORCE_RESYNC (a reorg deeper than the
    * server's window). Clear in-memory transactions and reset the checkpoint to 0; the
    * caller resubscribes from 0 so gero-sync replays the wallet. UTxOs are replaced
@@ -557,6 +577,7 @@ export class SyncService {
     if (this.walletBg?.chain !== Blockchain.BITCOIN) return;
     debugLog('🔶 [BTC gero-sync] force resync — clearing in-memory transactions');
     WalletStore.setTransactions([]);
+    WalletStore.setBitcoinHistoryTruncated(false);
     const syncInfo = await this.walletBg.getLastSyncInfo();
     if (syncInfo) {
       const db = await this.walletBg.getDb();
@@ -745,8 +766,9 @@ export class SyncService {
    *
    * The `account` row holds the stake-level total the provider would report, which the
    * store then reduces by the CIP-113 locked share and by the deposits of the wallet's own
-   * Gero listings. `utxos` is already the spendable partition, so both are added back here to
-   * keep the row on that meaning.
+   * Gero listings, by outputs still waiting for proof, and by every dApp-staked UTxO's lovelace.
+   * `utxos` is already the spendable, proven partition, so all four are added back here to keep
+   * the row on that meaning.
    */
   private async reconcileControlledAmountFromUtxos(): Promise<void> {
     try {
@@ -760,6 +782,8 @@ export class SyncService {
         sum
         + BigInt(WalletStore.state.programmableLockedLovelace || '0')
         + totalListedLockedLovelace()
+        + totalUnconfirmedLovelace()
+        + dappStakedLockedLovelace()
       ).toString();
       const prev = (await this.walletBg.getAccountInfo()) || {};
       if (prev.controlled_amount === controlled) return; // no change — skip a redundant write

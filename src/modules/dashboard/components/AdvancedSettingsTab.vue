@@ -3,7 +3,7 @@
     <div class="d-flex flex-column py-2">
       <v-row no-gutters class="py-2" v-if="networks.resolveCashbackSupport(loggedWallet?.chain, loggedWallet?.network)">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">{{ $t('settings.shopEarnPopups') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.shopEarnPopups') }}</h3>
           <span class="helper my-0">{{ $t('settings.shopEarnPopupsHelper') }}</span>
         </v-col>
         <v-col cols="3" style="display: flex;">
@@ -12,7 +12,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">{{ $t('settings.txAutoSubmit') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.txAutoSubmit') }}</h3>
           <span class="helper my-0">{{ $t('settings.txAutoSubmitHelper') }}</span>
         </v-col>
         <v-col cols="3" style="display: flex;">
@@ -25,7 +25,7 @@
         v-if="networks.resolveStakingSupport(loggedWallet?.chain, loggedWallet?.network)"
       >
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.autoWithdrawRewards') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="isAutoWithdrawRewardsNew">
               mdi-circle
@@ -39,7 +39,7 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">
+          <h3 style="color: var(--g-text-0)">
             {{ $t('settings.extensionClickAction') }}
             <v-icon color="error" size="x-small" class="ml-1" v-if="isDefaultExtensionModeNew">
               mdi-circle
@@ -53,18 +53,28 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">{{ $t('settings.walletListBalances') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.walletListBalances') }}</h3>
           <span class="helper my-0">{{ $t('settings.walletListBalancesHelper') }}</span>
         </v-col>
         <v-col cols="3" style="display: flex;">
           <ToggleSwitch text-left="OFF" text-right="ON" font-size="10px" v-model="walletListBalances" :label="$t('settings.walletListBalances')" style="margin: auto" />
         </v-col>
       </v-row>
+      <v-row no-gutters class="py-2">
+        <v-col cols="9" class="text-left">
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.usageCounters') }}</h3>
+          <span class="helper my-0">{{ $t('settings.usageCountersHelper') }}</span>
+          <a class="helper-link" href="https://gerowallet.io/legal/privacy/" target="_blank" rel="noopener noreferrer">{{ $t('navigation.privacyPolicy') }}</a>
+        </v-col>
+        <v-col cols="3" style="display: flex;">
+          <ToggleSwitch text-left="OFF" text-right="ON" font-size="10px" v-model="usageCounters" :label="$t('settings.usageCounters')" style="margin: auto" />
+        </v-col>
+      </v-row>
       <!-- Only rendered when the dock could exist at all: with both flags off
            there is nothing for this switch to show or hide. -->
       <v-row no-gutters class="py-2" v-if="isSupportChatAvailable">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">{{ $t('settings.supportChatButton') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.supportChatButton') }}</h3>
           <span class="helper my-0">{{ $t('settings.supportChatButtonHelper') }}</span>
         </v-col>
         <v-col cols="3" style="display: flex;">
@@ -73,21 +83,20 @@
       </v-row>
       <v-row no-gutters class="py-2">
         <v-col cols="9" class="text-left">
-          <h3 style="color: white">{{ $t('settings.reSyncWallet') }}</h3>
+          <h3 style="color: var(--g-text-0)">{{ $t('settings.reSyncWallet') }}</h3>
           <span class="helper my-0">{{ $t('settings.reSyncWalletHelper') }}</span>
         </v-col>
         <v-col cols="3" style="align-content: center;">
           <v-btn
             block
             variant="outlined"
-            color="white"
+            color="var(--g-text-0)"
             @click="reSync"
             :disabled="reSyncLoading"
             :loading="reSyncLoading"
           >
             <v-icon
               start
-              theme="dark"
               class="mr-1"
             >
               mdi-sync
@@ -120,14 +129,14 @@
               {{ proofServerModeDisplay }}
             </p>
           </div>
-          <v-btn size="small" variant="outlined" color="white" @click="router.push('/proof-server')">
+          <v-btn size="small" variant="outlined" color="var(--g-text-0)" @click="router.push('/proof-server')">
             {{ t('midnight.proofServerPage.openPage') }}
           </v-btn>
         </div>
       </template>
 
-      <h2 class="text-left pb-2" style="color: #ff6464">{{ $t('settings.dangerZone') }}</h2>
-      <v-card variant="outlined" style="border-color: #ff6464; background-color: transparent!important;">
+      <h2 class="text-left pb-2" style="color: var(--g-danger-soft)">{{ $t('settings.dangerZone') }}</h2>
+      <v-card variant="outlined" style="border-color: var(--g-danger-soft); background-color: transparent!important;">
         <v-card-text>
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left pr-1">
@@ -283,6 +292,18 @@ const walletListBalances = computed({
   },
 });
 
+// "Share anonymous usage counts": app-wide, in gero-db. Absent means on.
+const usageCounters = computed({
+  get() {
+    return geroStore.config?.usageCounters !== false;
+  },
+  set(on: boolean) {
+    GeroStore.setUsageCounters(on).catch((error: unknown) => {
+      console.error('Failed to save the usage counts setting:', error);
+    });
+  },
+});
+
 const supportChatButton = computed({
   get() {
     return !agentDockPrefsStore.hidden;
@@ -322,12 +343,18 @@ const updateCashbackPopups = async (val: boolean) => {
 const reSync = async () => {
   reSyncLoading.value = true;
   emit('loading', true);
-  await Messaging.sendToBackgroundFromOptions({
-    method: MessageTypes.RESYNC,
-    data: {},
-  });
-  reSyncLoading.value = false;
-  emit('loading', false);
+  try {
+    const response = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.RESYNC,
+      data: {},
+    }) as { data?: { success?: boolean } } | undefined;
+    if (!response?.data?.success) snackbar.setError(t('common.somethingWentWrong'));
+  } catch {
+    snackbar.setError(t('common.somethingWentWrong'));
+  } finally {
+    reSyncLoading.value = false;
+    emit('loading', false);
+  }
 };
 
 async function submitLogout() {
@@ -437,6 +464,15 @@ onMounted(() => {
 });
 </script>
 <style scoped lang="scss">
+.helper-link {
+  margin-left: 4px;
+  color: var(--g-accent);
+  text-decoration: underline;
+}
+.helper-link:focus-visible {
+  outline: 2px solid var(--g-accent);
+  outline-offset: 2px;
+}
 .custom-loader {
   animation: loader 1s infinite;
   display: flex;

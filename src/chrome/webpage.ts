@@ -53,6 +53,15 @@ export const signTx = async (tx: string, partialSign: boolean = false): Promise<
   return result['data'];
 };
 
+/** CIP-103 `api.cip103.signTxs`: one witness set per transaction, in the order given. */
+export const signTxs = async (txs: { cbor: string; partialSign?: boolean }[]): Promise<string[]> => {
+  const result = await Messaging.sendToContent({
+    method: METHOD.signTxs,
+    data: { txs, userGesture: navigator.userActivation?.isActive },
+  });
+  return result['data'];
+};
+
 export const getAddress = async (): Promise<string[]> => {
   const result = await Messaging.sendToContent({
     method: METHOD.getAddress,

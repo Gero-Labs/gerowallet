@@ -9,7 +9,9 @@ export const geroDBSchema = {
   provider: '++id, [name+chain+network], baseUrl, apiKey',
 };
 
-export const walletDBVersion: number = 11;
+// 12 adds `vaults` (GeroVault, src/db/vaultStore.ts); 13 adds `keyless_vaults`
+// (src/db/keylessVaultStore.ts). Additive, like every earlier change.
+export const walletDBVersion: number = 13;
 
 export const walletDBSchema = {
   config: 'key, value',
@@ -25,6 +27,12 @@ export const walletDBSchema = {
   multisig: 'id, paymentAddress, stakeAddress, name, signers, cbor, requiredSigners, createdAt',
   portfolio_charts: '++id, address, currency, [address+currency], data, timestamp, expiresAt',
   utxos: '++id', // Persisted UTxOs from server (survives logout)
+  // GeroVault: the vaults this wallet holds, candidates and accepted, keyed by vault id.
+  // Never the legacy `multisig` table above: it names signers by address and has no vault keys.
+  vaults: 'vaultId, status, network, updatedAt',
+  // GeroVault viewers and proposers (GV-153): vaults this device follows or prepares requests for
+  // without a vault key. Kept apart from `vaults`, whose every reader assumes this wallet's keys.
+  keyless_vaults: 'vaultId, role, network, updatedAt',
 };
 
 export const blockChainDBVersion: number = 5;

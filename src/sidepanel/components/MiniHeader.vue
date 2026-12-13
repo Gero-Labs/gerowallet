@@ -214,7 +214,7 @@ function openFullDashboard() {
   position: absolute;
   bottom: -2px;
   right: -4px;
-  border: 1.5px solid rgba(0, 0, 0, 0.6);
+  border: 1.5px solid var(--g-veil-60);
   background: var(--g-raised);
 }
 

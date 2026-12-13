@@ -7,8 +7,8 @@
     :subtitle="dialogSubtitle"
     :loading="loading"
     :width="600"
-    :height="600"
-    :minHeight="400"
+    :min-height="step === 'disable' ? DISABLE_MIN_HEIGHT : TWO_FACTOR_HEIGHT"
+    :height="step === 'disable' ? undefined : TWO_FACTOR_HEIGHT"
     @close="handleCancel"
     scrollable
   >
@@ -212,6 +212,7 @@ import {
 } from '@/shared/utils/security';
 import QRCodeStyling from 'qr-code-styling';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 
@@ -227,6 +228,13 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
   (e: 'updated'): void;
 }>();
+
+/** The QR step with an error under it is the tallest setup state (652px; German and Spanish
+ *  match): every setup step takes its height, so the dialog keeps one size, Back and Next stay
+ *  put, and nothing scrolls inside (a 600px cap used to clip any step with an error and give it
+ *  a scrollbar of its own). Turning 2FA off is one short step and keeps its own size. */
+const TWO_FACTOR_HEIGHT = stepDialogHeight(668);
+const DISABLE_MIN_HEIGHT = 400;
 
 // Access Vue instance for $t
 const vmProxy = getCurrentInstance()!.proxy as unknown as { $t: (key: string) => string };
@@ -367,10 +375,10 @@ function renderQRCode() {
       errorCorrectionLevel: 'M',
     },
     backgroundOptions: {
-      color: '#ffffff',
+      color: '#ffffff', // theme-invariant: scanners need the QR on white
     },
     dotsOptions: {
-      color: '#000000',
+      color: '#000000', // theme-invariant: QR modules stay black
       type: 'rounded'
     },
     cornersSquareOptions: {
@@ -563,7 +571,7 @@ function resetForm() {
 
 .qr-code-container {
   padding: 5px;
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   border-radius: 8px;
   display: inline-block;
   margin: 0 auto;
@@ -576,21 +584,21 @@ function resetForm() {
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   padding: 12px;
-  background: rgba(245, 245, 245, 0.08);
+  background: var(--g-tint-f5-08);
   border-radius: 8px;
   max-width: 350px;
   margin: 0 auto;
 }
 
 .backup-code-item {
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--g-veil-58);
   padding: 8px;
   border-radius: 4px;
   font-weight: bold;
   text-align: center;
   font-family: monospace;
   font-size: 12px;
-  border: 1px solid rgba(224, 224, 224, 0.42);
+  border: 1px solid var(--g-line-e0-42);
 }
 
 .password-step {

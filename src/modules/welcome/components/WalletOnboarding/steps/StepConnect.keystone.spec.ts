@@ -62,11 +62,18 @@ async function scanWithKeystone(ur: { type: string; cbor: string }, network: str
   return wrapper;
 }
 
+/** The payload of the first `connected` event, typed as the component declares it. */
+function firstConnected(wrapper: Awaited<ReturnType<typeof scanWithKeystone>>) {
+  const events = wrapper.emitted('connected');
+  if (!events?.length) throw new Error('no connected event');
+  return events[0][0];
+}
+
 describe('pairing a Keystone as a Bitcoin wallet', () => {
   it('pairs the account the QR asked for from the crypto-multi-accounts answer', async () => {
     const wrapper = await scanWithKeystone(answer(0));
 
-    const [[payload]] = wrapper.emitted('connected') as [[{ publicKey: string; xfp: string; keys: Array<{ path: string; publicKey: string }> }]];
+    const payload = firstConnected(wrapper);
     expect(payload.xfp).toBe(FINGERPRINT.toString('hex'));
     expect(payload.keys).toEqual([{ path: "84'/0'/0'", publicKey: NodeBuffer.from(root.derive("m/84'/0'/0'").publicKey!).toString('hex'), chainCode: expect.any(String) }]);
     // The paired xpub derives the account's own addresses.
@@ -77,7 +84,7 @@ describe('pairing a Keystone as a Bitcoin wallet', () => {
   it('pairs a testnet account at coin type 1\' (issue 1327)', async () => {
     const wrapper = await scanWithKeystone(answer(0, 1), Network.TESTNET);
 
-    const [[payload]] = wrapper.emitted('connected') as [[{ keys: Array<{ path: string }> }]];
+    const payload = firstConnected(wrapper);
     expect(payload.keys[0].path).toBe("84'/1'/0'");
   });
 
@@ -93,8 +100,8 @@ describe('pairing a Keystone as a Bitcoin wallet', () => {
     const reported = await scanWithKeystone(answer(0, 0, '3.2.0'));
     const fixed = await scanWithKeystone(answer(0, 0, '1.1.0'));
 
-    const [[withVersion]] = reported.emitted('connected') as [[{ firmwareVersion?: string }]];
-    const [[withoutVersion]] = fixed.emitted('connected') as [[{ firmwareVersion?: string }]];
+    const withVersion = firstConnected(reported);
+    const withoutVersion = firstConnected(fixed);
     expect(withVersion.firmwareVersion).toBe('3.2.0');
     expect(withoutVersion).not.toHaveProperty('firmwareVersion');
   });
@@ -111,8 +118,7 @@ describe('pairing a Keystone as a Cardano wallet', () => {
     }));
     return { type: 'crypto-multi-accounts', cbor: new CryptoMultiAccounts(FINGERPRINT, keys, 'Keystone 3 Pro', undefined, version).toCBOR().toString('hex') };
   };
-  const connected = (wrapper: Awaited<ReturnType<typeof scanWithKeystone>>) =>
-    (wrapper.emitted('connected') as [[{ xfp: string; firmwareVersion?: string; accounts?: unknown[] }]])[0][0];
+  const connected = firstConnected;
 
   it('records the firmware version the device reports', async () => {
     const payload = connected(await scanWithKeystone(cardanoAnswer('3.2.0'), Network.MAINNET, Blockchain.CARDANO));
@@ -143,11 +149,10 @@ describe('pairing a Keystone as a Solana wallet', () => {
     }));
     return { type: 'crypto-multi-accounts', cbor: new CryptoMultiAccounts(FINGERPRINT, keys, 'Keystone 3 Pro').toCBOR().toString('hex') };
   };
-  type Payload = { publicKey: string; xfp: string; keys: Array<{ path: string; publicKey: string }>; accounts?: Array<{ accountIndex: number }> };
 
   it('pairs account #0 by its address, at the Solana path', async () => {
     const wrapper = await scanWithKeystone(solanaAnswer(0), Network.DEVNET, Blockchain.SOLANA);
-    const [[payload]] = wrapper.emitted('connected') as [[Payload]];
+    const payload = firstConnected(wrapper);
     expect(payload.xfp).toBe(FINGERPRINT.toString('hex'));
     expect(payload.publicKey).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
     expect(payload.keys).toEqual([{ publicKey: payload.publicKey, chainCode: '', path: "m/44'/501'/0'/0'" }]);
@@ -156,7 +161,7 @@ describe('pairing a Keystone as a Solana wallet', () => {
 
   it('pairs the accounts the multi-account step asked for', async () => {
     const wrapper = await scanWithKeystone(solanaAnswer(0, 1, 2), Network.DEVNET, Blockchain.SOLANA, [0, 1]);
-    const [[payload]] = wrapper.emitted('connected') as [[Payload]];
+    const payload = firstConnected(wrapper);
     expect(payload.accounts?.map((a) => a.accountIndex)).toEqual([0, 1]);
   });
 });

@@ -7,18 +7,20 @@ import type { HelpSource } from '@/api/help.api';
 export function staleStatusFor(visible: HelpSource[], format: {
   name: (source: string) => string;
   date: (value?: string | null) => string;
-  text: (key: 'staleOne' | 'unavailableOne' | 'staleSome', params?: Record<string, unknown>) => string;
-  othersText: (count: number) => string;
+  /** `others` is given when other visible sources are fresh: the message then has a form for one and for several. */
+  text: (key: 'staleOne' | 'unavailableOne' | 'staleSome' | 'staleOneOthersFresh' | 'unavailableOneOthersFresh', params?: Record<string, unknown>, others?: number) => string;
 }): string {
   const behind = visible.filter(item => item.status !== 'fresh');
   if (!behind.length) return '';
   if (behind.length > 1) return format.text('staleSome');
   const [only] = behind;
   const others = visible.length - 1;
-  const tail = others > 0 ? ' ' + format.othersText(others) : '';
-  if (only.status === 'unavailable') return format.text('unavailableOne', { source: format.name(only.source) }) + tail;
+  // One message for the whole status, never two sentences joined here: each language spaces and orders them itself.
+  const say = (key: 'staleOne' | 'unavailableOne', params: Record<string, unknown>): string => (
+    others > 0 ? format.text(`${key}OthersFresh`, params, others) : format.text(key, params));
+  if (only.status === 'unavailable') return say('unavailableOne', { source: format.name(only.source) });
   const checked = only.mode === 'manual' ? only.lastReviewedAt ?? only.lastSuccessfulSyncAt : only.lastSuccessfulSyncAt ?? only.lastReviewedAt;
   // Without a date the specific sentence would be wrong, so fall back to the summary.
   if (!checked || !Number.isFinite(Date.parse(checked))) return format.text('staleSome');
-  return format.text('staleOne', { source: format.name(only.source), date: format.date(checked) }) + tail;
+  return say('staleOne', { source: format.name(only.source), date: format.date(checked) });
 }

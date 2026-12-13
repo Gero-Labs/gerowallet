@@ -228,3 +228,55 @@ describe('balanceSealedTransaction: checked before prompting, shown in the balan
     expect(read('chrome/config.ts')).toContain("balanceSealedTransaction: 'midnight_balanceSealedTransaction',");
   });
 });
+
+// The behaviour is in midnightDappProving.spec.ts and midnightProvingPark.spec.ts;
+// these pin that the worker wires the browser prover into DApp proofs.
+describe('DApp proofs can use the browser prover', () => {
+  const bg = read('chrome/background.ts');
+  const fn = (name: string) => {
+    const start = bg.indexOf(`function ${name}(`);
+    expect(start, name).toBeGreaterThan(-1);
+    return bg.slice(start, bg.indexOf('\n}\n', start));
+  };
+
+  it('a refused origin loses its staged browser jobs as well as its uploads', () => {
+    // Through the one release helper (midnightProvingAccess.wiring.spec.ts pins what it drops).
+    expect(fn('requireMidnightProvingOrigin')).toContain('if (origin) releaseMidnightProvingOrigin(origin);');
+    const release = fn('releaseMidnightProvingOrigin');
+    expect(release).toContain('midnightProvingUploads?.dropOrigin(origin);');
+    expect(release).toContain('void deleteDappJobsForOrigin(origin).catch(() => undefined);');
+    // Jobs queued for the browser prover (their bytes held in worker memory) are dropped as well.
+    expect(release).toContain('dropDappJobsForOrigin(origin);');
+  });
+
+  it('the getProvingProvider preflight is offered the browser', () => {
+    expect(handler(bg, 'getProvingProvider')).toContain('browser: { offered: dappBrowserProvingAvailability }');
+  });
+
+  it('every proof request gets the browser prover and the Gero Cloud health check', () => {
+    const body = fn('handleMidnightDappProving');
+    expect(body).toContain('browser: { offered: dappBrowserProvingAvailability, makeProvider: makeDappBrowserProvider }');
+    expect(body).toContain('checkHealth: checkDappProvingHealth');
+    // The preference is read when each attempt resolves, so a parked retry sees a change.
+    expect(body).toContain('get proofServer() { return midnightStore.proofServer; }');
+    // The consent decision must follow the same live read, or a retry after a revoke uses the old grant.
+    expect(body).toContain('get provingConsent() { return midnightStore.shieldedProvingConsent; }');
+    expect(body).not.toContain('provingConsent: midnightStore.shieldedProvingConsent,');
+  });
+
+  it('the park retries a browser prover that timed out or stopped', () => {
+    expect(fn('loadMidnightProvingPark')).toContain('isUnreachable: (error) => midnightDappProving.isParkableDappProvingError(error, isProverNetworkError)');
+  });
+
+  it('a browser failure is reported to site activity as a proof failure', () => {
+    // dappProvingFailure: 'proof-server' for a proving failure, 'other' for a site that lost access (midnightDappProving.spec.ts).
+    expect(fn('handleMidnightDappProving')).toContain('reason: failure.activity,');
+  });
+
+  it('the panel prompt for a browser failure names the failure, never an empty URL', () => {
+    const panel = read('sidepanel/components/DAppOverlay.vue');
+    expect(panel).toContain("browser: 'midnight.connector.provingServerBodyBrowser',");
+    expect(panel).toContain('{ domain: makeTransferDomain, url: provingServerPayload.url, detail: provingServerPayload.detail }');
+    expect(panel).toContain("v-if=\"(provingServerPayload.attempt || 1) > 1 && provingServerPayload.source !== 'browser'\"");
+  });
+});

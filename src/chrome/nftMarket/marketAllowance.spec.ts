@@ -19,6 +19,7 @@ import {
   hasMarketAuthorization,
   hasMarketSignAllowance,
 } from './marketAllowance';
+import { MAX_SIGN_TXS } from '@/shared/utils/cip103Batch';
 import { clearCip113SignAllowance, grantCip113SignAllowance, hasCip113SignAllowance } from '@/chrome/cip113Allowance';
 
 const TX = 'a'.repeat(64);
@@ -182,6 +183,17 @@ describe('dApp market pass', () => {
     grantDappMarketPass(7, 'f'.repeat(64), [CREATES], later);
     expect(hasDappMarketPass(7, 'e'.repeat(64), [CREATES], later)).toBe(true);
     expect(hasDappMarketPass(7, 'f'.repeat(64), [CREATES], later)).toBe(true);
+  });
+
+  // Issue 1108: a CIP-103 batch opens a pass per transaction at once; queued behind a full side
+  // panel of single requests, none of its passes may be evicted.
+  it('holds a full CIP-103 batch on top of 16 single requests', () => {
+    expect(DAPP_MARKET_PASS_MAX).toBeGreaterThanOrEqual(16 + MAX_SIGN_TXS);
+    for (let i = 0; i < 16; i++) grantDappMarketPass(7, `a${i}`.padStart(64, '0'), [CREATES], NOW);
+    const batch = Array.from({ length: MAX_SIGN_TXS }, (_, i) => `b${i}`.padStart(64, '0'));
+    batch.forEach((tx) => grantDappMarketPass(7, tx, [CREATES], NOW));
+    expect(batch.every((tx) => hasDappMarketPass(7, tx, [CREATES], NOW))).toBe(true);
+    expect(hasDappMarketPass(7, 'a0'.padStart(64, '0'), [CREATES], NOW)).toBe(true);
   });
 
   it('a second request for the same transaction refreshes the pass rather than adding one', () => {

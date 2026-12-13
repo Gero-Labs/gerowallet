@@ -22,6 +22,8 @@ import { chainedPrerequisites, SweepChainError, type DecodedMerge, type SweepPre
 import type { HexBlob } from '@cardano-sdk/util';
 import { useTranslation } from './useTranslation';
 import { UR } from '@keystonehq/keystone-sdk';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { signsOnDevice } from './useHardwareTxSigner';
 
 /** The subset of the password field component instance this composable drives. */
 interface PasswordFieldRef {
@@ -69,8 +71,16 @@ export interface TransactionSigningOptions {
   onProgress?: (progress: SweepProgress | null) => void;
   /** A sweep's failed submission is reported here instead of a snackbar. */
   onInterrupted?: (stop: SweepStop) => void;
+  /** Told, with nothing about the failure, when a submission failed (after the usual error handling). */
+  onSubmitFailed?: () => void;
   /** Return false to keep the dialog open after a successful submit, e.g. to show a done state; defaults to closing. */
   closeOnSuccess?: () => boolean;
+  /**
+   * Asked right before every signature this composable requests (each local signer and another
+   * device), with the transaction being signed: the reason it must not be signed, or null to go
+   * on. Nothing is signed when it answers a reason or throws.
+   */
+  beforeSign?: (tx: Cardano.Tx) => Promise<string | null>;
 }
 
 export interface SweepProgress {
@@ -203,6 +213,19 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     };
   };
   if (getCurrentInstance()) provide(authorizationScopeKey, { capture: captureAuthorization });
+
+  /** Whether the screen's own check (`beforeSign`) lets the attempt be signed; says why not. */
+  const passesBeforeSign = async (beforeSign: NonNullable<TransactionSigningOptions['beforeSign']>, attempt: SigningAttempt): Promise<boolean> => {
+    let refusal: string | null;
+    try {
+      refusal = await beforeSign(attempt.tx);
+    } catch {
+      refusal = t('errors.unknownError');
+    }
+    if (!attempt.current()) return false;
+    if (refusal) snackbar.setError(refusal);
+    return !refusal;
+  };
 
   /** The wallet's own payment and change addresses: the only places a merge may pay. */
   const ownAddresses = (): Set<string> => new Set(
@@ -685,6 +708,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
 
       snackbar.fireSuccess(t(options.successMessageKey, { txId: submitResult.txId }));
       options.onSuccess?.(submitResult.txId);
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
       if (options.closeOnSuccess?.() ?? true) options.onClose?.();
     } catch (e) {
       if (!attempt.current()) return;
@@ -707,6 +731,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
         ...(unconfirmedStep ? { unconfirmedStep } : {}),
       });
       else snackbar.setError(total > 1 ? t('send.sweepInterrupted', { step, total, reason }) : reason);
+      options.onSubmitFailed?.();
     } finally {
       submitting = false;
       if (total > 1) options.onProgress?.(null);
@@ -725,6 +750,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     const attempt = beginAttempt();
     if (!attempt) return;
     try {
+      if (options.beforeSign && !(await passesBeforeSign(options.beforeSign, attempt))) return;
       // Another device signs one transaction; a sweep is several.
       if (attempt.prerequisites.length > 0) {
         snackbar.setError(t('send.sweepSoftwareOnly'));
@@ -785,6 +811,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     const attempt = beginAttempt();
     if (!attempt) return;
     try {
+      if (options.beforeSign && !(await passesBeforeSign(options.beforeSign, attempt))) return;
       // A sweep is signed under one approval, which only the software signers give;
       // the UI never builds one for the others.
       const softwareSigner = loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google;
@@ -795,6 +822,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       // MPC (Sign-in-with-Google) wallets are WalletType.Google but sign locally
       // like a Normal wallet — via the session-cached reconstructed key. Without
       // this branch, clicking Sign on an MPC wallet fell through and did nothing.
+      if (signsOnDevice(loggedWallet.value?.type)) trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
       if (loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google) {
         if (formRef && !(await formRef.validate()).valid) return;
         if (!attempt.current()) return;

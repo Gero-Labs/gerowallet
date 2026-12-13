@@ -88,7 +88,7 @@
   </v-app>
 </template>
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
 import i18n, { updateI18nLocale } from '@/plugins/i18n';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
@@ -116,8 +116,11 @@ import { useNotifyPresent } from '@/shared/composables/useNotifyPresent';
 import { Wallet } from '@/models/types';
 import { secretsWallet, secretsWalletId } from '@/shared/utils/walletAccount';
 import { useChainContext } from './composables/useChainContext';
+import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
+import { setUsageSurface, trackUsage } from '@/services/usageCounters/trackUsage';
+import { reportPageOpened } from '@/services/usageCounters/reportPageOpened';
 
 const { t } = useTranslation();
 // Answer the worker's NOTIFY_PRESENT when the panel is the focused page (B8).
@@ -126,8 +129,17 @@ useNotifyPresent('sidepanel');
 // Initialize chain context — applies CSS variables for the active wallet's theme.
 // Other components that call useChainContext() reuse the singleton CSS-variable watcher.
 useChainContext();
+// Keeps data-theme in step with the stored appearance and the system scheme.
+startAppearanceSync();
 // Token names on Midnight screens come from Nexus's catalog (midnightTokenCatalog.ts).
 useMidnightTokenCatalog();
+
+// Anonymous usage counters: this page is the side panel, and opening it is activity.
+setUsageSurface('sidepanel');
+onMounted(() => {
+  reportPageOpened();
+  trackUsage({ type: 'feature_open', subject: 'sidepanel_open' });
+});
 
 // Panel-lifetime dApp port: must outlive lock/logout so requests park instead
 // of being rejected when the overlay unmounts.

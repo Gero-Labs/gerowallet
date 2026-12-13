@@ -1,12 +1,23 @@
 Gero Wallet
-Copyright 2026 A.D. Labs
+Copyright A.D. Labs 2026
 
 This product includes software developed by A.D. Labs (https://gerowallet.io).
 
-Licensed under the Apache License, Version 2.0 (the "License").
-See the LICENSE file for the full terms.
+Licensed under the source-available, Non-Commercial license in the LICENSE
+file. See that file for the full terms.
+
+Third-party components included in or distributed with this product
+(dependencies and vendored files) remain under their own licenses, and
+the LICENSE file does not change their terms.
+
+Earlier versions of this repository were published under the Apache License,
+Version 2.0. Copies of those versions obtained under that license remain
+under it, and contributions made under it keep that license. Its full text is
+in LICENSES/Apache-2.0.txt. The attribution notice of those versions was:
+
+  Gero Wallet
+  Copyright 2026 A.D. Labs
+  This product includes software developed by A.D. Labs (https://gerowallet.io).
 
 "Gero", "Gero Wallet", and the Gero logos are trademarks of A.D. Labs.
-The Apache License does not grant permission to use these trade names,
-trademarks, or logos, except as required for reasonable and customary use
-in describing the origin of the work.
+No license to use these trade names, trademarks, or logos is granted.

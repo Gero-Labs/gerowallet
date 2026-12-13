@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { isNewTopDocument, ParkedConnects, takeParkedRequests } from './midnightParkedPrompts';
+import { isNewTopDocument, ParkedConnects, takeParkedRequests, takeParkedSiteRequests } from './midnightParkedPrompts';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -83,5 +83,21 @@ describe('isNewTopDocument', () => {
     [{ frameId: 0, documentLifecycle: 'prerender' }, false],
   ])('%o → %s', (details, expected) => {
     expect(isNewTopDocument(details)).toBe(expected);
+  });
+});
+
+describe('takeParkedSiteRequests', () => {
+  it('removes and returns one method\'s entries whose payload names that site, with their ids', () => {
+    const site = 'https://dapp.example';
+    const pending = new Map<string, { tabId: number; method: string; payload?: unknown }>([
+      ['r1', { tabId: 7, method: 'midnight_provingServer', payload: { website: site, attempt: 1 } }],
+      ['r2', { tabId: 8, method: 'midnight_provingServer', payload: { website: 'https://other.example' } }],
+      ['r3', { tabId: 7, method: 'midnight_connect', payload: { website: site } }],
+      ['r4', { tabId: 9, method: 'midnight_provingServer', payload: { website: site } }],
+      ['r5', { tabId: 9, method: 'midnight_provingServer', payload: null }],
+    ]);
+    const taken = takeParkedSiteRequests(pending, 'midnight_provingServer', site);
+    expect(taken.map((t) => [t.requestId, t.entry.tabId])).toEqual([['r1', 7], ['r4', 9]]);
+    expect([...pending.keys()]).toEqual(['r2', 'r3', 'r5']);
   });
 });

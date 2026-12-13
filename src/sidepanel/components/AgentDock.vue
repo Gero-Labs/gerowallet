@@ -360,7 +360,7 @@ import { computed, defineComponent, nextTick, onBeforeUnmount, ref, watch } from
 import { agentDock } from '@/sidepanel/composables/useAgentDock';
 import { attachAgentDockComposer, detachAgentDockComposer, type DockMode } from '@/sidepanel/composables/agentDockComposer';
 import { renderMarkdown } from '@/shared/utils/renderMarkdown';
-import { useSheetVisibility } from '@/sidepanel/composables/useSheetVisibility';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 import {
   supportChat,
   SUPPORT_MAX_FILES_PER_MESSAGE,

@@ -9,6 +9,7 @@ import { WalletType } from '@/models/types';
 
 interface NexusInput { txHash: string; outputIndex: number; address: string; lovelace: string }
 interface BuildRequest {
+  metadata?: unknown;
   outputs: { address: string; lovelace: string; assets?: { policyId: string; assetName: string; quantity: string }[] }[];
   utxos: NexusInput[];
   selectAll?: boolean;
@@ -33,7 +34,10 @@ vi.mock('@/chrome/cardanoJsSdkCbor', () => ({
   serializeCardanoJsSdkTx: (tx: Cardano.Tx) => JSON.stringify(tx, (_, value) => typeof value === 'bigint' ? String(value) : value),
   BrowserTxConstruction: {},
 }));
-vi.mock('@cardano-sdk/core', () => ({ Serialization: { Transaction: { fromCbor: (cbor: string) => ({ toCore: () => JSON.parse(cbor) }) } } }));
+vi.mock('@cardano-sdk/core', async importOriginal => {
+  const sdk = await importOriginal<typeof import('@cardano-sdk/core')>();
+  return { ...sdk, Serialization: { ...sdk.Serialization, Transaction: { fromCbor: (cbor: string) => ({ toCore: () => JSON.parse(cbor) }) } } };
+});
 vi.mock('@cardano-sdk/util', () => ({ HexBlob: (value: string) => value }));
 vi.mock('@/chrome/serialization', () => ({ isPaymentAddress: (value: string) => !!value }));
 vi.mock('@/api/nexus-tx-api', async () => {
@@ -51,6 +55,8 @@ vi.mock('@/shared/utils/autoWithdraw', () => ({ currentRewardWithdrawals: () => 
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyTicker: () => 'ADA' } }));
 vi.mock('@/utils/assets', () => ({ default: { sendSvg: '' } }));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
+vi.mock('@/services/usageCounters/trackFunnel', () => ({ trackFunnel: vi.fn() }));
+vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage: vi.fn() }));
 vi.mock('@/utils/rules', () => ({ default: { recipientRules: () => () => true } }));
 vi.mock('@/shared/utils/filters', () => ({ default: { toCurrency: (value: number) => String(value / 1_000_000) } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));
@@ -82,6 +88,7 @@ vi.mock('../components/SendRecipientCard.vue', () => ({ default: {
     <button data-max @click="$emit('setMax', { tokenIndex: 0 })">Max</button>
     <button data-entire @click="$emit('sendEntireWallet')">Entire</button>
     <span data-collectibles>{{ Object.keys(recipient.selectedCollectibles).length }}</span>
+    <span data-recipient-address>{{ recipient.address }}</span>
   </div>`,
 } }));
 
@@ -128,6 +135,21 @@ async function openSend() {
 }
 
 describe('Quick Send inputs', () => {
+  it('opens with the address it is given as the first recipient (a vault Deposit), and empty without one', async () => {
+    const vaultAddress = 'addr_test1xrq40wyqkwmx0nj9sjh3hr2evpcdd599zk4pgdpdrwfr08wswt0xrfxsztxcn4wq6wyhy8zdwfn2pe8usfrh60ddvwpqur3x4h';
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: false }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key },
+    } });
+    await wrapper.setProps({ isOpen: true, initialAddress: vaultAddress });
+    await flushPromises();
+    expect(dialog().get('[data-recipient-address]').text()).toBe(vaultAddress);
+
+    await wrapper.setProps({ isOpen: false, initialAddress: undefined });
+    await wrapper.setProps({ isOpen: true });
+    await flushPromises();
+    expect(dialog().get('[data-recipient-address]').text()).toBe('');
+  });
+
   it('never offers Nexus a UTxO that a submitted transaction already spends', async () => {
     walletStore.utxos = [utxo(1, 5_000_000), utxo(2, 6_000_000), utxo(3, 7_000_000)] as never;
     walletStore.transactions = [{ pending: true, tx_timestamp: Math.floor(Date.now() / 1000), body: { inputs: [{ txId: txId(2), index: 0 }] } }];
@@ -151,6 +173,7 @@ describe('Quick Send Max over the request limit', () => {
     const total = request.utxos.reduce((sum, input) => sum + Number(input.lovelace), 0);
     return { tx_cbor: JSON.stringify({
       id: merge ? `merge-${request.utxos[0].txHash.slice(-4)}` : 'payment',
+      auxiliaryData: { blob: request.metadata },
       body: {
         inputs: request.utxos.map((input) => ({ txId: input.txHash, index: input.outputIndex })),
         outputs: request.outputs.map((output) => ({ address: output.address, value: { coins: String(merge ? total - 200_000 : output.lovelace) } })),
@@ -174,6 +197,58 @@ describe('Quick Send Max over the request limit', () => {
     await vi.advanceTimersByTimeAsync(500);
     await flushPromises();
   }
+
+  it('prices the public message on Max and attaches it only to the final payment', async () => {
+    await openSend();
+    await dialog().get('[data-address]').trigger('click');
+    await dialog().get('[data-test="add-public-message"]').trigger('click');
+    await dialog().get('[data-test="public-message-input"] textarea').setValue('abc');
+    await vi.advanceTimersByTimeAsync(500);
+    await dialog().get('[data-max]').trigger('click');
+    await settle();
+    const merges = requests().filter(isMerge);
+    expect(merges).toHaveLength(1);
+    expect(merges[0].metadata).toBeUndefined();
+    const payment = requests().at(-1)!;
+    expect(payment.metadata).toEqual({ 674: { msg: ['abc'] } });
+    // 14 bytes of metadata and 35 for the body hash, replacing one byte of null.
+    expect(payment.outputs[0].lovelace).toBe(String(204000000 - 48 * 44));
+    await dialog().get('[data-test="public-message-input"] textarea').setValue('');
+    await settle();
+    expect(mocks.maxAda).toHaveBeenCalledTimes(2);
+    expect(requests().at(-1)?.metadata).toBeUndefined();
+    expect(requests().at(-1)?.outputs[0].lovelace).toBe('0');
+  });
+
+  it('keeps the message editable while Max is calculated, and prices what was typed meanwhile', async () => {
+    await openSend();
+    await dialog().get('[data-address]').trigger('click');
+    await dialog().get('[data-test="add-public-message"]').trigger('click');
+    await dialog().get('[data-test="public-message-input"] textarea').setValue('abc');
+    await vi.advanceTimersByTimeAsync(500);
+
+    // The max calculation stays open, as on a slow network.
+    const held = deferred<{ max_lovelace: string; estimated_fee: string; change_min_utxo: string; total_balance: string }>();
+    mocks.maxAda.mockImplementationOnce(() => held.promise);
+    await dialog().get('[data-max]').trigger('click');
+    await settle();
+    expect(mocks.maxAda).toHaveBeenCalledTimes(1);
+
+    // Typing is not cut off: a disabled field loses the focus mid-sentence.
+    const input = dialog().get('[data-test="public-message-input"] textarea');
+    expect(input.attributes('disabled')).toBeUndefined();
+    await input.setValue('abcdef');
+    held.resolve({ max_lovelace: '204000000', estimated_fee: '400000', change_min_utxo: '0', total_balance: '205020910' });
+    await settle();
+    await settle();
+
+    // The run that was in flight priced "abc". It is not the last word: Max ran again.
+    expect(mocks.maxAda).toHaveBeenCalledTimes(2);
+    const payment = requests().at(-1)!;
+    expect(payment.metadata).toEqual({ 674: { msg: ['abcdef'] } });
+    // 17 bytes of metadata and 35 for the body hash, replacing one byte of null.
+    expect(payment.outputs[0].lovelace).toBe(String(204000000 - 51 * 44));
+  });
 
   it('merges the smallest UTxOs first so one payment spends the whole wallet', async () => {
     await pressMax();

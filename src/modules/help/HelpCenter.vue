@@ -82,12 +82,15 @@ import { openSupport } from './supportIntent';
 import { useHelpContent } from './useHelpContent';
 import { useHelpTracking } from './useHelpTracking';
 import { renderHelpArticle } from './helpRichText';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t, tc } = useTranslation();
 const route = useRoute();
 const router = useRouter();
 const { chain, destination, answerDestination, selectChain } = useHelpNavigation();
 const { track } = useHelpTracking();
+// Mounted once per visit: entering Help swaps the page's layout, and help pages reuse this instance.
+trackUsage({ type: 'feature_open', subject: 'help_open' });
 const view = computed(() => route.path.startsWith('/help/articles/') ? 'article' : route.path.startsWith('/help/topics/') ? 'topic' : route.path === '/help/search' ? 'search' : route.path === '/help/updates' ? 'updates' : 'home');
 const topic = computed(() => typeof route.params['topic'] === 'string' ? route.params['topic'] : '');
 const slug = computed(() => typeof route.params['slug'] === 'string' ? route.params['slug'] : '');
@@ -168,7 +171,7 @@ function remoteDestination(answer: HelpResult) {
   display: flex; flex-direction: column; gap: 2px; padding: var(--g-s-3); border-radius: var(--g-r-control); color: var(--g-text-1); text-decoration: none;
   transition: background-color var(--g-dur-fast) var(--g-ease);
 }
-.result-row:hover { background-color: rgba(255, 255, 255, 0.03); }
+.result-row:hover { background-color: var(--g-tint-03); }
 .result-title { font-size: 14px; font-weight: 500; line-height: 20px; }
 .results-more { align-self: center; margin: var(--g-s-3) 0; }
 .help-empty { padding: var(--g-s-5) var(--g-s-3); }

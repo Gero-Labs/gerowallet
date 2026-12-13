@@ -18,6 +18,7 @@ vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.f
 vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
 
 import { WalletBg } from './walletBg';
+import { trustingProofGate } from '@/chrome/utxoProofGate.testing';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import { getAddress, getStakeKey } from './serialization';
 import { getDb } from '@/db/wallet-db';
@@ -52,6 +53,8 @@ function bootWallet(fields: Record<string, unknown>, googleBaseAddress?: string)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture stands in for the persisted Wallet record
   const bg = new WalletBg(wallet as any, googleBaseAddress);
   bg.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
+  // These specs are about the partition, not about proofs: take every report as proven.
+  bg.utxoProofGate = trustingProofGate();
   return bg;
 }
 

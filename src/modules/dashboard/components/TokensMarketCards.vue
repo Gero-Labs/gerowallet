@@ -22,8 +22,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>
@@ -99,8 +99,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>
@@ -183,8 +183,8 @@
                 </v-icon>
               </template>
               <div class="refresh-tooltip-content">
-                <div><strong>{{ t('dashboard.lastUpdated') }}:</strong> {{ formatFullRefreshTime() }}</div>
-                <div><strong>{{ t('dashboard.nextUpdate') }}:</strong> {{ formatNextRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.lastUpdated') }) }}</strong> {{ formatFullRefreshTime() }}</div>
+                <div><strong>{{ t('common.labelColon', { label: t('dashboard.nextUpdate') }) }}</strong> {{ formatNextRefreshTime() }}</div>
               </div>
             </v-tooltip>
           </div>
@@ -616,7 +616,7 @@ onMounted(async () => {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--g-veil-half);
   display: flex;
   align-items: center;
   justify-content: center;

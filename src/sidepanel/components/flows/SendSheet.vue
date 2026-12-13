@@ -21,7 +21,7 @@
         <div class="stepper-step" :class="{ active: step === 1, done: step > 1 }">
           <div class="step-header" @click="editStep(1)">
             <div class="step-circle" :class="step > 1 ? 'done' : step === 1 ? 'active' : ''">
-              <v-icon v-if="step > 1" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 1" size="x-small">mdi-check</v-icon>
               <span v-else>1</span>
             </div>
             <div class="step-info">
@@ -57,7 +57,6 @@
                 :placeholder="isMainnet ? $t('wallet.enterRecipientOrHandle') : $t('wallet.enterRecipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 rows="2"
                 no-resize
                 hide-details="auto"
@@ -104,6 +103,9 @@
                 </div>
               </v-expand-transition>
 
+              <!-- A destination that is one of this wallet's vaults while its deposits are off. -->
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" @confirm="deposits.confirm" />
+
               <v-btn block :color="primaryColor" class="black--text font-weight-bold mt-4" :disabled="!isAddressValid" @click="goToStep(2)">
                 {{ $t('common.continue') }}
               </v-btn>
@@ -115,7 +117,7 @@
         <div class="stepper-step" :class="{ active: step === 2, done: step > 2, locked: step < 2 }">
           <div class="step-header" @click="editStep(2)">
             <div class="step-circle" :class="step > 2 ? 'done' : step === 2 ? 'active' : ''">
-              <v-icon v-if="step > 2" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 2" size="x-small">mdi-check</v-icon>
               <span v-else>2</span>
             </div>
             <div class="step-info">
@@ -137,7 +139,7 @@
                   </v-avatar>
                   <span class="white--text text-body-1 font-weight-bold">ADA</span>
                   <v-spacer />
-                  <span class="grey--text text-caption">{{ $t('miniGero.available') }}: {{ formatBalance(adaBalance) }}</span>
+                  <span class="grey--text text-caption">{{ $t('common.labelValue', { label: $t('miniGero.available'), value: formatBalance(adaBalance) }) }}</span>
                 </div>
                 <div class="amount-row">
                   <v-text-field
@@ -145,7 +147,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(adaAmount, 6) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -186,7 +187,6 @@
                     type="number"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :error-messages="isExactAmount(token.sendAmount, token.decimals ?? 0) ? '' : $t('send.invalidAmount')"
                     class="mini-input amount-field"
@@ -214,7 +214,6 @@
                     :placeholder="$t('assets.searchAssets')"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details
                     class="mini-input mb-1"
                     prepend-inner-icon="mdi-magnify"
@@ -246,7 +245,7 @@
               <div v-if="collectiblesList.length > 0" class="nft-section mt-3">
                 <v-btn size="small" variant="text" :color="primaryColor" @click="showNfts = !showNfts">
                   <v-icon size="small" class="mr-1">{{ showNfts ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
-                  {{ $t('assets.chooseCollectibles') }} ({{ collectiblesList.length }})
+                  {{ $t('common.labelParens', { label: $t('assets.chooseCollectibles'), value: collectiblesList.length }) }}
                   <span v-if="selectedNfts.length > 0" class="ml-1 nft-badge">{{ selectedNfts.length }}</span>
                 </v-btn>
                 <v-expand-transition>
@@ -257,7 +256,6 @@
                       :placeholder="$t('assets.searchAssets')"
                       variant="outlined"
                       density="compact"
-                      theme="dark"
                       hide-details
                       class="mini-input mb-1"
                       prepend-inner-icon="mdi-magnify"
@@ -295,6 +293,7 @@
                 </v-expand-transition>
               </div>
 
+              <PublicMessageField v-model="publicMessage" :disabled="buildingTx || step !== 2" class="mt-3" />
               <div class="step-actions-row mt-4">
                 <v-btn variant="text" size="small" color="var(--g-text-3)" @click="editStep(1)">{{ $t('miniGero.back') }}</v-btn>
                 <v-btn :color="primaryColor" class="black--text font-weight-bold flex-grow-1 ml-2" :disabled="!isAssetsValid" :loading="buildingTx" @click="goToStep(3)">
@@ -309,7 +308,7 @@
         <div class="stepper-step" :class="{ active: step === 3, done: step > 3, locked: step < 3 }">
           <div class="step-header" @click="editStep(3)">
             <div class="step-circle" :class="step > 3 ? 'done' : step === 3 ? 'active' : ''">
-              <v-icon v-if="step > 3" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 3" size="x-small">mdi-check</v-icon>
               <span v-else>3</span>
             </div>
             <div class="step-info">
@@ -320,6 +319,7 @@
           <v-expand-transition>
             <div v-show="step === 3" class="step-body">
               <div class="review-card">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="review-row">
                   <span class="detail-label">{{ $t('miniGero.to') }}</span>
                   <span class="detail-value">
@@ -375,13 +375,13 @@
             <div v-show="step === 4" class="step-body">
               <!-- ── Normal wallet (password) ── -->
               <template v-if="isNormalWallet && !isPrfWallet">
+                <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="text-caption grey--text mb-2">{{ $t('miniGero.spendingPassword') }}</div>
                 <v-text-field
                   v-model="spendingPassword"
                   :type="showPassword ? 'text' : 'password'"
                   variant="outlined"
                   density="compact"
-                  theme="dark"
                   hide-details="auto"
                   :error-messages="passwordError"
                   class="mini-input"
@@ -514,6 +514,9 @@
                 </v-btn>
               </template>
 
+              <!-- Checked again right before signing: a refusal there is said here. -->
+              <VaultDepositNote v-if="depositBlock" :block="depositBlock" :can-open="canOpenVaults" class="mt-2" @open="openVault" @confirm="deposits.confirm" />
+
               <!-- Sign error display -->
               <div v-if="passwordError" class="text-caption mt-2" style="color: var(--g-error)">
                 {{ passwordError }}
@@ -550,7 +553,14 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { messageMetadata, readPublicMessage } from '@/shared/utils/cip20';
 import { ref, computed, watch, nextTick, toRefs, shallowRef, onScopeDispose, provide } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
+import { trackError } from '@/services/usageCounters/trackError';
+import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import debounce from 'lodash/debounce';
 import BottomSheet from '../BottomSheet.vue';
@@ -590,6 +600,9 @@ import { authorizationScopeKey } from '@/shared/composables/authorizationScope';
 import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
 import { confirmTokenDecimals } from '@/shared/utils/verifiedDecimals';
 import { matchIntendedOutputs } from '@/shared/utils/txIntentGuard';
+import { openFullDashboard } from '@/shared/utils/openFullDashboard';
+import VaultDepositNote from '@/modules/gerovault/detail/components/VaultDepositNote.vue';
+import { useDepositGuard } from '@/modules/gerovault/detail/useDepositGuard';
 
 const { themeColors } = useChainContext();
 const primaryColor = computed(() => themeColors.value.primary);
@@ -654,6 +667,8 @@ const stepperEl = ref<HTMLElement | null>(null);
 // Step 1: Recipient
 const address = ref('');
 const paymentAddress = ref('');
+const publicMessage = ref('');
+const builtMessage = computed(() => readPublicMessage(tx.value?.auxiliaryData?.blob));
 const addressError = ref('');
 const handleLoading = ref(false);
 const handleResolved = ref<boolean | undefined>(undefined);
@@ -753,7 +768,7 @@ let keystoneApproval: { attempt: SendApproval; requestId: string; txHash: string
 const approval = useApprovalFreshness(() => [
   loggedWallet.value?.id, loggedWallet.value?.chain, loggedWallet.value?.network,
   loggedWallet.value?.webAuthnCredentialId, walletStore.isLocked,
-  address.value, paymentAddress.value, adaAmount.value, extraTokens.value,
+  address.value, paymentAddress.value, adaAmount.value, extraTokens.value, publicMessage.value,
   selectedNfts.value, tx.value, step.value, requiresRemoteForSend.value,
 ], () => props.modelValue && !!loggedWallet.value?.id && !walletStore.isLocked, () => {
   authorizedSend = null;
@@ -778,6 +793,44 @@ provide(authorizationScopeKey, { capture: () => {
     catch { return false; }
   };
 } });
+
+/**
+ * GeroVault's deposit gate on this Send: a recipient that is one of this wallet's vaults, while
+ * that vault's deposits are off on this device, keeps the next steps closed (checked again on
+ * every step forward) and is refused again right before signing, against the outputs of the
+ * exact bytes the approval holds.
+ */
+const deposits = useDepositGuard(() => [paymentAddress.value || address.value.trim()]);
+const depositBlock = deposits.block;
+const canOpenVaults = computed(() => featureFlagsStore.isVaultsEnabled());
+
+// The release cap (GV-37) reads the built transaction: said on the confirm step, and refused again
+// right before signing (`depositsAllow`).
+watch(tx, (built) => {
+  if (!built) return;
+  const paid = outputAddresses(built);
+  if (paid.length > 0 && deposits.mayBlock(paid)) void deposits.check(paid, built.body.outputs);
+});
+
+function openVault(vaultId: string) {
+  void openFullDashboard(`#/vaults/${vaultId}`, true);
+}
+
+/** The addresses a transaction pays, read from its own outputs. */
+function outputAddresses(transaction: Cardano.Tx): string[] {
+  const outputs = Array.isArray(transaction.body?.outputs) ? transaction.body.outputs : [];
+  return outputs.map((output) => String(output.address));
+}
+
+/**
+ * Whether the deposit gate lets this approval be signed; the note says why not. Answered at once
+ * (no wait) when nothing the transaction pays is locked by a script.
+ */
+function depositsAllow(attempt: SendApproval): boolean | Promise<boolean> {
+  const paid = outputAddresses(attempt.transaction);
+  if (!deposits.mayBlock(paid)) return true;
+  return deposits.check(paid, attempt.transaction.body.outputs).then((blocked) => !blocked && attempt.current());
+}
 
 function captureSend(): SendApproval | null {
   if (!tx.value || txSuccess.value || !approval.capture()()) return null;
@@ -808,7 +861,11 @@ async function withSigning(work: (attempt: SendApproval) => Promise<void>, attem
     passwordError.value = '';
     authorizedSend = attempt;
     txCbor.value = attempt.cbor;
-    try { await work(attempt); }
+    try {
+      const allowed = depositsAllow(attempt);
+      if (allowed !== true && !(await allowed)) return;
+      await work(attempt);
+    }
     catch (error) {
       if (attempt.current() && !(error instanceof StaleApprovalError)) {
         passwordError.value = getErrorMessage(error, 'Transaction failed') || 'Transaction failed';
@@ -834,7 +891,7 @@ const hasContacts = computed(() => contactsList.value.length > 0);
 
 const isAddressValid = computed(() => {
   const addr = paymentAddress.value || address.value.trim();
-  if (!addr) return false;
+  if (!addr || depositBlock.value) return false;
   if (handleLoading.value) return false;
   if (address.value.startsWith('$') && !handleResolved.value) return false;
   const rule = rules.recipientRules(loggedWallet.value?.chain, loggedWallet.value?.network);
@@ -1154,6 +1211,7 @@ async function buildTransaction() {
     const nexusOutputs = outputs.map(txOutToNexusOutput);
     const request: BuildTxRequest = {
       outputs: nexusOutputs,
+      metadata: messageMetadata(publicMessage.value),
       changeAddress: loggedWallet.value.baseAddress,
       utxos: walletUtxosToNexusInputs(withoutPendingSpends(utxos.value as Cardano.Utxo[], walletStore.transactions), walletStore.collateral, true, {
         requiredAssets: requiredAssetsFromOutputs(nexusOutputs),
@@ -1188,6 +1246,7 @@ async function buildTransaction() {
       txBuildError.value = 'Not enough UTxOs. Try reducing the amount slightly.';
     } else {
       txBuildError.value = msg;
+      trackError('send_build_failed');
     }
     console.error('Build tx error:', e);
     return false;
@@ -1308,6 +1367,7 @@ function onPassKeyError(error: Error) {
 }
 
 async function signLedger() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Ledger', i18n.t('wallet.ledgerPreparingTransaction') as string);
     try {
@@ -1325,6 +1385,7 @@ async function signLedger() {
 }
 
 async function signTrezor() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   await withSigning(async attempt => {
     hardwareLoading.begin('Trezor', i18n.t('wallet.confirmOnTrezor') as string);
     try {
@@ -1343,10 +1404,13 @@ async function signTrezor() {
 }
 
 async function signKeystone() {
+  trackUsage({ type: 'feature_open', subject: 'hardware_sign' });
   if (submitting.value) return;
   const attempt = captureSend();
   if (!attempt) return;
   passwordError.value = '';
+  const allowed = depositsAllow(attempt);
+  if (allowed !== true && !(await allowed)) return;
   try {
     const signRequestResponse: KeystoneSignRequestResponse = await awaitFreshApproval(() => createKeystoneSignRequest(
       Serialization.Transaction.fromCbor(HexBlob(attempt.cbor)), attempt.wallet,
@@ -1408,7 +1472,14 @@ async function submitApproved(attempt: SendApproval, witnessHex: string) {
     if (typeof submittedId !== 'string' || !submittedId.trim()) throw new Error(i18n.t('errors.submitUnconfirmed') as string);
     txId.value = submittedId;
     txSuccess.value = true;
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    if (signsOnDevice(attempt.wallet?.type)) trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
     snackbar.fireSuccess(i18n.t('miniGero.txSubmitted') as string);
+  } catch (error) {
+    // Dispatched and failed (a stale approval is not a failure): counted by code, then handled as before.
+    if (!(error instanceof StaleApprovalError)) trackError('send_submit_failed');
+    throw error;
   } finally {
     broadcasting.value = false;
   }
@@ -1430,6 +1501,8 @@ function editStep(target: number) {
 async function goToStep(target: number) {
   if (submitting.value || buildingTx.value) return;
   if (target === 2 && !isAddressValid.value) return;
+  // A fresh read of the vaults on every step forward: the address may have changed since the last answer.
+  if (target > step.value && deposits.mayBlock([paymentAddress.value || address.value.trim()]) && await deposits.check()) return;
   if (target === 3) {
     if (!await buildTransaction()) return;
   }
@@ -1466,7 +1539,10 @@ function onClose(val: boolean) {
 }
 
 function resetAll() {
+  publicMessage.value = '';
   approval.invalidate();
+  // A new payment: a vault warning confirmed for the last one asks again.
+  deposits.reset();
   step.value = 1;
   address.value = '';
   paymentAddress.value = '';
@@ -1510,8 +1586,11 @@ function resetAll() {
 }
 
 // ── Watchers ──
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
-  if (val) resetAll();
+  if (!val) return;
+  resetAll();
 });
 
 function clearBuiltTransaction() {
@@ -1523,7 +1602,7 @@ function clearBuiltTransaction() {
 // clear the approved transaction. Asset edits still need synchronous deep watches.
 watch([
   () => loggedWallet.value?.id, () => loggedWallet.value?.chain, () => loggedWallet.value?.network,
-  address, paymentAddress, adaAmount,
+  address, paymentAddress, adaAmount, publicMessage,
 ], clearBuiltTransaction, { flush: 'sync' });
 watch([extraTokens, selectedNfts], clearBuiltTransaction, { deep: true, flush: 'sync' });
 onScopeDispose(() => { resolveAdaHandle.cancel(); teardownNftObserver(); });
@@ -1643,11 +1722,11 @@ function teardownNftObserver() {
 }
 .step-circle.active {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 .step-circle.done {
   background: var(--g-success);
-  color: var(--g-on-grad);
+  color: var(--g-canvas);
 }
 
 .step-info {
@@ -1886,7 +1965,7 @@ function teardownNftObserver() {
 }
 .nft-badge {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
   border-radius: var(--g-r-control);
   padding: 0 6px;
   font-size: 11px;

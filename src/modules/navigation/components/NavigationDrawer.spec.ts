@@ -272,6 +272,48 @@ describe('NavigationDrawer: the Governance section', () => {
   });
 });
 
+describe('NavigationDrawer: the GeroVault item', () => {
+  const vaultsRow = (w: VueWrapper) => w.findAll('.menuItem').find(row => linkOf(row) === '/vaults');
+  const visible = (row: DOMWrapper<Element> | undefined) => !!row && (row.element as HTMLElement).style.display !== 'none';
+
+  it('shows no Vaults row while the flag is off', () => {
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(false);
+    wrapper = mountDrawer('/');
+    expect(visible(vaultsRow(wrapper))).toBe(false);
+  });
+
+  it('shows Vaults with the NEW badge under Financial hub, after Staking, once the flag is on', () => {
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
+    wrapper = mountDrawer('/');
+    const row = vaultsRow(wrapper);
+    expect(visible(row)).toBe(true);
+    expect(row!.text()).toContain('gerovault.title');
+    expect(row!.find('v-chip-stub').exists()).toBe(true);
+    const links = rowLinks(wrapper);
+    expect(links.indexOf('/vaults')).toBeGreaterThan(links.indexOf('/staking'));
+    expect(links.indexOf('/vaults')).toBeLessThan(links.indexOf('/card'));
+  });
+
+  // Rows a wallet cannot use are hidden, not removed, so this reads every row of the drawer:
+  // Midnight Swap, Earn, the Bitcoin pages and Pool Operator shipped in earlier releases.
+  it('is the only row that carries the NEW badge', () => {
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
+    wrapper = mountDrawer('/');
+    const marked = wrapper.findAll('.menuItem')
+      .filter(row => row.find('v-chip-stub[color="primary"]').exists())
+      .map(linkOf);
+    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
+    expect(marked).toEqual(['/vaults']);
+  });
+
+  it('keeps Vaults to Cardano wallets, as the route guard does', () => {
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Midnight', network: 'Preprod' } as never;
+    wrapper = mountDrawer('/');
+    expect(visible(vaultsRow(wrapper))).toBe(false);
+  });
+});
+
 describe('NavigationDrawer: the Gero mark', () => {
   const logo = (w: VueWrapper) => w.find('img[alt="logo"]').attributes('src');
 

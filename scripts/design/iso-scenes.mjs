@@ -41,6 +41,9 @@ const GLYPHS = {
   // Help Center home: the email route and the news feed.
   mail: 'M-10,-7 h20 v14 h-20 z M-10,-6.5 l10,7.5 l10,-7.5',
   feed: 'M-7.5,7.5 v0.2 M-8,-1 a9,9 0 0,1 9,9 M-8,-9 a17,17 0 0,1 17,17',
+  // GeroVault: a stake pool (stacked layers) and a ballot box.
+  pool: 'M0,-9 l10,5 l-10,5 l-10,-5 z M-10,1 l10,5 l10,-5 M-10,6 l10,5 l10,-5',
+  ballot: 'M-10,-1 h20 v10 h-20 z M-6,-1 v-9 h12 v9 M-3,-6 l2,2 l4,-4.5 M-4,4 h8',
 };
 
 const TONES = ['cyan', 'navy', 'green', 'amber', 'violet', 'graphite', 'slate'];
@@ -755,6 +758,76 @@ scene('helpUpdates', [240, 150], s => {
   });
   s.mark({ on: hub, glyph: 'feed' });
 }, 8);
+
+// GeroVault: the vault and its owners, shared by the two scenes below. Three owner keys
+// stand at the back: two have signed (cyan, with rails into the vault) and one has not
+// (graphite, no rail). The vault is a navy plinth with a cyan door pad and the shield;
+// `coins` stacks the ADA that stays inside it.
+function vaultWithOwners(s, { coins = 0 } = {}) {
+  const owners = [
+    { y: -26, tone: 'cyan', signed: true },
+    { y: 2, tone: 'cyan', signed: true },
+    { y: 30, tone: 'graphite', signed: false },
+  ];
+  for (const o of owners) {
+    const tile = { x: -92, y: o.y, z: 0, w: 14, d: 14, h: 6 };
+    s.stack({ x: tile.x, y: tile.y, w: 14, d: 14 }, p => p.box({ ...tile, tone: o.tone }));
+    s.mark({ on: tile, glyph: o.signed ? 'check' : 'key', tone: o.signed ? 'ok' : '', size: 14, gap: 3 });
+  }
+  const bus = [
+    [[-78, -19], [-58, -19], [-58, 12], [-40, 12]],
+    [[-78, 9], [-58, 9], [-58, 12], [-40, 12]],
+  ];
+  bus.forEach(r => s.rail(r));
+  s.flow(bus[0], { dur: 2.6, phase: 0 });
+  s.flow(bus[1], { dur: 2.6, phase: 0.5 });
+  const base = { x: -40, y: -12, z: 0, w: 48, d: 48, h: 14 };
+  const pad = { x: -30, y: -2, z: 14, w: 28, d: 28, h: 4 };
+  s.floor({ x: base.x, y: base.y, w: base.w, d: base.d });
+  s.stack({ x: base.x, y: base.y, w: base.w, d: base.d }, p => {
+    p.box({ ...base, tone: 'navy' });
+    p.box({ ...pad, tone: 'cyan' });
+    for (let i = 1; i <= coins; i++) p.coin(pad.x + pad.w / 2, pad.y + pad.d / 2, pad.z + pad.h + i * COIN_T, 7, 'cyan');
+  });
+  s.mark({ on: { ...pad, h: pad.h + coins * COIN_T }, glyph: 'shield' });
+  return { base, pad };
+}
+
+// Staking from a vault: the ADA stays in the vault (the coin stack); the vault points at a
+// pool, and rewards travel back on the green rail.
+scene('vaultStake', [260, 160], s => {
+  vaultWithOwners(s, { coins: 3 });
+  const route = [[44, 12], [8, 12]];
+  s.rail(route, { partner: true });
+  s.flow(route, { kind: 'coin', tone: 'green', count: 2, rho: 4 });
+  s.coinAt([26, 12], { tone: 'green', rho: 4, still: true });
+  const plinth = { x: 44, y: -4, z: 0, w: 32, d: 32, h: 12 };
+  const top = { x: 52, y: 4, z: 12, w: 16, d: 16, h: 10 };
+  s.floor({ x: plinth.x, y: plinth.y, w: plinth.w, d: plinth.d });
+  s.stack({ x: plinth.x, y: plinth.y, w: plinth.w, d: plinth.d }, p => {
+    p.box({ ...plinth, tone: 'slate' });
+    p.box({ ...top, tone: 'green' });
+  });
+  s.mark({ on: top, glyph: 'pool', tone: 'ok' });
+});
+
+// Delegating a vault's vote: nothing leaves the vault; its voting power (packets) goes to
+// the representative's pillar, which carries the ballot.
+scene('vaultVote', [260, 160], s => {
+  vaultWithOwners(s, { coins: 3 });
+  const route = [[8, 12], [44, 12]];
+  s.rail(route);
+  s.flow(route, { count: 2 });
+  s.packet([26, 12], { still: true });
+  const plinth = { x: 44, y: -4, z: 0, w: 32, d: 32, h: 10 };
+  const pillar = { x: 52, y: 4, z: 10, w: 16, d: 16, h: 18 };
+  s.floor({ x: plinth.x, y: plinth.y, w: plinth.w, d: plinth.d });
+  s.stack({ x: plinth.x, y: plinth.y, w: plinth.w, d: plinth.d }, p => {
+    p.box({ ...plinth, tone: 'navy' });
+    p.box({ ...pillar, tone: 'slate' });
+  });
+  s.mark({ on: pillar, glyph: 'ballot' });
+});
 
 const names = Object.keys(scenes);
 const quote = text => `'${text}'`;

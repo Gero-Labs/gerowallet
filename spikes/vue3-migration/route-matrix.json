@@ -87,7 +87,7 @@
           "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "note": "Redirect to the dashboard's market view (/?view=all)."
+      "note": "Redirect to the dashboard's market view (/?view=market)."
     },
     "options:/swap": {
       "checks": [
@@ -322,6 +322,23 @@
       ],
       "manual": "Midnight preprod wallet: make an offer on one account, take it on another, check both balances moved and the maker's offer reads Taken; withdraw an open offer."
     },
+    "options:/vaults": {
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/gerovault/views/gerovaultViews.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/gerovault/views/gerovaultSpendViews.spec.ts"
+        }
+      ],
+      "note": "GeroVault parent route with no view of its own, behind isVaultsEnabled (off) and Cardano wallets only. Its children (the overview, create, :vaultId with the proposals, policy, history and settings tabs, and the :vaultId/spend and :vaultId/import-signatures pages) are placeholders: the guard spec pushes every child path with the flag off and on, and gerovaultViews.spec.ts and gerovaultSpendViews.spec.ts render each placeholder."
+    },
     "options:/media-player": {
       "checks": [
         {
@@ -480,6 +497,19 @@
       ],
       "manual": "signData from a live dApp with Ledger and Keystone."
     },
+    "options:/sign-txs": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/popup/modules/views/SignTxs.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/shared/components/BatchTxReview.spec.ts"
+        }
+      ],
+      "manual": "CIP-103 signTxs from a live dApp with a password, PassKey and Google wallet; a hardware wallet is refused."
+    },
     "options:/sign-tx": {
       "checks": [
         {
@@ -603,6 +633,15 @@
         }
       ],
       "manual": "Sign from the side panel with a Ledger Nano X over Bluetooth."
+    },
+    "options:/tx-flow/:id": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/modules/transactions/views/TxFlowWindow.spec.ts"
+        }
+      ],
+      "manual": "Open a Cardano transaction in the side panel and use Show flow diagram; open a second one while the window is open."
     },
     "options:/gomining": {
       "checks": [
