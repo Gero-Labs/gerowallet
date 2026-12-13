@@ -20,6 +20,11 @@ describe('the staking timeline', () => {
     expect(t?.snapshot.at).toBe(NOW + 4 * DAY);
   });
 
+  it('still shows three full epochs until first payout when the tip has crossed a boundary', () => {
+    const t = stakingTimeline({ epoch: 10, epochSlot: 431_999, epochSlots: 432_000, slotSeconds: 1, nowMs: NOW, tipTimeMs: NOW - DAY });
+    expect(t?.daysToFirstReward).toBe(15);
+  });
+
   it('gives nothing without a usable tip', () => {
     expect(stakingTimeline({ epoch: Number.NaN, epochSlot: 0, epochSlots: 432_000, slotSeconds: 1, nowMs: NOW })).toBeNull();
     expect(stakingTimeline({ epoch: 1, epochSlot: 0, epochSlots: 0, slotSeconds: 1, nowMs: NOW })).toBeNull();

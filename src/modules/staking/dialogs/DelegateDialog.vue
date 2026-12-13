@@ -56,9 +56,9 @@
           <span class="dlg-k">{{ $t('staking.staked') }}<small>{{ $t('staking.stakedDesc') }}</small></span>
           <span class="dlg-v g-num">{{ filters.toCurrency(account.controlled_amount, false, 2, currency, '', true) }}</span>
         </div>
-        <div class="dlg-row" v-if="depositFee > 0">
+        <div class="dlg-row" v-if="depositFee !== 0">
           <span class="dlg-k">{{ $t('staking.depositFee') }}<small>{{ $t('staking.depositReturned') }}</small></span>
-          <span class="dlg-v g-num">{{ filters.toCurrency(depositFee, false, 2, currency, '', true) }}</span>
+          <span class="dlg-v g-num">{{ depositFee === null ? $t('common.loadingEllipsis') : filters.toCurrency(depositFee, false, 2, currency, '', true) }}</span>
         </div>
         <div class="dlg-row">
           <span class="dlg-k">{{ $t('signTx.networkFee') }}</span>
@@ -66,7 +66,7 @@
         </div>
         <div class="dlg-row dlg-row--total">
           <span class="dlg-k">{{ $t('staking.leavesWalletNow') }}</span>
-          <span class="dlg-v g-num">{{ filters.toCurrency(depositFee + Number(tx?.body?.fee?.toString() || '0'), false, 2, currency, '', true) }}</span>
+          <span class="dlg-v g-num">{{ depositFee === null ? $t('common.loadingEllipsis') : filters.toCurrency(depositFee + Number(tx?.body?.fee?.toString() || '0'), false, 2, currency, '', true) }}</span>
         </div>
       </div>
 
@@ -75,7 +75,7 @@
         {{ $t('staking.canSwitchPools') }}
       </p>
     </v-card-text>
-    <v-card-actions v-if="pool && account && tx" class="pa-0">
+    <v-card-actions v-if="pool && account && tx && depositFee !== null" class="pa-0">
       <v-form ref="formRef" v-model="valid" class="dlg-form">
         <TransactionAuthSection
           :wallet-type="loggedWallet?.type"
@@ -185,6 +185,24 @@ const emit = defineEmits(['close']);
 
 const { loggedWallet, account } = toRefs(walletStore);
 
+const depositFee = computed(() => {
+  if (!props.tx?.body) return 0;
+
+  // Read the deposit from the actual transaction, including separate registrations.
+  const registrationCert = props.tx.body.certificates?.find(cert =>
+    Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes)
+  );
+  if (!registrationCert) return 0;
+  // A Conway registration names its deposit. The legacy StakeRegistration, which Nexus's pool-only
+  // route registers a new key with, names none: the ledger takes the protocol's key deposit for it.
+  const deposit = 'deposit' in registrationCert ? registrationCert.deposit : networkStore.epochParams?.stakeKeyDeposit;
+
+  // Do not offer to sign, or quote only the fee, while a legacy deposit is unknown.
+  if (deposit == null) return null;
+  const amount = Number(deposit);
+  return Number.isSafeInteger(amount) && amount >= 0 ? amount : null;
+});
+
 // Use the transaction signing composable
 const txRef = computed(() => props.tx);
 const {
@@ -211,7 +229,7 @@ const {
   onKeystoneError,
   onKeystoneProgress,
 } = useTransactionSigning({
-  active: () => props.isOpen,
+  active: () => props.isOpen && depositFee.value !== null,
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
   onSuccess: () => trackUsage({ type: 'feature_done', subject: 'stake_delegate' }),
@@ -233,21 +251,6 @@ watch(
     }
   }
 );
-
-const depositFee = computed(() => {
-  if (!props.tx?.body) return 0;
-
-  // Read the deposit from the actual transaction, including separate registrations.
-  const registrationCert = props.tx.body.certificates?.find(cert =>
-    Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes)
-  );
-  if (!registrationCert) return 0;
-  // A Conway registration names its deposit. The legacy StakeRegistration, which Nexus's pool-only
-  // route registers a new key with, names none: the ledger takes the protocol's key deposit for it.
-  const deposit = 'deposit' in registrationCert ? registrationCert.deposit : networkStore.epochParams?.stakeKeyDeposit;
-
-  return deposit ? Number(deposit) : 0;
-});
 
 const currency = computed(() => networks.resolveCurrencySymbol(loggedWallet.value?.chain, loggedWallet.value?.network));
 

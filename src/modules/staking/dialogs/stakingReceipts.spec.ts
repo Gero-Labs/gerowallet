@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import { enableAutoUnmount, mount, RouterLinkStub } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
@@ -94,6 +95,21 @@ describe('staking receipts', () => {
       const receipt = receiptOf([{ __typename: Cardano.CertificateType.StakeRegistration, stakeCredential }, delegation]);
       expect(receipt.text()).toContain('staking.depositFee');
       expect(receipt.get('.dlg-row--total').text()).toContain('2.18');
+    });
+
+    it('waits for the legacy deposit before showing the total or offering signing', async () => {
+      Object.assign(networkStore, { epochParams: null });
+      const certificates = [{ __typename: Cardano.CertificateType.StakeRegistration, stakeCredential }, delegation];
+      const built = { body: { fee: 180000n, certificates } } as unknown as Cardano.Tx;
+      const wrapper = mount(DelegateDialog, { props: { isOpen: true, pool, tx: built }, global: options() });
+      expect(wrapper.get('.dlg-row--total').text()).toContain('common.loadingEllipsis');
+      expect(wrapper.get('.dlg-row--total').text()).not.toContain('0.18');
+      expect(wrapper.find('form').exists()).toBe(false);
+
+      Object.assign(networkStore, { epochParams: { stakeKeyDeposit: 2_000_000 } });
+      await nextTick();
+      expect(wrapper.get('.dlg-row--total').text()).toContain('2.18');
+      expect(wrapper.get('form button').text()).toBe('staking.signAndDelegate');
     });
 
     it('counts the deposit a Conway registration names', () => {
