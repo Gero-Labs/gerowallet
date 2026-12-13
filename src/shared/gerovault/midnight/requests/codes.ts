@@ -57,7 +57,7 @@ export const MIDNIGHT_REVIEW_WARNINGS = Object.freeze([
   'TEST_DELAYS',
   'STATE_UNREAD',
   'ABOVE_BALANCE',
-  'RECIPIENT_IS_OWNER',
+  'RECIPIENT_IS_OWN_ADDRESS',
 ] as const satisfies readonly MidnightReviewWarning[]);
 
 // Every member of the unions is listed.

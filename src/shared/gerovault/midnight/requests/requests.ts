@@ -1,7 +1,7 @@
 /**
  * `MidnightVaultRequests`: the review of a request file, the creation of one, and the check of an
  * approval file, all on this device. Pure apart from loading the pinned build (the statement
- * digests) and the injected maintenance decoder.
+ * digests) and the injected maintenance rebuilder.
  *
  * The review is all or nothing: a complete `MidnightRequestReview`, or every refusal it found.
  * - Only a file it cannot read stops it early.
@@ -13,11 +13,19 @@
  * - Owners and the committee need a state read: without one the review refuses
  *   (`STATE_UNAVAILABLE`). A guardian may review without one, and the review then says so
  *   (`STATE_UNREAD`).
- * - A maintenance update is read through the decoder and must say exactly what the file says.
- *   The committee it installs is always the owners' upgrade keys at the owner threshold: the
- *   proposed owners' for `propose-owners`, the current owners' for a `maintenance` request.
- * - `RECIPIENT_IS_OWNER` is never given: owner keys say nothing about owner addresses, and the
- *   record keeps none (WORKSTREAMS.md, open questions).
+ * - A request file carries no maintenance update bytes. The update is rebuilt on this device from
+ *   the file (`midnightRequestMaintenanceSpec`: the body, the contract, the committee counter)
+ *   with the vault's pinned build, and must read back as exactly what the file says. A
+ *   `maintenance` request's digest is the SHA-256 of the rebuilt update's `dataToSign`, so it is
+ *   a function of the file's contract, counter and body and of the pinned keys, nothing else.
+ *   The committee an update installs is always the owners' upgrade keys at the owner threshold:
+ *   the proposed owners' for `propose-owners`, the current owners' for a `maintenance` request.
+ * - A payout to one of this wallet's own unshielded addresses is flagged
+ *   (`RECIPIENT_IS_OWN_ADDRESS`) when the caller passes them (`context.ownAddresses`). Whether a
+ *   recipient is another owner cannot be told: owner keys say nothing about addresses, and the
+ *   record keeps none.
+ * - `createRequest` takes recipients as a person typed, pasted or scanned them and lowercases an
+ *   all-upper-case address (`normalizeUserAddressInput`); a file is read strictly, lower case only.
  */
 import { sha256 } from '@noble/hashes/sha2.js';
 import { MIDNIGHT_VAULT_CIRCUITS, isMidnightVaultBuildAllowed, midnightVaultBuild, type MidnightVaultBuild } from '@/chains/midnight/vault/build';
@@ -60,7 +68,15 @@ import {
   type MidnightVaultRecord,
   type MidnightVaultRequests,
 } from '@/modules/gerovault/midnight/contracts';
-import type { MidnightDecodedMaintenance, MidnightMaintenanceDecoder } from './maintenance';
+import {
+  midnightRequestMaintenanceSpec,
+  ownerSetCommittee,
+  sameMaintenanceBody,
+  type MidnightDecodedMaintenance,
+  type MidnightMaintenanceRebuilder,
+  type MidnightMaintenanceSpec,
+} from './maintenance';
+import { normalizeUserAddressInput, userAddressBytes } from './address';
 import { parseApprovalFile, parseRequestFile } from './parse';
 import {
   guardianSetRefusals,
@@ -88,13 +104,11 @@ export class MidnightRequestError extends Error {
 }
 
 export interface MidnightVaultRequestsOptions {
-  /** Reads the serialized maintenance updates of `maintenance` and `propose-owners` requests. */
-  readonly maintenance: MidnightMaintenanceDecoder;
+  /** Rebuilds the maintenance updates `maintenance` and `propose-owners` requests stand for. */
+  readonly maintenance: MidnightMaintenanceRebuilder;
 }
 
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-
-const CARRIES_MAINTENANCE: ReadonlySet<MidnightRequestKind> = new Set(['propose-owners', 'maintenance']);
 
 /** The state read, when it is one of this vault and decodes. */
 function usableState(record: MidnightVaultRecord, state: MidnightVaultChainState | null): (MidnightVaultChainState & { readonly ledger: MidnightVaultLedgerView }) | null {
@@ -144,30 +158,59 @@ function maintenanceBodyRefusals(body: MidnightMaintenanceBody, build: MidnightV
     out.add('MAINTENANCE_AUTHORITY_INVALID');
     return;
   }
-  if (owners && !(sameKeys(authority.keys, committeeOf(owners).keys) && authority.threshold === owners.threshold)) out.add('MAINTENANCE_COMMITTEE_MISMATCH');
+  if (owners && !(sameKeys(authority.keys, ownerSetCommittee(owners).keys) && authority.threshold === owners.threshold)) out.add('MAINTENANCE_COMMITTEE_MISMATCH');
 }
 
-/** The committee an owner set holds: its upgrade keys, in slot order, at its threshold. */
-function committeeOf(set: MidnightOwnerSetBody): { readonly keys: readonly string[]; readonly threshold: number } {
-  return { keys: set.owners.filter(o => o !== null).map(o => o!.upgradeKey), threshold: set.threshold };
-}
+/** The body refusals that already say why an update cannot be rebuilt as the file describes it. */
+const EXPLAINS_REBUILD: readonly MidnightRefusalCode[] = ['MAINTENANCE_UNKNOWN_CIRCUIT', 'MAINTENANCE_KEY_MISMATCH', 'MAINTENANCE_AUTHORITY_INVALID'];
 
-function sameMaintenanceBody(a: MidnightMaintenanceBody, b: MidnightMaintenanceBody): boolean {
-  const canonical = (m: MidnightMaintenanceBody) => JSON.stringify({
-    inserts: m.inserts.map(i => [i.circuit, i.verifierKeySha256]),
-    removals: [...m.removals],
-    authority: m.authority === null ? null : [[...m.authority.keys], m.authority.threshold],
-  });
-  return canonical(a) === canonical(b);
-}
-
-async function decodeMaintenance(decoder: MidnightMaintenanceDecoder, file: MidnightRequestFile): Promise<MidnightDecodedMaintenance | undefined> {
-  if (!file.maintenance) return undefined;
+/** The update `spec` describes, rebuilt on this device, or undefined when it cannot be built. */
+async function rebuildMaintenance(rebuilder: MidnightMaintenanceRebuilder, spec: MidnightMaintenanceSpec | undefined): Promise<MidnightDecodedMaintenance | undefined> {
+  if (!spec) return undefined;
   try {
-    return await decoder.decode(file.maintenance.update, file.network);
+    return await rebuilder.rebuild(spec);
   } catch {
     return undefined;
   }
+}
+
+/** Whether the rebuilt update is the one the spec describes: this contract, this counter, this body. */
+function isUpdateOf(rebuilt: MidnightDecodedMaintenance, spec: MidnightMaintenanceSpec): boolean {
+  return rebuilt.contract === spec.contract && rebuilt.counter === spec.counter && sameMaintenanceBody(rebuilt.body, spec.body);
+}
+
+/** Whether `recipient` names the same 32 bytes as one of the wallet's own addresses; entries that are no address of `network` are ignored. */
+function isOwnAddress(recipient: string, own: readonly unknown[] | undefined, network: MidnightRequestFile['network']): boolean {
+  if (!Array.isArray(own) || own.length === 0) return false;
+  const bytes = userAddressBytes(recipient, network);
+  if (!bytes) return false;
+  const target = hexOf(bytes);
+  return own.some(address => {
+    const candidate = userAddressBytes(address, network);
+    return candidate !== undefined && hexOf(candidate) === target;
+  });
+}
+
+/**
+ * A body as `createRequest` receives it, with every recipient a person may have typed, pasted or
+ * scanned put in the one spelling files carry. A recipient the normalizer refuses (mixed case, not
+ * an address) is left as it came, and the review then refuses it (`RECIPIENT_INVALID`).
+ */
+function withNormalizedRecipients<K extends MidnightRequestKind>(kind: K, body: MidnightRequestBodies[K], network: MidnightRequestFile['network']): MidnightRequestBodies[K] {
+  const normalized = (recipient: unknown): unknown => {
+    const result = normalizeUserAddressInput(recipient, network);
+    return result.ok === true ? result.address : recipient;
+  };
+  if (kind === 'payout') {
+    const payout = body as MidnightRequestBodies['payout'];
+    return { ...payout, recipient: normalized(payout?.recipient) } as unknown as MidnightRequestBodies[K];
+  }
+  if (kind === 'propose-policy' || kind === 'narrow-policy') {
+    const policy = body as MidnightPolicyBody;
+    if (!Array.isArray(policy?.whitelist)) return body;
+    return { ...policy, whitelist: policy.whitelist.map(entry => (entry === null ? null : { ...entry, recipient: normalized(entry?.recipient) })) } as unknown as MidnightRequestBodies[K];
+  }
+  return body;
 }
 
 interface ReviewOptions {
@@ -175,7 +218,7 @@ interface ReviewOptions {
   readonly anyProposer?: boolean;
 }
 
-async function reviewFile(file: MidnightRequestFile, context: MidnightReviewContext, decoder: MidnightMaintenanceDecoder, options: ReviewOptions = {}): Promise<MidnightReviewResult> {
+async function reviewFile(file: MidnightRequestFile, context: MidnightReviewContext, rebuilder: MidnightMaintenanceRebuilder, options: ReviewOptions = {}): Promise<MidnightReviewResult> {
   const refusals = new Set<MidnightRefusalCode>();
   const warnings: MidnightReviewWarning[] = [];
   const { record, now } = context;
@@ -210,13 +253,13 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
   const nonce = chainNonce(file.kind, state);
   if (nonce !== null) compareNonce(file.nonce, nonce, refusals);
 
-  // The maintenance part.
-  const carries = CARRIES_MAINTENANCE.has(file.kind);
-  if (carries && !file.maintenance) refusals.add('MAINTENANCE_MISSING');
-  if (!carries && file.maintenance) refusals.add('MAINTENANCE_UNEXPECTED');
-  const decoded = carries ? await decodeMaintenance(decoder, file) : undefined;
-  if (carries && file.maintenance && !decoded) refusals.add('MAINTENANCE_MALFORMED');
-  if (decoded && decoded.contract !== file.contract) refusals.add('MAINTENANCE_MISMATCH');
+  // The maintenance part: only an owner change names a committee counter of its own (a
+  // `maintenance` request signs that counter as its nonce). The update is rebuilt here, with the
+  // vault's own build, never taken from the file.
+  if (file.kind === 'propose-owners' && !file.maintenance) refusals.add('MAINTENANCE_MISSING');
+  if (file.kind !== 'propose-owners' && file.maintenance) refusals.add('MAINTENANCE_UNEXPECTED');
+  const spec = vaultBuild && file.build === record.build ? midnightRequestMaintenanceSpec(file) : undefined;
+  const rebuilt = await rebuildMaintenance(rebuilder, spec);
 
   // The content.
   const rules: RuleContext = { network: file.network, constants: (vaultBuild ?? fileBuild)?.constants, ledger, guardianKeys: knownGuardianKeys(record) };
@@ -227,17 +270,23 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
       const { whitelisted } = payoutRefusals(file.body, rules, refusals);
       content = { kind: 'payout', recipient: file.body.recipient, amount: file.body.amount, whitelisted };
       if (state && BigInt(file.body.amount) > BigInt(state.balance)) warnings.push('ABOVE_BALANCE');
+      if (isOwnAddress(file.body.recipient, context.ownAddresses, file.network)) warnings.push('RECIPIENT_IS_OWN_ADDRESS');
       break;
     }
     case 'propose-owners': {
-      ownerSetRefusals(file.body, rules, refusals);
-      const committee = committeeOf(file.body);
-      if (decoded) {
-        const update = decoded.body;
-        const handsOver = update.inserts.length === 0 && update.removals.length === 0 && update.authority !== null
-          && sameKeys(update.authority.keys, committee.keys) && update.authority.threshold === committee.threshold;
-        if (!handsOver) refusals.add('MAINTENANCE_COMMITTEE_MISMATCH');
-        if (state) compareNonce(decoded.counter, state.committee.counter, refusals);
+      const setRefusals = new Set<MidnightRefusalCode>();
+      ownerSetRefusals(file.body, rules, setRefusals);
+      for (const code of setRefusals) refusals.add(code);
+      const committee = ownerSetCommittee(file.body);
+      if (spec) {
+        // The handover installs exactly the proposed owners' committee: it is built from them. An
+        // owner set the rules refuse may give no committee at all, which they have already said.
+        if (!rebuilt) {
+          if (setRefusals.size === 0) refusals.add('MAINTENANCE_MALFORMED');
+        } else if (!isUpdateOf(rebuilt, spec)) {
+          refusals.add('MAINTENANCE_MISMATCH');
+        }
+        if (state) compareNonce(spec.counter, state.committee.counter, refusals);
       }
       content = { kind: 'propose-owners', proposed: file.body, current, committee };
       break;
@@ -290,11 +339,23 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
     }
     case 'maintenance': {
       const update: MidnightMaintenanceBody = file.body;
-      if (decoded) {
-        if (decoded.counter !== file.nonce || !sameMaintenanceBody(decoded.body, update)) refusals.add('MAINTENANCE_MISMATCH');
-        if (hexOf(sha256(decoded.dataToSign)) !== file.digest) refusals.add('DIGEST_MISMATCH');
+      const bodyRefusals = new Set<MidnightRefusalCode>();
+      maintenanceBodyRefusals(update, vaultBuild, current, bodyRefusals);
+      for (const code of bodyRefusals) refusals.add(code);
+      if (spec) {
+        const explained = EXPLAINS_REBUILD.some(code => bodyRefusals.has(code));
+        if (!rebuilt) {
+          // Nothing of the narrow cases can be built from this body (an empty update, a circuit
+          // twice, a counter that cannot be raised).
+          if (!explained) refusals.add('MAINTENANCE_MALFORMED');
+        } else if (!isUpdateOf(rebuilt, spec)) {
+          // The update this body builds is another one: its entries are not in the one order an
+          // update has, so it has no digest of its own.
+          if (!explained) refusals.add('MAINTENANCE_MISMATCH');
+        } else if (hexOf(sha256(rebuilt.dataToSign)) !== file.digest) {
+          refusals.add('DIGEST_MISMATCH');
+        }
       }
-      maintenanceBodyRefusals(update, vaultBuild, current, refusals);
       content = { kind: 'maintenance', update };
       break;
     }
@@ -335,11 +396,12 @@ async function reviewFile(file: MidnightRequestFile, context: MidnightReviewCont
 
 async function createRequest<K extends MidnightRequestKind>(
   kind: K,
-  body: MidnightRequestBodies[K],
-  context: MidnightReviewContext & { readonly expiry: number; readonly maintenance?: string; readonly retry?: MidnightRequestFile['retry'] },
-  decoder: MidnightMaintenanceDecoder,
+  given: MidnightRequestBodies[K],
+  context: MidnightReviewContext & { readonly expiry: number; readonly retry?: MidnightRequestFile['retry'] },
+  rebuilder: MidnightMaintenanceRebuilder,
 ): Promise<MidnightRequestFile<K>> {
   const { record } = context;
+  const body = withNormalizedRecipients(kind, given, record.network);
   const info = MIDNIGHT_REQUEST_KIND_INFO[kind];
   const state = usableState(record, context.state);
   const nonce = chainNonce(kind, state);
@@ -347,8 +409,10 @@ async function createRequest<K extends MidnightRequestKind>(
 
   let digest: Hex32 = '00'.repeat(32);
   if (kind === 'maintenance') {
-    const decoded = context.maintenance === undefined ? undefined : await decoder.decode(context.maintenance, record.network).catch(() => undefined);
-    if (decoded) digest = hexOf(sha256(decoded.dataToSign));
+    // The digest of a maintenance request is over the update this device builds from the body.
+    const spec: MidnightMaintenanceSpec = { network: record.network, contract: record.contractAddress, build: record.build, counter: nonce, body: body as MidnightMaintenanceBody };
+    const rebuilt = await rebuildMaintenance(rebuilder, spec);
+    if (rebuilt) digest = hexOf(sha256(rebuilt.dataToSign));
   } else {
     digest = await statementDigest(record.build, { network: record.network, contract: record.contractAddress, kind, nonce, expiry: context.expiry, body }).catch(() => digest);
   }
@@ -364,13 +428,14 @@ async function createRequest<K extends MidnightRequestKind>(
     expiry: context.expiry,
     body,
     digest,
-    ...(context.maintenance === undefined ? {} : { maintenance: { update: context.maintenance } }),
+    // An owner change names the committee counter its handover is built at: the one just read.
+    ...(kind === 'propose-owners' && state ? { maintenance: { counter: state.committee.counter } } : {}),
     ...(context.retry === undefined ? {} : { retry: context.retry }),
     createdAt: context.now * 1000,
   };
   const parsed = parseRequestFile(JSON.stringify(draft));
   if (parsed.ok === false) throw new MidnightRequestError(parsed.refusals);
-  const result = await reviewFile(parsed.file, context, decoder, { anyProposer: true });
+  const result = await reviewFile(parsed.file, context, rebuilder, { anyProposer: true });
   if (result.ok === false) throw new MidnightRequestError(result.refusals);
   return parsed.file as MidnightRequestFile<K>;
 }
@@ -398,7 +463,7 @@ async function checkApproval(
   text: string,
   request: MidnightRequestFile,
   context: MidnightReviewContext & { readonly collected: readonly MidnightApprovalFile[] },
-  decoder: MidnightMaintenanceDecoder,
+  rebuilder: MidnightMaintenanceRebuilder,
 ): Promise<{ readonly ok: true; readonly approval: MidnightApprovalFile } | { readonly ok: false; readonly refusals: readonly MidnightRefusalCode[] }> {
   const parsed = parseApprovalFile(text);
   if (parsed.ok === false) return parsed;
@@ -413,16 +478,19 @@ async function checkApproval(
   if (!state) return { ok: false, refusals: ['STATE_UNAVAILABLE'] };
 
   const refusals = new Set<MidnightRefusalCode>();
-  const decoded = request.maintenance ? await decodeMaintenance(decoder, request) : undefined;
+  // The update the request stands for, rebuilt here: a committee signature is over its data.
+  const spec = midnightRequestMaintenanceSpec(request);
+  const built = await rebuildMaintenance(rebuilder, spec);
+  const rebuilt = built && spec && isUpdateOf(built, spec) ? built : undefined;
   switch (approval.role) {
     case 'owner': {
       const slot = state.ledger.owners.find(owner => owner !== null && owner.approvalKey === approval.approvalKey) ?? null;
       if (!slot) refusals.add('APPROVAL_NOT_A_SIGNER');
       if (!jubjubSignatureOk(approval.approvalKey, request.digest, approval.signature)) refusals.add('APPROVAL_SIGNATURE_INVALID');
-      if (request.maintenance) {
+      if (request.kind === 'propose-owners') {
         const upgrade = approval.upgrade;
-        const valid = upgrade !== undefined && decoded !== undefined && slot !== null && upgrade.key === slot.upgradeKey
-          && state.committee.keys.includes(upgrade.key) && verifyUpgrade(upgrade.key, decoded.dataToSign, upgrade.signature);
+        const valid = upgrade !== undefined && rebuilt !== undefined && slot !== null && upgrade.key === slot.upgradeKey
+          && state.committee.keys.includes(upgrade.key) && verifyUpgrade(upgrade.key, rebuilt.dataToSign, upgrade.signature);
         if (!valid) refusals.add('APPROVAL_UPGRADE_INVALID');
       } else if (approval.upgrade) {
         refusals.add('APPROVAL_MALFORMED');
@@ -443,7 +511,7 @@ async function checkApproval(
     }
     case 'committee': {
       if (!state.committee.keys.includes(approval.upgrade.key)) refusals.add('APPROVAL_NOT_A_SIGNER');
-      if (!decoded || !verifyUpgrade(approval.upgrade.key, decoded.dataToSign, approval.upgrade.signature)) refusals.add('APPROVAL_SIGNATURE_INVALID');
+      if (!rebuilt || !verifyUpgrade(approval.upgrade.key, rebuilt.dataToSign, approval.upgrade.signature)) refusals.add('APPROVAL_SIGNATURE_INVALID');
       break;
     }
   }
@@ -451,25 +519,25 @@ async function checkApproval(
   return refusals.size > 0 ? { ok: false, refusals: [...refusals] } : { ok: true, approval };
 }
 
-/** The requests part, reading maintenance updates with `options.maintenance`. */
+/** The requests part, rebuilding maintenance updates with `options.maintenance`. */
 export function createMidnightVaultRequests(options: MidnightVaultRequestsOptions): MidnightVaultRequests {
-  const decoder = options.maintenance;
-  if (!decoder || typeof decoder.decode !== 'function') throw new TypeError('The requests part needs a maintenance decoder');
+  const rebuilder = options.maintenance;
+  if (!rebuilder || typeof rebuilder.rebuild !== 'function') throw new TypeError('The requests part needs a maintenance rebuilder');
   return Object.freeze({
     async reviewRequest(text: string, context: MidnightReviewContext): Promise<MidnightReviewResult> {
       const parsed = parseRequestFile(text);
       if (parsed.ok === false) return parsed;
-      return reviewFile(parsed.file, context, decoder);
+      return reviewFile(parsed.file, context, rebuilder);
     },
     createRequest<K extends MidnightRequestKind>(
       kind: K,
       body: MidnightRequestBodies[K],
-      context: MidnightReviewContext & { readonly expiry: number; readonly maintenance?: string; readonly retry?: MidnightRequestFile['retry'] },
+      context: MidnightReviewContext & { readonly expiry: number; readonly retry?: MidnightRequestFile['retry'] },
     ): Promise<MidnightRequestFile<K>> {
-      return createRequest(kind, body, context, decoder);
+      return createRequest(kind, body, context, rebuilder);
     },
     checkApproval(text: string, request: MidnightRequestFile, context: MidnightReviewContext & { readonly collected: readonly MidnightApprovalFile[] }) {
-      return checkApproval(text, request, context, decoder);
+      return checkApproval(text, request, context, rebuilder);
     },
   });
 }

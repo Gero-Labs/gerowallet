@@ -21,6 +21,10 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
 | w1 | Keys and signing: path, derivation, Jubjub Schnorr, upgrade keys, guardian salt and commitment, key cards, verification set, request code, index counter | `src/shared/gerovault/midnight/keys/` | merged |
 | w5 | The store: `midnightVaults` and `midnightVaultIndexes` tables (wallet DB version 13), every record check | `src/db/midnightVaultStore.ts` | pushed; it failed against the integration branch (a stale import), fixed in #1783, not merged yet |
 
+w2, w9 and w10 have been merged since this was written; their sections below describe what they
+are now, with the follow-ups of 2026-11-29 (a pending recovery blocks deposits, re-verification,
+the own-address warning, typed addresses, no maintenance update bytes in files).
+
 ## Remaining
 
 ### w2: requests, approvals and the review model (local)
@@ -32,9 +36,24 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   approval files (signature, signer, duplicates), and creates requests that pass its own review.
   It adds copy for every refusal code and warning.
 - **Depends on:** the build, w1. It uses the store's types only.
-- **Seam:** a maintenance update (`maintenance` and `propose-owners`) is read through an injected
-  `MidnightMaintenanceDecoder`. w2 makes every maintenance check on the decoded update; w9 supplies
-  the ledger-backed decoder.
+- **Own-address warning** (decided 2026-11-29): `RECIPIENT_IS_OWNER` could never fire, because the
+  record keeps owner keys and no owner addresses. It is replaced by `RECIPIENT_IS_OWN_ADDRESS`: a
+  payout to one of THIS wallet's own Midnight unshielded addresses, which the caller passes per
+  review in `MidnightReviewContext.ownAddresses`. Nothing is stored.
+- **Addresses** (`address.ts`, decided 2026-11-29): files stay strict, an upper-case address inside
+  a request, approval or vault file is refused. What a person types, pastes or scans goes through
+  `normalizeUserAddressInput(input, network)`: an all-upper-case bech32m address is lowercased, a
+  mixed-case one is refused (BIP-350). `createRequest` applies it to a payout's recipient and to
+  the whitelist of a policy proposal. **w8:** run every recipient field through it and show its
+  `EMPTY`, `MIXED_CASE` or `INVALID` answer at the field.
+- **Seam:** a request file carries no maintenance update bytes (decided 2026-11-29). It carries
+  what the update does: the body, the contract and the committee counter (a `maintenance` request
+  signs the counter as its nonce; a `propose-owners` request names it in `maintenance.counter`).
+  Every signer rebuilds the update from them (`midnightRequestMaintenanceSpec`) through an injected
+  `MidnightMaintenanceRebuilder`, and w2 checks that what comes back is exactly the update the file
+  describes. w9 supplies the ledger-backed rebuilder. A `maintenance` request's digest is the
+  SHA-256 of the rebuilt update's `dataToSign`. The earlier decoder seam is gone: w2 reads no
+  update bytes any more.
 - **State:** this branch.
 
 ### w9: maintenance updates (local)
@@ -44,7 +63,17 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
     `applyOwners`, the completion update (insert the deferred verifier keys, hand the committee to
     the owners), and a maintenance request's insert, remove and authority changes;
   - exposes their `dataToSign`;
-  - implements w2's `MidnightMaintenanceDecoder`.
+  - implements w2's `MidnightMaintenanceRebuilder` (`midnightLedgerMaintenanceRebuilder`), and
+    `buildMidnightRequestMaintenance(spec)` for whoever signs or submits: the update a request
+    stands for, rebuilt from the pinned build, refused when it is not exactly the one the request
+    describes.
+- **No update bytes in files** (decided 2026-11-29, after #1788): two builds of one update have
+  different carrier bytes (fresh binding randomness) and the same decoded body and `dataToSign`,
+  so every signer signs the same bytes without ever exchanging the update. `rebuilder.spec.ts`
+  proves it on the merged code. A full rekey of all 18 verifier keys is now a request of about
+  3 KB; with its carrier as hex it was about 61.5 KB of the 64 KiB a request file may be. The
+  carrier and its reader (`decodeMidnightMaintenanceUpdate`) stay inside w9: the builder reads
+  back what it builds, and a submitter reads its own carrier before it attaches the signatures.
 - **Depends on:** the build (pinned verifier keys) and `@midnightntwrk/ledger-v9` (WASM, runs in
   vitest).
 - **Checked** (ledger-v9 1.0.2): `new MaintenanceUpdate(address, updates, counter)` does carry the
@@ -68,6 +97,8 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
   committee update, completion).
 - **Testing:** an in-memory contract state made with the compiled contract's `initialState` and a
   local `QueryContext` covers all of it.
+- **Maintenance updates:** rebuild every update with `buildMidnightRequestMaintenance(
+  midnightRequestMaintenanceSpec(request))`; no request carries one.
 
 ### w3b: contract client, the live half (preprod node, indexer, DUST)
 - **Where:** `src/chains/midnight/vault/client/`.
@@ -126,10 +157,40 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
     alert;
   - the committee state and the lifecycle badge;
   - the `MidnightFundingBlock` that stops a deposit from this wallet (not accepted, not ready,
-    temporary, upgrade keys out of step, not verified here, first payout pending above
-    `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT`, unknown build).
-- **Depends on:** contracts only.
-- **Testing:** pure functions over state fixtures.
+    temporary, upgrade keys out of step, not verified here, recovery pending, first payout pending
+    above `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT`, unknown build).
+- **A pending recovery blocks deposits** (`RECOVERY_PENDING`, decided 2026-11-29). The compiled
+  contract's `deposit` does not check for a pending recovery, and `applyRecovery` can be called by
+  anyone between its two times with no further approval; it replaces the owners, and the vault is
+  then temporary (#1748), which the gate refuses to fund anyway. The gate is closed from the
+  proposal until it is cancelled, withdrawn or can no longer apply. Payouts are not affected:
+  owners can still pay out during a pending recovery.
+- **Re-verification after an applied change** (`vaultReverify.ts`, `MidnightReverifyPanel.vue`,
+  decided 2026-11-29). An applied owner, policy or guardian change makes the chain differ from the
+  record's `agreedConfig`, and the gate stays closed (`CONFIG_CHANGED`). That rule stands. What
+  reopens it:
+  - `midnightReverifyModel` lists exactly what differs between the verified configuration and the
+    chain, in the user's terms: owners added and removed, the approval threshold, the waiting time,
+    the allowed-recipients list, guardians (counts only) and the recovery settings;
+  - an owner the change added is never taken on the chain's word: the user gives that owner's key
+    card (`checkNewOwnerCard`: the keys library's `readKeyCard`, then the card's keys against the
+    chain's, compared as points) and compares the new verification number with them, as in the
+    vault's first ceremony;
+  - `applyMidnightReverification` makes every check again from the stored record and writes
+    through the store's `reverify` (w5): the new agreed configuration, the participants as the
+    chain lists them, and a verification record for each new owner.
+  - The store's `reverify` is narrow on purpose: an accepted vault, the configuration the user
+    compared with (compare and swap on its digest), and a card and a record for every owner the
+    record did not hold.
+  - The keys library gained `readVerificationSet`, the strict reader of a pinned set.
+  - **w8:** host `MidnightReverifyPanel` on the vault screen with the record and the screen's
+    state read (`:record`, `:state`), and take the record it emits (`reverified`). It is mounted in
+    the Overview placeholder today, where no state read exists yet, so it shows nothing there.
+    It keeps one size across its steps, scrolls only its body, and keeps Back and Continue in its
+    footer.
+- **Depends on:** contracts, the keys library (the verification set and key cards), and the store's
+  `reverify`.
+- **Testing:** pure functions over state fixtures; the panel against a stand-in store.
 
 ### w8: the screens
 - **Where:** `create/`, `vault/`, `approve/`, `recovery/` and `guardian/` beside `contracts.ts`,
@@ -170,9 +231,6 @@ Written 2026-11-29, after the scaffolding, w1 and w5.
 
 - **Prover key hosting** (w4): the URL, how the download is pinned, and where the cache lives.
 - **Indexer choice** for state reads (#1740): Nexus or a public indexer, and the fallback.
-- **`RECIPIENT_IS_OWNER`** (w2): owner keys say nothing about owner addresses, so the review cannot
-  tell whether a payout goes to an owner. It never shows this warning until the record keeps owner
-  addresses (a store change by agreement).
 - **Maintenance request scope** (w2, w9): w2 accepts a committee-signed `maintenance` request only
   when it inserts verifier keys pinned by the vault's own build, removes known circuits, and either
   keeps the committee or installs exactly the current owners' upgrade keys at the owner threshold.

@@ -18,12 +18,21 @@
  * - A vault verifier key (`midnight:verifier-key[v7]:` header) is the `v4` operation version.
  *   `ContractOperationVersionedVerifierKey.rawVk` is the key without that 26-byte header, so the
  *   key's SHA-256 pin is taken over header plus `rawVk`.
- * - `MaintenanceUpdate` has NO serialization of its own in the JavaScript API. The wire form of an
- *   update here is therefore an unproven ledger 9 transaction of the vault's network whose only
- *   content is that update (`Transaction.fromParts(network, undefined, undefined, intent)`, one
- *   intent at segment 1, time-to-live 0, no offers, no DUST actions, no other action, no
- *   signature). It is a carrier only: whoever submits takes the update out, adds the committee's
- *   signatures (`signedMidnightMaintenanceUpdate`) and places it in a transaction of its own.
+ * - `MaintenanceUpdate` has NO serialization of its own in the JavaScript API. The only byte form
+ *   of an update here is therefore an unproven ledger 9 transaction of the vault's network whose
+ *   only content is that update (`Transaction.fromParts(network, undefined, undefined, intent)`,
+ *   one intent at segment 1, time-to-live 0, no offers, no DUST actions, no other action, no
+ *   signature). It is a carrier on one device only: whoever submits takes the update out, adds the
+ *   committee's signatures (`signedMidnightMaintenanceUpdate`) and places it in a transaction of
+ *   its own.
+ * - The carrier never travels. A request file carries what the update does (the body), the
+ *   contract and the committee counter, and every signer rebuilds the update from them
+ *   (`buildMidnightRequestMaintenance`, `midnightLedgerMaintenanceRebuilder`). Two builds of one
+ *   update have different carrier bytes (the intent's binding randomness is fresh each time) and
+ *   the same body and `dataToSign`, so every signer signs the same bytes. A carrier of all 18
+ *   verifier keys is about 29 KB, 58.5 KB as hex: with the rest of a request that was 94% of the
+ *   64 KiB a request file may be, with no room for one more circuit, which is why files stopped
+ *   carrying it. The same request is now about 3 KB (`rebuilder.spec.ts`).
  *
  * The narrow cases built here, the ones the requests part accepts: insert verifier keys pinned by
  * the vault's own build, remove known circuits, and either keep the committee or install exactly
@@ -51,7 +60,7 @@ import {
   type MidnightVaultNetwork,
 } from '@/modules/gerovault/midnight/contracts';
 import { MIDNIGHT_NETWORKS, isUpgradePublicKey } from '@/shared/gerovault/midnight/keys';
-import type { MidnightDecodedMaintenance } from '@/shared/gerovault/midnight/requests/maintenance';
+import { sameMaintenanceBody, type MidnightDecodedMaintenance, type MidnightMaintenanceSpec } from '@/shared/gerovault/midnight/requests/maintenance';
 
 /** The ledger's operation version of every vault verifier key. */
 export const MIDNIGHT_MAINTENANCE_KEY_VERSION = 'v4';
@@ -74,6 +83,7 @@ export type MidnightMaintenanceErrorCode =
   | 'INVALID_OWNERS'
   | 'EMPTY_UPDATE'
   | 'MALFORMED_UPDATE'
+  | 'BODY_MISMATCH'
   | 'COUNTER_MISMATCH'
   | 'INVALID_COMMITTEE'
   | 'NOT_A_MEMBER'
@@ -134,9 +144,17 @@ export interface MidnightMaintenanceUpdateSpec {
   readonly removals?: readonly MidnightVaultCircuit[];
   /** Install this owner set's upgrade keys at its threshold; null or absent keeps the committee. */
   readonly committee?: MidnightOwnerSetBody | null;
+  /**
+   * Install these upgrade keys, in this order, at this threshold: what a request body's
+   * `authority` says. Instead of `committee`, never beside it.
+   */
+  readonly authority?: MidnightMaintenanceBody['authority'];
 }
 
-/** A built update: what the reader returns for it, and the carrier bytes (hex) a request file holds. */
+/**
+ * A built update: what the reader returns for it, and its carrier bytes (hex), which stay on the
+ * device that built them (`signedMidnightMaintenanceUpdate` takes them; no file does).
+ */
 export interface MidnightBuiltMaintenance extends MidnightDecodedMaintenance {
   readonly update: string;
 }
@@ -155,14 +173,21 @@ function circuitsOf(value: readonly unknown[] | undefined): MidnightVaultCircuit
   return [...(list as MidnightVaultCircuit[])].sort((a, b) => circuitIndex(a) - circuitIndex(b));
 }
 
+type Committee = { readonly keys: readonly string[]; readonly threshold: number };
+
+/** Distinct BIP-340 keys and a threshold between 1 and their number, or a refusal with `code`. */
+function committeeOfKeys(keys: unknown, threshold: unknown, code: MidnightMaintenanceErrorCode, what: string): Committee {
+  const list: readonly unknown[] = Array.isArray(keys) ? keys : fail(code, `${what} gives a list of upgrade keys`);
+  const valid = list.length > 0 && new Set(list).size === list.length
+    && typeof threshold === 'number' && Number.isSafeInteger(threshold) && threshold >= 1 && threshold <= list.length;
+  if (!valid || !list.every(isUpgradePublicKey)) fail(code, `${what} gives distinct BIP-340 upgrade keys and a threshold between 1 and their number`);
+  return Object.freeze({ keys: Object.freeze([...(list as string[])]), threshold: threshold as number });
+}
+
 /** An owner set's committee: its upgrade keys in slot order, at its threshold. */
-export function midnightOwnerCommittee(set: MidnightOwnerSetBody): { readonly keys: readonly string[]; readonly threshold: number } {
+export function midnightOwnerCommittee(set: MidnightOwnerSetBody): Committee {
   if (!set || !Array.isArray(set.owners)) return fail('INVALID_OWNERS', 'Not an owner set');
-  const keys = set.owners.filter(owner => owner !== null).map(owner => owner!.upgradeKey);
-  const valid = keys.length > 0 && new Set(keys).size === keys.length
-    && Number.isSafeInteger(set.threshold) && set.threshold >= 1 && set.threshold <= keys.length;
-  if (!valid || !keys.every(isUpgradePublicKey)) fail('INVALID_OWNERS', 'An owner set gives distinct BIP-340 upgrade keys and a threshold between 1 and their number');
-  return Object.freeze({ keys: Object.freeze(keys), threshold: set.threshold });
+  return committeeOfKeys(set.owners.filter(owner => owner !== null).map(owner => owner?.upgradeKey), set.threshold, 'INVALID_OWNERS', 'An owner set');
 }
 
 /** The carrier transaction's bytes for `update`. */
@@ -175,7 +200,7 @@ function carrierOf(network: MidnightVaultNetwork, update: ledger.MaintenanceUpda
  * Builds a maintenance update of one of the narrow cases. Throws `MidnightMaintenanceError`: a
  * network outside `GEROVAULT_MIDNIGHT_NETWORKS`, a contract or counter that is not one, an insert
  * without a pinned build allowed on the network, a circuit the build does not have or named twice
- * in a group, an owner set that is not valid, an update that changes nothing.
+ * in a group, an owner set or a committee that is not valid, an update that changes nothing.
  */
 export async function buildMidnightMaintenanceUpdate(spec: MidnightMaintenanceUpdateSpec): Promise<MidnightBuiltMaintenance> {
   if (!isGeroVaultMidnightNetwork(spec.network)) fail('NETWORK_CLOSED', 'GeroVault on Midnight is not open on this network');
@@ -183,7 +208,10 @@ export async function buildMidnightMaintenanceUpdate(spec: MidnightMaintenanceUp
   const counter = counterOf(spec.counter);
   const inserts = circuitsOf(spec.inserts);
   const removals = circuitsOf(spec.removals);
-  const committee = spec.committee ? midnightOwnerCommittee(spec.committee) : null;
+  if (spec.committee && spec.authority) fail('INVALID_COMMITTEE', 'An update installs one committee: an owner set or a list of keys, never both');
+  const committee = spec.committee ? midnightOwnerCommittee(spec.committee)
+    : spec.authority ? committeeOfKeys(spec.authority.keys, spec.authority.threshold, 'INVALID_COMMITTEE', 'A committee')
+      : null;
   if (!inserts.length && !removals.length && !committee) fail('EMPTY_UPDATE', 'The update changes nothing');
   if (committee && counter === MIDNIGHT_MAINTENANCE_MAX_COUNTER) fail('COUNTER_EXHAUSTED', 'The committee counter cannot be raised further');
 
@@ -230,6 +258,50 @@ export async function buildMidnightCommitteeHandover(spec: {
   readonly owners: MidnightOwnerSetBody;
 }): Promise<MidnightBuiltMaintenance> {
   return buildMidnightMaintenanceUpdate({ network: spec.network, contract: spec.contract, counter: spec.counter, committee: spec.owners });
+}
+
+/** The update a request's spec describes, as the builder makes it: no check yet that it is that one. */
+async function buildFromSpec(spec: MidnightMaintenanceSpec): Promise<MidnightBuiltMaintenance> {
+  const body = spec?.body;
+  if (!body || !Array.isArray(body.inserts) || !Array.isArray(body.removals)) return fail('MALFORMED_UPDATE', 'Not a maintenance body');
+  return buildMidnightMaintenanceUpdate({
+    network: spec.network,
+    contract: spec.contract,
+    counter: spec.counter,
+    build: spec.build,
+    inserts: body.inserts.map(insert => insert?.circuit),
+    removals: body.removals,
+    authority: body.authority ?? null,
+  });
+}
+
+/**
+ * Rebuilds the update a request stands for (`midnightRequestMaintenanceSpec` of the requests part)
+ * from the pinned build, for whoever signs or submits. The inserted keys are the build's own, never
+ * the file's: the file only names them. Throws `MidnightMaintenanceError`, `BODY_MISMATCH` when the
+ * update the builder makes is not exactly the one the body describes (another order, another key
+ * hash), so no one signs an update the request does not show.
+ */
+export async function buildMidnightRequestMaintenance(spec: MidnightMaintenanceSpec): Promise<MidnightBuiltMaintenance> {
+  const built = await buildFromSpec(spec);
+  if (built.contract !== spec.contract || built.counter !== spec.counter || !sameMaintenanceBody(built.body, spec.body)) {
+    return fail('BODY_MISMATCH', 'The update this build gives is not the one the request describes');
+  }
+  return built;
+}
+
+/**
+ * The rebuild the requests part reviews with: what the builder makes of a spec, read back, or
+ * undefined when it makes nothing. The requests part itself compares the result with the spec
+ * (and names the difference), so this does not.
+ */
+export async function rebuildMidnightMaintenance(spec: MidnightMaintenanceSpec): Promise<MidnightDecodedMaintenance | undefined> {
+  try {
+    const { contract, counter, body, dataToSign } = await buildFromSpec(spec);
+    return Object.freeze({ contract, counter, body, dataToSign });
+  } catch {
+    return undefined;
+  }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -295,9 +367,10 @@ function bodyOf(maintenance: ledger.MaintenanceUpdate): MidnightMaintenanceBody 
 }
 
 /**
- * Reads a carrier into what w2's review compares: the contract, the counter the update is valid
+ * Reads a carrier into what the review compares: the contract, the counter the update is valid
  * against, its body, and the data the committee signs. Undefined when it is not a well-formed
- * carrier of `network` or says something the body cannot. Never throws.
+ * carrier of `network` or says something the body cannot. Never throws. The builder reads back
+ * everything it builds through this, and a submitter reads its own carrier with it; no file is.
  */
 export function decodeMidnightMaintenanceUpdate(update: unknown, network: unknown): MidnightDecodedMaintenance | undefined {
   const maintenance = readMidnightMaintenanceUpdate(update, network);

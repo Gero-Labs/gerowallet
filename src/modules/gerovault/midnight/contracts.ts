@@ -83,7 +83,11 @@ export type JubjubPointHex = string;
 export type UpgradeKeyHex = string;
 /** A BIP-340 signature: 64 bytes, lowercase hex. */
 export type Bip340SignatureHex = string;
-/** A Midnight unshielded user address of the vault's network, bech32m (`mn_addr...`). */
+/**
+ * A Midnight unshielded user address of the vault's network, bech32m (`mn_addr...`), in lower
+ * case: a request, approval or vault file with an upper-case address is refused. What a user types,
+ * pastes or scans goes through `normalizeUserAddressInput` (the requests part) first.
+ */
 export type MidnightUserAddress = string;
 /** An amount of NIGHT in STAR (10^6 STAR = 1 NIGHT), as a decimal string. */
 export type StarAmount = string;
@@ -340,9 +344,15 @@ export interface MidnightRecoveryConfigBody extends MidnightRecoverySettings {
   readonly guardians: readonly (FieldHex | null)[];
 }
 
-/** The decoded content of a maintenance update; the signer decodes the update itself and compares. */
+/**
+ * What a maintenance update does. A file carries this and never the update's bytes: every signer
+ * rebuilds the ledger `MaintenanceUpdate` from it, the contract and the committee counter, with
+ * the vault's pinned build (`src/chains/midnight/vault/maintenance/`), and signs that update's
+ * `dataToSign`. One body is one update: removals, then inserts, each in the contract's circuit
+ * order, then the committee change, its keys in the order given.
+ */
 export interface MidnightMaintenanceBody {
-  /** Verifier keys the update inserts, each named by circuit and SHA-256. */
+  /** Verifier keys the update inserts, each named by circuit and SHA-256: the pinned build's own key of that circuit. */
   readonly inserts: readonly { readonly circuit: MidnightVaultCircuit; readonly verifierKeySha256: Hex32 }[];
   readonly removals: readonly MidnightVaultCircuit[];
   /** The committee the update installs, or null when it keeps the current one. */
@@ -351,7 +361,7 @@ export interface MidnightMaintenanceBody {
 
 export interface MidnightRequestBodies {
   readonly payout: MidnightPayoutBody;
-  /** The proposed set. Carries `maintenance`: the committee moves to the new owners' upgrade keys when it applies. */
+  /** The proposed set. The file names the committee counter (`maintenance.counter`): the committee moves to the new owners' upgrade keys when it applies. */
   readonly 'propose-owners': MidnightOwnerSetBody;
   /** The pending set. */
   readonly 'cancel-owners': MidnightOwnerSetBody;
@@ -406,16 +416,23 @@ interface MidnightRequestFileOf<K extends MidnightRequestKind> {
   readonly body: MidnightRequestBodies[K];
   /**
    * The statement digest (a field element). For `maintenance`, which signs no statement, the
-   * SHA-256 of the update's `dataToSign`.
+   * SHA-256 of the `dataToSign` of the update rebuilt from this file: a function of `contract`,
+   * `nonce` (the committee counter), `body` and the pinned build's verifier keys, and of nothing
+   * else. The network and the expiry are not in it, as they are not in `dataToSign`.
    */
   readonly digest: Hex32;
   /**
-   * The `MaintenanceUpdate`, hex: `propose-owners` and `maintenance` only. ledger-v9 cannot
-   * serialize the update alone, so these are the bytes of an unproven ledger 9 transaction of the
-   * vault's network that carries only the update (`src/chains/midnight/vault/maintenance/`).
-   * Committee members sign its `dataToSign` as `MidnightUpgradeApproval` says.
+   * `propose-owners` only: the committee counter the committee handover is built at, decimal (the
+   * one on chain when the proposal was made; a `maintenance` request signs it as its `nonce`).
+   *
+   * No file carries a `MaintenanceUpdate`'s bytes. ledger-v9 cannot serialize the update alone,
+   * only a whole unproven transaction around it, and a full rekey of a build took 94% of the size
+   * a request file may have. Every signer, and whoever submits, rebuilds the update from the file
+   * (`midnightRequestMaintenanceSpec`) with the pinned build and signs its `dataToSign` as
+   * `MidnightUpgradeApproval` says. Two builds of one update differ in their carrier bytes and
+   * agree on the update and on `dataToSign`.
    */
-  readonly maintenance?: { readonly update: string };
+  readonly maintenance?: { readonly counter: string };
   /** Set when this request replaces an earlier one that can no longer land. */
   readonly retry?: { readonly of: Hex32; readonly reason: 'replaced' | 'expired' | 'failed' };
   /** Milliseconds; display only. */
@@ -454,7 +471,7 @@ export interface MidnightOwnerApprovalFile extends MidnightApprovalBase {
   readonly role: 'owner';
   readonly approvalKey: JubjubPointHex;
   readonly signature: JubjubSignatureHex;
-  /** When the request carries `maintenance`. */
+  /** On a `propose-owners` request: the owner's upgrade key signs the committee handover rebuilt from the request. */
   readonly upgrade?: MidnightUpgradeApproval;
 }
 
@@ -587,8 +604,12 @@ export type MidnightReviewWarning =
   | 'STATE_UNREAD'
   /** The payout is more than the vault's last read balance. */
   | 'ABOVE_BALANCE'
-  /** The recipient is one of the vault's owners. */
-  | 'RECIPIENT_IS_OWNER';
+  /**
+   * The payout goes to one of this wallet's own Midnight unshielded addresses
+   * (`MidnightReviewContext.ownAddresses`). Never given without that list: the record keeps owner
+   * keys, which say nothing about anyone's address.
+   */
+  | 'RECIPIENT_IS_OWN_ADDRESS';
 
 export interface MidnightOwnerSetChange {
   readonly proposed: MidnightOwnerSetBody;
@@ -659,17 +680,29 @@ export interface MidnightReviewContext {
   readonly state: MidnightVaultChainState | null;
   /** Unix seconds. */
   readonly now: UnixSeconds;
+  /**
+   * The logged wallet's own Midnight unshielded addresses on the vault's network, when the caller
+   * has them: a payout to one of them is flagged (`RECIPIENT_IS_OWN_ADDRESS`). Passed per review,
+   * never stored; an entry that is not an address of the network is ignored.
+   */
+  readonly ownAddresses?: readonly MidnightUserAddress[];
 }
 
 /** The requests part. Pure apart from loading the pinned build. */
 export interface MidnightVaultRequests {
   /** Parses a request file's text and runs every check; the digest is recomputed with the pinned build. */
   reviewRequest(text: string, context: MidnightReviewContext): Promise<MidnightReviewResult>;
-  /** Builds a request of `kind` at the current nonce, its digest computed with the pinned build. */
+  /**
+   * Builds a request of `kind` at the current nonce, its digest computed with the pinned build.
+   * A `maintenance` request's digest is over the update rebuilt from `body`; a `propose-owners`
+   * request names the committee counter just read.
+   * Recipients come as the user typed, pasted or scanned them: an address written all in upper
+   * case is lowercased first (`normalizeUserAddressInput`); the file always holds lower case.
+   */
   createRequest<K extends MidnightRequestKind>(
     kind: K,
     body: MidnightRequestBodies[K],
-    context: MidnightReviewContext & { readonly expiry: UnixSeconds; readonly maintenance?: string; readonly retry?: MidnightRequestFile['retry'] },
+    context: MidnightReviewContext & { readonly expiry: UnixSeconds; readonly retry?: MidnightRequestFile['retry'] },
   ): Promise<MidnightRequestFile<K>>;
   /** Checks an approval file against an open request: network, contract and digest, signature, signer, duplicates. */
   checkApproval(
@@ -827,6 +860,23 @@ export interface MidnightVaultRecordPatch {
   readonly successor?: Hex32;
 }
 
+/**
+ * What `reverify` takes: the configuration this device's user verified again after an owner,
+ * policy or guardian change applied on chain. The screen's model and action
+ * (`src/modules/gerovault/midnight/vault/vaultReverify.ts`) decide what differs, have the user
+ * confirm each difference and verify each new owner's key card; the store checks the record.
+ */
+export interface MidnightVaultReverification {
+  /** The digest of the agreed configuration this replaces: refused when the record holds another, so a write never replaces a configuration the user did not see. */
+  readonly from: Hex32;
+  /** The set rebuilt from the chain state the user confirmed. */
+  readonly agreedConfig: MidnightVerificationSetPin;
+  /** The participants as the chain now lists them. An owner the record did not hold carries the card the user verified. */
+  readonly participants: MidnightStoredParticipants;
+  /** Records of the new configuration, one at least for every owner the record did not hold. Records of the old configuration are dropped. */
+  readonly verifications: readonly MidnightOwnerVerification[];
+}
+
 export interface MidnightVaultListFilter {
   readonly status?: MidnightVaultStatus;
   readonly network?: MidnightVaultNetwork;
@@ -862,6 +912,12 @@ export interface MidnightVaultStore {
   /** Moves a candidate to accepted. The funding gates stay the caller's (`MidnightFundingBlock`). */
   accept(walletId: number, vaultId: Hex32, input?: { readonly verifications?: readonly MidnightOwnerVerification[] }): Promise<MidnightVaultRecord>;
   update(walletId: number, vaultId: Hex32, patch: MidnightVaultRecordPatch): Promise<MidnightVaultRecord>;
+  /**
+   * Replaces the agreed configuration of an accepted vault with one its user verified again
+   * (`MidnightVaultReverification`), with the participants and verification records that go with
+   * it, in one write. The deposit gate's `CONFIG_CHANGED` stays until this has run.
+   */
+  reverify(walletId: number, vaultId: Hex32, input: MidnightVaultReverification): Promise<MidnightVaultRecord>;
   /** Adds a request, or replaces the stored one with the same digest. */
   putRequest(walletId: number, vaultId: Hex32, request: MidnightStoredRequest): Promise<MidnightVaultRecord>;
   /** The next unused index for this seed and network (the keys library's counter rules), recorded as taken before it is returned. */
@@ -891,6 +947,8 @@ export function midnightVaultId(network: MidnightVaultNetwork, contractAddress: 
 /**
  * Why this wallet refuses to fund a vault (any deposit from it). Deposits above
  * `MIDNIGHT_FIRST_PAYOUT_DRILL_LIMIT` also wait for one threshold payout to have landed.
+ * `RECOVERY_PENDING`: guardians proposed new owners and the proposal can still apply; the contract
+ * would take the deposit, and anyone can apply a due recovery. Payouts are not affected.
  */
 export type MidnightFundingBlock =
   | 'NOT_ACCEPTED'
@@ -898,6 +956,7 @@ export type MidnightFundingBlock =
   | 'TEMPORARY'
   | 'UPGRADE_KEYS_OUT_OF_STEP'
   | 'NOT_VERIFIED_HERE'
+  | 'RECOVERY_PENDING'
   | 'FIRST_PAYOUT_PENDING'
   | 'UNKNOWN_BUILD';
 

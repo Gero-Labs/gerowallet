@@ -5,24 +5,34 @@
 import { describe, expect, it } from 'vitest';
 import type { MidnightApprovalFile, MidnightRequestFile, MidnightReviewContext } from '@/modules/gerovault/midnight/contracts';
 import { createMidnightVaultRequests } from './requests';
-import type { MidnightDecodedMaintenance } from './maintenance';
+import type { MidnightDecodedMaintenance, MidnightMaintenanceSpec } from './maintenance';
 import {
-  CONTRACT, GUARDIANS, NOW, OUTSIDER, OWNERS, chainState, committeeApproval, guardianApproval, hex, ownerApproval, ownerSet, reviewContext, vaultRecord, address,
+  GUARDIANS, NOW, OUTSIDER, OWNERS, chainState, committeeApproval, guardianApproval, hex, ownerApproval, ownerSet, reviewContext, vaultRecord, address,
 } from './__fixtures__/vault';
 
+// A stand-in for the ledger builder: every update signs the same data, and `faulty` replaces it
+// for one test. No request carries update bytes: each check rebuilds the update from the request.
 const DATA = new TextEncoder().encode('the update the committee signs');
-const updates = new Map<string, MidnightDecodedMaintenance>();
-const requests = createMidnightVaultRequests({ maintenance: { decode: async update => updates.get(update) } });
+const built = (spec: MidnightMaintenanceSpec): MidnightDecodedMaintenance => ({ contract: spec.contract, counter: spec.counter, body: spec.body, dataToSign: DATA });
+let faulty: ((spec: MidnightMaintenanceSpec) => MidnightDecodedMaintenance | undefined) | undefined;
+const requests = createMidnightVaultRequests({ maintenance: { rebuild: async spec => (faulty ? faulty(spec) : built(spec)) } });
+
+async function withFaulty<T>(rebuild: NonNullable<typeof faulty>, run: () => Promise<T>): Promise<T> {
+  faulty = rebuild;
+  try {
+    return await run();
+  } finally {
+    faulty = undefined;
+  }
+}
 
 const NEW = [OWNERS[0], OWNERS[1], OUTSIDER];
-updates.set('c001', { contract: CONTRACT, counter: '1', body: { inserts: [], removals: [], authority: { keys: NEW.map(o => o.upgrade.publicKey), threshold: 2 } }, dataToSign: DATA });
-updates.set('c002', { contract: CONTRACT, counter: '1', body: { inserts: [], removals: [], authority: null }, dataToSign: DATA });
 
 const create = (kind: 'payout' | 'propose-owners' | 'propose-recovery' | 'maintenance', context: MidnightReviewContext = reviewContext()): Promise<MidnightRequestFile> => {
   const expiry = NOW + 3600;
   if (kind === 'payout') return requests.createRequest('payout', { recipient: address(0x33), amount: '10' }, { ...context, expiry });
-  if (kind === 'propose-owners') return requests.createRequest('propose-owners', ownerSet(NEW, 2), { ...context, expiry, maintenance: 'c001' });
-  if (kind === 'maintenance') return requests.createRequest('maintenance', { inserts: [], removals: [], authority: null }, { ...context, expiry, maintenance: 'c002' });
+  if (kind === 'propose-owners') return requests.createRequest('propose-owners', ownerSet(NEW, 2), { ...context, expiry });
+  if (kind === 'maintenance') return requests.createRequest('maintenance', { inserts: [], removals: ['deposit'], authority: null }, { ...context, expiry });
   return requests.createRequest('propose-recovery', ownerSet([OUTSIDER], 1), { ...context, expiry });
 };
 
@@ -85,7 +95,15 @@ describe('an owner approval', () => {
     expect(await refusalsOf({ ...approval, upgrade: otherData }, request)).toEqual(['APPROVAL_UPGRADE_INVALID']);
   });
 
-  it('carries no upgrade signature where the request has no maintenance part', async () => {
+  it('needs the handover to rebuild as the request describes it before any upgrade signature counts', async () => {
+    const request = await create('propose-owners');
+    const approval = ownerApproval(OWNERS[1], request.digest, DATA);
+    expect(await withFaulty(() => undefined, () => refusalsOf(approval, request))).toEqual(['APPROVAL_UPGRADE_INVALID']);
+    expect(await withFaulty(spec => ({ ...built(spec), counter: '9' }), () => refusalsOf(approval, request))).toEqual(['APPROVAL_UPGRADE_INVALID']);
+    expect(await withFaulty(spec => ({ ...built(spec), contract: '33'.repeat(32) }), () => refusalsOf(approval, request))).toEqual(['APPROVAL_UPGRADE_INVALID']);
+  });
+
+  it('carries no upgrade signature where the request is not an owner change', async () => {
     const request = await create('payout');
     expect(await refusalsOf(ownerApproval(OWNERS[1], request.digest, DATA), request)).toEqual(['APPROVAL_MALFORMED']);
   });
@@ -127,5 +145,12 @@ describe('a committee approval', () => {
     const request = await create('maintenance');
     expect(await refusalsOf(committeeApproval(OUTSIDER, request.digest, DATA), request)).toEqual(['APPROVAL_NOT_A_SIGNER']);
     expect(await refusalsOf(committeeApproval(OWNERS[2], request.digest, new TextEncoder().encode('else')), request)).toEqual(['APPROVAL_SIGNATURE_INVALID']);
+  });
+
+  it('is refused when the update cannot be rebuilt as the request describes it', async () => {
+    const request = await create('maintenance');
+    const approval = committeeApproval(OWNERS[2], request.digest, DATA);
+    expect(await withFaulty(() => undefined, () => refusalsOf(approval, request))).toEqual(['APPROVAL_SIGNATURE_INVALID']);
+    expect(await withFaulty(spec => ({ ...built(spec), counter: '9' }), () => refusalsOf(approval, request))).toEqual(['APPROVAL_SIGNATURE_INVALID']);
   });
 });

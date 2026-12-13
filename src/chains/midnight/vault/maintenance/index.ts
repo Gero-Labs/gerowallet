@@ -1,10 +1,10 @@
 /**
  * Maintenance updates of a GeroVault Midnight contract on ledger 9 (`maintenanceUpdate.ts`), and
- * the requests part's decoder seam backed by it. Loads `@midnightntwrk/ledger-v9` (WASM): import
+ * the requests part's rebuilder seam backed by it. Loads `@midnightntwrk/ledger-v9` (WASM): import
  * it in the background, where requests are reviewed and signed.
  */
-import type { MidnightMaintenanceDecoder } from '@/shared/gerovault/midnight/requests/maintenance';
-import { decodeMidnightMaintenanceUpdate } from './maintenanceUpdate';
+import type { MidnightMaintenanceRebuilder } from '@/shared/gerovault/midnight/requests/maintenance';
+import { rebuildMidnightMaintenance } from './maintenanceUpdate';
 
 export {
   MIDNIGHT_MAINTENANCE_KEY_VERSION,
@@ -15,11 +15,13 @@ export {
   buildMidnightCommitteeHandover,
   buildMidnightCompletionUpdate,
   buildMidnightMaintenanceUpdate,
+  buildMidnightRequestMaintenance,
   decodeMidnightMaintenanceUpdate,
   midnightMaintenanceDataToSign,
   midnightOwnerCommittee,
   midnightVerifierKeySha256,
   readMidnightMaintenanceUpdate,
+  rebuildMidnightMaintenance,
   signedMidnightMaintenanceUpdate,
   type MidnightBuiltMaintenance,
   type MidnightMaintenanceErrorCode,
@@ -27,7 +29,10 @@ export {
   type MidnightOnChainCommittee,
 } from './maintenanceUpdate';
 
-/** The ledger 9 decoder `createMidnightVaultRequests({ maintenance })` takes. */
-export const midnightLedgerMaintenanceDecoder: MidnightMaintenanceDecoder = Object.freeze({
-  decode: async (update: string, network: Parameters<MidnightMaintenanceDecoder['decode']>[1]) => decodeMidnightMaintenanceUpdate(update, network),
+/**
+ * The ledger 9 rebuilder `createMidnightVaultRequests({ maintenance })` takes: every review,
+ * request and approval check builds the update itself, from the pinned build.
+ */
+export const midnightLedgerMaintenanceRebuilder: MidnightMaintenanceRebuilder = Object.freeze({
+  rebuild: rebuildMidnightMaintenance,
 });
