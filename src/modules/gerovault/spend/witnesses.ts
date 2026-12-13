@@ -29,7 +29,7 @@ import {
 } from '@/modules/gerovault/contracts';
 import { MAX_WITNESS_FILE_BYTES } from './constants';
 import { spendError } from './errors';
-import { transactionIdOf } from './bundle';
+import { checkBundleMessage, transactionIdOf } from './bundle';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
 import { participantByCredential, type VaultReadContext, type VaultSpendContext, type VaultSpendParticipant, signingRole } from './vaultSpendContext';
 
@@ -273,7 +273,8 @@ export function assembleTransaction(bundle: UnsignedTxBundle, context: VaultSpen
   const witness: Cardano.Witness = { signatures, scripts };
   const witnessSet = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
   // `[body, witness_set, true, null]`, with the body bytes untouched.
-  const tx = `84${bundle.bodyCbor}${witnessSet}f5f6`;
+  checkBundleMessage(bundle.bodyCbor, bundle.auxiliaryDataCbor);
+  const tx = `84${bundle.bodyCbor}${witnessSet}f5${bundle.auxiliaryDataCbor ?? 'f6'}`;
   if (transactionIdOf(tx) !== bundle.txId) spendError('NOT_AT_THRESHOLD', 'The assembled transaction is not the one signed');
   return tx;
 }

@@ -430,6 +430,9 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
       approvalContextFromKeys(keys.value, walletNetworkId, (unit) => ({ name: filters.truncate(unit), decimals: 0 }), {
         ownUtxos: provenOwnUtxos.value,
         deposits: approvalDepositsFrom(networkStore.epochParams),
+        // The bytes `tx` was decoded from: a public message is shown only when they hash to
+        // the body's commitment.
+        txCbor: request.value?.data?.tx,
         // The wallet's own Gero listings and the listing scripts, so a transaction that spends
         // one or creates one is called out (never gated on the isNftMarketEnabled flag).
         market: approvalMarketContext(

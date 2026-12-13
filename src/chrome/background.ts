@@ -498,6 +498,8 @@ if (!isBeta) {
 // the browser language through the selector's normal storage path.
 addWorkerInstalledHandler((details) => {
   void clearRetiredOwnershipPairing(details.reason);
+  // Older versions persisted a four-hour alarm with no refresh handler.
+  if (details.reason === 'update') void chrome.alarms.clear('refreshStakingPools');
   // Install cohort and installed/updated; nothing is sent until a wallet page opens.
   void usageWorker.noteInstall(details.reason, details.previousVersion);
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());

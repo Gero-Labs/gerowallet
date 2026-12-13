@@ -9,7 +9,7 @@ import { roundHalfEven, scaleQuantity, subtractDecimals, sumDecimals } from './t
 import { isOneWay, matchesFilter, summarize, taxRows } from './taxSummary';
 import { poolIdText } from './taxDisplay';
 import nexusPage from './__fixtures__/nexusTaxPage.json';
-import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, koinlyTaxCsv, nexusTaxCsv, taxFileName } from './taxCsv';
+import { KOINLY_TAX_HEADER, NEXUS_TAX_CSV_HEADER, koinlyTaxCsv, nexusTaxCsv, taxCsvFile, taxFileName } from './taxCsv';
 import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, page, POOL_HEX, usdmLeg, VAULT_STAKE } from './__fixtures__/taxFixtures';
 
 const read = (raw: Record<string, unknown>): TaxPage => readTaxPage(raw);
@@ -416,6 +416,33 @@ describe('taxCsv', () => {
     expect(lines[5].split(',')[13]).toBe('371.48');
     expect(lines[7]).toContain(",'-HYP,");
     expect(lines[7]).toContain(',DIRECT_SWAP,Minswap;Splash,');
+  });
+
+  it('exports public messages by transaction and wallet, independently of owner notes', () => {
+    const wrapped = 'a'.repeat(60) + ' ';
+    const metadata = { wallet: VAULT_STAKE, publicMessages: new Map([[hash(4), ['=2+2', wrapped, 'Funding']]]) };
+    const nexus = nexusTaxCsv(events, 'GBP', metadata);
+    expect(nexus.split('\r\n')[0]).toBe([...NEXUS_TAX_CSV_HEADER, 'public_message'].join(','));
+    expect(nexus.split(`"'=2+2\n${wrapped}Funding"`)).toHaveLength(3);
+    expect(koinlyTaxCsv(events, 'GBP', VAULT_STAKE, metadata)).toContain(`CIP-20 · =2+2\n${wrapped}Funding`);
+    expect(nexusTaxCsv(events, 'GBP', { ...metadata, wallet: 'other' })).not.toContain('Funding');
+  });
+
+  it('preserves multi-leg and trade data with quoted metadata, including multiline memos', () => {
+    const metadata = { wallet: VAULT_STAKE, byTx: new Map([
+      [hash(4), { memo: '=test,"A"\r\nQ1', reference: '+INV-42', tags: ['rent'] }],
+      [hash(5), { memo: 'Swap #exchange' }],
+    ]) };
+    const nexus = taxCsvFile('nexus', events, 'GBP', VAULT_STAKE, metadata);
+    expect(nexus.rowCount).toBe(8);
+    expect(nexus.text.split('"\u0027=test,""A""\r\nQ1",\u0027+INV-42,,rent\r\n')).toHaveLength(3);
+    const koinly = taxCsvFile('koinly', events, 'GBP', VAULT_STAKE, metadata);
+    expect(koinly.rowCount).toBe(6);
+    expect(koinly.text.match(/INV-42/g)).toHaveLength(2);
+    expect(koinly.text).toContain('TRADE · -HYP · Swap #exchange');
+    expect(koinly.text).toContain(',reward,REWARD epoch 552,');
+    expect(nexusTaxCsv(events, 'GBP')).not.toMatch(/INV-42|#exchange/);
+    expect(koinlyTaxCsv(events, 'GBP', VAULT_STAKE)).not.toMatch(/INV-42|#exchange/);
   });
 
   it('writes Koinly rows: rewards labelled, withdrawals left out, a swap on one row, tokens by unit', () => {

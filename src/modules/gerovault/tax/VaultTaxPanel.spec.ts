@@ -9,6 +9,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import type { TaxTransport, TaxTransportRequest, TaxTransportResponse } from '@/modules/tax/taxClient';
 import { clearTaxCache } from '@/modules/tax/useTax';
+import { GEROVAULT_PROPOSAL_CLIENT, type NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import VaultTaxPanel from './VaultTaxPanel.vue';
 import { vaultStakeAddress } from './taxVaults';
 import { adaLeg, event, hash, hoskyLeg, OTHER_STAKE, ownedBy, page, usdmLeg } from '@/modules/tax/__fixtures__/taxFixtures';
@@ -58,6 +59,7 @@ function mountPanel(options: { network?: string; answers?: TaxTransportResponse[
   const transport = options.transport ?? made.transport;
   const requests = made.requests;
   const save = vi.fn();
+  const addNote = vi.fn();
   const wrapper = mount(VaultTaxPanel, {
     props: {
       record: { vaultId: 'ab'.repeat(32), network: (options.network ?? 'mainnet') as 'mainnet', name: 'Ops treasury', stakeScriptHash: STAKE_HASH },
@@ -68,11 +70,19 @@ function mountPanel(options: { network?: string; answers?: TaxTransportResponse[
       save,
       debounceMs: options.debounceMs ?? 0,
     },
-    global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } },
+    global: {
+      plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) },
+      provide: { [GEROVAULT_PROPOSAL_CLIENT as symbol]: { addNote } },
+    },
     attachTo: document.body,
   });
-  return { wrapper, requests, transport, save };
+  return { wrapper, requests, transport, save, addNote };
 }
+
+const depositNote: NoteView = {
+  txId: hash(1), noteId: 'n1', credential: 'owner1', deviceId: 'device1', at: NOW, mine: false, proof: 'signed',
+  text: 'March funding #grant', reference: 'INV-42',
+};
 
 describe('VaultTaxPanel', () => {
   it('asks nothing for a vault off mainnet, and leads back to the ledger', async () => {
@@ -136,6 +146,32 @@ describe('VaultTaxPanel', () => {
     expect(detail.text()).toContain('old price');
     expect(detail.text()).toContain('Several assets moved in one direction');
     expect(detail.text()).toContain(`${hash(160)}:stake17`);
+  });
+
+  it('shows and adds metadata on deposits without sending it to Nexus or changing the tax read', async () => {
+    const { wrapper, requests, addNote } = mountPanel();
+    await flushPromises();
+    const amount = wrapper.get('[data-test="tax-tile-received"]').text();
+    await wrapper.setProps({ notes: new Map([[hash(1), [depositNote]]]), ownerName: () => 'Dana', walletId: 7 });
+    const deposit = wrapper.findAll('[data-test="tax-row-received"]').find(r => r.text().includes('#grant'))!;
+    expect(deposit.text()).toContain('INV-42');
+    await deposit.trigger('click');
+    const detail = wrapper.get('[data-test="tax-metadata"]');
+    expect(detail.text()).toContain('March funding');
+    expect(detail.text()).toContain('Dana');
+    expect(detail.find('[data-test="vault-history-add-note"]').exists()).toBe(false);
+    await wrapper.setProps({ canAddNote: true });
+    await detail.get('[data-test="vault-history-add-note"]').trigger('click');
+    await detail.get('[data-test="vault-history-note-tags"] input').setValue('Q1');
+    await detail.get('[data-test="vault-history-note-form"]').trigger('submit');
+    await flushPromises();
+    expect(addNote).toHaveBeenCalledWith(7, 'ab'.repeat(32), { txId: hash(1), text: '#Q1' });
+    expect(wrapper.emitted('note-added')).toHaveLength(1);
+    expect(wrapper.get('[data-test="tax-tile-received"]').text()).toBe(amount);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests)).not.toMatch(/funding|grant|INV-42|Studio Nine|Dana/);
+    await wrapper.get('[data-test="tax-row-reward"]').trigger('click');
+    expect(wrapper.find('[data-test="tax-metadata"]').exists()).toBe(false);
   });
 
   it('waits when prices are not ready, and asks again at once on Try now', async () => {
@@ -239,6 +275,85 @@ describe('VaultTaxPanel', () => {
     const [koinly, koinlyName] = save.mock.calls[1] as [Uint8Array, string];
     expect(new TextDecoder().decode(koinly).split('\r\n')[0]).toBe('Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Net Worth Amount,Net Worth Currency,Label,Description,TxHash');
     expect(koinlyName).toMatch(/-koinly\.csv$/);
+  });
+
+  it('shows the public deposit message and exports it without disclosing private owner notes', async () => {
+    const { wrapper, save } = mountPanel();
+    await wrapper.setProps({
+      ledger: new Map([[hash(1), { publicMessage: ['Public funding'] }]]),
+      notes: new Map([[hash(1), [depositNote]]]),
+    });
+    await flushPromises();
+    await wrapper.findAll('[data-test="tax-row-received"]').find(row => row.text().includes('#grant'))!.trigger('click');
+    expect(wrapper.get('[data-test="public-message"]').text()).toContain('Public funding');
+    await wrapper.get('[data-test="tax-download"]').trigger('click');
+    await flushPromises();
+    document.body.querySelector<HTMLButtonElement>('[data-test="tax-export-download"]')!.click();
+    await flushPromises();
+    const file = new TextDecoder().decode(save.mock.calls[0][0]);
+    expect(file.split('\r\n')[0]).toMatch(/,toWallet,public_message$/);
+    expect(file).toContain('Public funding');
+    expect(file).not.toMatch(/March funding|#grant|Studio Nine|INV-42/);
+  });
+
+  it('adds owner metadata only to opted-in tax files, with a fresh choice per download', async () => {
+    const { wrapper, save } = mountPanel();
+    await wrapper.setProps({
+      proposals: new Map([[hash(40), { proposalId: 'p1', memo: 'Rent #office', reference: 'PO-5', signed: [] }]]),
+      notes: new Map([[hash(1), [depositNote]]]), ownerName: () => 'Dana',
+    });
+    await flushPromises();
+    for (const format of ['nexus', 'koinly']) {
+      await wrapper.get('[data-test="tax-download"]').trigger('click');
+      await flushPromises();
+      const control = document.body.querySelector<HTMLInputElement>('[data-test="tax-export-metadata"] input')!;
+      expect(control.checked).toBe(false);
+      control.click();
+      document.body.querySelector<HTMLButtonElement>(`[data-test="tax-export-format-${format}"]`)!.click();
+      await flushPromises();
+      document.body.querySelector<HTMLButtonElement>('[data-test="tax-export-download"]')!.click();
+      await flushPromises();
+      const file = new TextDecoder().decode(save.mock.calls.at(-1)![0] as Uint8Array);
+      expect(file).toContain('March funding #grant');
+      expect(file).toContain('Dana');
+      expect(file).toContain('INV-42');
+      expect(file).toContain('Rent #office');
+      expect(file).toContain('PO-5');
+      expect(file).not.toMatch(/device1|owner1/);
+      if (format === 'nexus') {
+        expect(file.split('\r\n')[0]).toMatch(/,memo,reference,notes,tags$/);
+        expect(file.split('\r\n')[1]).toContain(',INV-42,');
+        expect(file.split('\r\n')[1]).toMatch(/,grant$/);
+      } else {
+        expect(file.split('\r\n')[0]).toMatch(/,Label,Description,TxHash$/);
+        expect(file).toContain('SEND · Rent #office · PO-5');
+      }
+    }
+  });
+
+  it('does not annotate another vault’s side of the same transaction in a combined read', async () => {
+    const answers = [...fullYear.map(ok), ok(page([
+      event(40, 'SEND', [adaLeg('out', 1_000_000, '0.5')]),
+      event(40, 'RECEIVE', [adaLeg('in', 1_000_000, '0.5')], { wallet: OTHER_STAKE, id: `${hash(40)}:${OTHER_STAKE}:main` }),
+    ]))];
+    const { wrapper, save } = mountPanel({ answers, others: [{ vaultId: 'other', name: 'Petty cash', stakeAddress: OTHER_STAKE }] });
+    await flushPromises();
+    wrapper.findAllComponents(VSelect)[3].vm.$emit('update:modelValue', ['other']);
+    await flushPromises();
+    const other = wrapper.get('[data-test="tax-row-received"]');
+    expect(other.text()).not.toContain('Studio Nine');
+    await other.trigger('click');
+    expect(wrapper.find('[data-test="tax-metadata"]').exists()).toBe(false);
+    await wrapper.get('[data-test="tax-download"]').trigger('click');
+    await flushPromises();
+    document.body.querySelector<HTMLInputElement>('[data-test="tax-export-metadata"] input')!.click();
+    await flushPromises();
+    document.body.querySelector<HTMLButtonElement>('[data-test="tax-export-download"]')!.click();
+    await flushPromises();
+    const [, sent, received] = new TextDecoder().decode(save.mock.calls[0][0] as Uint8Array).split('\r\n');
+    expect(sent).toContain('Studio Nine');
+    expect(received).toContain(OTHER_STAKE);
+    expect(received).not.toContain('Studio Nine');
   });
 
   it('aborts the read a new window replaces, request included, and shows only the new one', async () => {

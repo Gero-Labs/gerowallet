@@ -433,3 +433,73 @@ describe('CIP-113 registry check', () => {
     expect(walletStore.programmableTokens[SPAM]).toMatchObject({ cip113Registered: false, verified: false });
   });
 });
+
+/**
+ * A worker that starts again with the same Cardano wallet keeps what it restored from the store
+ * cache through login (keepsRestoredWallet -> resumeRestoredWallet) instead of emptying it. Login
+ * then has to replace everything that came from UTxOs itself, also when the wallet's database has
+ * none of them to give: that state (a failed or interrupted write) must not leave the previous
+ * worker's set, or values read back from chrome.storage.local, in the store.
+ */
+describe('a resumed login whose wallet database holds no complete UTxO set', () => {
+  const restored = () => ({
+    utxos: [JSON.parse(JSON.stringify(spendableUtxo(), (_key, value) => (typeof value === 'bigint' ? value.toString() : value)))],
+    collateral: { planted: true },
+    tokens: { lovelace: { unit: 'lovelace', quantity: '10000000' } },
+    collections: { policy: { name: 'restored' } },
+    programmableTokens: { [TOKEN]: { quantity: '7' } },
+    programmableLockedLovelace: '4000000',
+    programmableLockedLovelaceOutsideStake: '1000000',
+    dappStaked: { unit: { quantity: '1' } },
+    dappStakedLockedLovelace: '2000000',
+    listedListings: [{ ref: `${'3'.repeat(64)}#0` }],
+    unconfirmedFunds: { count: 1, lovelace: '5000000', units: [] },
+    transactions: [{ tx_hash: 'kept' }],
+  });
+
+  beforeEach(() => {
+    WalletStore.clearForWalletSwitch();
+  });
+
+  it('empties every field that came from UTxOs when there are no rows, and keeps the history', async () => {
+    const bg = bootWallet(makeWallet());
+    Object.assign(walletStore, restored());
+
+    WalletStore.resumeRestoredWallet();
+    await loginFromCache(bg);
+
+    expect(walletStore.utxos).toEqual([]);
+    expect(walletStore.collateral).toBeNull();
+    expect(walletStore.tokens).toEqual({});
+    expect(walletStore.collections).toEqual({});
+    expect(walletStore.programmableTokens).toEqual({});
+    expect(walletStore.programmableLockedLovelace).toBe('0');
+    expect(walletStore.programmableLockedLovelaceOutsideStake).toBe('0');
+    expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
+    expect(walletStore.listedListings).toEqual([]);
+    expect(walletStore.unconfirmedFunds).toEqual({ count: 0, lovelace: '0', units: [] });
+    expect(walletStore.transactions).toEqual([{ tx_hash: 'kept' }]);
+  });
+
+  it('empties the halves a cache from before the partition was persisted cannot restore', async () => {
+    const wallet = makeWallet();
+    const db = await getDb(wallet.id);
+    await db.table('utxos').bulkPut(serializeUtxoRows([spendableUtxo()], 'spendable').map(({ partition: _partition, ...row }) => row));
+    const bg = bootWallet(wallet);
+    Object.assign(walletStore, restored());
+
+    WalletStore.resumeRestoredWallet();
+    await loginFromCache(bg);
+
+    expect(walletStore.utxos).toHaveLength(1);
+    expect(typeof walletStore.utxos[0][1].value.coins).toBe('bigint');
+    expect(walletStore.programmableTokens).toEqual({});
+    expect(walletStore.programmableLockedLovelace).toBe('0');
+    expect(walletStore.programmableLockedLovelaceOutsideStake).toBe('0');
+    expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
+    expect(walletStore.listedListings).toEqual([]);
+    expect(walletStore.transactions).toEqual([{ tx_hash: 'kept' }]);
+  });
+});

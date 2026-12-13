@@ -74,7 +74,7 @@ const props = withDefaults(defineProps<{
 
 const units = computed(() => props.value.tokens.map(t => `${t.policyId}${t.assetNameHex}`));
 const { meta } = useVaultAssetMeta(() => units.value);
-const { allTokens } = useMarketData();
+const { getTokenByUnit } = useMarketData();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 const fiat: FiatFormat = { convert: usd => convertFiat(usd), get symbol() { return getCurrencySymbol(); } };
 
@@ -97,7 +97,7 @@ const lines = computed(() => props.value.tokens.map((token, i) => {
   const unit = `${token.policyId}${token.assetNameHex}`;
   const info = meta.value.get(unit);
   const nft = isVaultNft(token.quantity, info);
-  const market = allTokens.value.find(m => m.unit === unit);
+  const market = getTokenByUnit(unit);
   const registry = (tokenMetadataStore.tokens as Record<string, { verified?: boolean } | undefined>)[unit];
   const decimals = info?.decimals;
   const name = displayLabel(info?.name ?? (tokenName(token) || unit.slice(0, 16)));
@@ -127,7 +127,7 @@ const lines = computed(() => props.value.tokens.map((token, i) => {
 
 /** USD for the whole value at Gero's prices, or null when ADA or any token has no price. */
 const worthUsd = computed(() => {
-  const ada = allTokens.value.find(m => m.unit === 'lovelace')?.price ?? 0;
+  const ada = getTokenByUnit('lovelace')?.price ?? 0;
   if (!ada) return null;
   let usd = props.showAda ? (Number(props.value.lovelace) / 1e6) * ada : 0;
   for (const line of lines.value) {

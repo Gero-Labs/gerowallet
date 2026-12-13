@@ -122,7 +122,7 @@ export async function signVaultBundleOnKeystone(
   let witnesses: { role: VaultWitnessRole; vkey: string; signature: string }[];
   try {
     // Before BEGIN: a body the firmware cannot read never uses the allowance.
-    const { request, requestId } = vaultSignRequest({ txCbor: vaultTxForDevice(plan.bodyCbor), xfp, signers });
+    const { request, requestId } = vaultSignRequest({ txCbor: vaultTxForDevice(plan.bodyCbor, input.bundle.auxiliaryDataCbor), xfp, signers });
     await call(deps.send, MessageTypes.GEROVAULT_KEYSTONE_SIGN_BEGIN, { walletId: input.walletId, vaultId: input.vaultId, txId: plan.txId });
     const answer = await deps.ask({
       step: 'sign',

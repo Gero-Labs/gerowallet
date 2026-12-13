@@ -44,7 +44,7 @@
 <!--        :disabled="true"-->
 <!--      />-->
 
-      <v-window v-model="tab" class="transparent" style="overflow: visible">
+      <v-window v-model="tab" class="transparent settings-tabs" style="overflow: visible">
         <ProfileTab @close="$emit('close')" />
 <!--        <PasswordTab />-->
         <CollateralTab />

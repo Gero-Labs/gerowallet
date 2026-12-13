@@ -25,6 +25,11 @@ export interface StoreCacheEntry {
   /** The field serialized exactly as it is broadcast to the UI contexts. */
   json: string;
   savedAt: number;
+  /**
+   * Fingerprint of `scope` and `json` (StorePersister), written with them so a reader need not hash a
+   * multi-MB string again. Absent on entries written before it existed.
+   */
+  fp?: string;
 }
 
 class StoreCacheDb extends Dexie {

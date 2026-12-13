@@ -192,9 +192,9 @@
           </template>
         </div>
 
-        <!-- Buy vs Sell Volume (Cardano DEX data only) -->
+        <!-- Order flow where the flows route answers, else the buy-vs-sell bar (Cardano DEX data only) -->
         <div class="pt-2">
-          <BuySellVolume
+          <TokenOrderFlow
             v-if="tokenPolicyId && tokenAssetName"
             :policy-id="tokenPolicyId"
             :asset-name="tokenAssetName"
@@ -220,6 +220,11 @@
           <v-tab value="swap">{{ $t('market.swap') }}</v-tab>
           <v-tab value="depth">{{ $t('market.depth') }}</v-tab>
           <v-tab v-if="token.unit !== 'lovelace'" value="markets">{{ $t('market.markets') }}</v-tab>
+          <!-- Shown only when the token's metadata or price row has something to add. -->
+          <v-tab v-if="aboutTabShown" value="about">{{ $t('tokenInsights.aboutTab') }}</v-tab>
+          <!-- Shown only once their routes answer (not deployed yet = never shown). -->
+          <v-tab v-if="holdersTabShown" value="holders">{{ $t('market.holders') }}</v-tab>
+          <v-tab v-if="ordersTabShown" value="orders">{{ $t('tokenInsights.ordersTab') }}</v-tab>
         </v-tabs>
 
         <!-- Swap tab -->
@@ -257,7 +262,7 @@
           <div class="token-info-grid mt-4">
             <div class="info-item" v-for="stat in compactStats" :key="stat.label">
               <span class="info-label">{{ stat.label }}</span>
-              <span class="info-value">
+              <span class="info-value" :class="{ 'info-value--extreme': stat.extreme }" :title="stat.hint">
                 {{ stat.value }}
               </span>
             </div>
@@ -265,12 +270,18 @@
 
           <!-- Policy ID row -->
           <div v-if="tokenPolicyId" class="policy-row mt-2">
-            <div class="d-flex align-center" style="gap: 4px">
-              <v-icon size="x-small" :color="token.policyLocked ? 'success' : 'error'">
+            <!-- Locked / open only when the price feed said so (policyLockKnown); otherwise
+                 no claim either way. -->
+            <div class="d-flex align-center" style="gap: 4px" data-testid="policy-lock">
+              <v-icon v-if="token.policyLockKnown" size="x-small" :color="token.policyLocked ? 'success' : 'error'">
                 {{ token.policyLocked ? 'mdi-lock' : 'mdi-lock-open-variant' }}
               </v-icon>
               <span class="info-label">{{ $t('market.policy') }}</span>
-              <span class="text-caption" :style="{ color: token.policyLocked ? 'var(--g-success)' : 'var(--g-error)' }">
+              <span
+                v-if="token.policyLockKnown"
+                class="text-caption"
+                :style="{ color: token.policyLocked ? 'var(--g-success)' : 'var(--g-error)' }"
+              >
                 {{ token.policyLocked ? $t('market.locked') : $t('market.open') }}
               </span>
             </div>
@@ -314,24 +325,46 @@
 
         <!-- Depth tab (Cardano DEX data only) -->
         <div v-else-if="rightTab === 'depth'" key="depth">
-          <div style="display: flex; flex-direction: column; gap: 12px">
-            <DepthChart
-              v-if="tokenPolicyId && tokenAssetName"
-              :policy-id="tokenPolicyId"
-              :asset-name="tokenAssetName"
-              style="max-height: 200px"
-            />
-            <OrderBookTable
-              v-if="tokenPolicyId && tokenAssetName"
-              :policy-id="tokenPolicyId"
-              :asset-name="tokenAssetName"
-            />
-          </div>
+          <TokenDepthPanel
+            v-if="tokenPolicyId && tokenAssetName"
+            :policy-id="tokenPolicyId"
+            :asset-name="tokenAssetName"
+          />
         </div>
 
         <!-- Markets tab (cross-DEX price comparison) -->
         <div v-else-if="rightTab === 'markets'" key="markets">
           <CrossDexPrices :asset-id="token.unit" />
+        </div>
+
+        <!-- About tab: category, description, links, supply (issuer metadata is untrusted), news -->
+        <div v-else-if="rightTab === 'about' && aboutTabShown" key="about">
+          <TokenAboutTab
+            :profile="tokenProfile"
+            :withheld="tokenProfileWithheld"
+            :news="tokenNews"
+            :format-usd="formatUsdInCurrency"
+          />
+        </div>
+
+        <!-- Holders tab: most active traders and top holders -->
+        <div v-else-if="rightTab === 'holders'" key="holders">
+          <TokenHoldersTab
+            :traders="topTraders"
+            :traders-state="tradersState"
+            :holders="topHolders"
+            :holders-state="holdersState"
+          />
+        </div>
+
+        <!-- Orders tab: the wallet's own DEX orders for this token, read-only -->
+        <div v-else-if="rightTab === 'orders'" key="orders">
+          <TokenOrdersTab
+            :orders="ownOrders"
+            :unit="token.unit"
+            :ticker="token.ticker"
+            :decimals="token.decimalsUnknown ? null : token.decimals"
+          />
         </div>
         </transition>
       </div>
@@ -356,15 +389,16 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { useWatchlist } from '@/modules/market/composables/useWatchlist';
 import { useMarketData, type MarketToken, type CandlestickDataPoint } from '@/modules/market/composables/useMarketData';
 import TechnicalAnalysisChart from './TechnicalAnalysisChart.vue';
-import OrderBookTable from './OrderBookTable.vue';
-import DepthChart from './DepthChart.vue';
+import TokenDepthPanel from './TokenDepthPanel.vue';
+import TokenHoldersTab from './TokenHoldersTab.vue';
+import TokenOrdersTab from './TokenOrdersTab.vue';
 import GeroSwapEmbed from '@/modules/swap/components/GeroSwapEmbed.vue';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
 import DappStakedBreakdown from '@/shared/components/DappStakedBreakdown.vue';
 import { isWoundDown } from '@/shared/utils/tokenSunset';
 import RecentTrades from './RecentTrades.vue';
-import BuySellVolume from './BuySellVolume.vue';
+import TokenOrderFlow from './TokenOrderFlow.vue';
 import CrossDexPrices from './CrossDexPrices.vue';
 import { useWalletPnl } from '@/modules/market/composables/useWalletPnl';
 import { priceStore } from '@/stores/priceStore';
@@ -380,6 +414,12 @@ import { getDustPending } from '@/shared/composables/useDustPending';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { PANEL_MIN_WIDTH, maxPanelWidth, useResizablePanel } from '@/modules/market/composables/useResizablePanel';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
+import { FOUR_HOUR_TIMEFRAME, TOKEN_CHART_TIMEFRAMES, loadFourHourCandles } from '@/modules/market/composables/useTokenCandles';
+import { useTokenHolders } from '@/modules/market/composables/useTokenHolders';
+import { useTokenOrders } from '@/modules/market/composables/useTokenOrders';
+import { useTokenProfile } from '@/modules/market/composables/useTokenProfile';
+import { useTokenNews } from '@/modules/market/composables/useTokenNews';
+import TokenAboutTab from './TokenAboutTab.vue';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const chainLogo = computed(() =>
@@ -550,12 +590,30 @@ const tokenAssetName = computed(() => {
 });
 const activeIndicators = ref<string[]>(['vol']);
 
-const timeframeOptions = [
-  { value: '15m', label: '15m' },
-  { value: '1h', label: '1H' },
-  { value: '1d', label: '1D' },
-  { value: '1w', label: '1W' },
-];
+const timeframeOptions = TOKEN_CHART_TIMEFRAMES;
+
+// Holders and Orders tabs (Cardano DEX data only): each shows once its route answers.
+const {
+  traders: topTraders, tradersState, holders: topHolders, holdersState, tabVisible: holdersTabVisible,
+} = useTokenHolders(tokenPolicyId, tokenAssetName);
+const ownOrdersUnit = computed(() => (tokenPolicyId.value && tokenAssetName.value ? props.token.unit : ''));
+const { orders: ownOrders, tabVisible: ordersTabVisible, reload: reloadOwnOrders } = useTokenOrders(ownOrdersUnit);
+const holdersTabShown = computed(() => !!tokenPolicyId.value && holdersTabVisible.value);
+const ordersTabShown = computed(() => !!tokenPolicyId.value && ordersTabVisible.value);
+// About tab: nothing is fetched for ADA (no unit) or off a Cardano wallet.
+const {
+  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: profileTabVisible,
+} = useTokenProfile(computed(() => props.token.unit), computed(() => !!props.token.verified));
+// News from the project's own channels (mainnet only) also opens the tab, once it has a headline.
+const { items: tokenNews, hasNews: tokenHasNews } = useTokenNews(computed(() => props.token.unit));
+const aboutTabShown = computed(() => profileTabVisible.value || tokenHasNews.value);
+// A tab that goes away while open (its token changed under it) falls back to Swap.
+watch([holdersTabShown, ordersTabShown, aboutTabShown], ([holders, orders, about]) => {
+  if ((rightTab.value === 'holders' && !holders) || (rightTab.value === 'orders' && !orders)
+    || (rightTab.value === 'about' && !about)) rightTab.value = 'swap';
+});
+// Orders change as the user trades: read them again each time the tab is opened.
+watch(rightTab, tab => { if (tab === 'orders') void reloadOwnOrders(); });
 
 function toggleIndicator(value: string) {
   const idx = activeIndicators.value.indexOf(value);
@@ -611,11 +669,10 @@ async function loadCandles() {
   candlesLoading.value = true;
 
   try {
-    const result = await getTokenCandles(
-      props.token.unit === 'lovelace' ? 'lovelace' : props.token.unit,
-      selectedTimeframe.value,
-      candleCurrency(),
-    );
+    const unit = props.token.unit === 'lovelace' ? 'lovelace' : props.token.unit;
+    const result = selectedTimeframe.value === FOUR_HOUR_TIMEFRAME
+      ? await loadFourHourCandles(unit, candleCurrency())
+      : await getTokenCandles(unit, selectedTimeframe.value, candleCurrency());
     if (requestId === candleRequestId) {
       candles.value = result;
     }
@@ -630,7 +687,28 @@ async function loadCandles() {
 loadCandles();
 
 // Compact stats for the right column grid (removed liquidity, kept essentials)
-const compactStats = computed(() => {
+interface CompactStat {
+  label: string;
+  value: string;
+  /** RSI at an extreme: emphasised as the market table does (marketTableMetrics.rsiZone). */
+  extreme?: boolean;
+  hint?: string;
+}
+
+/** The 1h RSI tile, only when the RSI route stamped a figure on the token. */
+function rsiStat(tok: MarketToken): CompactStat[] {
+  const rsi = tok.rsi1h;
+  if (typeof rsi !== 'number' || !Number.isFinite(rsi)) return [];
+  const zone = rsiZone(rsi);
+  return [{
+    label: t('market.rsi'),
+    value: rsi.toFixed(0),
+    extreme: zone !== null,
+    hint: zone === 'overbought' ? t('market.rsiOverbought') : zone === 'oversold' ? t('market.rsiOversold') : t('market.rsiTooltip'),
+  }];
+}
+
+const compactStats = computed<CompactStat[]>(() => {
   const tok = props.token;
   const sym = currencySymbol.value;
   return [
@@ -641,8 +719,21 @@ const compactStats = computed(() => {
       label: t('market.verified'),
       value: tok.verified ? '✓' : t('market.no'),
     },
+    ...(tok.unit === 'lovelace' ? [] : [{ label: t('tokenInsights.organicVolume'), value: organicVolumeShare(tok) }]),
+    ...rsiStat(tok),
   ];
 });
+
+/** A USD amount in the selected currency, as the stats tiles show it (the About tab's FDV). */
+function formatUsdInCurrency(usd: number): string {
+  return currencySymbol.value + formatCompact(convertUsd(usd));
+}
+
+/** Share of the 24h volume that is organic (arbitrage left out); N/A without a volume. */
+function organicVolumeShare(tok: MarketToken): string {
+  const share = organicShareOf(tok.organicVolume24h, tok.volume24h);
+  return share == null ? t('market.na') : formatPercentOfFraction(share) + '%';
+}
 
 function toggleWatch(unit: string) {
   toggleWatchlist(unit);
@@ -684,6 +775,8 @@ function formatPnlSigned(adaValue: number): string {
 }
 
 import { formatPriceRaw, formatPrice, formatCompact, formatSignedChange } from '@/modules/market/utils/formatters';
+import { formatPercentOfFraction } from '@/shared/utils/format';
+import { organicShareOf, rsiZone } from '@/modules/market/utils/marketTableMetrics';
 
 // Market tokens are Cardano-native. ADA itself has no fingerprint, so it gets
 // no link.
@@ -799,7 +892,7 @@ watch(selectedCurrency, () => {
 .swap-shell {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in, var(--g-r-card));
   padding: 10px;
 }
 
@@ -946,7 +1039,7 @@ watch(selectedCurrency, () => {
   gap: 2px;
   padding: 7px 9px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   transition: border-color var(--g-dur-fast) ease, background-color var(--g-dur-fast) ease;
 }
 
@@ -971,11 +1064,16 @@ watch(selectedCurrency, () => {
   font-variant-numeric: tabular-nums;
 }
 
+/* RSI at or below 30 / at or above 70: the market table's emphasis. */
+.info-value--extreme {
+  color: var(--g-warning);
+}
+
 /* ═══ Policy row ═══ */
 .policy-row {
   padding: 6px 8px;
   background: var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
 }
 
 .policy-id {
@@ -1072,7 +1170,7 @@ watch(selectedCurrency, () => {
   align-items: center;
   gap: 2px;
   background: var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   padding: 2px;
   width: fit-content;
 }
@@ -1099,7 +1197,7 @@ watch(selectedCurrency, () => {
 
 .chart-no-data {
   @include g-glass-tier(false);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in, var(--g-r-control));
   border: 1px solid var(--g-hairline-1);
 }
 </style>

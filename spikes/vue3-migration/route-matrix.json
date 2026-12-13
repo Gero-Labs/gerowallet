@@ -87,7 +87,7 @@
           "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "note": "Redirect to the dashboard's market view (/?view=all)."
+      "note": "Redirect to the dashboard's market view (/?view=market)."
     },
     "options:/swap": {
       "checks": [

@@ -1,6 +1,7 @@
 <template>
   <TaxPanel
     subject="account"
+    :metadata="metadata"
     :wallet="wallet"
     :others="together.offered"
     :together-hint="together.unproved > 0 ? t('tax.account.togetherHint') : undefined"
@@ -47,6 +48,8 @@ import { displayLabel } from '@/shared/gerovault';
 import { walletDisplayName } from '@/shared/utils/walletAccount';
 import { getRewardAddress } from '@/chrome/serialization';
 import { walletStore } from '@/stores/walletStore';
+import { readPublicMessage } from '@/shared/utils/cip20';
+import type { TaxMetadata } from './taxCsv';
 import { geroStore } from '@/stores/geroStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { WalletType, type Wallet } from '@/models/types';
@@ -102,6 +105,17 @@ const wallet = computed<TaxOwnWallet>(() => {
     network: taxNetworkOf(w),
     stakeAddress: ownStake.value,
   };
+});
+
+const metadata = computed<TaxMetadata | undefined>(() => {
+  const stake = ownStake.value;
+  if (!stake) return undefined;
+  const publicMessages = new Map<string, readonly string[]>();
+  for (const tx of walletStore.transactions ?? []) {
+    const lines = readPublicMessage(tx.auxiliaryData?.blob);
+    if (lines && typeof tx.id === 'string') publicMessages.set(tx.id.toLowerCase(), lines);
+  }
+  return { wallet: stake, publicMessages };
 });
 
 // The logged wallet's accepted mainnet vaults: a script stake address needs no proof.

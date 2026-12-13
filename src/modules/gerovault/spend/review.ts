@@ -347,7 +347,7 @@ export async function reviewBundle(bundle: UnsignedTxBundle, context: VaultReadC
   if (bundle.vaultId !== context.vaultId || bundle.network !== context.network) {
     return { status: 'refused', txId: bundle.txId, refusals: [{ code: 'bundle_other_vault', path: 'bundle' }] };
   }
-  const decoded = await decodeVaultTransaction(unsignedTransaction(bundle.bodyCbor), {
+  const decoded = await decodeVaultTransaction(unsignedTransaction(bundle.bodyCbor, bundle.auxiliaryDataCbor), {
     networkId: context.networkId,
     inputSources: [bundleTxSource(bundle)],
     maxFeeLovelace: NATIVE_FEE_MAX_LOVELACE,

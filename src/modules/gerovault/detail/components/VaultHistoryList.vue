@@ -84,7 +84,7 @@
           </div>
           <ul class="vault-history__list">
             <li
-              v-for="{ item, view, entry, proposal, isOpen, look } in group.rows"
+              v-for="{ item, view, entry, proposal, comments, metadata, isOpen, look } in group.rows"
               :key="item.txHash"
               :ref="el => keepRow(item.txHash, el)"
               class="vault-history__item"
@@ -113,6 +113,10 @@
                     </span>
                     <StateChip v-for="area in look.areas" :key="area" data-test="vault-history-area">{{ $t(`gerovault.tabs.${area}`) }}</StateChip>
                     <StateChip v-if="view.tag" data-test="vault-history-tag">{{ view.tag }}</StateChip>
+                    <span v-if="metadata" class="vault-history__metadata" data-test="vault-history-metadata">
+                      <v-icon size="14" aria-hidden="true">mdi-tag-outline</v-icon>
+                      {{ metadata }}
+                    </span>
                     <!-- Who signed, as this device holds it. -->
                     <span v-if="proposal && proposal.signed.length > 0" class="vault-history__signers" :title="signedByText(proposal)" data-test="vault-history-quorum">
                       <span class="vault-history__avatars" aria-hidden="true">
@@ -229,9 +233,12 @@
                   </div>
                 </dl>
 
+                <!-- What the vault paid out was signed by its owners; a deposit is anyone's text. -->
+                <PublicMessage :lines="entry?.publicMessage" :context="look.direction === 'to' ? 'sent' : 'history'" />
                 <!-- The owners' notes on this transaction (GV-114), a deposit's included. -->
                 <VaultHistoryNotes
-                  :notes="notes.get(item.txHash.toLowerCase()) ?? []"
+                  :key="`${walletId}:${vaultId}:${item.txHash}`"
+                  :notes="comments"
                   :tx-hash="item.txHash.toLowerCase()"
                   :wallet-id="walletId"
                   :vault-id="vaultId"
@@ -291,6 +298,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessage from '@/shared/components/PublicMessage.vue';
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, useId, watch, type ComponentPublicInstance } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -306,6 +314,7 @@ import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_PROPOSAL_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';
 import VaultHistoryNotes from '@/modules/gerovault/history/VaultHistoryNotes.vue';
+import { metadataPreview } from '@/modules/gerovault/history/transactionMetadata';
 import type { NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import { exactQuantityText } from '@/modules/gerovault/assets/assetDisplay';
 import { useVaultAssetMeta } from '@/modules/gerovault/assets/vaultAssetMeta';
@@ -441,7 +450,9 @@ const rows = computed(() => props.entries.map(item => {
   const entry = props.ledger.get(hash);
   const proposal = props.proposals.get(hash);
   const view = historyRow(item, entry, props.reading.has(hash), proposal, props.names, t);
-  return { item, entry, proposal, view, look: lookOf(view, entry), isOpen: props.open === item.txHash };
+  const comments = props.notes.get(hash) ?? [];
+  const metadata = metadataPreview(proposal, comments);
+  return { item, entry, proposal, comments, metadata, view, look: lookOf(view, entry), isOpen: props.open === item.txHash };
 }));
 type Row = (typeof rows.value)[number];
 
@@ -852,6 +863,7 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   gap: var(--g-s-1) var(--g-s-2);
   min-width: 0;
 }
+.vault-history__metadata,
 .vault-history__party-line {
   min-width: 0;
   overflow: hidden;
