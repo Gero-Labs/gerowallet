@@ -1,4 +1,3 @@
-import type { DustPolicyEvent, PolicyEventVault } from '../dust/historyEvents';
 /**
  * What one transaction did to the vault, worked out on this device from the transaction itself:
  * its outputs as its own bytes list them, and its inputs as the transactions that created them
@@ -6,6 +5,7 @@ import type { DustPolicyEvent, PolicyEventVault } from '../dust/historyEvents';
  * data provider says which transactions touched the vault's address, and nothing more: no amount,
  * direction or counterparty here comes from a provider's summary. Pure.
  */
+import type { DustPolicyEvent, PolicyEventVault } from '../dust/historyEvents';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';

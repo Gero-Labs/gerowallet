@@ -26,6 +26,7 @@ import { memoryStore, mockReader, vaultFixture, type VaultFixture } from '@/modu
 import { fundingTransaction, lovelaceOutput, type FundingTx } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import { dustAddressOf, encodeScriptMappingDatum, mappingValidatorFor } from './mappingValidator';
+import * as policyEvents from './historyEvents';
 import { useVaultLedger } from '../history/useVaultLedger';
 import { exportRows, geroCsv, geroJson, koinlyCsv } from '../history/ledgerExport';
 import { TEST_DUST_HEX } from './__fixtures__/dustVault';
@@ -212,6 +213,32 @@ it('exports verified policy events without treating the mapping token or locked 
     expect(tax).not.toContain(validator.scriptHash);
     expect(tax).not.toContain('1.35334');
   } finally {
+    scope.stop();
+  }
+});
+
+it.each(['missing', 'failed'])('preserves ordinary ledger amounts and retries a %s policy read', async failure => {
+  const history = shallowRef([entry(register.id, 0), entry(foreign.id, 1)]);
+  const reader = mockReader({ history: history.value, txCbor: new Map([funding, register, foreign].map(tx => [tx.id, tx.cbor])) });
+  const scope = effectScope();
+  const readEvents = vi.spyOn(policyEvents, 'readDustPolicyEvents');
+  if (failure === 'failed') readEvents.mockRejectedValueOnce(new Error('Unavailable'));
+  else readEvents.mockResolvedValueOnce(new Map([[foreign.id, null]]));
+  try {
+    const ledger = scope.run(() => useVaultLedger(history, shallowRef(reader), shallowRef({
+      vaultAddress: f.address, dustVault: { network: 'preprod', stakeScriptHash: f.vault.stake.hash },
+    })))!;
+    await flushPromises();
+    expect(ledger.entries.value.get(register.id)?.fee).toBe(FEE);
+    expect(ledger.entries.value.get(register.id)?.dustEvent).toBeUndefined();
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+    history.value = [...history.value];
+    await flushPromises();
+    expect(ledger.entries.value.get(register.id)?.dustEvent?.kind).toBe('dust_registered');
+    expect(ledger.entries.value.get(foreign.id)?.amount?.lovelace).toBe(LOCKED);
+    if (failure === 'missing') expect(readEvents.mock.calls[1][0]).toEqual([register.id]);
+  } finally {
+    readEvents.mockRestore();
     scope.stop();
   }
 });

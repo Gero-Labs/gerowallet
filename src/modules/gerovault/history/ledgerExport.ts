@@ -311,6 +311,7 @@ export function koinlyCsv(rows: readonly ExportRow[], options: Pick<ExportOption
   for (const r of [...rows].reverse()) {
     if (!r.reconciled) continue;
     const date = utcText(r.blockTime);
+    // Like the Koinly header and cost label, the event wording is stable across UI locales.
     const description = [
       r.dustEvent ? [r.dustEvent.kind === 'dust_registered' ? 'DUST registered' : 'DUST deregistered', r.dustEvent.dustAddress].join(' ') : '',
       metadataDescription(options.memos ? r : { publicMessage: r.publicMessage }),

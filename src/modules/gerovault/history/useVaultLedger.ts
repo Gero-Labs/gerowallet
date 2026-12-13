@@ -1,10 +1,10 @@
-import { readDustPolicyEvents, type DustPolicyEvent } from '../dust/historyEvents';
 /**
  * The vault's ledger: for every transaction the chain reader lists, the transaction itself and the
  * transactions that created its inputs are fetched (`reader.txCbor`, whose answers count only when
  * they hash to the id asked for) and read on this device (`ledger.ts`). A transaction that cannot
  * be read stays a row with its id and time, and no amount.
  */
+import { readDustPolicyEvents, type DustPolicyEvent } from '../dust/historyEvents';
 import { computed, getCurrentScope, onScopeDispose, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import type { VaultChainReader, VaultHistoryEntry } from '@/modules/gerovault/contracts';
@@ -15,7 +15,13 @@ import { inputRefsOf, ledgerEntry, verifiedSigners, type LedgerContext, type Led
 export const LEDGER_MAX_ATTEMPTS = 3;
 
 /** `signers`: checked once, when read (each witness is a signature check), not on every recompute. */
-interface Raw { readonly dustEvent?: DustPolicyEvent; readonly cbor: string; readonly proven: ReadonlyMap<OutputRef, Cardano.TxOut>; readonly signers: readonly string[] }
+interface Raw {
+  readonly dustEvent?: DustPolicyEvent;
+  readonly retryDust: boolean;
+  readonly cbor: string;
+  readonly proven: ReadonlyMap<OutputRef, Cardano.TxOut>;
+  readonly signers: readonly string[];
+}
 
 export interface VaultLedger {
   /** Entries by transaction id, for the transactions read so far. */
@@ -54,7 +60,11 @@ export function useVaultLedger(
         return cache;
       };
       const { proven } = await proveOutputs([...refs.values()].flat(), [vault ? source : r.txCbor]);
-      const events = vault ? await readDustPolicyEvents([...refs.keys()], vault, source) : undefined;
+      // A policy read can require more proofs (e.g. collateral) than the ledger.
+      // A missing proof must not erase amounts or fees that have already been verified.
+      const events = vault
+        ? await readDustPolicyEvents([...refs.keys()], vault, source).catch(() => new Map<string, DustPolicyEvent | null>())
+        : undefined;
       for (const [hash, inputs] of refs) {
         const own = new Map<OutputRef, Cardano.TxOut>();
         for (const ref of inputs) {
@@ -62,10 +72,9 @@ export function useVaultLedger(
           if (output) own.set(ref, output);
         }
         const cbor = (cbors.get(hash) as string).toLowerCase();
-        // A candidate without all its proofs stays unreconciled for the normal retry path.
-        if (events && !events.has(hash)) continue;
+        const retryDust = !!events && !events.has(hash);
         const dustEvent = events?.get(hash);
-        found.set(hash, { ...(dustEvent && { dustEvent }), cbor, proven: own, signers: verifiedSigners(cbor, hash) });
+        found.set(hash, { retryDust, ...(dustEvent && { dustEvent }), cbor, proven: own, signers: verifiedSigners(cbor, hash) });
       }
     } catch {
       // Nothing read this time: the rows stay without an amount, and the next block asks again.
@@ -88,7 +97,7 @@ export function useVaultLedger(
     if (!r) return;
     const wanted = rows
       .map(row => row.txHash.toLowerCase())
-      .filter(hash => !raw.value.has(hash) && !reading.value.has(hash) && (attempts.get(hash) ?? 0) < LEDGER_MAX_ATTEMPTS);
+      .filter(hash => (!raw.value.has(hash) || raw.value.get(hash)?.retryDust) && !reading.value.has(hash) && (attempts.get(hash) ?? 0) < LEDGER_MAX_ATTEMPTS);
     if (wanted.length === 0) return;
     for (const hash of wanted) attempts.set(hash, (attempts.get(hash) ?? 0) + 1);
     reading.value = new Set([...reading.value, ...wanted]);

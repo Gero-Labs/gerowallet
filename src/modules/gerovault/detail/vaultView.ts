@@ -5,6 +5,7 @@
 import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref, type ShallowRef } from 'vue';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { walletStore } from '@/stores/walletStore';
+import { mappingValidatorFor } from '@/modules/gerovault/dust/mappingValidator';
 import type { HistoryProposal } from '@/modules/gerovault/history/historyDisplay';
 import { stakeKeyHashOf, type LedgerContext } from '@/modules/gerovault/history/ledger';
 import { useHistoryProposals } from '@/modules/gerovault/history/useHistoryProposals';
@@ -58,8 +59,12 @@ export function provideVaultView(vaultId: Ref<string>): VaultView {
     if (!facts.value) return undefined;
     const own = (walletStore.loggedWallet as { baseAddress?: unknown } | null | undefined)?.baseAddress;
     const ownStakeKeyHash = typeof own === 'string' ? stakeKeyHashOf(own) : undefined;
-    return { vaultAddress: facts.value.addresses.base,
-      ...(record.value?.network === 'preprod' ? { dustVault: { network: record.value.network, stakeScriptHash: facts.value.stake.hash } } : {}), ...(ownStakeKeyHash ? { ownStakeKeyHash } : {}) };
+    const network = record.value?.network;
+    return {
+      vaultAddress: facts.value.addresses.base,
+      ...(network && mappingValidatorFor(network) ? { dustVault: { network, stakeScriptHash: facts.value.stake.hash } } : {}),
+      ...(ownStakeKeyHash ? { ownStakeKeyHash } : {}),
+    };
   });
   const ledger = useVaultLedger(chain.history, chain.reader, ledgerContext);
   const acceptedVaultId = computed(() => (record.value?.status === 'accepted' ? record.value.vaultId : undefined));
