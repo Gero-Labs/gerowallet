@@ -134,7 +134,7 @@
       </v-col>
     </v-row>
 
-    <UnstakeDialog :is-open="unstakeDialog" @close="closeUnstakeDialog" :tx="unstakeTxData"></UnstakeDialog>
+    <UnstakeDialog @submitted="emit('unstaked')" :is-open="unstakeDialog" @close="closeUnstakeDialog" :tx="unstakeTxData"></UnstakeDialog>
     <!-- Two withdrawal surfaces, one open at a time.
          CIP-1694 blocks a bare withdrawal until the stake key has delegated its
          vote, and `useWithdrawal` raises `withdrawalBlocked` on that branch with
@@ -168,6 +168,8 @@ import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { loadingState } from '@/stores/loading';
 import stakingStoreActions from '@/stores/stakingStore';
+
+const emit = defineEmits(['unstaked']);
 
 // Use the unstake and withdrawal composables
 const { txData: unstakeTxData, unstakeDialog, unstake, closeUnstakeDialog } = useUnstake();

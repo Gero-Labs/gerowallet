@@ -181,7 +181,7 @@ const props = defineProps({
   },
 });
 
-const emit = defineEmits(['close']);
+const emit = defineEmits<{ close: []; submitted: [pool: string] }>();
 
 const { loggedWallet, account } = toRefs(walletStore);
 
@@ -232,7 +232,10 @@ const {
   active: () => props.isOpen && depositFee.value !== null,
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
-  onSuccess: () => trackUsage({ type: 'feature_done', subject: 'stake_delegate' }),
+  onSuccess: () => {
+    if (props.pool?.pool_id_bech32) emit('submitted', props.pool.pool_id_bech32);
+    trackUsage({ type: 'feature_done', subject: 'stake_delegate' });
+  },
   onClose: () => emit('close'),
 });
 

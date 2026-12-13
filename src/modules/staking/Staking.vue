@@ -2,7 +2,7 @@
   <div class="d-flex flex-wrap flex-grow-1">
     <v-row no-gutters>
       <v-col cols="12" class="pa-2" v-if="account?.controlled_amount && account?.pool_id">
-        <StakingCard></StakingCard>
+        <StakingCard @unstaked="followStakeChange(null)" />
       </v-col>
       <!-- Not staking yet: a card of its own, so every state has one (#staking-ux). -->
       <v-col cols="12" class="pa-2" v-else-if="account && !account.pool_id">
@@ -353,6 +353,7 @@
       v-if="txData"
       :isOpen="isDelegateDialogOpen"
       @close="closeDelegateDialog"
+      @submitted="followStakeChange"
       :pool="selectedPool"
       :tx="txData"
     ></DelegateDialog>
@@ -362,6 +363,7 @@
 import { computed, onMounted, ref, toRefs, watch, onBeforeUnmount, getCurrentInstance } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useStakingRefresh } from './useStakingRefresh';
 import { useDelegation } from '@/shared/composables/useDelegation';
 import debounce from 'lodash/debounce';
 import CopyButton from '@/shared/components/CopyButton.vue';
@@ -378,6 +380,7 @@ import filters from '@/shared/utils/filters';
 import { setWalletConfiguration } from '@/db/wallet-db';
 
 const { t } = useTranslation();
+const followStakeChange = useStakingRefresh(t);
 const instance = getCurrentInstance();
 
 const { config, loggedWallet, account } = toRefs(walletStore);
