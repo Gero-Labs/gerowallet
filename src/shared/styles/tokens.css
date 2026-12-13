@@ -104,6 +104,29 @@
   --g-shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.55);
   --g-shadow-menu: 0 8px 24px rgba(0, 0, 0, 0.45);
 
+  /* Shared by liquid-glass.css and _glass.scss. Preserve the original dark materials. */
+  --g-glass-chrome-fill: rgba(0, 0, 0, 0);
+  --g-glass-chrome-solid: rgba(0, 0, 0, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%);
+  --g-glass-overlay-fill: rgba(18, 21, 28, 0.68);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.18);
+  --g-glass-shade: rgba(255, 255, 255, 0.04);
+  --g-glass-solid: rgba(18, 21, 28, 0.98);
+  --g-glass-popover-fill: rgba(18, 21, 28, 0.97);
+  --g-glass-fill: rgba(0, 0, 0, 0.4);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%);
+  --g-glass-liquid-fill: rgba(12, 15, 21, 0.42);
+  --g-glass-highlight: rgba(255, 255, 255, 0.24);
+  --g-glass-fill-tier: rgba(18, 21, 28, 0.3);
+  --g-glass-fill-tier-hover: rgba(18, 21, 28, 0.5);
+  --g-glass-fill-tier-active: rgba(18, 21, 28, 0.62);
+
+  /* Liquid Glass button rims and depth. */
+  --g-pill-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05));
+  --g-pill-glass-light: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 4px 14px rgba(0, 0, 0, 0.45);
+  --g-btn-highlight: inset 1px 1px 0 rgba(255, 255, 255, 0.6), inset -1px -1px 0 rgba(255, 255, 255, 0.25), inset 0 -8px 14px -10px rgba(0, 0, 0, 0.35);
+  --g-btn-lift: 0 6px 16px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.4);
+
   /* Isometric illustration palette (iso.css / IsoScene.vue). Illustration only:
      never a UI colour. s1/s2 = top-face gradient, l = left face, r = right face. */
   --g-iso-cyan-s1: rgb(134, 233, 245);
@@ -134,4 +157,66 @@
   --g-iso-edge: rgba(255, 255, 255, 0.32);
   --g-iso-tape: rgba(255, 255, 255, 0.22);
   --g-iso-rail-base: rgba(255, 255, 255, 0.09);
+}
+
+/* Frost. Same theme attribute, neutrals, status colours and materials as the wallet. */
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Cardano defaults for a light wallet host. */
+  --g-accent: rgb(11, 114, 133);
+  --g-grad-1: rgb(8, 145, 178);
+  --g-grad-2: rgb(13, 148, 136);
+
+  --g-canvas: rgb(255, 255, 255);
+  --g-surface: rgb(246, 248, 250);
+  --g-raised: rgb(238, 241, 244);
+  --g-overlay: rgb(232, 236, 239);
+
+  --g-hairline-1: rgba(15, 26, 36, 0.08);
+  --g-hairline-2: rgba(15, 26, 36, 0.12);
+  --g-hairline-3: rgba(15, 26, 36, 0.18);
+
+  --g-text-1: rgb(15, 26, 36);
+  --g-text-2: rgb(60, 73, 85);
+  --g-text-3: rgb(83, 96, 108);
+
+  --g-error: rgb(196, 40, 28);
+  --g-success: rgb(18, 112, 63);
+  --g-warning: rgb(131, 86, 0);
+  --g-info: rgb(31, 85, 192);
+  --g-error-fill: rgba(196, 40, 28, 0.10);
+  --g-error-line: rgba(196, 40, 28, 0.28);
+  --g-success-fill: rgba(18, 112, 63, 0.10);
+  --g-success-line: rgba(18, 112, 63, 0.28);
+  --g-warning-fill: rgba(131, 86, 0, 0.10);
+  --g-warning-line: rgba(131, 86, 0, 0.28);
+
+  --g-shadow-sheet: 0 24px 64px rgba(15, 26, 36, 0.18);
+  --g-shadow-menu: 0 8px 24px rgba(15, 26, 36, 0.14);
+
+  /* Frost: white see-through panes over the inverted chain artwork, a bright
+     white top edge and a soft ink shade at the bottom. Dialogs and menus carry
+     more white than cards so dense forms and numbers stay legible. */
+  --g-glass-chrome-fill: rgba(255, 255, 255, 0);
+  --g-glass-chrome-solid: rgba(255, 255, 255, 0.96);
+  --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.1) 45%, rgba(255, 255, 255, 0.3) 100%);
+  --g-glass-overlay-fill: rgba(255, 255, 255, 0.72);
+  --g-glass-overlay-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-shade: rgba(15, 26, 36, 0.06);
+  --g-glass-solid: rgba(255, 255, 255, 0.98);
+  --g-glass-popover-fill: rgba(255, 255, 255, 0.97);
+  --g-glass-fill: rgba(255, 255, 255, 0.6);
+  --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
+  --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
+  --g-glass-highlight: rgba(255, 255, 255, 0.9);
+  --g-glass-fill-tier: rgba(255, 255, 255, 0.22);
+  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.42);
+  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.6);
+
+  /* Liquid Glass button rims and depth. */
+  --g-pill-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.72));
+  --g-pill-glass-light: inset 0 1px 0 rgba(255, 255, 255, 1), inset 0 -1px 0 rgba(15, 26, 36, 0.05), inset 0 0 0 1px rgba(15, 26, 36, 0.10), 0 2px 8px rgba(15, 26, 36, 0.12);
+  --g-btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --g-btn-lift: 0 1px 2px rgba(15, 26, 36, 0.10), 0 3px 8px rgba(15, 26, 36, 0.08);
 }

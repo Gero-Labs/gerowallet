@@ -1,5 +1,5 @@
 <template>
-  <section class="glass-panel approval-sheet" :aria-label="$t('gerovault.spend.sheet.title')" data-test="approval-sheet">
+  <section class="glass-liquid approval-sheet" :aria-label="$t('gerovault.spend.sheet.title')" data-test="approval-sheet">
     <h2 class="t-heading approval-sheet__title">{{ $t('gerovault.spend.sheet.title') }}</h2>
 
     <template v-if="review.status === 'refused'">
@@ -30,7 +30,7 @@
         :details="details"
       />
 
-      <dl class="approval-sheet__rows">
+      <dl class="approval-sheet__rows glass-tier">
         <div v-if="!review.operation" class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
           <dd><VaultValue :value="review.leaves" emphasis negative :details="details" align-end /></dd>
@@ -178,8 +178,9 @@ const expiresText = computed(() => (props.review.status === 'ready' ? slotText(p
   display: flex;
   flex-direction: column;
   margin: 0;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-control);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .approval-sheet__row {
   display: flex;
@@ -200,7 +201,7 @@ const expiresText = computed(() => (props.review.status === 'ready' ? slotText(p
   gap: var(--g-s-2);
 }
 .approval-sheet__row dt {
-  flex: none;
+  min-width: 0;
 }
 .approval-sheet__row dd {
   margin: 0;
@@ -228,5 +229,13 @@ const expiresText = computed(() => (props.review.status === 'ready' ? slotText(p
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--g-text-2);
+}
+@container (max-width: 420px) {
+  .approval-sheet__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--g-s-1);
+  }
+  .approval-sheet__row dd { text-align: start; }
 }
 </style>

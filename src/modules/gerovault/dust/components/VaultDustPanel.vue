@@ -1,7 +1,7 @@
 <template>
-  <section class="vault-dust glass-panel" :aria-labelledby="headingId" data-test="vault-dust" :aria-busy="state === 'loading' ? 'true' : 'false'">
+  <section class="vault-dust glass-liquid glass-actions" :aria-labelledby="headingId" data-test="vault-dust" :aria-busy="state === 'loading' ? 'true' : 'false'">
     <header class="vault-dust__head">
-      <h2 :id="headingId" class="t-label">{{ $t('gerovault.dust.title') }}</h2>
+      <h2 :id="headingId" class="t-heading">{{ $t('gerovault.dust.title') }}</h2>
       <GButton v-if="state === 'ready' || state === 'error'" tier="tertiary" compact data-test="vault-dust-refresh" @click="refresh()">
         <v-icon size="small" start aria-hidden="true">mdi-refresh</v-icon>{{ $t('gerovault.dust.refresh') }}
       </GButton>
@@ -15,14 +15,14 @@
     </GNote>
 
     <template v-else>
-      <dl class="vault-dust__rows">
+      <dl class="vault-dust__rows glass-tier">
         <div class="vault-dust__row">
           <dt class="t-body-sm">{{ $t('gerovault.dust.cnight') }}</dt>
-          <dd class="t-body-sm g-num" data-test="vault-dust-cnight">{{ cnightText }}</dd>
+          <dd class="t-body-lg g-num vault-dust__balance" data-test="vault-dust-cnight">{{ cnightText }}</dd>
         </div>
         <div class="vault-dust__row">
           <dt class="t-body-sm">{{ $t('gerovault.dust.stake.label') }}</dt>
-          <dd class="t-body-sm" data-test="vault-dust-stake">{{ $t(stakeKey) }}</dd>
+          <dd :class="{ 'vault-dust__active': account?.registered }" class="t-body-sm" data-test="vault-dust-stake">{{ $t(stakeKey) }}</dd>
         </div>
         <div class="vault-dust__row vault-dust__row--stack">
           <dt class="t-body-sm">{{ $t('gerovault.dust.registration.label') }}</dt>
@@ -36,7 +36,7 @@
         </div>
         <div class="vault-dust__row">
           <dt class="t-body-sm">{{ $t('gerovault.dust.midnight.label') }}</dt>
-          <dd class="t-body-sm" data-test="vault-dust-generation">{{ $t(generationKey, { amount: capacityText }) }}</dd>
+          <dd :class="{ 'vault-dust__active': generation?.registered && !generationError }" class="t-body-sm" data-test="vault-dust-generation">{{ $t(generationKey, { amount: capacityText }) }}</dd>
         </div>
       </dl>
       <GNote v-if="registeredTo && generation && !generation.registered" icon="mdi-timer-sand" role="status" data-test="vault-dust-pending">
@@ -53,7 +53,7 @@
         </div>
 
         <div v-if="registrations.length === 0" class="vault-dust__action" data-test="vault-dust-register">
-          <h3 class="t-body vault-dust__subtitle">{{ $t('gerovault.dust.register.title') }}</h3>
+          <h3 class="t-body-lg vault-dust__subtitle">{{ $t('gerovault.dust.register.title') }}</h3>
           <ul class="vault-dust__facts t-body-sm">
             <li>{{ $t('gerovault.dust.fact.key') }}</li>
             <li>{{ $t('gerovault.dust.fact.activation') }}</li>
@@ -74,7 +74,7 @@
             />
             <ChunkedAddress v-if="chosen" :address="chosen.dustAddress" />
           </template>
-          <p v-if="account?.registered === false" class="t-caption">{{ $t('gerovault.dust.stakeFirst') }}</p>
+          <p v-if="account?.registered === false" class="t-body-sm">{{ $t('gerovault.dust.stakeFirst') }}</p>
           <GButton
             tier="primary"
             :disabled="!chosen || account?.registered === false || !!busy"
@@ -116,8 +116,8 @@
         <GNote v-if="error" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="vault-dust-build-error">{{ error }}</GNote>
       </template>
 
-      <section v-else class="vault-dust__proposed" role="status" data-test="vault-dust-proposed">
-        <h3 class="t-body vault-dust__subtitle">{{ $t('gerovault.dust.proposed.title') }}</h3>
+      <section v-else class="vault-dust__proposed glass-tier" role="status" data-test="vault-dust-proposed">
+        <h3 class="t-body-lg vault-dust__subtitle">{{ $t('gerovault.dust.proposed.title') }}</h3>
         <p class="t-body-sm">{{ $t('gerovault.dust.proposed.text') }}</p>
         <div class="vault-dust__buttons">
           <GButton tier="secondary" data-test="vault-dust-save" @click="saveProposal()">
@@ -135,6 +135,7 @@
 <script setup lang="ts">
 import { computed, ref, toRef, useId, watch } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
+import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -219,8 +220,9 @@ function saveProposal(): void {
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
-  border-radius: var(--g-r-card);
   min-width: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .vault-dust__head {
   display: flex;
@@ -243,12 +245,11 @@ function saveProposal(): void {
   display: flex;
   flex-direction: column;
   margin: 0;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-control);
 }
 .vault-dust__row {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--g-s-4);
   padding: var(--g-s-2) var(--g-s-3);
@@ -266,12 +267,18 @@ function saveProposal(): void {
   min-width: 0;
   color: var(--g-text-1);
 }
+.vault-dust__row:not(.vault-dust__row--stack) dd { text-align: end; }
+.vault-dust__row .vault-dust__balance { font-weight: 600; }
+.vault-dust__row .vault-dust__active { color: var(--g-success); font-weight: 600; }
+.vault-dust__proposed { padding: var(--g-s-4); border-radius: var(--g-r-control); }
+.vault-dust__action .v-input { width: 100%; min-width: 0; color: var(--g-text-1); }
+.vault-dust__action + .vault-dust__action { border-top: 1px solid var(--g-hairline-2); padding-top: var(--g-s-3); }
 .vault-dust__action,
 .vault-dust__proposed {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: var(--g-s-2);
+  gap: var(--g-s-3);
 }
 .vault-dust__facts {
   margin: 0;
@@ -282,5 +289,15 @@ function saveProposal(): void {
   display: flex;
   flex-wrap: wrap;
   gap: var(--g-s-2);
+}
+
+@container (max-width: 420px) {
+  .vault-dust__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--g-s-1);
+  }
+  .vault-dust__row:not(.vault-dust__row--stack) dd { text-align: start; }
+  .vault-dust__action .g-btn, .vault-dust__buttons, .vault-dust__buttons .g-btn { width: 100%; }
 }
 </style>
