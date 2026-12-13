@@ -2,17 +2,27 @@
   <!-- Shown only when the vault's configuration on chain is no longer the one this device verified.
        One panel, one size: the body is the only part that scrolls, and Back and Continue stay in
        the footer at the same place on every step. -->
-  <section v-if="model.status === 'changed'" class="glass-panel gvm-reverify" :aria-labelledby="titleId" data-test="gvm-reverify">
+  <section v-if="model.status === 'changed'" class="glass-liquid gvm-reverify glass-actions" :aria-labelledby="titleId" data-test="gvm-reverify">
     <header class="gvm-reverify__head">
       <h2 :id="titleId" class="t-heading">{{ $t('gerovaultMidnight.vault.reverify.title') }}</h2>
-      <span class="t-caption g-num" data-test="gvm-reverify-step">{{ $t('gerovaultMidnight.vault.reverify.step', { step: index + 1, total: steps.length }) }}</span>
+      <span class="t-caption g-num gvm-reverify__step" :id="stepId" role="status" data-test="gvm-reverify-step">{{ $t('gerovaultMidnight.vault.reverify.step', { step: index + 1, total: steps.length }) }}</span>
+      <div v-if="steps.length > 1" class="gvm-reverify__progress" aria-hidden="true">
+        <span v-for="(item, i) in steps" :key="item" :class="{ 'gvm-reverify__progress-on': i <= index }" />
+      </div>
     </header>
-
-    <div class="gvm-reverify__body" :data-step="step" data-test="gvm-reverify-body">
+    <div
+      ref="body"
+      class="gvm-reverify__body"
+      role="group"
+      tabindex="-1"
+      :aria-labelledby="stepId"
+      :data-step="step"
+      data-test="gvm-reverify-body"
+    >
       <!-- 1. Every difference from what this device verified, each confirmed on its own. -->
       <template v-if="step === 'review'">
         <p class="t-body-sm">{{ $t('gerovaultMidnight.vault.reverify.intro') }}</p>
-        <ul class="gvm-reverify__list" :aria-label="$t('gerovaultMidnight.vault.reverify.listLabel')">
+        <ul class="gvm-reverify__list glass-tier" :aria-label="$t('gerovaultMidnight.vault.reverify.listLabel')">
           <li v-for="difference in model.differences" :key="difference.id">
             <v-checkbox
               :model-value="confirmed.has(difference.id)"
@@ -34,7 +44,7 @@
       <!-- 2. The key card of every owner the change added, checked against the keys on chain. -->
       <template v-else-if="step === 'cards'">
         <p class="t-body-sm">{{ $t('gerovaultMidnight.vault.reverify.cards.intro') }}</p>
-        <ul class="gvm-reverify__list">
+        <ul class="gvm-reverify__list glass-tier">
           <li v-for="owner in model.addedOwners" :key="owner.id" class="gvm-reverify__owner" :data-test="`gvm-reverify-owner-${owner.slot}`">
             <span class="t-body-sm gvm-reverify__text">{{ ownerName(owner, $t) }}</span>
             <span class="t-caption g-mono gvm-reverify__text">{{ fingerprint(owner.approvalKey) }}</span>
@@ -81,7 +91,7 @@
           <li v-for="(group, i) in model.to.number" :key="i" class="t-heading g-mono">{{ group }}</li>
         </ol>
         <GNote icon="mdi-alert-outline" role="status">{{ $t('gerovault.create.verify.notRecoveryWords') }}</GNote>
-        <ul class="gvm-reverify__list">
+        <ul class="gvm-reverify__list glass-tier">
           <li v-for="owner in model.addedOwners" :key="owner.id">
             <v-checkbox
               :model-value="compared.has(owner.approvalKey)"
@@ -125,6 +135,7 @@
  * step, and the action checks everything again from the stored record.
  */
 import { computed, reactive, ref, useId, watch } from 'vue';
+import '@/shared/styles/glass-actions.css';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import { midnightVaultStore } from '@/db/midnightVaultStore';
@@ -164,6 +175,8 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'reverified', record: MidnightVaultRecord): void }>();
 
 const titleId = `${useId()}-reverify`;
+const stepId = useId();
+const body = ref<HTMLElement | null>(null);
 const clock = (): number => (props.now ? props.now() : Math.floor(Date.now() / 1000));
 
 const model = computed(() => (props.record
@@ -175,6 +188,13 @@ const steps = computed<readonly Step[]>(() => (changed.value && changed.value.ad
 const index = ref(0);
 const step = computed<Step>(() => steps.value[Math.min(index.value, steps.value.length - 1)]);
 const isLast = computed(() => index.value >= steps.value.length - 1);
+
+// Each step reuses this scrolling region. Start at its instructions, including after Back.
+watch(step, () => {
+  if (!body.value) return;
+  body.value.scrollTop = 0;
+  body.value.focus({ preventScroll: true });
+}, { flush: 'post' });
 
 const confirmed = reactive(new Set<string>());
 const compared = reactive(new Set<JubjubPointHex>());
@@ -362,18 +382,47 @@ function differenceText(difference: MidnightConfigDifference, t: Translate): str
   flex-direction: column;
   gap: var(--g-s-4);
   block-size: 34rem;
-  max-block-size: 100%;
-  padding: var(--g-s-5);
+  max-block-size: max(26rem, calc(100dvh - var(--g-s-6)));
+  padding: clamp(var(--g-s-3), 3vw, var(--g-s-5));
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 
 .gvm-reverify__head {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--g-s-3);
   flex: none;
 }
 
+.gvm-reverify__head h2, .gvm-reverify__body p { margin: 0; }
+.gvm-reverify__step {
+  padding: var(--g-s-1) var(--g-s-3);
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-pill);
+  color: var(--g-text-1);
+  font-weight: 600;
+}
+
+.gvm-reverify__progress {
+  flex-basis: 100%;
+  display: flex;
+  gap: var(--g-s-1);
+}
+
+.gvm-reverify__progress span {
+  flex: 1;
+  block-size: var(--g-s-1);
+  border-radius: var(--g-r-pill);
+  background: var(--g-hairline-2);
+}
+
+.gvm-reverify__progress .gvm-reverify__progress-on { background: var(--g-accent); }
+.gvm-reverify__body:focus-visible { outline: 2px solid var(--g-accent); outline-offset: var(--g-s-1); }
+.gvm-reverify__body > * { flex: none; }
 .gvm-reverify__body {
   display: flex;
   flex-direction: column;
@@ -382,6 +431,8 @@ function differenceText(difference: MidnightConfigDifference, t: Translate): str
   min-block-size: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding-inline: var(--g-s-1);
 }
 
 .gvm-reverify__foot {
@@ -396,13 +447,18 @@ function differenceText(difference: MidnightConfigDifference, t: Translate): str
 .gvm-reverify__list {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-2);
   margin: 0;
-  padding: 0;
+  padding: 0 var(--g-s-3);
   list-style: none;
+  border-radius: var(--g-r-control);
 }
 
+.gvm-reverify__list > li { padding-block: var(--g-s-2); }
+.gvm-reverify__list > li + li { border-top: 1px solid var(--g-hairline-1); }
+.gvm-reverify__list :deep(.v-label) { opacity: 1; min-inline-size: 0; }
+.gvm-reverify__list :deep(.v-input) { color: var(--g-text-1); }
 .gvm-reverify__text {
+  color: var(--g-text-1);
   overflow-wrap: anywhere;
 }
 
@@ -428,12 +484,14 @@ function differenceText(difference: MidnightConfigDifference, t: Translate): str
   align-items: center;
   gap: var(--g-s-1);
   flex: none;
+  max-inline-size: 100%;
   padding: var(--g-s-2) var(--g-s-3);
   border: 1px solid var(--g-hairline-3);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-pill);
   cursor: pointer;
 }
 
+.gvm-reverify__file:focus-within { outline: 2px solid var(--g-accent); outline-offset: 2px; }
 .gvm-reverify__file:focus-within,
 .gvm-reverify__file:hover {
   border-color: var(--g-accent);
@@ -459,7 +517,18 @@ function differenceText(difference: MidnightConfigDifference, t: Translate): str
   color: var(--g-text-1);
 }
 
-@media (max-width: 600px) {
+.gvm-reverify__groups li {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  color: var(--g-text-1);
+}
+
+@container (max-width: 520px) {
+  .gvm-reverify__head { gap: var(--g-s-2); }
+  .gvm-reverify__card { flex-direction: column; align-items: stretch; }
+  .gvm-reverify__file { justify-content: center; }
+  .gvm-reverify__foot .g-btn { flex: 1 1 0; min-width: 0; }
   .gvm-reverify__groups {
     grid-template-columns: repeat(2, max-content);
   }

@@ -121,8 +121,12 @@ describe('a change that adds an owner', () => {
     const { wrapper, store } = mountPanel(state);
     expect(wrapper.get('[data-test="gvm-reverify-step"]').text()).toContain('"total":3');
     expect(next(wrapper).text()).toBe('common.continue');
+    const body = wrapper.get('[data-test="gvm-reverify-body"]').element as HTMLElement;
+    expect(body.getAttribute('aria-labelledby')).toBe(wrapper.get('[data-test="gvm-reverify-step"]').attributes('id'));
+    body.scrollTop = 100;
     await toCards(wrapper);
     expect(stepOf(wrapper)).toBe('cards');
+    expect(body.scrollTop).toBe(0);
     expect(disabled(next(wrapper))).toBe(true);
 
     // Another owner's card, however valid, is refused, and so is anything that is not a card.
