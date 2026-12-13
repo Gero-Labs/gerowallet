@@ -12,7 +12,11 @@
  *    (`reviewBundle`), against the worker's own chain tip and the wallet's other accepted vaults;
  * 4. the key at the record's own index, `m/1854'/1815'/0'/0/i`, which must hash to the credential
  *    the record holds for this wallet;
- * 5. a signature over the transaction id only, after which the opened root key bytes are
+ * 5. for a stake or DUST operation (the sheet's own reading of the body, never the page's word),
+ *    also the stake key at `m/1854'/1815'/0'/2/i`, which must hash to the record's stake key for
+ *    this wallet and be in the stake script; and when the operation's collateral is this wallet's
+ *    own first address, that address's CIP-1852 payment key (`signCollateralWithRootKey`);
+ * 6. signatures over the transaction id only, after which the opened root key bytes are
  *    overwritten.
  *
  * Only the `VaultWitnessFile` goes back. Never log `input`: it holds the spending password or the
@@ -32,9 +36,10 @@ import { backupPathOpensAtMs, backupPathSlotAt, DREP_ROLE, ROLE, type VaultNetwo
 import { parseUnsignedBundle, checkBundleForVault, signingFileText } from './bundle';
 import { VaultSpendError } from './errors';
 import { knownVaultsOf, reviewBundle } from './review';
-import { signerSupport, signWithRootKey, type SignerWallet } from './signer';
+import { accountFirstAddress, signCollateralWithRootKey, signerSupport, signWithRootKey, type SignerWallet } from './signer';
 import { backupSpendContextOf, spendContextOf, type VaultSpendContext } from './vaultSpendContext';
 import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
+import { witnessPlanOf } from '@/modules/gerovault/dust/operations';
 import { createWitnessFile, verifyOwnWitness } from './witnesses';
 
 /**
@@ -85,7 +90,16 @@ const fail = (code: SignVaultBundleErrorCode, detail?: string): never => {
 
 const HEX32 = /^[0-9a-f]{64}$/;
 
-export type SignBundleWallet = SignerWallet & { readonly id: number; readonly network?: unknown };
+/**
+ * `publicKey` and `accountIndex`: the wallet's CIP-1852 account public key (bech32) and account,
+ * read only to sign for collateral at its first address.
+ */
+export type SignBundleWallet = SignerWallet & {
+  readonly id: number;
+  readonly network?: unknown;
+  readonly publicKey?: unknown;
+  readonly accountIndex?: number;
+};
 
 /** How far a stored tip may sit from the network's clock and still count as this network's. */
 export const TIP_CLOCK_TOLERANCE_MS = 24 * 3600 * 1000;
@@ -118,6 +132,12 @@ export interface SignVaultBundleDeps {
    * no Gero service, so no synced tip either (GV-71). Default: this device's clock.
    */
   clockSlot?(network: VaultNetwork): number | null;
+  /** The worker's own collateral percentage of the protocol, for a DUST operation's collateral bound. */
+  collateralPercentage?(network: VaultNetwork): number | null;
+  /** The worker's own Plutus V3 cost model, for a DUST operation's script data hash. */
+  plutusV3CostModel?(network: VaultNetwork): readonly number[] | null;
+  /** Whether this device built `txId` for this wallet (`builtOperations.ts`). */
+  builtHere?(walletId: number, txId: string): Promise<boolean>;
   now?(): number;
 }
 
@@ -157,8 +177,8 @@ function wipeHanded(value: unknown): void {
 export async function checkedSignRequest(
   wallet: SignBundleWallet,
   input: { readonly vaultId?: unknown; readonly bundle?: unknown },
-  deps: Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now'>,
-): Promise<{ readonly record: VaultRecord; readonly context: VaultSpendContext; readonly bundle: UnsignedTxBundle }> {
+  deps: Pick<SignVaultBundleDeps, 'getVault' | 'acceptedVaults' | 'currentSlot' | 'clockSlot' | 'now' | 'collateralPercentage' | 'plutusV3CostModel' | 'builtHere'>,
+): Promise<{ readonly record: VaultRecord; readonly context: VaultSpendContext; readonly bundle: UnsignedTxBundle; readonly plan: ReturnType<typeof witnessPlanOf>; readonly ownCollateral: boolean }> {
   const vaultId = input.vaultId;
   if (typeof vaultId !== 'string' || !HEX32.test(vaultId)) return fail('not-found');
   const record = await deps.getVault(wallet.id, vaultId);
@@ -183,12 +203,30 @@ export async function checkedSignRequest(
     return asSpendFailure(error);
   }
   const clock = (network: VaultNetwork) => backupPathSlotAt(network, deps.now?.() ?? Date.now()) ?? null;
+  // Everything the sheet checks a DUST operation's collateral and scripts against is this worker's
+  // own: its protocol parameters, this wallet's first address, and whether this device built it.
+  const collateralPercentage = deps.collateralPercentage?.(record.network) ?? null;
+  const costModel = deps.plutusV3CostModel?.(record.network) ?? null;
+  const ownFirstAddress = await accountFirstAddress(wallet.publicKey, record.network);
+  const builtHere = deps.builtHere ? await deps.builtHere(wallet.id, bundle.txId).catch(() => false) : false;
   const review = await reviewBundle(bundle, context, {
     currentSlot: backupPath ? (deps.clockSlot ?? clock)(record.network) : deps.currentSlot(record.network),
     knownVaults: knownVaultsOf(await deps.acceptedVaults(wallet.id, record.network), record.vaultId),
+    ...(collateralPercentage !== null ? { collateralPercentage } : {}),
+    ...(costModel !== null ? { plutusV3CostModel: costModel } : {}),
+    ...(ownFirstAddress ? { ownCollateralAddressHex: ownFirstAddress.hex } : {}),
+    builtHere,
   });
   if (review.status !== 'ready') return fail('bundle-refused', review.refusals.map(refusal => refusal.code).join(','));
-  return { record, context, bundle };
+  const plan = witnessPlanOf(review.operation, context);
+  if (plan.stake && !context.stakeOwners.includes(context.self.stakeKeyHash)) return fail('not-owner');
+  // Collateral is signed for only when it is this wallet's own first address, the whole address,
+  // and only on the device that built the transaction (the sheet refused any other).
+  const operation = review.operation;
+  const collateralInput = operation && (operation.kind === 'dust_register' || operation.kind === 'dust_deregister') ? operation.collateral.inputs[0] : undefined;
+  const ownCollateral = builtHere && !!ownFirstAddress && collateralInput?.output.address.hex === ownFirstAddress.hex;
+  if (plan.plutus && (backupPath || signerSupport(wallet) !== 'software')) return fail('not-supported');
+  return { record, context, bundle, plan, ownCollateral };
 }
 
 export async function signVaultBundleFlow(
@@ -219,7 +257,7 @@ export async function signVaultBundleFlow(
       if (!(await deps.verifyPassword(password))) return fail('wrong-password');
     }
 
-    const { context, bundle } = await checkedSignRequest(wallet, input, deps);
+    const { context, bundle, plan, ownCollateral } = await checkedSignRequest(wallet, input, deps);
 
     if (!rootKey) {
       let opened: Uint8Array;
@@ -243,7 +281,11 @@ export async function signVaultBundleFlow(
       if (!context.self.drepKeyHash) asSpendFailure(new VaultSpendError('KEY_MISMATCH', 'This owner has no DRep key in the vault'));
       witnesses.push(await signWithRootKey(rootKey, context.ownIndex, context.self.drepKeyHash as string, bundle.txId, DREP_ROLE).catch(asSpendFailure));
     }
-    await verifyOwnWitness(witnesses, bundle, context).catch(asSpendFailure);
+    const accountIndex = wallet.accountIndex ?? 0;
+    if (ownCollateral && plan.collateralPayer !== null && typeof wallet.publicKey === 'string' && typeof accountIndex === 'number') {
+      witnesses.push(await signCollateralWithRootKey(rootKey, accountIndex, wallet.publicKey, plan.collateralPayer, bundle.txId).catch(asSpendFailure));
+    }
+    await verifyOwnWitness(witnesses, bundle, context, plan).catch(asSpendFailure);
     return createWitnessFile(bundle, context.self, witnesses, deps.now?.() ?? Date.now());
   } finally {
     // On every path: the worker's own copy, and the bytes the request carried.

@@ -58,7 +58,17 @@
       </section>
 
       <PublicMessage :lines="review.summary?.publicMessage" context="approval" />
-      <dl class="approval-sheet__rows">
+      <!-- A stake or DUST operation: what it does, by name; it pays nothing out of the vault. -->
+      <OperationSheetRows
+        v-if="review.operation"
+        :operation="review.operation"
+        :fee="review.fee"
+        :own-collateral-address-hex="ownCollateralAddressHex"
+        :collateral-provider="collateralProvider"
+        :details="details"
+      />
+
+      <dl v-else class="approval-sheet__rows">
         <!-- A proposal that pays nobody (staking, a vote, a revoke): what leaves is its fee and deposits. -->
         <div v-if="outgoing.length === 0" class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
@@ -247,6 +257,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ReviewOutput, SpendReview, SpendWarning } from '../review';
 import { adaText, refusalKey, slotTimeMs, warningKey } from '../display';
+import OperationSheetRows from '@/modules/gerovault/dust/components/OperationSheetRows.vue';
 import ChunkedAddress from './ChunkedAddress.vue';
 import VaultValue from './VaultValue.vue';
 import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
@@ -262,6 +273,10 @@ const props = withDefaults(defineProps<{
   review: SpendReview;
   network: VaultNetwork;
   paymentScriptHash: string;
+  /** This wallet's own first address, raw hex: a DUST operation's collateral there is this wallet's own. */
+  ownCollateralAddressHex?: string | null;
+  /** The owner whose wallet gives a DUST operation's collateral, when a signature file has shown it. */
+  collateralProvider?: string | null;
   /** The Details layer is on. */
   details?: boolean;
   /**
@@ -281,13 +296,13 @@ const props = withDefaults(defineProps<{
    * says nothing about it. Names only: a native script never checks where funds go.
    */
   addressBook?: readonly SheetBookEntry[] | null;
-}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined, addressBook: null });
+}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined, addressBook: null, ownCollateralAddressHex: null, collateralProvider: null });
 
 /** Signing waits while a handle points elsewhere now and its owner has not said they checked the address. */
 const emit = defineEmits<{ (e: 'handles-blocked', blocked: boolean): void }>();
 
 const txId = computed(() => props.review.txId);
-const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' ? props.review.outputs.filter(o => o.kind !== 'change') : []));
+const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' && !props.review.operation ? props.review.outputs.filter(o => o.kind !== 'change') : []));
 const hasChange = computed(() => props.review.status === 'ready' && (props.review.change.lovelace > 0n || props.review.change.tokens.length > 0));
 const warnings = computed<readonly SpendWarning[]>(() => (props.review.status === 'ready' ? props.review.warnings : []));
 const generalWarnings = computed(() => warnings.value.filter(w => w.output === undefined));
@@ -410,8 +425,9 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   display: flex;
   flex-direction: column;
   margin: 0;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-control);
+  overflow-wrap: anywhere;
+  container-type: inline-size;
 }
 .approval-sheet__row {
   display: flex;
@@ -432,7 +448,7 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   gap: var(--g-s-2);
 }
 .approval-sheet__row dt {
-  flex: none;
+  min-width: 0;
 }
 .approval-sheet__row dd {
   margin: 0;
@@ -594,5 +610,12 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
     align-items: flex-start;
     text-align: left;
   }
+@container (max-width: 420px) {
+  .approval-sheet__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--g-s-1);
+  }
+  .approval-sheet__row dd { text-align: start; }
 }
 </style>

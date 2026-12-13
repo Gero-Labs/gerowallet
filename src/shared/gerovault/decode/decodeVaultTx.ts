@@ -8,11 +8,12 @@ import { MAX_BUILT_TX_FEE_LOVELACE } from '@/shared/utils/txIntentGuard';
 import type { NetworkId } from './address';
 import { bodyKeyRule, REQUIRED_BODY_KEYS, type BodyField } from './bodyKeys';
 import { certificateDeposits, decodeCertificates, type CertificateView } from './certificates';
-import { fromHex, isNull, readArray, readBoolean, readMap, readUint, stateOf, toHex, type Bytes } from './cbor';
+import { fromHex, isNull, readArray, readBoolean, readBytes, readMap, readUint, stateOf, toHex, type Bytes } from './cbor';
 import { collateralView, type CollateralView } from './collateral';
 import type { DecodeContext } from './context';
 import { decodeFee, decodeNetworkId, decodeRequiredSigners, decodeSlot, type ValidityView } from './header';
 import { decodeInputSet, proveInputs, provenViews, type InputRef, type ProvenInputView } from './inputs';
+import { decodeMint, type MintAmount } from './mint';
 import { decodeOutput, type OutputView } from './outputs';
 import { FieldRefusal, Refusals, type Refusal } from './refusals';
 import { ValueSum } from './value';
@@ -43,6 +44,12 @@ export interface DecodeVaultTxOptions {
   stakeKeyDepositLovelace?: bigint;
   /** Fees above this refuse (`fee_above_limit`). Default `MAX_BUILT_TX_FEE_LOVELACE`. */
   maxFeeLovelace?: bigint;
+  /**
+   * Minting policies whose minting and burning (body key 9) is decoded instead of refused. With it
+   * the script data hash (body key 11) is read too, since a Plutus policy needs one. A mint under
+   * any other policy still refuses (`mint_unsupported`). Without it both keys refuse, as before.
+   */
+  plutusMintPolicies?: readonly string[];
 }
 
 export interface VaultTxSummary {
@@ -69,6 +76,10 @@ export interface VaultTxSummary {
   referenceInputs: ProvenInputView[];
   /** Votes on governance actions (body key 19), one per voter and action. */
   votes: VoteView[];
+  /** What the transaction mints (positive) and burns (negative); empty without body key 9. */
+  mint: MintAmount[];
+  /** The script data hash (body key 11), lower-case hex, or null when the body has none. */
+  scriptDataHash: string | null;
 }
 
 /** `decoded`: the complete summary. `refused`: every refusal found, and no summary at all. */
@@ -159,8 +170,14 @@ function checkWitnessSet(witnessSet: Bytes, refusals: Refusals): void {
 
 type RawFields = Partial<Record<BodyField, { item: Bytes; path: string }>>;
 
+/** Refused keys a caller may open: mint and the script data hash, for named minting policies. */
+const OPENED_BY_MINT_POLICIES: ReadonlyMap<number, BodyField> = new Map<number, BodyField>([
+  [9, 'mint'],
+  [11, 'script_data_hash'],
+]);
+
 /** Sort the body's entries by rule; refuse unknown, duplicate, refused and missing keys. */
-function walkBody(body: Bytes, refusals: Refusals): RawFields | null {
+function walkBody(body: Bytes, refusals: Refusals, mintOpened: boolean): RawFields | null {
   let entries: Array<[Bytes, Bytes]>;
   try {
     entries = readMap(body, 'body');
@@ -185,7 +202,9 @@ function walkBody(body: Bytes, refusals: Refusals): RawFields | null {
     }
     seen.add(key);
     const rule = bodyKeyRule(key);
+    const opened = mintOpened ? OPENED_BY_MINT_POLICIES.get(Number(key)) : undefined;
     if (!rule) refusals.add('body_key_unknown', path);
+    else if ('refuse' in rule && opened) raw[opened] = { item, path };
     else if ('refuse' in rule) refusals.add(rule.refuse, path, rule.name);
     else raw[rule.decode] = { item, path };
   });
@@ -204,7 +223,8 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   const envelope = readEnvelope(tx, refusals);
   if (!envelope) return { status: 'refused', txId: null, refusals: refusals.list };
   const txId = blake2b.hash(HexBlob.fromBytes(envelope.body), 32).toString();
-  const raw = walkBody(envelope.body, refusals);
+  const mintPolicies = options.plutusMintPolicies ?? [];
+  const raw = walkBody(envelope.body, refusals, mintPolicies.length > 0);
   if (!raw) return { status: 'refused', txId, refusals: refusals.list };
   const commitment = raw.auxiliary_data_hash;
   let publicMessage: string[] | undefined;
@@ -240,6 +260,8 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   const totalCollateral = field('total_collateral', decodeFee) ?? null;
   const referenceInputs = field('reference_inputs', inputSet) ?? [];
   const votes = field('voting_procedures', (item, path) => decodeVotingProcedures(item, path, ctx)) ?? [];
+  const mint = field('mint', (item, path) => decodeMint(item, path, mintPolicies)) ?? [];
+  const scriptDataHash = field('script_data_hash', (item, path) => toHex(readBytes(item, path, 32))) ?? null;
 
   const spent = new Set(inputs.map(outputRef));
   for (const ref of referenceInputs) if (spent.has(outputRef(ref))) refusals.add('reference_input_spent', ref.path);
@@ -267,6 +289,7 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
   for (const input of inputViews) balance.add(input.output.value);
   for (const withdrawal of withdrawals) balance.addLovelace(withdrawal.lovelace);
   balance.addLovelace(deposits.refunded);
+  balance.add({ lovelace: 0n, tokens: mint });
   for (const output of outputs) balance.add(output.value, -1n);
   balance.addLovelace(-fee - deposits.paid);
   if (!balance.isZero()) refusals.add('value_not_balanced', 'body', balance.lovelace() !== 0n ? 'lovelace' : 'tokens');
@@ -298,6 +321,8 @@ export async function decodeVaultTransaction(tx: VaultTxInput, options: DecodeVa
       collateral,
       referenceInputs: provenViews(referenceInputs, proven),
       votes,
+      mint,
+      scriptDataHash,
     },
   };
 }
