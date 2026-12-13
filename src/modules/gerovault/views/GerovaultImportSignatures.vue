@@ -56,6 +56,8 @@
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
+          :own-collateral-address-hex="ownCollateralAddressHex"
+          :collateral-provider="collateralProvider"
           :details="detailsVisible"
         />
         <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
@@ -152,10 +154,14 @@ import { errorText, needsPasswordToo, ownLabelOf, participantName, unavailableKe
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { readTextFile, saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { accountFirstAddress, signerSupport } from '@/modules/gerovault/spend/signer';
+import { PLAIN_SPEND_PLAN, witnessPlanOf } from '@/modules/gerovault/dust/operations';
+import { deviceSheetOptions } from '@/modules/gerovault/dust/sheetOptions';
+import { confirmNoDustRegistration } from '@/modules/gerovault/dust/dustChain';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
+import { readDustProtocol } from '@/modules/gerovault/dust/protocol';
 import {
   addSignature,
   assembleTransaction,
@@ -188,7 +194,23 @@ const support = computed(() => signerSupport(wallet.value));
 const sessionKey = computed(() => (ready.value && walletId.value !== null ? spendSessionKey(walletId.value, ready.value.context.vaultId) : null));
 const session = computed(() => (sessionKey.value ? spendSession(sessionKey.value) ?? null : null));
 const review = ref<SpendReview | null>(null);
-const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context) : null));
+/** What the witness set needs beyond payment signatures: read from this device's own sheet. */
+const plan = computed(() => (ready.value && review.value?.status === 'ready' ? witnessPlanOf(review.value.operation, ready.value.context) : PLAIN_SPEND_PLAN));
+/** The owner whose signature file carried the collateral witness: the proposer, by their label. */
+const collateralProvider = computed(() => {
+  const current = ready.value;
+  const provider = session.value?.collection.signatures.find(s => s.collateralWitness);
+  if (!current || !provider) return null;
+  const index = current.context.owners.indexOf(provider.signer.credential);
+  return participantName(provider.signer, t('gerovault.spend.signers.owner', { n: index + 1 }));
+});
+/** This wallet's first address, raw hex, so the sheet can say a DUST operation's collateral is its own. */
+const ownCollateralAddressHex = ref<string | null>(null);
+watch([() => wallet.value?.publicKey, () => ready.value?.context.network], ([key, network]) => {
+  if (!network) return;
+  void accountFirstAddress(key, network).then(address => { ownCollateralAddressHex.value = address?.hex ?? null; });
+}, { immediate: true });
+const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context, plan.value) : null));
 const ownSignature = computed(() => session.value?.collection.signatures.find(s => s.signer.credential === ready.value?.context.self.credential) ?? null);
 const describe = (error: unknown) => errorText(error, t);
 
@@ -213,7 +235,11 @@ async function refreshReview(): Promise<void> {
     review.value = null;
     return;
   }
-  const next = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  const next = await reviewBundle(active.bundle, current.context, {
+    currentSlot: currentSlot.value,
+    knownVaults: current.knownVaults,
+    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId, bodyCbor: active.bundle.bodyCbor })),
+  });
   // Kept only while the session still holds the transaction it describes.
   if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
 }
@@ -280,7 +306,7 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
         ...(password ? { password } : {}),
         ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
       });
-      const verified = await verifyWitnessFile(file, active.bundle, current.context);
+      const verified = await verifyWitnessFile(file, active.bundle, current.context, plan.value);
       updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
     } catch (error) {
       passwordToo.value = passwordToo.value || needsPasswordToo(error);
@@ -313,7 +339,7 @@ async function addWitnessFiles(event: Event): Promise<void> {
     try {
       const text = await readTextFile(file, MAX_WITNESS_FILE_BYTES);
       if (text === null) throw new VaultSpendError('WITNESS_INVALID', 'Too large', 'malformed');
-      const verified = await verifyWitnessFile(parseWitnessFile(text), active.bundle, current.context);
+      const verified = await verifyWitnessFile(parseWitnessFile(text), active.bundle, current.context, plan.value);
       const { collection, added } = addSignature(active.collection, verified);
       updateSpendSession(key, { collection });
       const index = current.context.owners.indexOf(verified.signer.credential);
@@ -340,7 +366,18 @@ async function submit(): Promise<void> {
     // The sheet is computed again first: an expired proposal is not submitted.
     await refreshReview();
     if (!reviewMatches()) return;
-    const txCbor = assembleTransaction(active.bundle, current.context, active.collection);
+    if (review.value?.status !== 'ready') return;
+    const sheet = review.value;
+    const protocol = plan.value.plutus ? await readDustProtocol(current.context.network) : null;
+    if (plan.value.plutus && !protocol) throw new VaultSpendError('PARAMS_UNAVAILABLE', 'Current DUST parameters unavailable');
+    if (session.value?.bundle.txId !== active.bundle.txId || !reviewMatches()) return;
+    const txCbor = assembleTransaction(active.bundle, current.context, active.collection, {
+      review: sheet,
+      ...(protocol ? { plutusV3CostModel: protocol.plutusV3CostModel } : {}),
+    });
+    // A registration is checked against the chain once more right before it goes out: a second one
+    // for the same credential would make the credential generate nothing.
+    if (sheet.operation?.kind === 'dust_register') await confirmNoDustRegistration(current.context);
     const txId = await current.reader.submit(txCbor);
     updateSpendSession(key, { submittedTxId: txId || active.bundle.txId });
   } catch (error) {

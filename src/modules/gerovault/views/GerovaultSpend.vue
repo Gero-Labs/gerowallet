@@ -201,6 +201,8 @@
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
+          :own-collateral-address-hex="ownCollateralAddressHex"
+          :collateral-provider="collateralProvider"
           :details="detailsVisible"
           :hints="ownHints"
         />
@@ -321,11 +323,13 @@ import VaultNftImage from '@/modules/gerovault/assets/VaultNftImage.vue';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { isUntouchedForm, rebuildRecipients, type RebuildRecipient } from '@/modules/gerovault/proposals/proposalDisplay';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
-import { adaText, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { adaText, participantName, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { witnessPlanOf, PLAIN_SPEND_PLAN } from '@/modules/gerovault/dust/operations';
+import { deviceSheetOptions } from '@/modules/gerovault/dust/sheetOptions';
+import { accountFirstAddress, signerSupport } from '@/modules/gerovault/spend/signer';
 import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
@@ -725,8 +729,24 @@ const ownHints = computed<RecipientHint[]>(() => {
     .filter(hint => HINT_HANDLE.test(hint.handle))
     .sort((a, b) => a.output - b.output);
 });
+/** What the witness set needs beyond payment signatures: read from this device's own sheet. */
+const plan = computed(() => (ready.value && review.value?.status === 'ready' ? witnessPlanOf(review.value.operation, ready.value.context) : PLAIN_SPEND_PLAN));
+/** The owner whose signature file carried the collateral witness: the proposer, by their label. */
+const collateralProvider = computed(() => {
+  const current = ready.value;
+  const provider = session.value?.collection.signatures.find(s => s.collateralWitness);
+  if (!current || !provider) return null;
+  const index = current.context.owners.indexOf(provider.signer.credential);
+  return participantName(provider.signer, t('gerovault.spend.signers.owner', { n: index + 1 }));
+});
+/** This wallet's first address, raw hex, so the sheet can say a DUST operation's collateral is its own. */
+const ownCollateralAddressHex = ref<string | null>(null);
+watch([() => wallet.value?.publicKey, () => ready.value?.context.network], ([key, network]) => {
+  if (!network) return;
+  void accountFirstAddress(key, network).then(address => { ownCollateralAddressHex.value = address?.hex ?? null; });
+}, { immediate: true });
 const phase = computed<'form' | 'review'>(() => (session.value && review.value ? 'review' : 'form'));
-const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context) : null));
+const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context, plan.value) : null));
 const ownSigned = computed(() => !!progress.value?.owners.some(o => o.participant.self && o.signed));
 const signing = ref(false);
 const signError = ref<string | null>(null);
@@ -741,7 +761,11 @@ async function refreshReview(): Promise<void> {
     review.value = null;
     return;
   }
-  const next = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  const next = await reviewBundle(active.bundle, current.context, {
+    currentSlot: currentSlot.value,
+    knownVaults: current.knownVaults,
+    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId, bodyCbor: active.bundle.bodyCbor })),
+  });
   // Kept only while the session still holds the transaction it describes.
   if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
 }
@@ -812,7 +836,7 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
         ...(password ? { password } : {}),
         ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
       });
-      const verified = await verifyWitnessFile(file, active.bundle, current.context);
+      const verified = await verifyWitnessFile(file, active.bundle, current.context, plan.value);
       updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
     } catch (error) {
       passwordToo.value = passwordToo.value || needsPasswordToo(error);

@@ -190,6 +190,9 @@
       <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
       <VaultCapMeter v-if="capMeter" :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
 
+      <!-- cNIGHT held by the vault and DUST generation for its stake credential. -->
+      <VaultDustPanel v-if="record.status === 'accepted' && record.network === 'preprod'" :record="record" :utxos="chain.utxos.value" />
+
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
 
@@ -304,6 +307,7 @@ import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/g
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
 import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
 import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
+import VaultDustPanel from '@/modules/gerovault/dust/components/VaultDustPanel.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 

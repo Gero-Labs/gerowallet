@@ -145,6 +145,8 @@ import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
+import { readDustProtocol } from '@/modules/gerovault/dust/protocol';
+import { wasBuiltHere } from '@/modules/gerovault/dust/builtOperations';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
@@ -3228,6 +3230,8 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
       const tip = NetworkStore.state.tip;
       return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
     },
+    dustProtocol: readDustProtocol,
+    builtHere: (walletId, txId) => wasBuiltHere(walletId, txId),
   };
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
