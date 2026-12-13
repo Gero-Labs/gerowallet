@@ -19,7 +19,7 @@ describe('precompiled production locale runtime', () => {
       expect(message).toContain('9.9.9');
       expect(message).not.toBe('common.extensionUpdatedMessage');
     }
-    expect(i18n.t('common.walletBrand', 'jp')).toBe('ジロ');
+    expect(i18n.t('common.walletBrand', 'jp')).toBe('ジェロ');
     expect(i18n.locale).toBe('us');
   });
   it.each(READY_LANGUAGES)('preserves literal email, Lightning and plural interpolation in %s', async (locale) => {
