@@ -1,10 +1,11 @@
 <template>
   <BottomSheet :model-value="modelValue" @update:model-value="onClose" :title="title" height="92%">
     <div class="buy-sell-sheet">
+      <!-- One warning for both steps: a missing address (step 1) or an unsigned link (step 2). -->
+      <div v-if="signingError" class="sign-warning t-caption" role="alert">{{ signingError }}</div>
 
       <!-- ═══════ STEP 1: BUY or SELL ═══════ -->
       <div v-if="step === 1" class="step-content">
-        <div v-if="signingError" class="sign-warning t-caption" role="alert">{{ signingError }}</div>
         <div class="choice-grid">
           <div class="choice-card" @click="chooseMethod('BUY')">
             <v-icon size="36" color="success">mdi-arrow-bottom-left</v-icon>
@@ -29,7 +30,6 @@
 
       <!-- ═══════ STEP 2: MOONPAY WIDGET ═══════ -->
       <div v-else class="step-content iframe-step">
-        <div v-if="signingError" class="sign-warning t-caption">{{ signingError }}</div>
         <v-progress-circular
           v-if="iframeLoading"
           size="48"
