@@ -8,15 +8,14 @@ import * as format9 from 'midnight-v9-address-format';
 import { decodeShieldedAddress9 } from './midnightAddress9';
 import { deriveMidnightKeys, type MidnightDerivedKeys } from './midnightKeyManager';
 
-// These Cardano-only imports initialize browser stores at module load. The
-// signing path explicitly skips Cardano; fail if it accidentally calls them.
-vi.mock('@/shared/utils/resolver', () => ({
+// The signing path explicitly skips Cardano. Fail if it calls these helpers.
+vi.mock('@/shared/utils/cardanoRoot', () => ({
   resolvePrivateKey: () => { throw new Error('Cardano derivation must be skipped'); },
 }));
-vi.mock('@/chrome/serialization', () => ({
-  getAddress: () => { throw new Error('Cardano derivation must be skipped'); },
+vi.mock('@/shared/utils/cardanoPublicAddresses', () => ({
+  baseForNetwork: () => { throw new Error('Cardano derivation must be skipped'); },
   getPaymentKeyExternal: () => { throw new Error('Cardano derivation must be skipped'); },
-  getRewardAddress: () => { throw new Error('Cardano derivation must be skipped'); },
+  rewardForNetwork: () => { throw new Error('Cardano derivation must be skipped'); },
 }));
 
 // Public BIP39 test vector; never fund these wallets.
