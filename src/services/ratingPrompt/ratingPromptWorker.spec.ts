@@ -41,6 +41,14 @@ describe('ratingPromptAction', () => {
     expect(store.get(RATING_PROMPT_KEY)).toMatchObject({ successes: 6, done: false });
   });
 
+  it('counts a second "Not now" from another page as one dismissal', async () => {
+    store.set(RATING_PROMPT_KEY, { firstSeenAt: T0, successes: 5, dismissals: 0, lastDismissedAt: null, done: false });
+    const m = await load();
+    const at = T0 + MIN_AGE_MS;
+    await Promise.all([m.ratingPromptAction('dismissed', at), m.ratingPromptAction('dismissed', at + 5)]);
+    expect(store.get(RATING_PROMPT_KEY)).toMatchObject({ dismissals: 1, lastDismissedAt: at, done: false });
+  });
+
   it('answers not due when storage fails', async () => {
     failReads = true;
     const m = await load();

@@ -43,7 +43,10 @@ export function ratingPromptAction(action: unknown, now: number = Date.now()): P
       const { state, stored } = await load(now);
       let next = state;
       if (a === 'success') next = withSuccess(state);
-      else if (a === 'rated' || a === 'dismissed') next = withAnswer(state, a, now);
+      else if (a === 'rated') next = withAnswer(state, a, now);
+      // A "Not now" counts only while the prompt is due: the dashboard and the side panel can both
+      // show it, and the second page's answer must not use up the one retry a month later.
+      else if (a === 'dismissed' && ratingPromptDue(state, now)) next = withAnswer(state, a, now);
       if (!stored || next !== state) await setPrivate(RATING_PROMPT_KEY, next);
       return { due: a === 'check' ? ratingPromptDue(next, now) : false };
     } catch {
