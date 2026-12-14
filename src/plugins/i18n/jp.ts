@@ -9681,7 +9681,6 @@ export default {
   "market.volumeShort": "出来高",
   "about.title": "GERO（ジェロ）について",
   "about.tagline": "鍵は自分の手に。すべてのチェーンを、ひとつのウォレットで。",
-  "about.version": "バージョン{version}",
   "about.company.label": "A.D. Labsが開発",
   "about.company.title": "ジェロを支えるチーム",
   "about.company.body1": "私たちA.D. Labsは、ジェロを開発するチームです。毎日使えるほどシンプルで、持っているものすべてを任せられるほど強固なウォレットを、誰もが手にするべきだと考えています。専門家だけの道具ではなく、わかりやすく、安心でき、すべてを自分で管理できるデジタル資産の居場所をつくっています。",

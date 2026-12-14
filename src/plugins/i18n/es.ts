@@ -9800,7 +9800,6 @@ export default {
   'market.volumeShort': 'Vol.',
   'about.title': 'Acerca de Gero',
   'about.tagline': 'Tus claves, todas las cadenas, una billetera.',
-  'about.version': 'Versión {version}',
   'about.company.label': 'Creado por A.D. Labs',
   'about.company.title': 'El equipo detrás de Gero',
   'about.company.body1': 'Somos A.D. Labs, el equipo detrás de Gero. Creemos que todos merecen una billetera lo bastante simple para el día a día y lo bastante sólida para confiarle todo lo que tienen. No una herramienta solo para expertos, sino un hogar para tus activos digitales que se sienta claro, tranquilo y totalmente bajo tu control.',

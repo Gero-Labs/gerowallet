@@ -10032,7 +10032,6 @@ export default {
   'market.volumeShort': 'Vol',
   'about.title': 'About Gero',
   'about.tagline': 'Your keys, every chain, one wallet.',
-  'about.version': 'Version {version}',
   'about.company.label': 'Built by A.D. Labs',
   'about.company.title': 'The team behind Gero',
   'about.company.body1': 'We are A.D. Labs, the team behind Gero. We believe everyone deserves a wallet that is simple enough for every day and strong enough to trust with everything they own. Not a tool for experts only, but a home for your digital assets that feels clear, calm and fully in your control.',

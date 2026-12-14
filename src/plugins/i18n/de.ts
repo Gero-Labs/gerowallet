@@ -9925,7 +9925,6 @@ export default {
   'market.volumeShort': 'Vol.',
   'about.title': 'Über Gero',
   'about.tagline': 'Ihre Schlüssel, jede Chain, eine Wallet.',
-  'about.version': 'Version {version}',
   'about.company.label': 'Entwickelt von A.D. Labs',
   'about.company.title': 'Das Team hinter Gero',
   'about.company.body1': 'Wir sind A.D. Labs, das Team hinter Gero. Wir glauben, dass jeder eine Wallet verdient, die einfach genug für jeden Tag und stark genug ist, um ihr alles anzuvertrauen, was man besitzt. Kein Werkzeug nur für Fachleute, sondern ein Zuhause für Ihre digitalen Werte, das sich klar, ruhig und ganz unter Ihrer Kontrolle anfühlt.',
