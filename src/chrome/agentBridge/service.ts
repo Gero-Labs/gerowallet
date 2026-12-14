@@ -55,9 +55,10 @@ function bigintOf(value: unknown): bigint {
 
 /**
  * Lovelace in the wallet's spendable, proven UTxOs: what a send could use now. Counted from the
- * UTxO set and not read from `account.controlled_amount`, which is the provider's stake-level
- * total: it can include the withdrawable rewards (reported on their own), and the listed,
- * dApp-staked and unproven shares come off it only in `spendableControlledAmount()`.
+ * UTxO set itself, which is what coin selection uses, and not read from
+ * `account.controlled_amount`: the store derives that from the provider's stake-level total
+ * (`spendableControlledAmount()` takes the rewards and the locked shares off), so it follows the
+ * last account read and not the UTxO set.
  */
 function spendableLovelace(): bigint {
   let sum = 0n;

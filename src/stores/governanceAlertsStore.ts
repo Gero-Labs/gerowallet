@@ -10,6 +10,7 @@ import { KEYWORD_DREPS } from '@/shared/utils/drepId';
 import type { DRepMatchCriteria } from '@/shared/utils/drepMatch';
 import NetworkStore, { networkStore } from '@/stores/networkStore';
 import { walletStore, type Account } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { getContextType } from '@/utils/storageSync';
 import { debugLog } from '@/utils/debug';
 
@@ -242,7 +243,8 @@ export function evaluateAlerts(
     rationaleRecent: health.rationaleRecent,
     rationaleLongRun: health.rationaleLongRun,
     recentWindow: health.recentWindow,
-    stakeLovelace: account?.controlled_amount ?? null,
+    // What the DRep votes with: the stake-level total, not the spendable part.
+    stakeLovelace: delegatedStakeLovelace(account) ?? null,
   };
 
   const alerts: GovernanceAlert[] = [];

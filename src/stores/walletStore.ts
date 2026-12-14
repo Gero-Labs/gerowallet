@@ -94,11 +94,12 @@ function clearWalletSpecificAlarms() {
 export interface Account {
   active: boolean;
   active_epoch: number;
-  /** Spendable lovelace. The provider reports a stake-level total; setAccount() subtracts
-   *  the CIP-113 locked share before the value reaches any consumer. */
+  /** Spendable lovelace. The provider reports a stake-level total: every UTxO under the stake key
+   *  plus the withdrawable rewards. setAccount() takes the rewards (`withdrawable_amount`, spent
+   *  only by a withdrawal) and the locked shares off before the value reaches any consumer. */
   controlled_amount: string;
-  /** The provider's unadjusted stake-level total, carried so setAccount() stays idempotent.
-   *  Derived in the store only — never written to the `account` table. */
+  /** The provider's unadjusted stake-level total, rewards included, carried so setAccount() stays
+   *  idempotent. Derived in the store only — the `account` table keeps it as `controlled_amount`. */
   controlled_amount_total?: string;
   drep_id: string;
   id: number;
@@ -231,11 +232,22 @@ export const emptySolanaState = (): SolanaWalletState => ({ lamports: null, toke
  *
  * And so does the lovelace of every dApp-staked UTxO (`dappStakedLockedLovelace`), shown or not:
  * it sits at the staking script under this wallet's stake key.
+ *
+ * The total also counts the withdrawable rewards (`rewards`: the account's `withdrawable_amount`).
+ * They sit in the reward account, in no UTxO, and only a withdrawal spends them, so they come off
+ * too: a Max send or a swap sized with them asks for more than the inputs hold. They stay the
+ * account's own `withdrawable_amount`, which the staking screens show beside this figure. Every
+ * writer of the `account` row keeps the rewards in its total (WalletBg.setAccountInfo,
+ * SyncService.reconcileControlledAmountFromUtxos), so the same chain state reads the same here.
  */
-export function spendableControlledAmount(total: string | number | null | undefined): string {
+export function spendableControlledAmount(
+  total: string | number | null | undefined,
+  rewards?: string | number | null,
+): string {
   if (total == null) return '0';
   try {
     const remaining = BigInt(total)
+      - withdrawableRewards(rewards)
       - BigInt(walletStore.programmableLockedLovelace || '0')
       - totalListedLockedLovelace()
       - dappStakedLockedLovelace()
@@ -243,6 +255,43 @@ export function spendableControlledAmount(total: string | number | null | undefi
     return (remaining > 0n ? remaining : 0n).toString();
   } catch {
     return String(total);
+  }
+}
+
+/**
+ * An account's withdrawable rewards in lovelace. Absent, malformed or negative reads as none:
+ * the balance is then at most overstated by the rewards, never taken down by a bad value.
+ */
+export function withdrawableRewards(rewards: string | number | null | undefined): bigint {
+  if (rewards == null || rewards === '') return 0n;
+  try {
+    const value = BigInt(rewards);
+    return value > 0n ? value : 0n;
+  } catch {
+    return 0n;
+  }
+}
+
+/**
+ * The `account` row's total after an update that names the rewards but no total, or undefined
+ * when the update is not one (it carries a total, or no rewards) or the row has no total to move.
+ * The row's total is UTxOs plus rewards, so it moves by what the rewards moved; an update that
+ * clears the total with an explicit null is left to clear it.
+ */
+export function totalAfterRewardsOnlyUpdate(
+  stored: Pick<Partial<Account>, 'controlled_amount' | 'withdrawable_amount'> | null | undefined,
+  update: Pick<Partial<Account>, 'controlled_amount' | 'withdrawable_amount'> | null | undefined,
+): string | undefined {
+  if (!stored || !update) return undefined;
+  if (update.controlled_amount !== undefined || update.withdrawable_amount == null) return undefined;
+  if (stored.controlled_amount == null) return undefined;
+  try {
+    const moved = BigInt(stored.controlled_amount)
+      - withdrawableRewards(stored.withdrawable_amount)
+      + withdrawableRewards(update.withdrawable_amount);
+    return (moved > 0n ? moved : 0n).toString();
+  } catch {
+    return undefined;
   }
 }
 
@@ -339,7 +388,11 @@ function withSpendableControlledAmount(account: Account | null): Account | null 
   if (!account) return account;
   const total = account.controlled_amount_total ?? account.controlled_amount;
   if (total == null) return account;
-  return { ...account, controlled_amount: spendableControlledAmount(total), controlled_amount_total: total };
+  return {
+    ...account,
+    controlled_amount: spendableControlledAmount(total, account.withdrawable_amount),
+    controlled_amount_total: total,
+  };
 }
 
 // Create observable state

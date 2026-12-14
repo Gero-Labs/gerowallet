@@ -221,6 +221,14 @@ describe('evaluateAlerts: inactivity', () => {
     const alerts = evaluateAlerts(account(), record({ expires_epoch_no: EXPIRES_AT_WARN }), EPOCH);
     expect(alerts[0].facts.stakeLovelace).toBe('23718000000');
   });
+
+  // The DRep votes with the whole stake: locked UTxOs and unwithdrawn rewards too, not only
+  // the spendable part the store keeps in `controlled_amount`.
+  it('counts the stake-level total as the stake at risk, not the spendable part', () => {
+    const staked = withAccount({ controlled_amount: '20000000000', controlled_amount_total: '23718000000' });
+    const alerts = evaluateAlerts(staked, record({ expires_epoch_no: EXPIRES_AT_WARN }), EPOCH);
+    expect(alerts[0].facts.stakeLovelace).toBe('23718000000');
+  });
 });
 
 // ---------------------------------------------------------------------------

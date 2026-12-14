@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FEATURE_KEYS } from '@/services/usageCounters/usageCatalogue';
 import {
-  MAX_DISMISSALS, MIN_AGE_MS, RETRY_AFTER_MS, SUCCESSES_BEFORE_ASK,
+  MIN_AGE_MS, RETRY_AFTER_MS, SUCCESSES_BEFORE_ASK,
   RATING_SUCCESS_FEATURES, ratingPromptDue, readRatingState, withAnswer, withSuccess, type RatingPromptState,
 } from './ratingPrompt';
 
@@ -25,7 +25,7 @@ describe('readRatingState', () => {
   });
 
   it('caps counts', () => {
-    expect(readRatingState({ successes: 10 ** 9, dismissals: 99 }, T0)).toMatchObject({ successes: 1000, dismissals: MAX_DISMISSALS });
+    expect(readRatingState({ successes: 10 ** 9, dismissals: 10 ** 9 }, T0)).toMatchObject({ successes: 1000, dismissals: 1000 });
   });
 });
 
@@ -48,14 +48,17 @@ describe('ratingPromptDue', () => {
     expect(ratingPromptDue(ready({ done: true }), at)).toBe(false);
   });
 
-  it('asks once more a month after "Not now", then never', () => {
-    const once = withAnswer(ready(), 'dismissed', at);
-    expect(once.done).toBe(false);
-    expect(ratingPromptDue(once, at + RETRY_AFTER_MS - 1)).toBe(false);
-    expect(ratingPromptDue(once, at + RETRY_AFTER_MS)).toBe(true);
-    const twice = withAnswer(once, 'dismissed', at + RETRY_AFTER_MS);
-    expect(twice.done).toBe(true);
-    expect(ratingPromptDue(twice, at + 10 * RETRY_AFTER_MS)).toBe(false);
+  it('puts it off for a week after every "Not now", without end', () => {
+    let s = ready();
+    let t = at;
+    for (let i = 0; i < 5; i++) {
+      s = withAnswer(s, 'dismissed', t);
+      expect(s.done).toBe(false);
+      expect(ratingPromptDue(s, t + RETRY_AFTER_MS - 1)).toBe(false);
+      expect(ratingPromptDue(s, t + RETRY_AFTER_MS)).toBe(true);
+      t += RETRY_AFTER_MS;
+    }
+    expect(s.dismissals).toBe(5);
   });
 
   it('never asks again after "Rate"', () => {

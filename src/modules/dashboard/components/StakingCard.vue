@@ -47,7 +47,7 @@
             <div class="stk-tile">
               <div class="stk-label">{{ $t('common.total') }}</div>
               <div class="stk-tile-v tnum" v-if="loggedWallet && account">
-                {{ filters.toCurrency(account.controlled_amount, false, 2, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network), '', true) }}
+                {{ filters.toCurrency(stakeTotal, false, 2, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network), '', true) }}
               </div>
               <div class="stk-tile-v tnum" v-else>—</div>
             </div>
@@ -166,6 +166,7 @@ import WithdrawGateDialog from '@/modules/governance/dialogs/WithdrawGateDialog.
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { loadingState } from '@/stores/loading';
 import stakingStoreActions from '@/stores/stakingStore';
 
@@ -176,6 +177,8 @@ const { txData: unstakeTxData, unstakeDialog, unstake, closeUnstakeDialog } = us
 const { txData: withdrawalTxData, withdrawalDialog, withdrawalBlocked, withdraw, closeWithdrawalDialog, skipCompensation, compensationInfo } = useWithdrawal();
 
 const { loggedWallet, rewards, account } = toRefs(walletStore);
+// The whole stake the pool counts: locked UTxOs and unwithdrawn rewards too, not only what is spendable.
+const stakeTotal = computed(() => delegatedStakeLovelace(account.value) ?? '0');
 const { loadingTxs } = toRefs(loadingState);
 const { currentPool, poolLoading } = toRefs(stakingStoreActions.state);
 const { t } = useTranslation();

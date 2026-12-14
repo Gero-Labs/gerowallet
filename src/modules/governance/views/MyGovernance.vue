@@ -462,6 +462,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import NetworkStore, { networkStore } from '@/stores/networkStore';
 import governanceActionsStore from '@/stores/governanceActionsStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -541,7 +542,7 @@ const lockedRewardsDisplay = computed(() =>
 );
 
 const votingPowerDisplay = computed(() =>
-  toCurrency(walletStore.account?.controlled_amount ?? '0', false, 0, currencySymbol.value, '', true),
+  toCurrency(delegatedStakeLovelace(walletStore.account) ?? '0', false, 0, currencySymbol.value, '', true),
 );
 
 const notAvailable = computed(() => String(t('common.notAvailable')));
