@@ -20,7 +20,7 @@
 // times, ask whether they would rate Gero on the Chrome Web Store. The worker decides whether
 // it is due and keeps the answers; this page asks once per load, after the wallet is unlocked
 // and while no other dialog is up. "Rate Gero" opens the listing's reviews in a new tab;
-// "Not now", Escape and the scrim put it off (once more a month later, then never).
+// "Not now", Escape and the scrim put it off for a week, every time.
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
