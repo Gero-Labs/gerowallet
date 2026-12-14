@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 // The test config resolves node:crypto to a browser polyfill; these scripts run on Node.
 vi.mock('node:crypto', async () => (await import('node:module')).createRequire(import.meta.url)('node:crypto'));
-import { BUILD_IMAGE, SECRET_PATTERNS, describeSource, recoverSecrets } from './reproduce-release.mjs';
+import { BUILD_IMAGE, BUILD_NODE_OPTIONS, SECRET_PATTERNS, describeSource, recoverSecrets } from './reproduce-release.mjs';
 import { SECRETS } from './write-production-env.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -62,6 +62,22 @@ describe('the pinned build environment', () => {
     const node = /^node:(\d+\.\d+\.\d+)/.exec(BUILD_IMAGE)[1];
     expect([...ciCd.matchAll(/node-version: '([^']+)'/g)].map(match => match[1])).toEqual([node]);
     expect(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).engines.node).toContain(node);
+  });
+
+  it('gives Node the same heap wherever a production build runs', () => {
+    expect(BUILD_NODE_OPTIONS).toMatch(/^--max-old-space-size=\d+ --max-semi-space-size=\d+$/);
+    const elsewhere = [
+      '.github/workflows/ci-cd.yml',
+      '.github/workflows/chrome-web-store.yml',
+      '.github/workflows/reproducible-build.yml',
+      '.github/workflows/dev-bundle-gate.yml',
+      'scripts/build-isolated-extension.mjs',
+    ];
+    for (const file of elsewhere) {
+      const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+      const found = [...text.matchAll(/--max-old-space-size=\d+(?: --max-semi-space-size=\d+)?/g)].map(match => match[0]);
+      expect([...new Set(found)], file).toEqual([BUILD_NODE_OPTIONS]);
+    }
   });
 
   it('packs the release with the deterministic ZIP and records its inputs in the package', () => {
