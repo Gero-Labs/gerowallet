@@ -38,7 +38,7 @@
             </v-stepper-item>
           </v-stepper-header>
           <v-stepper-window :model-value="step" class="ma-0">
-            <v-stepper-window-item :value="1" class="overflow-visible pa-0" style="height: 500px">
+            <v-stepper-window-item :value="1" class="overflow-visible pa-0" style="height: 440px">
               <v-card class="transparent bs-card fill-height bs-start" flat>
                 <div class="bs-start__choices">
                   <button type="button" class="bs-choice" @click="chooseBuy">
@@ -65,7 +65,7 @@
                 <div class="bs-start__provider t-caption">{{ $t('common.poweredBy') }} MoonPay</div>
               </v-card>
             </v-stepper-window-item>
-            <v-stepper-window-item class="overflow-visible pa-0" :value="2" style="height: 500px">
+            <v-stepper-window-item class="overflow-visible pa-0" :value="2" style="height: 440px">
               <v-card
                 class="transparent bs-card fill-height"
                 flat
