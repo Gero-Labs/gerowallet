@@ -65,18 +65,29 @@ jobs:
     # GitHub-hosted: the repo is public, and the self-hosted arc-private runner
     # group forbids public-repo jobs (allows_public_repositories:false), so
     # gero-plain jobs never dispatch. Hosted runners also avoid exposing internal
-    # runners to public/fork PRs. ~16GB RAM here comfortably fits the 4096 heap.
+    # runners to public/fork PRs. A public repository's hosted runner has 16 GB of RAM.
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      # 4096, not 6144: with the larger cap the vite process balloons past the
-      # gero-plain host's physical memory and the OOM killer takes out the
-      # runner agent mid-build (job dies with the build step never marked
-      # completed and NO logs uploaded - observed repeatedly on PR #778, with
-      # pass/fail alternating on identical trees as GC timing decided). The
-      # build completes comfortably in a 4GB heap (~35s locally); a lower cap
-      # makes Node GC harder instead of gambling against host memory.
-      NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=128"
+      # The build heap. One value wherever a production build runs: this file, ci-cd.yml,
+      # chrome-web-store.yml, reproducible-build.yml, scripts/build-isolated-extension.mjs
+      # and scripts/reproduce-release.mjs (reproduce-release.spec.mjs fails when they differ).
+      #
+      # Measured 2026-12-14 on development 07b07f2ea (11,055 modules, `node --trace-gc`,
+      # Node 24.19.0 on Windows): at its peak the web build still holds about 4.0 GB after a
+      # full collection (3,963 to 4,006 MB over five builds). The 4096 this replaces left
+      # under 100 MB of room, so builds died by chance with "JavaScript heap out of memory"
+      # while rendering chunks (three jobs on 2026-12-13/14). 6144 leaves about 2 GB. The
+      # process then took 5.8 GB of memory, and would take about 7.3 GB with the heap full:
+      # inside the 16 GB of a GitHub-hosted runner. Measure again as the build grows (the
+      # largest heap left after a Mark-Compact), before that room is gone.
+      #
+      # 4096 dated from the self-hosted gero-plain runner (PR #778), where a 6 GB heap outgrew
+      # the host's memory and the OOM killer took out the runner agent mid-build, leaving no
+      # logs. None of these workflows runs there now. On a host with less than about 10 GB (a
+      # private repository's hosted runner has 8 GB) the answer is a smaller build, not a
+      # smaller cap: under its need the build fails whatever the host has.
+      NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=128"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
