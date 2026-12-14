@@ -1,6 +1,6 @@
 /**
- * The rating prompt: after the wallet has worked for someone a few times, ask once whether they
- * would rate Gero on the Chrome Web Store, and once more a month later if they said "Not now".
+ * The rating prompt: after the wallet has worked for someone a few times, ask whether they
+ * would rate Gero on the Chrome Web Store. Each "Not now" puts it off for a week; "Rate Gero" ends it.
  *
  * Pure: the state shape and the rule. The worker keeps the state (ratingPromptWorker.ts) and is
  * its only writer; pages only report successes and answers and ask whether to show it.
@@ -21,10 +21,10 @@ export const RATING_SUCCESS_FEATURES: ReadonlySet<string> = new Set([
 export const SUCCESSES_BEFORE_ASK = 3;
 /** Time with the wallet before the first ask. */
 export const MIN_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-/** Time after a "Not now" before the one further ask. */
-export const RETRY_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
-/** "Not now" this many times and the wallet never asks again. */
-export const MAX_DISMISSALS = 2;
+/** Time after each "Not now" before the next ask. */
+export const RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+/** Dismissals are counted up to here (for the record only: they never end the prompt). */
+const DISMISSAL_CAP = 1_000;
 /** Successes are counted up to here: the rule never needs more. */
 const SUCCESS_CAP = 1_000;
 
@@ -34,7 +34,7 @@ export interface RatingPromptState {
   successes: number;
   dismissals: number;
   lastDismissedAt: number | null;
-  /** Rated, or asked as often as it ever will be. */
+  /** "Rate Gero" was chosen: never asked again. */
   done: boolean;
 }
 
@@ -53,7 +53,7 @@ export function readRatingState(v: unknown, now: number): RatingPromptState {
   return {
     firstSeenAt,
     successes: count(o['successes'], SUCCESS_CAP),
-    dismissals: count(o['dismissals'], MAX_DISMISSALS),
+    dismissals: count(o['dismissals'], DISMISSAL_CAP),
     lastDismissedAt,
     done: o['done'] === true,
   };
@@ -65,13 +65,12 @@ export function withSuccess(s: RatingPromptState): RatingPromptState {
 
 export function withAnswer(s: RatingPromptState, answer: RatingAnswer, now: number): RatingPromptState {
   if (answer === 'rated') return { ...s, done: true };
-  const dismissals = Math.min(s.dismissals + 1, MAX_DISMISSALS);
-  return { ...s, dismissals, lastDismissedAt: now, done: s.done || dismissals >= MAX_DISMISSALS };
+  return { ...s, dismissals: Math.min(s.dismissals + 1, DISMISSAL_CAP), lastDismissedAt: now };
 }
 
 /** Whether a page that just opened should ask now. */
 export function ratingPromptDue(s: RatingPromptState, now: number): boolean {
-  if (s.done || s.dismissals >= MAX_DISMISSALS) return false;
+  if (s.done) return false;
   if (s.successes < SUCCESSES_BEFORE_ASK) return false;
   if (now - s.firstSeenAt < MIN_AGE_MS) return false;
   if (s.dismissals === 0) return true;
