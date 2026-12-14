@@ -1,0 +1,45 @@
+/**
+ * The page side of the AI assistant connector's settings (`AGENT_BRIDGE_MESSAGES`, worker in
+ * `src/chrome/agentBridge/settings.ts`). The pairing code arrives once, in `pair()`'s answer.
+ */
+import { Messaging } from '@/chrome/messaging';
+import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
+import type { ActivityEntry } from '@/chrome/agentBridge/activity';
+import type { LinkState } from '@/chrome/agentBridge/link';
+import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
+
+export interface AgentAccessStatus {
+  flag: boolean;
+  enabled: boolean;
+  connected: boolean;
+  pairings: (PairingView & { link: LinkState })[];
+  networks: string[];
+  /** The bridge versions the worker accepts (`min`) and asks people to install (`recommended`). */
+  bridge: { min: string; recommended: string };
+}
+
+export class AgentAccessError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+type Send = (request: { method: AgentBridgeMessage; data: Record<string, unknown> }) => Promise<unknown>;
+
+export function createAgentAccessClient(send: Send = request => Messaging.sendToBackgroundFromOptions(request)) {
+  async function call<T>(method: AgentBridgeMessage, data: Record<string, unknown> = {}): Promise<T> {
+    const response = await send({ method, data }).catch(() => undefined) as { data?: { success?: boolean; result?: unknown; error?: unknown } } | undefined;
+    const answer = response?.data;
+    if (!answer || typeof answer.success !== 'boolean') throw new AgentAccessError('UNAVAILABLE');
+    if (!answer.success) throw new AgentAccessError(typeof answer.error === 'string' ? answer.error : 'SERVER');
+    return answer.result as T;
+  }
+  return {
+    status: () => call<AgentAccessStatus>('AGENT_STATUS'),
+    setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),
+    pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),
+    remove: (id: string) => call<{ removed: string }>('AGENT_REMOVE_PAIRING', { id }),
+    setScopes: (id: string, scopes: Partial<AgentScopes>) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, scopes }),
+    activity: (id: string) => call<{ entries: ActivityEntry[] }>('AGENT_ACTIVITY', { id }),
+  };
+}

@@ -100,6 +100,8 @@ import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks
 import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/vaultProposals/proposalReminders';
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
+import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
+import { agentBridgeHandler, startAgentBridge } from '@/chrome/agentBridge/service';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -3321,6 +3323,11 @@ const vaultProposals = createVaultProposalBackground({
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
+// AI assistant connector (agentBridge/): read-only answers to a paired assistant through the local
+// Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
+// request.data (it can carry a pairing code in the answer) or a frame.
+for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
+startAgentBridge({ lock: () => lockWallet() });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more

@@ -111,6 +111,8 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
+      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, Cardano wallets only. -->
+      <AgentAccessSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -194,6 +196,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import SubmitApiSettingsRow from '@/modules/dashboard/components/SubmitApiSettingsRow.vue';
+import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { Blockchain, type Wallet } from '@/models/types';

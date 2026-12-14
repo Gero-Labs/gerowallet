@@ -117,6 +117,8 @@ function buildCSP(dev: boolean): string {
       // Local Midnight proof servers, by the ledger the chain runs: ledger 9
       // (mainnet, preprod, Preview) on 6301, ledger 8 on 6300. Loopback only; the wallet refuses a
       // "local" prover anywhere else (PRIV-01).
+      // ws://127.0.0.1 also carries the AI assistant connector: the worker dials the local Gero
+      // bridge at a pairing's port (src/chrome/agentBridge/link.ts).
       : ['ws://127.0.0.1:*', 'http://localhost:6300', 'http://127.0.0.1:6300', 'http://localhost:6301', 'http://127.0.0.1:6301']),
     // SPO Node Monitor (Cloudflare Tunnel)
     'https://*.trycloudflare.com',
