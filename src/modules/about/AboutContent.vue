@@ -234,6 +234,8 @@ function brandMark(key: string): string {
   border-radius: var(--g-r-pill);
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-1);
+  /* The mdi icon is a font glyph, so the link's default underline is drawn under it. */
+  text-decoration: none;
   transition: border-color var(--g-dur-fast) ease, color var(--g-dur-fast) ease;
 
   &:hover {
