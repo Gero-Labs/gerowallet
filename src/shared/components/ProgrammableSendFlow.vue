@@ -3,7 +3,7 @@
     <!-- Step 1: what to send, and to whom. The worker chooses the UTxOs. -->
     <template v-if="step === 'form'">
       <p v-if="decimals !== null" class="t-caption mb-3">
-        {{ t('common.available') }}: <span class="g-num">{{ heldDisplay }}</span> {{ tokenLabel }}
+        {{ t('common.labelColon', { label: t('common.available') }) }} <span class="g-num">{{ heldDisplay }}</span> {{ tokenLabel }}
       </p>
       <v-text-field
         v-model="amountInput"

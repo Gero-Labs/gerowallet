@@ -132,7 +132,7 @@ export function useUnstake() {
     } catch (error: unknown) {
       console.error('Error building unstake transaction:', error);
       const message = error instanceof Error ? error.message : t('errors.unknownError');
-      snackbar.setError(t('errors.buildTransactionFailed') + ': ' + message);
+      snackbar.setError(t('errors.buildTransactionFailedReason', { reason: message }));
     }
   };
 

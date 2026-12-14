@@ -2370,6 +2370,9 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
     return buildTxApprovalSummary(tx, approvalContextFromKeys(WalletStore.state.keys, walletNetworkId, resolveAssetInfo, {
       ownUtxos: provenOwnUtxos.value,
       deposits: approvalDepositsFrom(networkStore.epochParams),
+      // The bytes `tx` was decoded from: a public message is shown only when they hash to
+      // the body's commitment.
+      txCbor: txCborForSummary.value ?? undefined,
       // The wallet's own Gero listings and the listing scripts, so a transaction that spends
       // one or creates one is called out (never gated on the isNftMarketEnabled flag).
       market: approvalMarketContext(
@@ -3545,7 +3548,7 @@ const solanaTxFee = computed(() => {
   return fee && /^\d+$/.test(fee) ? `${formatSol(fee)} SOL` : '';
 });
 const solanaTxPrograms = computed(() => (solanaTxPreview.value?.programs ?? [])
-  .map((p) => p.name ?? `${t('solana.dapp.unknownProgram')} ${shortSolanaId(p.address)}`)
+  .map((p) => p.name ?? t('solana.dapp.unknownProgramId', { id: shortSolanaId(p.address) }))
   .join(', '));
 const solanaTxAcknowledged = ref(false);
 watch(() => currentRequest.value?.requestId, () => { solanaTxAcknowledged.value = false; });

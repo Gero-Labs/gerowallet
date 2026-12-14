@@ -41,7 +41,8 @@ import { ADDRESS_BOOK_RESHARE_MS, MAX_PAGES_PER_PULL, MAX_PROPOSAL_NONCES, PROPO
 import { historyProposalsOf } from '@/modules/gerovault/history/useHistoryProposals';
 import { notesByTxOf } from '@/modules/gerovault/history/useHistoryNotes';
 import { historyRow } from '@/modules/gerovault/history/historyDisplay';
-import { csvCell, exportRows, geroCsv, geroJson, koinlyCsv, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
+import { csvCell } from '@/shared/utils/csvCell';
+import { exportRows, geroCsv, geroJson, koinlyCsv, GERO_CSV_HEADER } from '@/modules/gerovault/history/ledgerExport';
 import { filterRows, proposalRow } from '@/modules/gerovault/proposals/proposalModel';
 import { rowAction } from '@/modules/gerovault/proposals/proposalDisplay';
 import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';

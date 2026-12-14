@@ -73,7 +73,8 @@ export function actsAsScriptDRep(bodyCbor: string): boolean {
 }
 
 /** Whether `bodyCbor` needs the owners' stake witnesses and the vault's stake script. */
-export function stakeWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendContext, 'stakeScriptHash'>): boolean {
+export function stakeWitnessNeeded(bodyCbor: string, context: Pick<VaultSpendContext, 'stakeScriptHash'> & { readonly sharedStakeCredential?: boolean }): boolean {
+  if (context.sharedStakeCredential) return false;
   let body: Cardano.TxBody;
   try {
     body = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor)).toCore();

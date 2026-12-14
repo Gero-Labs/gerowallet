@@ -363,6 +363,8 @@
   </v-card>
 </template>
 <script setup lang="ts">
+import { publicMessageText, readPublicMessage } from '@/shared/utils/cip20';
+import { csvCell } from '@/shared/utils/csvCell';
 import '@/shared/styles/compact-pagination.css';
 import { computed, getCurrentInstance, onUnmounted, reactive, ref, shallowRef, toRefs, watch, type ComputedRef, type PropType } from 'vue';
 import { toPickerDay } from '@/shared/utils/format';
@@ -554,11 +556,14 @@ function exportToCsv() {
   filterMenuOpen.value = false;
   const rows = transactions.value;
   const csvHeaders = ['Date', 'Type', 'Amount (ADA)', 'Transaction ID'];
-  const csvRows = rows.map(tx => {
+  const messages = rows.map(tx => isCardanoTx(tx) ? publicMessageText(readPublicMessage(tx.auxiliaryData?.blob)) : '');
+  const withMessages = messages.some(Boolean);
+  if (withMessages) csvHeaders.push('Public message');
+  const csvRows = rows.map((tx, index) => {
     const date = new Date(tx.tx_timestamp * 1000).toISOString();
     const status = titleFor(tx);
     const ada = (tx.ada / 1_000_000).toFixed(6);
-    return [date, `"${status}"`, ada, tx.id].join(',');
+    return [date, status, ada, tx.id, ...(withMessages ? [messages[index]] : [])].map(csvCell).join(',');
   });
   const csv = [csvHeaders.join(','), ...csvRows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv' });
@@ -861,7 +866,7 @@ const relativeTime = (item: StoredTransaction): string => time.format(new Date(i
 
 const absoluteTime = (item: StoredTransaction): string => {
   const when = new Date(item.tx_timestamp * 1000).toLocaleString();
-  return item.epoch_no ? `${when} · ${t('transactions.epoch')} ${item.epoch_no}` : when;
+  return item.epoch_no ? `${when} · ${t('gerovault.gov.status.epoch', { n: item.epoch_no })}` : when;
 };
 
 const isSelected = (item: StoredTransaction): boolean => props.selectedTransaction?.id === item.id;

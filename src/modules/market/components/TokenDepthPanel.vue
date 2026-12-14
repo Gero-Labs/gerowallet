@@ -67,7 +67,11 @@ const { pools, selectedPoolId, selectedPool, source, orderBook, loading, failed,
 
 const poolItems = computed(() => pools.value.map(pool => ({
   value: pool.poolId,
-  title: `${formatDexLabel(pool.dex)} · ${t('market.tvl')} ${pool.tvlAda ? formatCompact(pool.tvlAda) : '—'} ${currencySymbol.value}`,
+  title: t('market.poolTvl', {
+    dex: formatDexLabel(pool.dex),
+    amount: pool.tvlAda ? formatCompact(pool.tvlAda) : '—',
+    symbol: currencySymbol.value,
+  }),
 })));
 
 function onPool(value: unknown) {

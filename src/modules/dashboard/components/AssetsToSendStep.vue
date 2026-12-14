@@ -134,7 +134,7 @@
           <v-icon size="x-small" color="warning" style="margin-top: -1px;" class="mr-1">mdi-lock-outline</v-icon>
           <!-- Wallet state, not transaction state — mask the figure under Hide
                Balances while keeping the hint that tokens are locking ADA -->
-          {{ hideBalances ? '••••••' : lockedAdaForTokens.toFixed(2) }} {{ token.ticker }} {{ $t('wallet.lockedForTokens') }}
+          {{ $t('wallet.amountLockedForTokens', { amount: hideBalances ? '••••••' : lockedAdaForTokens.toFixed(2), ticker: token.ticker }) }}
         </div>
 
         <!-- Info: ADA auto-set to min UTxO for tokens -->

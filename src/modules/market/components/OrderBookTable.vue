@@ -9,7 +9,7 @@
     <div v-if="poolInfo" class="ob-pool-info mb-2">
       <span class="pool-name">{{ formatDexName(poolInfo.dex) }}</span>
       <span class="pool-price">{{ formatOBPrice(poolInfo.currentPrice) }} {{ currencySymbol }}</span>
-      <span class="pool-tvl">TVL: {{ formatCompact(poolInfo.tvlAda) }} {{ currencySymbol }}</span>
+      <span class="pool-tvl">{{ $t('common.labelValue', { label: $t('market.tvl'), value: `${formatCompact(poolInfo.tvlAda)} ${currencySymbol}` }) }}</span>
     </div>
 
     <div v-if="loading" class="d-flex justify-center py-4">
@@ -24,9 +24,9 @@
     <template v-else>
       <!-- Column headers -->
       <div class="ob-header t-label">
-        <span>{{ $t('market.price') }} ({{ currencySymbol }})</span>
-        <span class="text-right">{{ $t('market.size') }} ({{ currencySymbol }})</span>
-        <span class="text-right">{{ $t('market.total') }} ({{ currencySymbol }})</span>
+        <span>{{ $t('common.labelParens', { label: $t('market.price'), value: currencySymbol }) }}</span>
+        <span class="text-right">{{ $t('common.labelParens', { label: $t('market.size'), value: currencySymbol }) }}</span>
+        <span class="text-right">{{ $t('common.labelParens', { label: $t('market.total'), value: currencySymbol }) }}</span>
       </div>
 
       <!-- Asks (sell side) — highest ask at top, lowest ask near spread -->

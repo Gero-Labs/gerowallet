@@ -35,10 +35,10 @@
               >
                 <strong>{{ handleWarning.handle }}</strong> {{ $t('wallet.contactHandleAddressChanged') }}
                 <div style="font-size: 11px; margin-top: 4px; opacity: 0.8">
-                  {{ $t('wallet.contactSavedAddress') }}: {{ filters.shortenStringWithEllipsis(handleWarning.oldAddress, 20) }}
+                  {{ $t('common.labelValue', { label: $t('wallet.contactSavedAddress'), value: filters.shortenStringWithEllipsis(handleWarning.oldAddress, 20) }) }}
                 </div>
                 <div style="font-size: 11px; opacity: 0.8">
-                  {{ $t('wallet.contactCurrentAddress') }}: {{ filters.shortenStringWithEllipsis(handleWarning.newAddress, 20) }}
+                  {{ $t('common.labelValue', { label: $t('wallet.contactCurrentAddress'), value: filters.shortenStringWithEllipsis(handleWarning.newAddress, 20) }) }}
                 </div>
                 <v-btn size="x-small" color="warning" class="mt-2" @click="applyFreshAddress">
                   {{ $t('wallet.contactUpdateAddress') }}

@@ -39,6 +39,14 @@ import { SECRETS, productionEnv } from './write-production-env.mjs';
  */
 export const BUILD_IMAGE = 'node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df';
 
+/**
+ * The heap Node gets for the build: the release's own (ci-cd.yml), so a rebuild runs out of
+ * memory no sooner than the release did. It changes no byte of the package. The workflows and
+ * build-isolated-extension.mjs carry the same value (reproduce-release.spec.mjs holds them
+ * together); dev-bundle-gate.yml says how it was chosen.
+ */
+export const BUILD_NODE_OPTIONS = '--max-old-space-size=6144 --max-semi-space-size=128';
+
 /** Where each secret sits in the shipped code, to find its value by hash. */
 export const SECRET_PATTERNS = {
   VITE_MOONPAY_API_KEY: /pk_(?:live|test)_[A-Za-z0-9]+/g,
@@ -101,7 +109,7 @@ export function describeSource(commit, version, gitRun = git) {
 function buildInside(workDir) {
   const inputs = readBuildInputs(readFileSync(join(workDir, BUILD_INPUTS_FILE), 'utf8'));
   const secrets = Object.fromEntries(SECRETS.map(name => [name, process.env[name] ?? '']));
-  const env = { ...process.env, NODE_OPTIONS: '--max-old-space-size=4096 --max-semi-space-size=128' };
+  const env = { ...process.env, NODE_OPTIONS: BUILD_NODE_OPTIONS };
   const envText = productionEnv({ ...inputs.env, ...secrets });
   writeFileSync('.env.production', envText);
   run('npm', ['run', 'build'], { env });

@@ -83,6 +83,16 @@ describe('CollectiblesTab', () => {
     expect(listedBadge(cardFor(wrapper, 'Cats')).exists()).toBe(false);
   });
 
+  // The count and its noun are one message with a form for one: this used to read "1 items".
+  it('counts a collection\'s NFTs with the right form for one and for several', async () => {
+    const wrapper = render();
+    expect(cardFor(wrapper, 'Cats').get('.quantity-chip').text()).toBe('1 item');
+
+    walletStore.collections = { [POLICY_CATS]: { ...walletStore.collections[POLICY_CATS], quantity: 1234 } };
+    await wrapper.vm.$nextTick();
+    expect(cardFor(wrapper, 'Cats').get('.quantity-chip').text()).toBe('1,234 items');
+  });
+
   it('shows a collection made only of listed NFTs, with the price it is listed at', () => {
     walletStore.listedListings = [storeListing(APE_1, '120000000')];
     const wrapper = render();

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +70,7 @@ describe('Midnight recovery phrase backup on creation (#1333)', () => {
         props: { name: 'Synthetic Midnight', securityMethod, network: networks.resolveNetwork(Blockchain.MIDNIGHT, Network.PREPROD) },
         global: {
           plugins: [createTestVuetify()],
+          components: { 'i18n-t': I18nTStub },
           config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $router: { push: vi.fn(async () => {}) }, $snackbar: { setError } }) },
         },
       });
@@ -103,6 +105,7 @@ describe('creating a Midnight wallet with several accounts (#1330)', () => {
       props: { name: 'Synthetic Midnight', securityMethod: 'password', accountCount: 3, network: networks.resolveNetwork(Blockchain.MIDNIGHT, Network.PREPROD) },
       global: {
         plugins: [createTestVuetify()],
+        components: { 'i18n-t': I18nTStub },
         config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $router: { push: vi.fn(async () => {}) }, $snackbar: { setError } }) },
       },
     });

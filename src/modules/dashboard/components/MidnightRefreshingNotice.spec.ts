@@ -4,7 +4,13 @@ import { defineComponent, nextTick, reactive } from 'vue';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (k: string) => k }) }));
+// Keep individual notice keys visible while exercising the real announcement templates.
+vi.mock('@/shared/composables/useTranslation', async () => {
+  const { default: i18n } = await import('@/plugins/i18n');
+  const t = (key: string, values?: Record<string, unknown>) =>
+    key === 'midnight.upgrade.announcement' || key === 'midnight.notice.sequence' ? i18n.t(key, values) : key;
+  return { useTranslation: () => ({ t }) };
+});
 const wallet = vi.hoisted(() => ({ loggedWallet: { chain: 'Midnight', network: 'Mainnet' } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: reactive(wallet) }));
 

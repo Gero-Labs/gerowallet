@@ -23,7 +23,7 @@
       </div>
 
       <div class="mn-tx-utxos__group">
-        <div class="mn-tx-utxos__group-title">{{ $t('midnight.utxoInputs') }} ({{ data.spentOutputs.length }})</div>
+        <div class="mn-tx-utxos__group-title">{{ $t('common.labelParens', { label: $t('midnight.utxoInputs'), value: data.spentOutputs.length }) }}</div>
         <div v-if="data.spentOutputs.length === 0" class="mn-tx-utxos__empty">{{ $t('transactions.noUtxos') }}</div>
         <div
           v-for="(u, idx) in data.spentOutputs"
@@ -49,7 +49,7 @@
       </div>
 
       <div class="mn-tx-utxos__group">
-        <div class="mn-tx-utxos__group-title">{{ $t('midnight.utxoOutputs') }} ({{ data.createdOutputs.length }})</div>
+        <div class="mn-tx-utxos__group-title">{{ $t('common.labelParens', { label: $t('midnight.utxoOutputs'), value: data.createdOutputs.length }) }}</div>
         <div v-if="data.createdOutputs.length === 0" class="mn-tx-utxos__empty">{{ $t('transactions.noUtxos') }}</div>
         <div
           v-for="(u, idx) in data.createdOutputs"

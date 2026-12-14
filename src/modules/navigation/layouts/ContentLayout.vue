@@ -16,14 +16,18 @@
                 <v-row no-gutters v-if="isBeta">
                   <v-col cols="12">
                     <v-alert color="warning" style="color: rgb(var(--v-theme-on-warning))" class="pa-2 px-3 text-center">
-                      {{ $t('navigation.betaVersionNoticePrefix') }} <strong>{{ $t('navigation.betaVersionNoticeBold') }}</strong>{{ $t('navigation.betaVersionNoticeSuffix') }}
-                      <a
-                        style="color: rgb(var(--v-theme-on-warning)); font-weight: 700"
-                        :href="CHROME_WEB_STORE_URL_SIDEBAR"
-                        target="_blank"
-                        >{{ $t('navigation.geroDashboard') }}</a
-                      >
-                      {{ $t('navigation.inChromeStore') }}
+                      <!-- One message: the bold words and the link are its {beta} and {link} slots. -->
+                      <i18n-t keypath="navigation.betaVersionNotice">
+                        <template #beta><strong>{{ $t('navigation.betaVersionNoticeBold') }}</strong></template>
+                        <template #link>
+                          <a
+                            style="color: rgb(var(--v-theme-on-warning)); font-weight: 700"
+                            :href="CHROME_WEB_STORE_URL_SIDEBAR"
+                            target="_blank"
+                            >{{ $t('navigation.geroDashboard') }}</a
+                          >
+                        </template>
+                      </i18n-t>
                     </v-alert>
                   </v-col>
                 </v-row>
@@ -47,7 +51,7 @@
                           </template>
                         </div>
                       </template>
-                      <span>{{ t('search.globalPlaceholder') }} (Ctrl+K)</span>
+                      <span>{{ t('common.labelParens', { label: t('search.globalPlaceholder'), value: 'Ctrl+K' }) }}</span>
                     </v-tooltip>
 
                     <v-spacer />
@@ -76,7 +80,7 @@
                           v-bind="activatorProps"
                           tabindex="0"
                           role="button"
-                          :aria-label="`${t('navigation.status')}: ${networkStatusText}`"
+                          :aria-label="t('common.labelValue', { label: t('navigation.status'), value: networkStatusText })"
                         >
                           <!-- Midnight: a connected socket whose blocks are old is "Paused", never
                                "Online": a chip on the muted warning pair, with no streaming animation. -->
@@ -116,9 +120,9 @@
                       </template>
 
                       <div class="network-tooltip-content">
-                        <div><strong>{{ t('navigation.network') }}:</strong> {{ networkDisplay }}</div>
+                        <div><strong>{{ t('common.labelColon', { label: t('navigation.network') }) }}</strong> {{ networkDisplay }}</div>
                         <!-- A local clock time looks fresh while the data is not: hidden while paused. -->
-                        <div v-if="!isMidnightPaused"><strong>{{ t('navigation.lastSync') }}:</strong> {{ lastSyncTimestamp }}</div>
+                        <div v-if="!isMidnightPaused"><strong>{{ t('common.labelColon', { label: t('navigation.lastSync') }) }}</strong> {{ lastSyncTimestamp }}</div>
                         <template v-if="isMidnight">
                           <div>
                             <strong>Block:</strong>
@@ -132,14 +136,14 @@
                         </template>
                         <template v-else-if="isSolana">
                           <!-- Solana: the confirmed slot Gero Sync last reported, not Cardano's epoch. -->
-                          <div><strong>{{ t('poolOperator.slot') }}:</strong> <span class="g-num">{{ solanaTipSlot != null ? formatInt(solanaTipSlot) : 'N/A' }}</span></div>
+                          <div><strong>{{ t('common.labelColon', { label: t('poolOperator.slot') }) }}</strong> <span class="g-num">{{ solanaTipSlot != null ? formatInt(solanaTipSlot) : 'N/A' }}</span></div>
                         </template>
                         <template v-else>
-                          <div><strong>{{ t('navigation.epoch') }}:</strong> {{ tip && 'epoch' in tip ? tip.epoch : 'N/A' }}</div>
-                          <div><strong>{{ t('navigation.progress') }}:</strong> {{ epochSlotPercentage.toFixed(1) }}%</div>
+                          <div><strong>{{ t('common.labelColon', { label: t('navigation.epoch') }) }}</strong> {{ tip && 'epoch' in tip ? tip.epoch : 'N/A' }}</div>
+                          <div><strong>{{ t('common.labelColon', { label: t('navigation.progress') }) }}</strong> {{ epochSlotPercentage.toFixed(1) }}%</div>
                         </template>
                         <div>
-                          <strong class="mr-1">{{ t('navigation.status') }}:</strong>
+                          <strong class="mr-1">{{ t('common.labelColon', { label: t('navigation.status') }) }}</strong>
                           <span
                             :style="
                               isMidnightPaused ? { color: 'var(--g-warning)' } : (isMidnight ? isMidnightConnected : connected) ? { color: 'inherit' } : (isMidnight ? isMidnightConnecting : connecting) ? { color: 'var(--g-warning)' } : { color: 'var(--g-error)' }
@@ -288,6 +292,12 @@
       <NotifyIntroPrompt
         :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen"
         @turn-on="openNotifySettingsFromIntro"
+        @open-change="notifyIntroOpen = $event"
+      />
+
+      <!-- "Enjoying Gero?" once the wallet has worked a few times (services/ratingPrompt): last in line. -->
+      <RatingPrompt
+        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen || notifyIntroOpen"
       />
 
       <GlobalSearch />
@@ -329,6 +339,7 @@ import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
+import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
 import { announcementsStore } from '@/stores/announcementsStore';
@@ -419,6 +430,7 @@ const drawer = ref<boolean>(false);
 const currentDialog = ref<string | null>(null);
 /** The proof server restart notice is up: the push-notification offer waits behind it. */
 const proofServerNoticeOpen = ref(false);
+const notifyIntroOpen = ref(false);
 
 // Compact nav mode — collapse labels to icons when toolbar is narrow
 const compactNav = ref(false);

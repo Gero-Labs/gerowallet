@@ -477,7 +477,7 @@ onMounted(async () => {
     console.error('[BitcoinSignPsbt] Failed to get request data:', e);
   }
 
-  document.title = 'Gero | Sign Bitcoin PSBT';
+  document.title = `${t('common.walletBrand')} | ${t('bitcoin.signPsbt')}`;
 });
 </script>
 

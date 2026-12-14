@@ -6,7 +6,7 @@
       <span class="market-view-note">{{ $t('marketViews.liquidity.note') }}</span>
       <v-spacer />
       <span class="market-view-cell ml-2" data-testid="liquidity-total">
-        {{ $t('common.total') }}: {{ hideBalances ? MASK : `${formatCompact(totalAda)} ${nativeSymbol}` }}
+        {{ $t('common.labelValue', { label: $t('common.total'), value: hideBalances ? MASK : `${formatCompact(totalAda)} ${nativeSymbol}` }) }}
       </span>
     </div>
 

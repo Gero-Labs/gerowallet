@@ -1,4 +1,5 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +47,7 @@ const render = (props: CreateProps, securityMethod: 'password' | 'prf' = 'passwo
     props: { securityMethod, name: 'Daily', ...props },
     global: {
       plugins: [createTestVuetify()],
+      components: { 'i18n-t': I18nTStub },
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $router: { push: vi.fn(async () => {}) }, $snackbar: { setError } }) },
     },
   });

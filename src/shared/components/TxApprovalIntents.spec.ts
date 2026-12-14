@@ -2,6 +2,7 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { Cardano } from '@cardano-sdk/core';
+import { messageData } from '@/shared/utils/cip20Cbor';
 // @ts-ignore: tsconfig ships no `*.vue` shim; vite resolves this fine.
 import TxApprovalIntents from './TxApprovalIntents.vue';
 import {
@@ -22,8 +23,12 @@ const NFT = `${'b'.repeat(56)}${Buffer.from('Gero Cat #7').toString('hex')}`;
 const OTHER_NFT = `${'c'.repeat(56)}${Buffer.from('Gero Cat #8').toString('hex')}`;
 
 /** A summary of an empty transaction, from the real builder, with the given fields overridden. */
-function summaryWith(over: Partial<TxApprovalSummary> = {}): TxApprovalSummary {
+function summaryWith(over: Partial<TxApprovalSummary> = {}, publicMessage?: string[]): TxApprovalSummary {
   const tx = { id: '0'.repeat(64), body: { inputs: [], outputs: [], fee: 170_000n }, witness: {} } as unknown as Cardano.Tx;
+  if (publicMessage) {
+    tx.auxiliaryData = messageData(publicMessage);
+    tx.body.auxiliaryDataHash = Cardano.computeAuxiliaryDataHash(tx.auxiliaryData);
+  }
   const base = buildTxApprovalSummary(tx, {
     paymentAddresses: new Set(), changeAddresses: new Set(), ownPaymentKeyHashes: new Set(), ownStakeKeyHashes: new Set(),
     isOwnRewardAccount: () => false, ownDrepKeyHashes: new Set(), ownCcHotKeyHashes: new Set(), ownCcColdKeyHashes: new Set(), walletNetworkId: Cardano.NetworkId.Testnet,
@@ -83,6 +88,14 @@ const mountWith = (summary: TxApprovalSummary, props: Record<string, unknown> = 
 });
 
 const SPEND = () => listed(`${'a1'.repeat(32)}#0`, NFT, 'Gero Cat #7', 25_000_000n);
+
+it('shows a dApp public message as isolated plain text without links', () => {
+  const w = mountWith(summaryWith({}, ['<b>Funding</b>', 'https://example.org/\u202e']));
+  const message = w.get('[data-test="public-message"]');
+  expect(message.text()).toContain('<b>Funding</b>');
+  expect(message.text()).toContain('https://example.org/[U+202E]');
+  expect(message.find('a, b').exists()).toBe(false);
+});
 
 describe('TxApprovalIntents: spending an own Gero listing', () => {
   it('shows "Spends your listing" with the NFT, its listed price and the full unit', () => {

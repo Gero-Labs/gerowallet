@@ -92,6 +92,54 @@ describe('recent pending rows', () => {
 });
 
 
+describe('transaction history CSV', () => {
+  const approved = {
+    id: 'approved', pending: false, tx_timestamp: 1700000000, ada: -1250000, sentAmount: 1250000, receivedAmount: 0,
+    assets: [], sentAssets: [], receivedAssets: [], utxo: { inputs: [], outputs: [] }, body: { inputs: [], outputs: [] },
+  };
+
+  async function exportedHistory() {
+    let file!: Blob;
+    const view = mountHistory();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.stubGlobal('URL', { createObjectURL: (blob: Blob) => { file = blob; return 'blob:history'; }, revokeObjectURL: vi.fn() });
+    try {
+      (view.vm as unknown as { exportToCsv: () => void }).exportToCsv();
+      expect(click).toHaveBeenCalledOnce();
+      return await file.text();
+    } finally {
+      click.mockRestore();
+      vi.unstubAllGlobals();
+      view.unmount();
+    }
+  }
+
+  it('exports a public message in one quoted column and leaves the other row blank', async () => {
+    walletStore.transactions = [
+      { ...approved, auxiliaryData: { blob: { 674: { msg: ['=sum(1,2)', 'paid "today"'] } } } },
+      { ...approved, id: 'ordinary', tx_timestamp: 1699999999 },
+    ];
+    const csv = await exportedHistory();
+    expect(csv.split('\n')[0]).toBe('Date,Type,Amount (ADA),Transaction ID,Public message');
+    expect(csv).toContain(",-1.250000,approved,\"'=sum(1,2)\npaid \"\"today\"\"\"");
+    expect(csv).toMatch(/,-1\.250000,ordinary,$/);
+  });
+
+  it('removes CIP-20 byte wraps but preserves paragraphs, quotes and Unicode in one cell', async () => {
+    const msg = ['CIP-20 Preprod QA 2013 · GeroWallet public message beyond the ', 'first 64 bytes 🧾', '', 'Test line two, "בדיקה"'];
+    walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { msg } } } }];
+    expect(await exportedHistory()).toContain(',"CIP-20 Preprod QA 2013 · GeroWallet public message beyond the first 64 bytes 🧾\n\nTest line two, ""בדיקה"""');
+  });
+
+  it('keeps the four original columns for a history with no readable public messages', async () => {
+    walletStore.transactions = [{ ...approved, auxiliaryData: { blob: { 674: { enc: '1', msg: ['ciphertext'] } } } }];
+    const csv = await exportedHistory();
+    expect(csv.split('\n')[0]).toBe('Date,Type,Amount (ADA),Transaction ID');
+    expect(csv).not.toContain('ciphertext');
+    expect(csv).toMatch(/,-1\.250000,approved$/);
+  });
+});
+
 describe('pool lookup isolation', () => {
   it('returns each concurrent request own pool even when currentPool changes before callers resume', async () => {
     let resolveA!: (value: { ticker: string }) => void;

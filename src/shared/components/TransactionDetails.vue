@@ -85,6 +85,8 @@
         </div>
       </dl>
     </header>
+    <!-- Only a transaction that came in carries someone else's words: the caution is for those. -->
+    <PublicMessage :lines="readPublicMessage(liveTx?.auxiliaryData?.blob)" :context="kind === 'in' ? 'history' : 'sent'" />
 
     <!-- Balance change: only when tokens moved (ADA alone is the hero amount) -->
     <section v-if="ledger.length" class="tx-ledger">
@@ -185,7 +187,7 @@
             <div class="tx-flow">
               <span class="tx-flow__rule"></span>
               <v-icon size="x-small" class="tx-flow__icon">mdi-arrow-down</v-icon>
-              <span v-if="networkFee">{{ $t('signTx.networkFee') }} {{ networkFee }}</span>
+              <span v-if="networkFee">{{ $t('signTx.networkFeeAmount', { fee: networkFee }) }}</span>
               <span class="tx-flow__rule"></span>
             </div>
 
@@ -439,6 +441,8 @@
   </div>
 </template>
 <script setup lang="ts">
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { readPublicMessage } from '@/shared/utils/cip20';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, ref, toRefs, watch } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';

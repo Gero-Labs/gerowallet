@@ -1,7 +1,7 @@
 <template>
   <div class="wallet-selector" :class="{ 'wallet-selector--compact': compact }">
     <div v-if="!compact" class="selector-header">
-      <img :src="geroLogo" alt="Gero" class="gero-logo" />
+      <img :src="geroLogo" :alt="$t('common.geroLogo')" class="gero-logo" />
     </div>
     <div v-if="errorMessage" class="wallet-selector-error mb-2" role="alert">
       <v-icon size="14" color="error" class="mr-1">mdi-alert-circle-outline</v-icon>

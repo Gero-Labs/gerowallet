@@ -39,7 +39,7 @@
     <div v-if="kesRemaining != null" class="kes-row" :class="kesClass">
       <v-icon size="14" :color="kesColor">mdi-key-chain</v-icon>
       <span class="kes-text">KES {{ kesPeriod }}</span>
-      <span class="kes-badge" :class="kesBadgeClass">{{ kesRemaining }} {{ $t('poolOperator.periodsRemaining') }}</span>
+      <span class="kes-badge" :class="kesBadgeClass">{{ $t('poolOperator.periodsRemainingCount', { count: kesRemaining }, kesRemaining) }}</span>
       <span class="kes-days">{{ kesDays }}</span>
       <v-spacer />
       <v-btn v-if="kesRemaining < 50" size="x-small" :color="kesRemaining < 20 ? 'error' : 'warning'" class="black--text" style="text-transform:none;font-weight:700;border-radius:var(--g-r-control);letter-spacing:normal" @click="$emit('rotate-kes')">

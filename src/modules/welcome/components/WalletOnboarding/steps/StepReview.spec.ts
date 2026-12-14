@@ -1,4 +1,5 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +36,7 @@ function render(accounts?: AccountXpub[]) {
     props: { network, walletType: WalletType.Keystone, connection, name: 'Cold storage', accounts, groupPublicKey: accounts ? 'xpub-0' : undefined },
     global: {
       plugins: [createTestVuetify()],
+      components: { 'i18n-t': I18nTStub },
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $router: { push: vi.fn(async () => undefined) } }) },
     },
   });

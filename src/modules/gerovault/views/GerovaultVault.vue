@@ -86,7 +86,9 @@
     <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
          it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
     <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
-      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+      <i18n-t keypath="gerovault.vault.idValue">
+        <template #id><span class="g-mono">{{ vaultId }}</span></template>
+      </i18n-t>
     </p>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -187,6 +189,9 @@
       />
       <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
       <VaultCapMeter v-if="capMeter" :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
+
+      <!-- cNIGHT held by the vault and DUST generation for its stake credential. -->
+      <VaultDustPanel v-if="record.status === 'accepted' && record.network === 'preprod'" :record="record" :utxos="chain.utxos.value" />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -302,6 +307,7 @@ import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/g
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
 import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
 import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
+import VaultDustPanel from '@/modules/gerovault/dust/components/VaultDustPanel.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 

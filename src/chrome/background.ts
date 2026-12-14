@@ -145,6 +145,8 @@ import { openVaultKey } from '@/services/vaultInvites/inviteKeys';
 import { gerovaultAnnounceDRepKeyHandler, gerovaultDeriveAccountKeyHandler, gerovaultLedgerSignHandler, gerovaultSignVaultBundleHandler } from '@/chrome/gerovaultHandlers';
 import { beginLedgerVaultSign, createLedgerVaultAllowances, finishLedgerVaultSign, prepareLedgerVaultSign, type LedgerVaultSignDeps } from '@/modules/gerovault/spend/ledgerSignFlow';
 import { signVaultBundleFlow, slotOnNetwork, type SignVaultBundleDeps } from '@/modules/gerovault/spend/signBundleFlow';
+import { readDustProtocol } from '@/modules/gerovault/dust/protocol';
+import { wasBuiltHere } from '@/modules/gerovault/dust/builtOperations';
 import { vaultStore } from '@/db/vaultStore';
 import { keylessVaultStore } from '@/db/keylessVaultStore';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
@@ -257,6 +259,7 @@ import {
 import { prepareSolanaHardwareStake, quoteSolanaStake, sendSolanaStake } from '@/chrome/solanaStake';
 import { isSolanaHardware } from '@/chains/solana/solanaHardwarePolicy';
 import { usageWorker } from '@/services/usageCounters/usageWorker';
+import { noteRatingInstall, ratingPromptAction } from '@/services/ratingPrompt/ratingPromptWorker';
 
 type WalletConnectServiceInstance = typeof walletConnectService;
 
@@ -447,7 +450,7 @@ async function showUpdateNotification(): Promise<void> {
     title: String(i18n.t('common.extensionUpdatedTitle', locale)),
     message: String(i18n.t('common.extensionUpdatedMessage', locale, { version: currentVersion })),
     iconUrl: chrome.runtime.getURL('public/logo128.png'),
-    imageUrl: chrome.runtime.getURL('public/v2.6.3.png'),
+    imageUrl: chrome.runtime.getURL('public/v2.8.3.png'),
   });
 }
 
@@ -502,6 +505,8 @@ addWorkerInstalledHandler((details) => {
   if (details.reason === 'update') void chrome.alarms.clear('refreshStakingPools');
   // Install cohort and installed/updated; nothing is sent until a wallet page opens.
   void usageWorker.noteInstall(details.reason, details.previousVersion);
+  // The rating prompt's first-week rule counts from the install.
+  if (details.reason === 'install') void noteRatingInstall();
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -3228,6 +3233,8 @@ const vaultSignDeps = async (): Promise<SignVaultBundleDeps> => {
       const tip = NetworkStore.state.tip;
       return tip && !isBitcoinTip(tip) ? slotOnNetwork(network, Number(tip.slot), Date.now()) : null;
     },
+    dustProtocol: readDustProtocol,
+    builtHere: (walletId, txId) => wasBuiltHere(walletId, txId),
   };
 };
 app.addToOptions(MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE, gerovaultSignVaultBundleHandler(vaultSignDeps));
@@ -3851,6 +3858,13 @@ app.addToOptions(MessageTypes.USAGE_FUNNEL, async (request, sendResponse) => {
   const data = (request.data ?? {}) as { event?: unknown; report?: unknown };
   await usageWorker.funnel(data.event, data.report);
   sendResponse(optionsReply(request.id, { success: true }));
+});
+
+// The rating prompt (ratingPromptWorker.ts): a success to count, a page asking whether it is due,
+// or the user's answer. The worker alone keeps the state; nothing leaves the device.
+app.addToOptions(MessageTypes.RATING_PROMPT, async (request, sendResponse) => {
+  const result = await ratingPromptAction((request.data as { action?: unknown } | undefined)?.action);
+  sendResponse(optionsReply(request.id, { success: true, result }));
 });
 
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".

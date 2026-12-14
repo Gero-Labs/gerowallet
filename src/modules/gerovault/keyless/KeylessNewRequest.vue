@@ -18,10 +18,12 @@
           data-test="keyless-request-reference"
         />
         <p class="t-caption gvc-muted">{{ $t('gerovault.keyless.request.private') }}</p>
+        <PublicMessageField v-if="!review" v-model="publicMessage" vault :disabled="busy" />
       </section>
 
       <section v-if="review" class="glass-tier keyless-request__review" data-test="keyless-request-review">
         <span class="t-label">{{ $t('gerovault.keyless.request.reviewTitle') }}</span>
+        <PublicMessage :lines="messageLines(publicMessage)" context="draft" />
         <div class="keyless-request__line"><span>{{ $t('gerovault.keyless.request.leaves') }}</span><span class="g-num">{{ formatLovelaceAsAda(review.leaves) }} ADA</span></div>
         <div class="keyless-request__line"><span>{{ $t('gerovault.keyless.request.fee') }}</span><span class="g-num">{{ formatLovelaceAsAda(review.fee) }} ADA</span></div>
         <div class="keyless-request__line"><span>{{ $t('gerovault.keyless.request.signatures') }}</span><span>{{ $t('gerovault.keyless.request.signaturesValue', { threshold: context.threshold, owners: context.owners.length }) }}</span></div>
@@ -40,6 +42,9 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
+import { messageLines } from '@/shared/utils/cip20';
 import { computed, ref, shallowRef } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -82,6 +87,7 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'sent'): void }>();
 const to = ref('');
 const amount = ref('');
 const memo = ref('');
+const publicMessage = ref('');
 const reference = ref('');
 const busy = ref(false);
 const problem = ref<string | null>(null);
@@ -102,6 +108,7 @@ async function prepare(): Promise<void> {
       context: props.context,
       utxos: vaultUtxos(props.utxos, props.context),
       recipients: [{ address, lovelace }],
+      publicMessage: publicMessage.value,
       protocolParameters: props.protocolParameters,
       currentSlot: props.currentSlot,
     });

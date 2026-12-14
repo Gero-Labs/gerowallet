@@ -29,11 +29,7 @@ export function useHistoryNotes(
     const wallet = walletId.value;
     const vault = vaultId.value;
     const mine = ++generation;
-    if (wallet === undefined || !vault) {
-      notesByTx.value = new Map();
-      canAdd.value = false;
-      return;
-    }
+    if (wallet === undefined || !vault) return;
     try {
       const [{ notes }, listing] = await Promise.all([client.notes(wallet, vault), client.list(wallet, vault)]);
       if (mine !== generation) return;
@@ -44,7 +40,14 @@ export function useHistoryNotes(
     }
   }
 
-  watch([walletId, vaultId, mark], () => { void reload(); }, { immediate: true });
+  watch([walletId, vaultId, mark], ([wallet, vault], [oldWallet, oldVault]) => {
+    // Never carry comments or posting rights over while another vault's read is pending or fails.
+    if (wallet !== oldWallet || vault !== oldVault) {
+      notesByTx.value = new Map();
+      canAdd.value = false;
+    }
+    void reload();
+  }, { immediate: true });
   useProposalPush(() => { void reload(); });
   return { notesByTx, canAdd, reload };
 }

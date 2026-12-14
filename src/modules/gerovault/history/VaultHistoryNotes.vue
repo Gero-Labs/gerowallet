@@ -6,15 +6,13 @@
       <li v-for="note in notes" :key="note.noteId" class="t-body-sm vault-notes__note" data-test="vault-history-note">
         <span class="vault-notes__text">{{ displayLabel(note.text) }}</span>
         <small class="vault-notes__meta" data-test="vault-history-note-meta">
-          {{ $t('gerovault.notes.by', { name: ownerName(note.credential) }) }}
+          {{ note.proof === 'signed' ? $t('gerovault.notes.by', { name: ownerName(note.credential) }) : $t(`gerovault.activity.proof.${note.proof}`) }}
           <template v-if="note.reference"> · {{ $t('gerovault.notes.reference', { reference: displayLabel(note.reference) }) }}</template>
           <template v-if="note.pending"> · {{ $t('gerovault.notes.pending') }}</template>
-          <!-- Its kept frame does not check out against the manifest now: never shown as the author's word. -->
-          <template v-if="note.proof !== 'signed'"> · {{ $t(`gerovault.activity.proof.${note.proof}`) }}</template>
         </small>
       </li>
     </ul>
-    <p v-else class="t-caption vault-notes__empty">{{ $t('gerovault.notes.none') }}</p>
+    <p v-else-if="!adding" class="t-caption vault-notes__empty">{{ $t('gerovault.notes.none') }}</p>
 
     <template v-if="canAdd">
       <GButton v-if="!adding" tier="tertiary" compact data-test="vault-history-add-note" @click="adding = true">{{ $t('gerovault.notes.add') }}</GButton>
@@ -23,13 +21,28 @@
           v-model="text"
           :label="$t('gerovault.notes.textLabel')"
           :maxlength="MAX_MEMO_CHARS"
+          :counter-value="() => noteText.length"
           counter
           rows="2"
           auto-grow
+          autocomplete="off"
           variant="outlined"
           density="compact"
           :disabled="busy"
           data-test="vault-history-note-text"
+        />
+        <v-text-field
+          v-model="tags"
+          :label="$t('gerovault.notes.tags')"
+          :hint="$t('gerovault.notes.tagsHint')"
+          persistent-hint
+          :maxlength="MAX_MEMO_CHARS"
+          :error-messages="tagsError"
+          variant="outlined"
+          density="compact"
+          autocomplete="off"
+          :disabled="busy"
+          data-test="vault-history-note-tags"
         />
         <v-text-field
           v-model="reference"
@@ -45,7 +58,7 @@
         <p class="t-caption vault-notes__hint">{{ $t('gerovault.notes.hint') }}</p>
         <GNote v-if="problem" tone="error" role="alert" data-test="vault-history-note-problem">{{ problem }}</GNote>
         <div class="vault-notes__actions">
-          <GButton tier="tertiary" compact :disabled="busy" @click="cancel()">{{ $t('common.cancel') }}</GButton>
+          <GButton tier="tertiary" compact type="button" :disabled="busy" @click="cancel()">{{ $t('common.cancel') }}</GButton>
           <GButton tier="secondary" compact type="submit" :loading="busy" :disabled="!canSave" data-test="vault-history-note-save">{{ $t('gerovault.notes.save') }}</GButton>
         </div>
       </form>
@@ -67,6 +80,7 @@ import { displayLabel } from '@/shared/gerovault';
 import { MAX_MEMO_CHARS, MAX_REFERENCE_CHARS } from '@/shared/gerovault/proposals/constants';
 import { isNoteText, isReference } from '@/shared/gerovault/proposals/payloads';
 import { useProposalClient, type NoteView } from '@/modules/gerovault/proposals/proposalClient';
+import { parseTags } from './transactionMetadata';
 
 defineOptions({ name: 'VaultHistoryNotes' });
 
@@ -85,12 +99,19 @@ const { t } = useTranslation();
 const client = useProposalClient();
 const adding = ref(false);
 const text = ref('');
+const tags = ref('');
 const reference = ref('');
 const busy = ref(false);
 const problem = ref<string | null>(null);
 
 const referenceError = computed(() => (reference.value.trim() === '' || isReference(reference.value.trim()) ? '' : t('gerovault.proposals.send.referenceInvalid')));
-const canSave = computed(() => !busy.value && isNoteText(text.value.trim()) && !referenceError.value);
+const parsedTags = computed(() => parseTags(tags.value));
+const noteText = computed(() => [text.value.trim(), ...(parsedTags.value ?? []).map(tag => `#${tag}`)].filter(Boolean).join(' '));
+const tagsError = computed(() => {
+  if (!parsedTags.value) return t('gerovault.notes.tagsInvalid');
+  return noteText.value.length > MAX_MEMO_CHARS ? t('gerovault.notes.tooLong', { max: MAX_MEMO_CHARS }) : '';
+});
+const canSave = computed(() => props.canAdd && !busy.value && isNoteText(noteText.value) && !tagsError.value && !referenceError.value);
 
 /** What a refusal means here: no room for this wallet on this device, a full vault, or anything else. */
 const ERROR_KEYS: Readonly<Record<string, string>> = { NO_ROOM: 'gerovault.notes.noRoom', NOT_OWN_DEVICE: 'gerovault.notes.noRoom', PROPOSER_DEVICE: 'gerovault.notes.noRoom', VIEWER_DEVICE: 'gerovault.notes.noRoom' };
@@ -100,7 +121,7 @@ async function save(): Promise<void> {
   busy.value = true;
   problem.value = null;
   try {
-    await client.addNote(props.walletId, props.vaultId, { txId: props.txHash, text: text.value.trim(), ...(reference.value.trim() ? { reference: reference.value.trim() } : {}) });
+    await client.addNote(props.walletId, props.vaultId, { txId: props.txHash, text: noteText.value, ...(reference.value.trim() ? { reference: reference.value.trim() } : {}) });
     cancel();
     emit('added');
   } catch (error) {
@@ -115,6 +136,7 @@ async function save(): Promise<void> {
 function cancel(): void {
   adding.value = false;
   text.value = '';
+  tags.value = '';
   reference.value = '';
   problem.value = null;
 }

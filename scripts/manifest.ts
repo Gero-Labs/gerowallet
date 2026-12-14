@@ -4,6 +4,7 @@ import type PkgType from '../package.json';
 import type { Manifest } from 'webextension-polyfill';
 import dotenv from 'dotenv';
 import { ownershipBuildEnv } from './ownership-build.mjs';
+import { DEFAULT_LOCALE, writeLocales } from './store-listing.mjs';
 import path from 'node:path'
 
 dotenv.config({
@@ -188,9 +189,7 @@ function buildCSP(dev: boolean): string {
   ].join('; ');
 }
 
-async function getManifest() {
-  const pkg = await fs.readJSON(r('package.json')) as typeof PkgType
-
+function getManifest(pkg: typeof PkgType) {
   // update this file to update this manifest.json
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
@@ -201,9 +200,12 @@ async function getManifest() {
       cross_origin_embedder_policy: { value: 'require-corp' as const },
       cross_origin_opener_policy: { value: 'same-origin' as const },
     } : {}),
-    name: (pkg.displayName || pkg.name) + (isBeta ? ' (Beta)' : '') ,
+    // Name and summary come from _locales (scripts/store-listing.mjs), so the
+    // store listing can be translated.
+    name: isBeta ? '__MSG_extNameBeta__' : '__MSG_extName__',
     version: pkg.version,
-    description: pkg.description,
+    description: '__MSG_extDescription__',
+    default_locale: DEFAULT_LOCALE,
     // Include key only when set — Chrome rejects an empty key.
     ...(key ? { key } : {}),
     // options_ui: {
@@ -221,7 +223,7 @@ async function getManifest() {
         48: "public/logo48.png",
         128: "public/logo128.png"
       },
-      default_title: "Gero Dashboard | A Multi-chain Light Wallet Merging Web2 and Web3"
+      default_title: isBeta ? '__MSG_extNameBeta__' : '__MSG_extName__'
     },
     // Omit oauth2 unless GOOGLE_CLIENT_ID is set — Chrome rejects an empty client_id.
     ...(client_id
@@ -330,8 +332,9 @@ async function getManifest() {
 }
 
 export async function writeManifest() {
-  await fs.writeJSON(r('extension/manifest.json'), await getManifest(), { spaces: 2 })
-  log('PRE', 'write manifest.json')
+  await fs.writeJSON(r('extension/manifest.json'), getManifest(await fs.readJSON(r('package.json')) as typeof PkgType), { spaces: 2 })
+  await writeLocales(r('extension'))
+  log('PRE', 'write manifest.json and _locales')
 }
 
 writeManifest()

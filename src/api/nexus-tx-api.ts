@@ -16,6 +16,7 @@ import axios, { AxiosError } from 'axios';
 import { installSignedResponses } from './signedResponses';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
+import { matchesTransferMessage } from '@/shared/utils/cip20Cbor';
 import i18n from '@/plugins/i18n';
 import { Network } from '@/models/types';
 import { filterOutCollateralFromUTxOs } from '@/chrome/serialization';
@@ -746,11 +747,15 @@ function mismatch(violations: TxIntentMismatchError['violations']): TxIntentMism
  * Throws {@link TxIntentMismatchError} unless `response.tx_cbor` is exactly what
  * `intent()` describes. An empty CBOR is left to the caller, which reports it.
  */
-function verifyBuilt(response: BuildTxResponse, intent: () => TxIntent): BuildTxResponse {
+function verifyBuilt(response: BuildTxResponse, intent: () => TxIntent, transfer?: BuildTxRequest): BuildTxResponse {
   if (!response?.tx_cbor) return response;
   let violations;
   try {
-    const tx = Serialization.Transaction.fromCbor(HexBlob(response.tx_cbor)).toCore();
+    const transaction = Serialization.Transaction.fromCbor(HexBlob(response.tx_cbor));
+    if (transfer && (!transfer.metadata || 674 in transfer.metadata) && !matchesTransferMessage(transaction, transfer.metadata)) {
+      throw new Error('Unexpected transfer metadata');
+    }
+    const tx = transaction.toCore();
     violations = verifyTxIntent(tx, intent());
   } catch (e) {
     debugLog('Nexus build: could not verify the built transaction', e);
@@ -829,7 +834,7 @@ export const nexusTxApi = {
       ownAddresses: ownAddressesOf(request),
       allowedInputs: allowedInputsOf(request),
       withdrawals: (request.withdrawals ?? []).map((w) => ({ rewardAccount: w.stakeAddress, lovelace: BigInt(w.amount) })),
-    }));
+    }), request);
   },
 
   /**

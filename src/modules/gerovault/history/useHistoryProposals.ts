@@ -49,10 +49,7 @@ export function useHistoryProposals(
     const wallet = walletId.value;
     const vault = vaultId.value;
     const mine = ++generation;
-    if (wallet === undefined || !vault) {
-      byTx.value = new Map();
-      return;
-    }
+    if (wallet === undefined || !vault) return;
     try {
       const listing = await client.list(wallet, vault);
       if (mine !== generation) return;
@@ -62,7 +59,10 @@ export function useHistoryProposals(
     }
   }
 
-  watch([walletId, vaultId, mark], () => { void load(); }, { immediate: true });
+  watch([walletId, vaultId, mark], ([wallet, vault], [oldWallet, oldVault]) => {
+    if (wallet !== oldWallet || vault !== oldVault) byTx.value = new Map();
+    void load();
+  }, { immediate: true });
   useProposalPush(() => { void load(); });
   return byTx;
 }
