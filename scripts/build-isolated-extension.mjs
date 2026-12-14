@@ -36,7 +36,8 @@ Object.assign(values, {
 const { publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 values.MANIFEST_KEY = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 await writeFile(join(root, '.env.production'), Object.entries(values).map(([key, value]) => key + '=' + value).join('\n') + '\n', { flag: 'wx' });
-const env = { ...process.env, NODE_ENV: 'production', NODE_OPTIONS: '--max-old-space-size=4096 --max-semi-space-size=128' };
+// The build heap of every production build (reproduce-release.spec.mjs holds the copies together).
+const env = { ...process.env, NODE_ENV: 'production', NODE_OPTIONS: '--max-old-space-size=6144 --max-semi-space-size=128' };
 // Do not let inherited application settings replace the isolated build values.
 for (const key of Object.keys(env)) if (key.startsWith('VITE_') || key === 'MANIFEST_KEY' || key === 'GOOGLE_CLIENT_ID') delete env[key];
 for (const target of ['background', 'content', 'inject', 'web', 'prepare']) {

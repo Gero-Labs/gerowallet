@@ -373,7 +373,8 @@ jobs:
       matrix:
         fixture: [old, recovery]
     env:
-      NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=128"
+      # The build heap: one value wherever a production build runs (dev-bundle-gate.yml says why).
+      NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=128"
       MANIFEST_KEY: ${{ vars.MANIFEST_KEY || secrets.MANIFEST_KEY }}
       EXPECTED_EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
       RELEASE_VERSION: ${{ inputs.version }}
