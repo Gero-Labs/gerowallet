@@ -292,6 +292,12 @@
       <NotifyIntroPrompt
         :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen"
         @turn-on="openNotifySettingsFromIntro"
+        @open-change="notifyIntroOpen = $event"
+      />
+
+      <!-- "Enjoying Gero?" once the wallet has worked a few times (services/ratingPrompt): last in line. -->
+      <RatingPrompt
+        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen || notifyIntroOpen"
       />
 
       <GlobalSearch />
@@ -333,6 +339,7 @@ import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
+import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
 import { announcementsStore } from '@/stores/announcementsStore';
@@ -423,6 +430,7 @@ const drawer = ref<boolean>(false);
 const currentDialog = ref<string | null>(null);
 /** The proof server restart notice is up: the push-notification offer waits behind it. */
 const proofServerNoticeOpen = ref(false);
+const notifyIntroOpen = ref(false);
 
 // Compact nav mode — collapse labels to icons when toolbar is narrow
 const compactNav = ref(false);

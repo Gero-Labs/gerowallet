@@ -177,6 +177,7 @@ export interface FeatureFlags {
   // Anonymous usage counts. Default ON and a remote KILL-SWITCH: only an explicit false stops every
   // counter. The user's own switch (gero-db `usageCounters`) is separate and always wins.
   isUsageCountersEnabled: boolean;
+  isRatingPromptEnabled: boolean;
   // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
   // and for the on-unlock migration to it. Every release since the reader-only one
   // opens gpw2, so turning this off only stops new gpw2 writes. Read by the
@@ -254,6 +255,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isCardholderDetailsEnabled: true,
     isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
+      isRatingPromptEnabled: true,
     isKeyEnvelopeV2Enabled: false,
     collateralTrustedDapps: [],
   },
@@ -380,6 +382,8 @@ export const featureFlagsStore = {
     // Usage counters ship ON; only an explicit false from the service stops them.
     featureFlagsState.flags.isUsageCountersEnabled =
       featureFlagService.getFlag<boolean>('isUsageCountersEnabled', true) !== false;
+    featureFlagsState.flags.isRatingPromptEnabled =
+      featureFlagService.getFlag<boolean>('isRatingPromptEnabled', true) !== false;
     // gpw2 writer + migration ships DARK; writers read this mirror before each write.
     featureFlagsState.flags.isKeyEnvelopeV2Enabled = featureFlagService.getFlag('isKeyEnvelopeV2Enabled', false);
     featureFlagsState.flags.collateralTrustedDapps = featureFlagService.getFlag<string[]>('collateralTrustedDapps', []);
@@ -532,6 +536,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isAnnouncementsEnabled', (newValue) => {
       featureFlagsState.flags['isAnnouncementsEnabled'] = newValue !== false;
+    });
+    featureFlagService.onFlagChange('isRatingPromptEnabled', (newValue) => {
+      featureFlagsState.flags['isRatingPromptEnabled'] = newValue !== false;
     });
     featureFlagService.onFlagChange('isUsageCountersEnabled', (newValue) => {
       featureFlagsState.flags['isUsageCountersEnabled'] = newValue !== false;
@@ -873,6 +880,10 @@ export const featureFlagsStore = {
   isAnnouncementsEnabled(): boolean {
     return featureFlagsState.flags.isAnnouncementsEnabled;
   },
+  /** The rating prompt (services/ratingPrompt). Default ON: only an explicit `false` hides it. */
+  isRatingPromptEnabled(): boolean {
+    return featureFlagsState.flags.isRatingPromptEnabled;
+  },
   isUsageCountersEnabled(): boolean {
     return featureFlagsState.flags.isUsageCountersEnabled;
   },
@@ -985,6 +996,7 @@ export const featureFlagsStore = {
       isCardholderDetailsEnabled: true,
       isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
+      isRatingPromptEnabled: true,
       isKeyEnvelopeV2Enabled: false,
       collateralTrustedDapps: [],
     };

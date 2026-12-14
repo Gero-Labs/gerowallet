@@ -30,8 +30,8 @@ describe('production notification assets', () => {
         await copy.writeBundle();
       `], { cwd: repository, env: { ...nodeProcess.env, NODE_ENV: 'production' }, stdio: 'pipe', windowsHide: true });
 
-      // The manifest exposes 2.6.0.png and the worker displays v2.6.3.png.
-      for (const name of ['2.6.0.png', 'v2.6.3.png']) {
+      // The manifest exposes 2.6.0.png and the worker displays v2.8.3.png.
+      for (const name of ['2.6.0.png', 'v2.8.3.png']) {
         const emitted = join(directory, 'extension/public', name);
         expect(existsSync(emitted), `${name} must match its public/ runtime URL`).toBe(true);
         expect(readFileSync(emitted)).toEqual(readFileSync(join(repository, 'src/assets/notifications', name)));

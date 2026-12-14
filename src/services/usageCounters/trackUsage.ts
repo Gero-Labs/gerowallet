@@ -1,4 +1,6 @@
 import { debugLog } from '@/utils/debug';
+import { noteRatingSuccess } from '@/services/ratingPrompt/ratingPromptClient';
+import { RATING_SUCCESS_FEATURES } from '@/services/ratingPrompt/ratingPrompt';
 import { createBeaconQueue } from './beaconQueue';
 import { toUsageWire, type UsageEventInput, type UsageWireEvent } from './usageCatalogue';
 import { usagePageContext } from './usagePageContext';
@@ -20,6 +22,9 @@ const queue = createBeaconQueue<UsageWireEvent>({ path: '/api/usage/events', all
  */
 export function trackUsage(event: UsageEventInput): void {
   try {
+    // A feature that worked counts toward the rating prompt (ratingPrompt.ts). Local only and sent
+    // nowhere, so it does not wait on the counters' switch or the browser's privacy signals.
+    if (event.type === 'feature_done' && RATING_SUCCESS_FEATURES.has(event.subject)) noteRatingSuccess();
     if (browserPrivacySignal() || !usageEndpoint('')) return;
     const wire = toUsageWire(event, usagePageContext());
     if (wire) queue.push(wire);

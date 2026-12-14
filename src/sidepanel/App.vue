@@ -84,6 +84,12 @@
     <ProofServerRestartNotice
       v-if="hasActiveWallet && !isLocked"
       :suppressed="showWalletSwitcher || showNotifications || dappRequestPending || announcementOpen"
+      @open-change="proofServerNoticeOpen = $event"
+    />
+    <!-- "Enjoying Gero?" (services/ratingPrompt): home page only, behind every sheet and request. -->
+    <RatingPrompt
+      v-if="hasActiveWallet && !isLocked"
+      :suppressed="route.name !== 'home' || showWalletSwitcher || showNotifications || dappRequestPending || announcementOpen || proofServerNoticeOpen"
     />
     <!-- In-app toast for a push that arrives while the panel is focused (B8). -->
 
@@ -97,6 +103,8 @@ import { walletStore } from '@/stores/walletStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
+import RatingPrompt from '@/shared/components/RatingPrompt.vue';
+import { useRoute } from 'vue-router';
 import MiniLayout from './layouts/MiniLayout.vue';
 import NoWalletScreen from './components/NoWalletScreen.vue';
 import WalletSelector from './components/WalletSelector.vue';
@@ -169,6 +177,8 @@ const hasActiveWallet = computed(() => !!walletStore.loggedWallet);
 const dappRequestPending = computed(() => !!hub.currentRequest.value || hub.requestQueue.value.length > 0);
 // An announcement opened in full (AnnouncementSheet): the notice waits behind it too.
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
+const proofServerNoticeOpen = ref(false);
+const route = useRoute();
 const isLocked = computed(() => walletStore.isLocked);
 
 // A window the worker opened for an AI assistant's unlock request (agentBridge/service.ts

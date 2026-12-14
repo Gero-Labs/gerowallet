@@ -72,6 +72,8 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'USAGE_PAGE_OPENED',
   // ... or close the onboarding funnel, or count a first send or receive, in the user's place.
   'USAGE_FUNNEL',
+  // The rating prompt's count and answers: a web page must not be able to ask or silence it.
+  'RATING_PROMPT',
   // Starts Gero Prover on this computer, runs a test proof in it, switches its graphics
   // processor and deletes its key files: the Proof server page's controls, never a web page's.
   'GERO_PROVER',
