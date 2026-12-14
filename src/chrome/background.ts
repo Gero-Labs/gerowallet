@@ -259,6 +259,7 @@ import {
 import { prepareSolanaHardwareStake, quoteSolanaStake, sendSolanaStake } from '@/chrome/solanaStake';
 import { isSolanaHardware } from '@/chains/solana/solanaHardwarePolicy';
 import { usageWorker } from '@/services/usageCounters/usageWorker';
+import { noteRatingInstall, ratingPromptAction } from '@/services/ratingPrompt/ratingPromptWorker';
 
 type WalletConnectServiceInstance = typeof walletConnectService;
 
@@ -504,6 +505,8 @@ addWorkerInstalledHandler((details) => {
   if (details.reason === 'update') void chrome.alarms.clear('refreshStakingPools');
   // Install cohort and installed/updated; nothing is sent until a wallet page opens.
   void usageWorker.noteInstall(details.reason, details.previousVersion);
+  // The rating prompt's first-week rule counts from the install.
+  if (details.reason === 'install') void noteRatingInstall();
   const locale = installLocaleFor(details.reason, chrome.i18n?.getUILanguage?.());
   if (!locale) return;
   GeroStore.setLocale(locale).catch((error) => debugLog('🌐', `install locale not applied: ${getErrorMessage(error)}`));
@@ -3855,6 +3858,13 @@ app.addToOptions(MessageTypes.USAGE_FUNNEL, async (request, sendResponse) => {
   const data = (request.data ?? {}) as { event?: unknown; report?: unknown };
   await usageWorker.funnel(data.event, data.report);
   sendResponse(optionsReply(request.id, { success: true }));
+});
+
+// The rating prompt (ratingPromptWorker.ts): a success to count, a page asking whether it is due,
+// or the user's answer. The worker alone keeps the state; nothing leaves the device.
+app.addToOptions(MessageTypes.RATING_PROMPT, async (request, sendResponse) => {
+  const result = await ratingPromptAction((request.data as { action?: unknown } | undefined)?.action);
+  sendResponse(optionsReply(request.id, { success: true, result }));
 });
 
 // The bell opened: vault rows whose invitation or proposal was answered leave "Needs you".
