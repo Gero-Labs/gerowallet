@@ -23,7 +23,7 @@
       <v-window class="transparent" v-model="activeTab">
         <v-window-item :transition="false">
           <v-card-text class="px-3 justify-center text-center pb-0">
-            <v-timeline align-top density="compact" class="changelog-timeline pt-0 mt-4">
+            <v-timeline align="start" density="compact" class="changelog-timeline pt-0 mt-4">
               <v-timeline-item size="small" color="#00DFF3" v-for="(release, index) in releases" :key="index">
                 <v-card class="transparent" flat style="background-image: linear-gradient(90deg, rgba(153, 153, 153, 0.05) 0%, rgba(163.62, 238.55, 255, 0.05) 100%); border-radius: 24px; ">
                   <v-card-text class="text-left">
