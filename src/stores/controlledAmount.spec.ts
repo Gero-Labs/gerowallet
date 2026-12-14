@@ -27,6 +27,8 @@ import WalletStore, {
   totalProgrammableLockedLovelace,
   totalListedLockedLovelace,
   totalDappStakedLovelace,
+  totalAfterRewardsOnlyUpdate,
+  withdrawableRewards,
   type Account,
 } from './walletStore';
 import type { OwnListing } from '@/chrome/nftMarket/ownListings';
@@ -340,5 +342,95 @@ describe('dApp-staked holdings', () => {
     WalletStore.setDappStaked({}, 'x');
     WalletStore.setAccount(account('5000000'));
     expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+});
+
+// The provider's total counts the withdrawable rewards, which are in no UTxO: only a withdrawal
+// spends them. They come off like the locked shares, and stay the account's own field.
+describe('spendable controlled_amount with withdrawable rewards', () => {
+  const withRewards = (controlled: string, rewards: unknown) =>
+    ({ controlled_amount: controlled, withdrawable_amount: rewards } as Account);
+
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({}, '0');
+    WalletStore.setAccount(null);
+  });
+
+  it('takes the rewards off the total and keeps them as their own field', () => {
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('8000000');
+    expect(walletStore.account?.controlled_amount_total).toBe('10000000');
+    expect(walletStore.account?.withdrawable_amount).toBe('2000000');
+  });
+
+  it('takes them off once, however often the account is applied', () => {
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+    WalletStore.setAccount(walletStore.account);
+    WalletStore.setProgrammableTokens({}, '0');
+
+    expect(walletStore.account?.controlled_amount).toBe('8000000');
+  });
+
+  it('takes them off together with a locked share', () => {
+    WalletStore.setProgrammableTokens({}, '3000000');
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+
+  it('reads a wallet whose total is all rewards as holding nothing spendable', () => {
+    WalletStore.setAccount(withRewards('2000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('0');
+  });
+
+  it.each([undefined, null, '', 'x', '-5', '1.5'])('counts rewards of %j as none', (rewards) => {
+    WalletStore.setAccount(withRewards('10000000', rewards));
+
+    expect(walletStore.account?.controlled_amount).toBe('10000000');
+  });
+
+  it('reads rewards given as a number', () => {
+    expect(withdrawableRewards(2_000_000)).toBe(2_000_000n);
+    expect(spendableControlledAmount('10000000', 2_000_000)).toBe('8000000');
+  });
+});
+
+// The `account` row's total is UTxOs plus rewards. An update naming the rewards alone moves it.
+describe('account row total on a rewards-only update', () => {
+  it('moves the total by what the rewards moved', () => {
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '10000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '0' },
+    )).toBe('8000000');
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '10000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '2500000' },
+    )).toBe('10500000');
+  });
+
+  it('leaves an update that carries a total, or no rewards, alone', () => {
+    const stored = { controlled_amount: '10000000', withdrawable_amount: '2000000' };
+
+    expect(totalAfterRewardsOnlyUpdate(stored, { controlled_amount: '9000000', withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, { controlled_amount: null as unknown as string, withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, {})).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, null)).toBeUndefined();
+  });
+
+  it('has nothing to move without a stored total', () => {
+    expect(totalAfterRewardsOnlyUpdate(undefined, { withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate({ withdrawable_amount: '2000000' }, { withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate({ controlled_amount: 'x', withdrawable_amount: '1' }, { withdrawable_amount: '0' })).toBeUndefined();
+  });
+
+  it('never goes below zero', () => {
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '1000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '0' },
+    )).toBe('0');
   });
 });

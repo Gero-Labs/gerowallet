@@ -86,7 +86,7 @@ import {
   parseBitcoinWatchDepth,
   type BitcoinWatchDepth,
 } from '@/chains/bitcoin/bitcoinWatchDepth';
-import WalletStore, { spendableControlledAmount, type Account } from '@/stores/walletStore';
+import WalletStore, { spendableControlledAmount, totalAfterRewardsOnlyUpdate, type Account } from '@/stores/walletStore';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { backendSource, historySource } from '@/shared/utils/provenInputs';
 import { UtxoProofGate, proofRetryDelayMs, summarizeUnconfirmed } from '@/chrome/utxoProofGate';
@@ -1592,6 +1592,14 @@ export class WalletBg {
       ...(resAccount ?? {}),
       ...accountInfo,
     };
+    // The row's `controlled_amount` is the provider's stake-level total: the UTxOs under the
+    // stake key plus the withdrawable rewards, which the store takes off again (see
+    // spendableControlledAmount). An update that carries the rewards without a total (the
+    // answer for an unregistered stake, api.getAccountInfo's 404 case) therefore moves the
+    // total with them: left alone, the stored total would keep rewards the row no longer
+    // names, and the balance would gain them until the next push.
+    const movedTotal = totalAfterRewardsOnlyUpdate(resAccount, accountInfo);
+    if (movedTotal !== undefined) acc.controlled_amount = movedTotal;
     const accountInfoId = await this.getDb()
       .then(db => {
         const accountTable = db.table('account');
@@ -1610,8 +1618,9 @@ export class WalletBg {
     // Synthesize lovelace token from account when UTxOs aren't available (e.g. preprod/testnet).
     // The account total covers the whole stake address, CIP-113 UTxOs included, so the
     // synthesized balance uses the spendable share — otherwise it would count the locked
-    // lovelace a second time alongside the locked row in useHoldingsValuation.
-    const spendable = spendableControlledAmount(accountInfo.controlled_amount);
+    // lovelace a second time alongside the locked row in useHoldingsValuation. The total
+    // counts the withdrawable rewards too, which are in no UTxO and come off the same way.
+    const spendable = spendableControlledAmount(accountInfo.controlled_amount, acc.withdrawable_amount);
     const controlled = Number(spendable);
     if (controlled > 0 && WalletStore.state.utxos.length === 0) {
       const network = networks.resolveNetwork(this.chain, this.network);
