@@ -22,13 +22,13 @@ import ChangeLogDialog from './ChangeLogDialog.vue';
 
 enableAutoUnmount(afterEach);
 
-async function mountWith(body: string) {
+async function mountWith(body: string, props: Record<string, unknown> = {}) {
   fetchReleases.mockResolvedValue({
     status: 200,
     data: { content: [{ name: 'v2.8.0', body, publishedAt: '2026-11-01T00:00:00Z', tagName: 'v2.8.0' }] },
   });
   const wrapper = mount(ChangeLogDialog, {
-    props: { isOpen: true },
+    props: { isOpen: true, ...props },
     global: { plugins: [createTestVuetify(), i18nPlugin] },
   });
   await flushPromises();
@@ -56,5 +56,14 @@ describe('ChangeLogDialog release notes', () => {
     expect(notes.find('script').exists()).toBe(false);
     expect(notes.find('a').exists()).toBe(false);
     expect(notes.text()).toContain('<img src=x onerror=alert(1)>');
+  });
+});
+
+describe('ChangeLogDialog tabs', () => {
+  it('opens on the release notes by default and on About when asked', async () => {
+    const news = await mountWith('notes');
+    expect(news.find('[data-test="about-version"]').exists()).toBe(false);
+    const about = await mountWith('notes', { initialTab: 'about' });
+    expect(about.find('[data-test="about-version"]').exists()).toBe(true);
   });
 });
