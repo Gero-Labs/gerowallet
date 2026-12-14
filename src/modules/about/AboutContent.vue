@@ -4,32 +4,10 @@
       <span class="about-chip g-num" data-test="about-version">{{ t('about.version', { version }) }}</span>
     </div>
 
-    <section class="about-proofs" :aria-label="t('about.proof.label')">
-      <component
-        :is="proof.href ? 'a' : 'div'"
-        v-for="proof in proofs"
-        :key="proof.key"
-        class="glass-panel about-proof"
-        :href="proof.href"
-        :target="proof.href ? '_blank' : undefined"
-        :rel="proof.href ? 'noopener noreferrer' : undefined"
-        :data-test="`about-proof-${proof.key}`"
-      >
-        <v-icon size="22" color="var(--g-accent)" aria-hidden="true">{{ proof.icon }}</v-icon>
-        <h2 class="t-heading about-proof__title">{{ t(`about.proof.${proof.key}.title`) }}</h2>
-        <p class="t-caption about-muted">{{ t(`about.proof.${proof.key}.body`) }}</p>
-      </component>
-    </section>
-
     <section class="glass-panel about-company" aria-labelledby="about-company-title">
       <p class="t-label about-muted">{{ t('about.company.label') }}</p>
       <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
       <p class="t-body about-muted">{{ t('about.company.body') }}</p>
-      <ul class="about-awards" :aria-label="t('about.company.awards')">
-        <li v-for="award in AWARDS" :key="award" class="about-award">
-          <v-icon size="16" color="var(--g-accent)" aria-hidden="true">mdi-trophy-outline</v-icon>{{ t(`about.company.award.${award}`) }}
-        </li>
-      </ul>
       <div class="about-links">
         <GButton tier="secondary" compact :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" data-test="about-adlabs">
           <v-icon start size="16" aria-hidden="true">mdi-web</v-icon>{{ t('about.company.website') }}
@@ -93,7 +71,6 @@ import {
   ADLABS_LINKEDIN_URL,
   ADLABS_WEBSITE_URL,
   COMMUNITY_LINKS,
-  GERO_GITHUB_URL,
   GERO_PRIVACY_URL,
   GERO_SUPPORT_EMAIL,
   GERO_TERMS_URL,
@@ -109,21 +86,6 @@ const { t } = useTranslation();
 const version: string = typeof APP_VERSION !== 'undefined' ? APP_VERSION : '';
 const year = new Date().getFullYear();
 
-/** As gerowallet.io/about lists them. */
-const AWARDS = ['berlin', 'masumi', 'draper'] as const;
-
-interface Proof {
-  key: 'custody' | 'openSource' | 'chains' | 'hardware';
-  icon: string;
-  href?: string;
-}
-
-const proofs: readonly Proof[] = [
-  { key: 'custody', icon: 'mdi-lock-outline' },
-  { key: 'openSource', icon: 'mdi-github', href: GERO_GITHUB_URL },
-  { key: 'chains', icon: 'mdi-link-variant' },
-  { key: 'hardware', icon: 'mdi-usb-flash-drive-outline' },
-];
 
 function brandMark(key: string): string {
   return (assets as unknown as Record<string, string>)[key] ?? '';
@@ -157,30 +119,6 @@ function brandMark(key: string): string {
   font-size: 12px;
 }
 
-.about-proofs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: var(--g-s-3);
-}
-
-.about-proof {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-  padding: var(--g-s-4);
-  border-radius: var(--g-r-card);
-  color: inherit;
-  text-decoration: none;
-}
-
-a.about-proof:hover {
-  border-color: var(--g-hairline-3);
-}
-
-.about-proof__title {
-  margin: var(--g-s-1) 0 0;
-}
-
 .about-company,
 .about-card,
 .about-footer {
@@ -196,26 +134,6 @@ a.about-proof:hover {
   h2 {
     margin: 0;
   }
-}
-
-.about-awards {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--g-s-2);
-}
-
-.about-award {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--g-s-1);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-pill);
-  padding: var(--g-s-1) var(--g-s-3);
-  font-size: 12px;
-  color: var(--g-text-1);
 }
 
 .about-pair {

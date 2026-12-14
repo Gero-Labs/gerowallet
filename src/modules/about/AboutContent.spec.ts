@@ -5,7 +5,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { i18nPlugin } from '@/plugins/i18n';
 import { CHROME_WEB_STORE_ABOUT_URL } from '@/config/storeLinks';
 import AboutContent from './AboutContent.vue';
-import { ADLABS_LINKEDIN_URL, ADLABS_WEBSITE_URL, COMMUNITY_LINKS, GERO_GITHUB_URL } from './aboutLinks';
+import { ADLABS_LINKEDIN_URL, ADLABS_WEBSITE_URL, COMMUNITY_LINKS } from './aboutLinks';
 
 enableAutoUnmount(afterEach);
 
@@ -47,7 +47,6 @@ describe('About content', () => {
     const wrapper = show();
     expect(wrapper.find('[data-test="about-adlabs"]').attributes('href')).toBe(ADLABS_WEBSITE_URL);
     expect(wrapper.find('[data-test="about-linkedin"]').attributes('href')).toBe(ADLABS_LINKEDIN_URL);
-    expect(wrapper.find('[data-test="about-proof-openSource"]').attributes('href')).toBe(GERO_GITHUB_URL);
     for (const link of COMMUNITY_LINKS) {
       expect(wrapper.find(`[data-test="about-community-${link.name}"]`).attributes('href')).toBe(link.href);
     }
