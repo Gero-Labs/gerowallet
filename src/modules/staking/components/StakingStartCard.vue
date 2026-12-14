@@ -50,6 +50,7 @@ import { computed, onMounted, onUnmounted, ref, useId } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import { getStakeRegistrationState } from '@/shared/utils/stakeRegistration';
@@ -76,7 +77,8 @@ onUnmounted(() => { if (timer) clearInterval(timer); });
 
 const currency = computed(() => networks.resolveCurrencySymbol(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network));
 const balanceText = computed(() => {
-  const amount = walletStore.account?.controlled_amount;
+  // Delegating stakes everything under the stake key, locked UTxOs included.
+  const amount = delegatedStakeLovelace(walletStore.account);
   return amount ? filters.toCurrency(amount, false, 2, currency.value, '', true) : '—';
 });
 // Registration can predate a pool choice, for example after vote delegation.

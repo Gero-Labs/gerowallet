@@ -32,6 +32,7 @@ import WalletStore, {
   type Account,
 } from './walletStore';
 import type { OwnListing } from '@/chrome/nftMarket/ownListings';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 
 const account = (controlled: string) => ({ controlled_amount: controlled } as Account);
 
@@ -432,5 +433,34 @@ describe('account row total on a rewards-only update', () => {
       { controlled_amount: '1000000', withdrawable_amount: '2000000' },
       { withdrawable_amount: '0' },
     )).toBe('0');
+  });
+});
+
+// A pool counts the whole stake-level total as the stake, and a DRep as the voting power: the
+// locked UTxOs and the rewards too. The staking and governance screens show that figure.
+describe('delegated stake', () => {
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({}, '0');
+    WalletStore.setAccount(null);
+  });
+
+  it('is the provider total, not the spendable part', () => {
+    WalletStore.setProgrammableTokens({}, '3000000');
+    WalletStore.setAccount({ controlled_amount: '10000000', withdrawable_amount: '2000000' } as Account);
+
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+    expect(delegatedStakeLovelace(walletStore.account)).toBe('10000000');
+  });
+
+  it('reads an account that carries no total as its spendable figure', () => {
+    expect(delegatedStakeLovelace({ controlled_amount: '7000000' })).toBe('7000000');
+  });
+
+  it('is unknown without an account or an amount', () => {
+    expect(delegatedStakeLovelace(null)).toBeUndefined();
+    expect(delegatedStakeLovelace(undefined)).toBeUndefined();
+    expect(delegatedStakeLovelace({})).toBeUndefined();
   });
 });

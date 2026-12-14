@@ -114,7 +114,7 @@
               <v-icon size="x-small" color="info" class="mr-1">mdi-information-outline</v-icon>
               {{ $t('governance.estimatedEpochDonation', {
                 amount: toCurrency(estimatedEpochDonation, false, 2, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)),
-                balance: toCurrency(account?.controlled_amount || '0', false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network))
+                balance: toCurrency(stakeTotal, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network))
               }) }}
             </div>
           </div>
@@ -127,7 +127,7 @@
           <v-col :cols="cols">
             <div class="text-caption text--secondary">{{ $t('staking.delegationAmt') }}</div>
             <div class="text-body-2 font-weight-bold white--text">{{
-              toCurrency(account.controlled_amount, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network))
+              toCurrency(stakeTotal, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network))
             }}</div>
           </v-col>
           <v-col :cols="cols" v-if="depositFee > 0">
@@ -236,6 +236,7 @@ import { WalletType } from '@/models/types';
 import assets from '@/utils/assets';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { buildCip149AuxiliaryData } from '@/shared/utils/builder';
 import { stakeRegistrationDeposit } from '@/shared/utils/stakeCertificates';
 import { toSafeLinks } from '@/shared/utils/externalLink';
@@ -267,6 +268,8 @@ const props = defineProps({
 const emit = defineEmits(['close']);
 
 const { loggedWallet, account } = toRefs(walletStore);
+// What the DRep votes with: the whole stake, locked UTxOs and unwithdrawn rewards too.
+const stakeTotal = computed(() => delegatedStakeLovelace(account.value) || '0');
 
 // Use the transaction signing composable - inject CIP-0149 metadata when compensation is enabled
 const txRef = computed(() => {
@@ -344,8 +347,8 @@ const compensationPercentDisplay = computed(() => {
 });
 
 const estimatedEpochDonation = computed(() => {
-  if (!compensationBasisPoints.value || !account.value?.controlled_amount) return 0;
-  const balance = Number(account.value.controlled_amount);
+  if (!compensationBasisPoints.value || !delegatedStakeLovelace(account.value)) return 0;
+  const balance = Number(stakeTotal.value);
   const avgEpochRewardRate = 0.000479; // ~3.5% APY / ~73 epochs per year
   return Math.floor(balance * avgEpochRewardRate * (compensationBasisPoints.value / 1000));
 });

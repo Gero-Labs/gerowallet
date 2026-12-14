@@ -63,6 +63,14 @@ describe('staking receipts', () => {
     expect(signing.handleSign).toHaveBeenCalledTimes(1);
   });
 
+  // The pool counts the whole stake: locked UTxOs and unwithdrawn rewards, not only the spendable part.
+  it('shows the stake-level total as the staked amount', () => {
+    Object.assign(walletStore.account!, { controlled_amount_total: '12730520000' });
+    const receipt = mount(DelegateDialog, { props: { isOpen: true, pool, tx }, global: options() }).get('[data-test="delegate-receipt"]');
+    expect(receipt.text()).toContain('12.73K');
+    expect(receipt.text()).not.toContain('12.48K');
+  });
+
   it('keeps the single submit action for a signed unstake', () => {
     signing.submitted = true;
     const wrapper = mount(UnstakeDialog, { props: { isOpen: true, tx }, global: options() });

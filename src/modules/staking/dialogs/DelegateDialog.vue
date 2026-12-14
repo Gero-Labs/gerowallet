@@ -54,7 +54,7 @@
       <div v-if="account" class="dlg-receipt glass-tier" data-test="delegate-receipt">
         <div class="dlg-row">
           <span class="dlg-k">{{ $t('staking.staked') }}<small>{{ $t('staking.stakedDesc') }}</small></span>
-          <span class="dlg-v g-num">{{ filters.toCurrency(account.controlled_amount, false, 2, currency, '', true) }}</span>
+          <span class="dlg-v g-num">{{ filters.toCurrency(stakeTotal, false, 2, currency, '', true) }}</span>
         </div>
         <div class="dlg-row" v-if="depositFee !== 0">
           <span class="dlg-k">{{ $t('staking.depositFee') }}<small>{{ $t('staking.depositReturned') }}</small></span>
@@ -71,7 +71,7 @@
       </div>
 
       <p v-if="account" class="t-caption dlg-caption">
-        <span v-if="pool.ros != null">{{ $t('staking.epochYieldLine', { amount: filters.toCurrency((Number(account.controlled_amount) * Number(pool.ros ?? 0)) / 100 / 73, false, 2, currency) }) }}</span>
+        <span v-if="pool.ros != null">{{ $t('staking.epochYieldLine', { amount: filters.toCurrency((Number(stakeTotal) * Number(pool.ros ?? 0)) / 100 / 73, false, 2, currency) }) }}</span>
         {{ $t('staking.canSwitchPools') }}
       </p>
     </v-card-text>
@@ -144,6 +144,7 @@ import TransactionAuthSection from '@/shared/components/TransactionAuthSection.v
 import networks from '@/utils/networks';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { networkStore } from '@/stores/networkStore';
 import filters from '@/shared/utils/filters';
 import { Cardano } from '@cardano-sdk/core';
@@ -184,6 +185,8 @@ const props = defineProps({
 const emit = defineEmits<{ close: []; submitted: [pool: string] }>();
 
 const { loggedWallet, account } = toRefs(walletStore);
+// The whole stake the pool counts: locked UTxOs and unwithdrawn rewards too, not only what is spendable.
+const stakeTotal = computed(() => delegatedStakeLovelace(account.value) ?? '0');
 
 const depositFee = computed(() => {
   if (!props.tx?.body) return 0;
