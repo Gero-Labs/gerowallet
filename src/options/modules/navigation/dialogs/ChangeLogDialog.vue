@@ -18,7 +18,7 @@
         <v-tab data-test="changelog-tab-about">{{ t('about.title') }}</v-tab>
       </v-tabs>
     </v-card-title>
-    <v-card-text class="px-0 pb-0" style="z-index: 1;">
+    <v-card-text class="px-0 pb-0 changelog-body" style="z-index: 1;">
       <v-window class="transparent changelog-window" v-model="activeTab">
         <v-window-item :transition="false">
           <v-card-text class="px-3 justify-center text-center pb-0">
@@ -142,15 +142,22 @@ onMounted(async () => {
 </script>
 <style>
 /* The About tab fills the dialog's height (both tabs keep one size), so its cards reach the
-   bottom. min-height, not height: a short window still scrolls instead of clipping. */
-.changelog-window,
-.changelog-window > .v-window__container,
-.changelog-about {
-  min-height: 100%;
+   bottom: a flex chain from the scrolling card text down to the tab's content. Each link
+   grows but never shrinks, so a short window still scrolls instead of clipping. html-prefixed:
+   Vuetify's own rules for these elements are emitted after this sheet. */
+html .changelog-body,
+html .changelog-window,
+html .changelog-window > .v-window__container,
+html .changelog-about {
+  display: flex;
+  flex-direction: column;
 }
 
-.changelog-about > * {
-  min-height: 100%;
+html .changelog-window,
+html .changelog-window > .v-window__container,
+html .changelog-window .v-window-item,
+html .changelog-about > * {
+  flex: 1 0 auto;
 }
 
 /* Release notes fill the dialog: each card takes the whole timeline column, and the notes
