@@ -10035,7 +10035,7 @@ export default {
   'about.version': 'Version {version}',
   'about.company.label': 'Built by A.D. Labs',
   'about.company.title': 'The team behind Gero',
-  'about.company.body': 'A.D. Labs is the team behind Gero. We see a future where traditional and decentralized finance work as one, and anyone can use it with confidence. Our mission is to make that future simple. Security comes first: Gero is self-custodial, so only you hold your keys, and hardware wallets and multisig vaults add more layers of protection. We build every piece ourselves, in the open, with our source code public on GitHub.',
+  'about.company.body': 'We are A.D. Labs, the team behind Gero. We believe everyone deserves a wallet that is simple enough for every day and strong enough to trust with everything. Security is at the core of all we build: only you hold your keys, clear previews and warnings come before every signature, hardware wallets and multisig vaults protect your biggest holdings, and our open-source code lets anyone verify how it works. Gero is chain-agnostic: Cardano, Bitcoin and Midnight today, with more to come. Our vision is one wallet for every chain and every part of your financial life.',
   'about.company.website': 'Website',
   'about.community.label': 'Community',
   'about.copyright': '© {year} A.D. Labs',
