@@ -12,11 +12,12 @@
     :persistent="persistent"
     :icon="activeTab === 0 ? 'mdi-lightning-bolt' : 'mdi-information-outline'"
   >
-    <v-card-title class="pt-0">
-      <v-tabs v-model="activeTab" bg-color="transparent" centered color="primary">
+    <v-card-title class="pt-0 changelog-tabs-row">
+      <v-tabs v-model="activeTab" bg-color="transparent" color="primary">
         <v-tab data-test="changelog-tab-news">{{ t('navigation.whatsNew') }}</v-tab>
         <v-tab data-test="changelog-tab-about">{{ t('about.title') }}</v-tab>
       </v-tabs>
+      <span v-if="appVersion" class="changelog-version g-num" data-test="about-version">{{ t('about.version', { version: appVersion }) }}</span>
     </v-card-title>
     <v-card-text class="px-0 pb-0" style="z-index: 1;">
       <v-window class="transparent" v-model="activeTab">
@@ -105,6 +106,9 @@ const props = defineProps({
 });
 
 defineEmits(['close']);
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore APP_VERSION is defined by Vite at build time
+const appVersion: string = typeof APP_VERSION !== 'undefined' ? APP_VERSION : '';
 const activeTab = ref(props.initialTab === 'about' ? 1 : 0);
 watch(() => [props.isOpen, props.initialTab] as const, ([open, tab]) => {
   if (open) activeTab.value = tab === 'about' ? 1 : 0;
@@ -141,6 +145,22 @@ onMounted(async () => {
 });
 </script>
 <style>
+.changelog-tabs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+}
+
+.changelog-version {
+  flex-shrink: 0;
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-pill);
+  padding: var(--g-s-1) var(--g-s-3);
+  color: var(--g-text-2);
+  font-size: 12px;
+}
+
 /* Release notes fill the dialog: each card takes the whole timeline column, and the notes
    use the card's width instead of the 72ch reading cap of .g-prose. */
 .changelog-timeline.v-timeline--vertical.v-timeline--density-compact {

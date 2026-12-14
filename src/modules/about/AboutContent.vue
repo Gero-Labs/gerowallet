@@ -1,27 +1,21 @@
 <template>
   <div class="about-content">
-    <div class="about-hero">
-      <span class="about-chip g-num" data-test="about-version">{{ t('about.version', { version }) }}</span>
-    </div>
-
     <section class="glass-panel about-company" aria-labelledby="about-company-title">
       <p class="t-label about-muted">{{ t('about.company.label') }}</p>
       <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
       <p class="t-body about-muted">{{ t('about.company.body') }}</p>
-      <div class="about-links">
-        <GButton tier="secondary" compact :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" data-test="about-adlabs">
-          <v-icon start size="16" aria-hidden="true">mdi-web</v-icon>{{ t('about.company.website') }}
-        </GButton>
-        <GButton tier="secondary" compact :href="ADLABS_LINKEDIN_URL" target="_blank" rel="noopener noreferrer" data-test="about-linkedin">
-          <v-icon start size="16" aria-hidden="true">mdi-linkedin</v-icon>LinkedIn
-        </GButton>
-      </div>
     </section>
 
     <div class="about-pair">
       <section class="glass-panel about-card" aria-labelledby="about-community-title">
         <h2 id="about-community-title" class="t-label about-muted">{{ t('about.community.label') }}</h2>
         <div class="about-links">
+          <GButton tier="secondary" compact :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" data-test="about-adlabs">
+            <v-icon start size="16" aria-hidden="true">mdi-web</v-icon>{{ t('about.company.website') }}
+          </GButton>
+          <GButton tier="secondary" compact :href="ADLABS_LINKEDIN_URL" target="_blank" rel="noopener noreferrer" data-test="about-linkedin">
+            <v-icon start size="16" aria-hidden="true">mdi-linkedin</v-icon>LinkedIn
+          </GButton>
           <GButton
             v-for="link in COMMUNITY_LINKS"
             :key="link.name"
@@ -81,9 +75,6 @@ const emit = defineEmits<{ navigate: [] }>();
 
 const { t } = useTranslation();
 
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore APP_VERSION is defined by Vite at build time
-const version: string = typeof APP_VERSION !== 'undefined' ? APP_VERSION : '';
 const year = new Date().getFullYear();
 
 
@@ -102,21 +93,6 @@ function brandMark(key: string): string {
 .about-muted {
   color: var(--g-text-2);
   margin: 0;
-}
-
-.about-hero {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--g-s-2);
-}
-
-.about-chip {
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-pill);
-  padding: var(--g-s-1) var(--g-s-3);
-  color: var(--g-text-2);
-  font-size: 12px;
 }
 
 .about-company,

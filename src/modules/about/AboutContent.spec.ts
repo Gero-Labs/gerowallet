@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -24,15 +24,6 @@ function show() {
 }
 
 describe('About content', () => {
-  it('shows the version of this build', () => {
-    vi.stubGlobal('APP_VERSION', '9.8.7');
-    try {
-      expect(show().find('[data-test="about-version"]').text()).toBe('Version 9.8.7');
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it('opens every outside link in a new tab without an opener', () => {
     const wrapper = show();
     const outside = wrapper.findAll('a[target="_blank"]');
@@ -67,7 +58,7 @@ describe('About content', () => {
     const text = show().text();
     expect(text).toContain('A.D. Labs');
     expect(text).not.toMatch(/Adam|David|Edri|Cazes/);
-    expect(text).not.toMatch(/\bfirst\b/i);
+    expect(text).not.toMatch(/\b(the )?first (Cardano|debit|card|wallet)/i);
   });
 
   it('shows no untranslated key', () => {

@@ -62,8 +62,18 @@ describe('ChangeLogDialog release notes', () => {
 describe('ChangeLogDialog tabs', () => {
   it('opens on the release notes by default and on About when asked', async () => {
     const news = await mountWith('notes');
-    expect(news.find('[data-test="about-version"]').exists()).toBe(false);
+    expect(news.find('[data-test="about-adlabs"]').exists()).toBe(false);
     const about = await mountWith('notes', { initialTab: 'about' });
-    expect(about.find('[data-test="about-version"]').exists()).toBe(true);
+    expect(about.find('[data-test="about-adlabs"]').exists()).toBe(true);
+  });
+
+  it('shows the version of this build beside the tabs', async () => {
+    vi.stubGlobal('APP_VERSION', '9.8.7');
+    try {
+      const wrapper = await mountWith('notes');
+      expect(wrapper.find('[data-test="about-version"]').text()).toBe('Version 9.8.7');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

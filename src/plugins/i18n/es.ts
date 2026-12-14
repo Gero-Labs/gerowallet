@@ -9803,7 +9803,7 @@ export default {
   'about.version': 'Versión {version}',
   'about.company.label': 'Creado por A.D. Labs',
   'about.company.title': 'El equipo detrás de Gero',
-  'about.company.body': 'A.D. Labs es el equipo detrás de Gero. Nuestra misión es hacer que blockchain sea simple para todos, uniendo las finanzas tradicionales y descentralizadas en una billetera de autocustodia. Trabajamos de forma abierta: el código fuente de Gero es público.',
+  'about.company.body': 'A.D. Labs es el equipo detrás de Gero. Vemos un futuro en el que las finanzas tradicionales y descentralizadas funcionan como una sola, y cualquiera puede usarlas con confianza. Nuestra misión es hacer que ese futuro sea simple. La seguridad es lo primero: Gero es de autocustodia, así que solo tú tienes tus claves, y las billeteras de hardware y las bóvedas multifirma suman más capas de protección. Construimos cada pieza nosotros mismos, de forma abierta, con nuestro código fuente público en GitHub.',
   'about.company.website': 'Sitio web',
   'about.community.label': 'Comunidad',
   'about.copyright': '© {year} A.D. Labs',
