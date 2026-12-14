@@ -3,7 +3,9 @@
     <section class="glass-panel about-company" aria-labelledby="about-company-title">
       <p class="t-label about-muted">{{ t('about.company.label') }}</p>
       <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
-      <p class="t-body about-muted">{{ t('about.company.body') }}</p>
+      <div class="about-story">
+        <p v-for="n in 4" :key="n" class="t-body about-muted">{{ t(`about.company.body${n}`) }}</p>
+      </div>
     </section>
 
     <div class="about-pair">
@@ -110,6 +112,18 @@ function brandMark(key: string): string {
   h2 {
     margin: 0;
   }
+}
+
+.about-story {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  max-width: 78ch;
+}
+
+.about-story p {
+  margin: 0;
+  line-height: 1.75;
 }
 
 .about-pair {
