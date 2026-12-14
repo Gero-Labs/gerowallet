@@ -2,7 +2,7 @@
   <div class="about-content">
     <section class="glass-panel about-story" aria-labelledby="about-headline">
       <p class="t-label about-muted">{{ t('about.company.label') }}</p>
-      <h2 id="about-headline" class="t-title about-story__headline">{{ t('about.company.headline') }}</h2>
+      <h2 id="about-headline" class="t-heading about-story__headline">{{ t('about.company.headline') }}</h2>
       <p class="t-body about-muted about-story__intro">{{ t('about.company.body1') }}</p>
       <div class="about-pillars">
         <div v-for="pillar in PILLARS" :key="pillar.key" class="about-pillar">
@@ -39,7 +39,6 @@
 
       <div class="about-side__block">
         <h2 class="t-label about-muted">{{ t('ratingPrompt.title') }}</h2>
-        <p class="t-caption about-muted">{{ t('ratingPrompt.body') }}</p>
         <GButton tier="primary" compact :href="CHROME_WEB_STORE_ABOUT_URL" target="_blank" rel="noopener noreferrer" class="about-rate" data-test="about-rate">
           <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
         </GButton>
@@ -139,7 +138,7 @@ function brandMark(key: string): string {
 .about-story,
 .about-side {
   border-radius: var(--g-r-card);
-  padding: var(--g-s-5);
+  padding: var(--g-s-4);
 }
 
 .about-story {
@@ -161,8 +160,8 @@ function brandMark(key: string): string {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--g-s-4);
-  margin-top: var(--g-s-3);
-  padding-top: var(--g-s-4);
+  margin-top: var(--g-s-2);
+  padding-top: var(--g-s-3);
   border-top: 1px solid var(--g-hairline-1);
 }
 
@@ -203,7 +202,7 @@ function brandMark(key: string): string {
   flex-direction: column;
   align-items: flex-start;
   gap: var(--g-s-2);
-  padding: var(--g-s-3) 0;
+  padding: var(--g-s-2) 0;
 
   & + & {
     border-top: 1px solid var(--g-hairline-1);
@@ -221,15 +220,15 @@ function brandMark(key: string): string {
 .about-socials {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--g-s-2);
+  gap: var(--g-s-1);
 }
 
 .about-social {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--g-r-pill);
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-1);
