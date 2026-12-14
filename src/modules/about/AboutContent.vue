@@ -1,56 +1,68 @@
 <template>
   <div class="about-content">
-    <section class="glass-panel about-hero" aria-labelledby="about-headline">
-      <div class="about-hero__text">
-        <p class="t-label about-muted">{{ t('about.company.label') }}</p>
-        <h2 id="about-headline" class="t-title about-hero__headline">{{ t('about.company.headline') }}</h2>
-        <p class="t-body about-muted about-hero__body">{{ t('about.company.body1') }}</p>
+    <section class="glass-panel about-story" aria-labelledby="about-headline">
+      <p class="t-label about-muted">{{ t('about.company.label') }}</p>
+      <h2 id="about-headline" class="t-title about-story__headline">{{ t('about.company.headline') }}</h2>
+      <p class="t-body about-muted about-story__intro">{{ t('about.company.body1') }}</p>
+      <div class="about-pillars">
+        <div v-for="pillar in PILLARS" :key="pillar.key" class="about-pillar">
+          <h3 class="about-pillar__title">
+            <v-icon size="18" color="var(--g-accent)" aria-hidden="true">{{ pillar.icon }}</v-icon>{{ t(`about.pillar.${pillar.key}`) }}
+          </h3>
+          <p class="about-muted about-pillar__body">{{ t(`about.company.body${pillar.body}`) }}</p>
+        </div>
       </div>
-      <a :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" class="about-logo" data-test="about-adlabs-logo">
-        <img :src="adLabsLogo" alt="A.D. Labs" width="103" height="80" class="g-ink-in-light" />
-      </a>
     </section>
 
-    <div class="about-pillars">
-      <section v-for="pillar in PILLARS" :key="pillar.key" class="glass-panel about-pillar" :aria-labelledby="`about-pillar-${pillar.key}`">
-        <v-icon size="24" color="var(--g-accent)" aria-hidden="true">{{ pillar.icon }}</v-icon>
-        <h3 :id="`about-pillar-${pillar.key}`" class="t-heading">{{ t(`about.pillar.${pillar.key}`) }}</h3>
-        <p class="t-body about-muted">{{ t(`about.company.body${pillar.body}`) }}</p>
-      </section>
-    </div>
+    <aside class="glass-panel about-side">
+      <div class="about-side__block">
+        <h2 class="t-label about-muted">{{ t('about.community.label') }}</h2>
+        <nav class="about-socials" :aria-label="t('about.community.label')">
+          <v-tooltip v-for="link in socialLinks" :key="link.name" :text="link.name" location="top" content-class="custom-tooltip">
+            <template #activator="{ props: tip }">
+              <a
+                v-bind="tip"
+                :href="link.href"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="about-social"
+                :aria-label="link.name"
+                :data-test="link.test"
+              >
+                <v-icon v-if="link.icon.startsWith('mdi-')" size="18" aria-hidden="true">{{ link.icon }}</v-icon>
+                <img v-else :src="brandMark(link.icon)" alt="" width="16" height="16" class="g-ink-in-light" />
+              </a>
+            </template>
+          </v-tooltip>
+        </nav>
+      </div>
 
-    <div class="glass-panel about-bar">
-      <nav class="about-socials" :aria-label="t('about.community.label')">
-        <v-tooltip v-for="link in socialLinks" :key="link.name" :text="link.name" location="top" content-class="custom-tooltip">
-          <template #activator="{ props: tip }">
-            <a
-              v-bind="tip"
-              :href="link.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="about-social"
-              :aria-label="link.name"
-              :data-test="link.test"
-            >
-              <v-icon v-if="link.icon.startsWith('mdi-')" size="18" aria-hidden="true">{{ link.icon }}</v-icon>
-              <img v-else :src="brandMark(link.icon)" alt="" width="16" height="16" class="g-ink-in-light" />
-            </a>
-          </template>
-        </v-tooltip>
+      <div class="about-side__block">
+        <h2 class="t-label about-muted">{{ t('ratingPrompt.title') }}</h2>
+        <p class="t-caption about-muted">{{ t('ratingPrompt.body') }}</p>
+        <GButton tier="primary" compact :href="CHROME_WEB_STORE_ABOUT_URL" target="_blank" rel="noopener noreferrer" class="about-rate" data-test="about-rate">
+          <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
+        </GButton>
+      </div>
+
+      <nav class="about-side__block about-legal" :aria-label="t('help.title')">
+        <router-link to="/help" class="about-legal__link" data-test="about-help" @click="emit('navigate')">
+          <v-icon size="16" aria-hidden="true">mdi-help-circle-outline</v-icon>{{ t('help.title') }}
+        </router-link>
+        <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-legal__link" data-test="about-support">
+          <v-icon size="16" aria-hidden="true">mdi-email-outline</v-icon>{{ GERO_SUPPORT_EMAIL }}
+        </a>
+        <span class="about-legal__row">
+          <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-legal__link">{{ t('navigation.termsOfService') }}</a>
+          <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-legal__link">{{ t('navigation.privacyPolicy') }}</a>
+        </span>
       </nav>
 
-      <nav class="about-legal" :aria-label="t('help.title')">
-        <router-link to="/help" class="about-legal__link" data-test="about-help" @click="emit('navigate')">{{ t('help.title') }}</router-link>
-        <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-legal__link" data-test="about-support">{{ GERO_SUPPORT_EMAIL }}</a>
-        <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-legal__link">{{ t('navigation.termsOfService') }}</a>
-        <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-legal__link">{{ t('navigation.privacyPolicy') }}</a>
+      <a :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" class="about-side__block about-brand" data-test="about-adlabs-logo">
+        <img :src="adLabsLogo" alt="A.D. Labs" width="51" height="40" class="g-ink-in-light" />
         <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
-      </nav>
-
-      <GButton tier="primary" compact :href="CHROME_WEB_STORE_ABOUT_URL" target="_blank" rel="noopener noreferrer" class="about-rate" data-test="about-rate">
-        <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
-      </GButton>
-    </div>
+      </a>
+    </aside>
   </div>
 </template>
 
@@ -104,10 +116,19 @@ function brandMark(key: string): string {
 </script>
 
 <style lang="scss" scoped>
+/* Option A: the story with its three pillars on the left, one side card on the right
+   (community, rating, help and legal, the A.D. Labs mark). */
 .about-content {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
+  align-items: stretch;
   gap: var(--g-s-3);
+}
+
+@media (max-width: 1100px) {
+  .about-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .about-muted {
@@ -115,80 +136,86 @@ function brandMark(key: string): string {
   margin: 0;
 }
 
-.about-hero,
-.about-pillar,
-.about-bar {
+.about-story,
+.about-side {
   border-radius: var(--g-r-card);
-}
-
-.about-hero {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--g-s-5);
   padding: var(--g-s-5);
 }
 
-.about-hero__text {
+.about-story {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
-  min-width: 0;
-  max-width: 80ch;
 }
 
-.about-hero__headline {
+.about-story__headline {
   margin: 0;
 }
 
-.about-hero__body {
+.about-story__intro {
   line-height: 1.6;
-}
-
-.about-logo {
-  flex-shrink: 0;
-  display: block;
-  opacity: 0.85;
-  transition: opacity var(--g-dur-fast) ease;
-
-  &:hover {
-    opacity: 1;
-  }
-
-  img {
-    display: block;
-    height: 80px;
-    width: auto;
-  }
+  max-width: 80ch;
 }
 
 .about-pillars {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--g-s-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--g-s-4);
+  margin-top: var(--g-s-3);
+  padding-top: var(--g-s-4);
+  border-top: 1px solid var(--g-hairline-1);
+}
+
+@media (max-width: 900px) {
+  .about-pillars {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .about-pillar {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
-  padding: var(--g-s-4);
-
-  h3 {
-    margin: 0;
-  }
-
-  p {
-    line-height: 1.6;
-  }
 }
 
-.about-bar {
+.about-pillar__title {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--g-s-3) var(--g-s-5);
-  padding: var(--g-s-3) var(--g-s-4);
+  gap: var(--g-s-2);
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--g-text-1);
+}
+
+.about-pillar__body {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.about-side {
+  display: flex;
+  flex-direction: column;
+}
+
+.about-side__block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--g-s-2);
+  padding: var(--g-s-3) 0;
+
+  & + & {
+    border-top: 1px solid var(--g-hairline-1);
+  }
+
+  &:first-child {
+    padding-top: 0;
+  }
+
+  h2 {
+    margin: 0;
+  }
 }
 
 .about-socials {
@@ -214,14 +241,16 @@ function brandMark(key: string): string {
   }
 }
 
-.about-legal {
+.about-legal__row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   gap: var(--g-s-1) var(--g-s-4);
 }
 
 .about-legal__link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-1);
   color: var(--g-text-1);
   text-decoration: none;
   font-size: 13px;
@@ -231,7 +260,24 @@ function brandMark(key: string): string {
   }
 }
 
-.about-rate {
-  margin-left: auto;
+.about-brand {
+  margin-top: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--g-s-3);
+  padding-bottom: 0;
+  text-decoration: none;
+  opacity: 0.85;
+  transition: opacity var(--g-dur-fast) ease;
+
+  &:hover {
+    opacity: 1;
+  }
+
+  img {
+    display: block;
+    height: 40px;
+    width: auto;
+  }
 }
 </style>
