@@ -11,9 +11,11 @@
  * A connection that does not finish the handshake in time, or sends anything out of turn, is closed.
  *
  * While connected, the worker pings every 20 s: the bridge answers nothing, but an active WebSocket
- * keeps the MV3 worker alive. A closed connection is retried with backoff per pairing (5 s doubling
- * to 5 min); the worker's alarm (`service.ts`) calls `refresh()` too, so a worker that was stopped
- * dials again when it wakes.
+ * keeps the MV3 worker alive. A closed connection is retried with backoff per pairing. Nothing
+ * listening at the port is the normal state while the AI app is closed, so that is looked at again
+ * often (5 s doubling to 20 s): the bridge makes an assistant's first question wait about 45 s for
+ * this dial. A bridge that answered wrongly backs off further (to 5 min). A stopped worker keeps no
+ * timer, so its alarm (`service.ts`, kept only while a pairing wants a connection) wakes it to dial.
  */
 import {
   AGENT_CONNECTION_STABLE_MS,
@@ -23,6 +25,7 @@ import {
   AGENT_PROTOCOL_VERSION,
   AGENT_RECONNECT_MAX_MS,
   AGENT_RECONNECT_MIN_MS,
+  AGENT_RECONNECT_WAITING_MAX_MS,
   MIN_BRIDGE_VERSION,
 } from './config';
 import type { AgentBridge, AgentSession } from './bridge';
@@ -50,6 +53,8 @@ export interface AgentLinkDeps {
   clearTimer: (handle: unknown) => void;
   now?: () => number;
   log?: (message: string) => void;
+  /** Told after each refresh how many pairings want a connection (0 when switched off). */
+  onWanted?: (pairings: number) => void;
 }
 
 /** What Settings shows per pairing. */
@@ -60,6 +65,8 @@ type Phase = 'challenge' | 'proving' | 'ready';
 interface Link {
   pairingId: string;
   socket: LinkSocket | null;
+  /** Whether this socket's connection was established: false means nothing answered at the port. */
+  opened: boolean;
   phase: Phase;
   conn: AgentSession | null;
   nonceB: string;
@@ -105,22 +112,28 @@ export function createAgentLinks(deps: AgentLinkDeps) {
     }
   }
 
-  function retryLater(link: Link, state: LinkState = 'waiting'): void {
+  /**
+   * `soon`: nothing is listening (the AI app is closed) or a proven bridge went away. That is no
+   * fault of anyone's, so the next looks stay close together. Anything else at the port (it
+   * answered wrongly, stalled, or is too old) is left alone for longer each time.
+   */
+  function retryLater(link: Link, state: LinkState = 'waiting', soon = false): void {
     closeSocket(link);
     link.state = state;
     if (link.retry !== null) deps.clearTimer(link.retry);
+    const delay = soon ? Math.min(link.delay, AGENT_RECONNECT_WAITING_MAX_MS) : link.delay;
     link.retry = deps.setTimer(() => {
       link.retry = null;
       void refresh();
-    }, link.delay);
-    link.delay = Math.min(link.delay * 2, AGENT_RECONNECT_MAX_MS);
+    }, delay);
+    link.delay = Math.min(delay * 2, soon ? AGENT_RECONNECT_WAITING_MAX_MS : AGENT_RECONNECT_MAX_MS);
   }
 
   function send(link: Link, message: unknown): void {
     link.socket?.send(JSON.stringify(message));
   }
 
-  async function onChallenge(link: Link, raw: unknown): Promise<void> {
+  async function onChallenge(link: Link, socket: LinkSocket, raw: unknown): Promise<void> {
     const challenge = readChallenge(raw);
     if (!challenge || challenge.p !== link.pairingId) {
       deps.log?.('agent bridge sent no valid challenge');
@@ -128,7 +141,9 @@ export function createAgentLinks(deps: AgentLinkDeps) {
       return;
     }
     const pairing = await deps.pairings.get(link.pairingId);
-    if (!pairing || !link.socket) {
+    // The read can outlive the connection: never write this handshake onto a newer socket.
+    if (link.socket !== socket) return;
+    if (!pairing) {
       closeSocket(link);
       return;
     }
@@ -146,9 +161,10 @@ export function createAgentLinks(deps: AgentLinkDeps) {
     if (compareVersions(challenge.bv, MIN_BRIDGE_VERSION) < 0) link.state = 'outdated';
   }
 
-  async function onReady(link: Link, raw: unknown): Promise<void> {
+  async function onReady(link: Link, socket: LinkSocket, raw: unknown): Promise<void> {
     const ready = readReady(raw);
     const pairing = await deps.pairings.get(link.pairingId);
+    if (link.socket !== socket) return;
     if (!ready || !pairing || !link.conn) {
       deps.log?.('agent bridge did not prove the pairing');
       retryLater(link, 'refused');
@@ -218,8 +234,8 @@ export function createAgentLinks(deps: AgentLinkDeps) {
         retryLater(link, 'refused');
         return;
       }
-      if (link.phase === 'challenge') await onChallenge(link, raw);
-      else if (link.phase === 'proving') await onReady(link, raw);
+      if (link.phase === 'challenge') await onChallenge(link, socket, raw);
+      else if (link.phase === 'proving') await onReady(link, socket, raw);
       else await onFrame(link, raw);
     }).catch(() => {
       if (link.socket === socket) retryLater(link, 'refused');
@@ -231,10 +247,11 @@ export function createAgentLinks(deps: AgentLinkDeps) {
     try {
       socket = deps.openSocket(`ws://127.0.0.1:${pairing.port}`);
     } catch {
-      retryLater(link);
+      retryLater(link, 'waiting', true);
       return;
     }
     link.socket = socket;
+    link.opened = false;
     link.phase = 'challenge';
     link.conn = null;
     link.openedAt = now();
@@ -244,13 +261,17 @@ export function createAgentLinks(deps: AgentLinkDeps) {
       link.deadline = null;
       if (link.socket === socket && link.phase !== 'ready') retryLater(link, link.phase === 'challenge' ? 'waiting' : 'refused');
     }, AGENT_HANDSHAKE_TIMEOUT_MS);
+    socket.onopen = () => {
+      if (link.socket === socket) link.opened = true;
+    };
     socket.onmessage = event => receive(link, socket, event.data, queue);
-    socket.onclose = () => {
-      if (link.socket === socket) retryLater(link);
+    // Never connected (no AI app running) or a proven bridge that left: look again soon. A
+    // connection that opened and ended before the handshake did is something else at the port.
+    const gone = () => {
+      if (link.socket === socket) retryLater(link, 'waiting', !link.opened || link.phase === 'ready');
     };
-    socket.onerror = () => {
-      if (link.socket === socket) retryLater(link);
-    };
+    socket.onclose = gone;
+    socket.onerror = gone;
   }
 
   function drop(pairingId: string): void {
@@ -273,14 +294,16 @@ export function createAgentLinks(deps: AgentLinkDeps) {
         let link = links.get(record.id);
         if (!link) {
           link = {
-            pairingId: record.id, socket: null, phase: 'challenge', conn: null, nonceB: '', nonceW: '',
+            pairingId: record.id, socket: null, opened: false, phase: 'challenge', conn: null, nonceB: '', nonceW: '',
             openedAt: 0, delay: AGENT_RECONNECT_MIN_MS, retry: null, deadline: null, ping: null, state: 'waiting',
           };
           links.set(record.id, link);
         }
         if (!link.socket && link.retry === null) open(link, record);
       }
-    });
+      deps.onWanted?.(records.length);
+      // A failed refresh must not end every later one.
+    }).catch(() => undefined);
     return chain;
   }
 

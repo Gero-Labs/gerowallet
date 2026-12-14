@@ -15,6 +15,8 @@ export interface AgentToken {
   quantity?: unknown;
   name?: unknown;
   metadata?: { ticker?: unknown; name?: unknown; decimals?: unknown } | null;
+  /** On a programmable (CIP-113) holding: whether the registry lists its policy. */
+  cip113Registered?: unknown;
 }
 
 export interface AgentKey {
@@ -25,6 +27,10 @@ export interface AgentKey {
 
 /** The parts of the worker's wallet store the tools read. */
 export interface AgentWalletSnapshot {
+  /** Lovelace in the spendable, proven UTxOs. No rewards and no locked part is in it. */
+  spendable: bigint;
+  /** The wallet's first sync is still running: the figures can be incomplete. */
+  syncing: boolean;
   account: {
     controlled_amount?: unknown;
     withdrawable_amount?: unknown;
@@ -33,12 +39,17 @@ export interface AgentWalletSnapshot {
     active?: unknown;
   } | null;
   tokens: Record<string, AgentToken>;
+  /**
+   * Tokens held at the CIP-113 programmable-logic script: the wallet's, but not sendable like an
+   * ordinary token. The dashboard shows them, so the assistant must not answer that they are not held.
+   */
+  programmableTokens: Record<string, AgentToken>;
   transactions: unknown[];
   paymentKeys: AgentKey[];
   /**
-   * Every part but `programmableOutsideStake` is inside the provider's stake total and was taken
-   * off the spendable figure; `programmableOutsideStake` (under one of the wallet's payment keys as
-   * owner) was never part of that total.
+   * ADA the wallet holds but cannot spend now, by reason. None of it is in `spendable`.
+   * `programmableOutsideStake` sits under one of the wallet's payment keys as owner, outside its
+   * stake address, so it is reported on its own.
    */
   locked: { programmable: bigint; programmableOutsideStake: bigint; listed: bigint; dappStaked: bigint; unconfirmed: bigint };
 }
@@ -159,9 +170,9 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       return {
         ok: true,
         result: {
-          // Spendable: the store has already taken off every `lockedLovelace` part. The
-          // outside-stake share was never in that total, so it is reported on its own.
-          spendableLovelace: amount(wallet.account?.controlled_amount),
+          // Spendable: the proven UTxOs a send could use. Rewards and every `lockedLovelace` part
+          // are outside it, so the parts add up without counting anything twice.
+          spendableLovelace: amount(wallet.spendable),
           withdrawableRewardsLovelace: amount(wallet.account?.withdrawable_amount),
           lockedLovelace: {
             programmableTokens: amount(wallet.locked.programmable),
@@ -170,6 +181,7 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
             unconfirmed: amount(wallet.locked.unconfirmed),
           },
           programmableTokensOutsideStakeLovelace: amount(wallet.locked.programmableOutsideStake),
+          syncing: wallet.syncing,
         },
       };
     },
@@ -179,20 +191,23 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
     scope: 'tokens',
     run(wallet, args) {
       if (!noArgs(args)) return { ok: false, code: 'BAD_REQUEST' };
-      const tokens = Object.values(wallet.tokens ?? {})
+      const held = (group: Record<string, AgentToken> | undefined) => Object.values(group ?? {})
         .filter(token => typeof token?.unit === 'string' && token.unit !== 'lovelace');
+      const view = (token: AgentToken) => ({
+        unit: text(token.unit, 120),
+        name: text(token.metadata?.name) ?? text(token.name),
+        ticker: text(token.metadata?.ticker, 16),
+        quantity: amount(token.quantity),
+        decimals: decimals(token.metadata?.decimals),
+      });
+      // Programmable holdings first: there are few, and they must not fall off a long list.
+      const tokens = [
+        ...held(wallet.programmableTokens).map(token => ({ ...view(token), programmable: true, registered: token.cip113Registered === true })),
+        ...held(wallet.tokens).map(token => ({ ...view(token), programmable: false })),
+      ];
       return {
         ok: true,
-        result: {
-          tokens: tokens.slice(0, MAX_TOKENS).map(token => ({
-            unit: text(token.unit, 120),
-            name: text(token.metadata?.name) ?? text(token.name),
-            ticker: text(token.metadata?.ticker, 16),
-            quantity: amount(token.quantity),
-            decimals: decimals(token.metadata?.decimals),
-          })),
-          truncated: tokens.length > MAX_TOKENS,
-        },
+        result: { tokens: tokens.slice(0, MAX_TOKENS), truncated: tokens.length > MAX_TOKENS },
       };
     },
   },

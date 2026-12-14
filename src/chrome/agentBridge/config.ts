@@ -53,6 +53,12 @@ export const AGENT_MAX_TX_PAGE = 50;
 /** Reconnect backoff per bridge connection. */
 export const AGENT_RECONNECT_MIN_MS = 5_000;
 export const AGENT_RECONNECT_MAX_MS = 5 * 60_000;
+/**
+ * Longest wait between looks at a port where nothing is listening (the AI app is closed). The
+ * bridge makes an assistant's first question wait `WAIT_FOR_GERO_MS` (45 s) for this dial, so keep
+ * it well below that. A refused loopback connection costs nothing.
+ */
+export const AGENT_RECONNECT_WAITING_MAX_MS = 20_000;
 
 /** A bridge that has not finished the handshake within this long is dropped. */
 export const AGENT_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -60,7 +66,11 @@ export const AGENT_HANDSHAKE_TIMEOUT_MS = 10_000;
 /** Ping interval on a proven connection: an active WebSocket keeps the MV3 worker alive. */
 export const AGENT_PING_INTERVAL_MS = 20_000;
 
-/** The worker's alarm that re-dials bridges after the worker was stopped. */
+/**
+ * The worker's alarm that re-dials bridges after the worker was stopped. It exists only while the
+ * connector is on and a pairing lives (`service.ts`): it wakes the worker twice a minute, which
+ * nobody else should pay for. A logout keeps it (`SYSTEM_ALARMS` in walletStore.ts).
+ */
 export const AGENT_LINK_ALARM = 'agentBridgeLink';
 export const AGENT_LINK_ALARM_MINUTES = 0.5;
 
@@ -71,3 +81,8 @@ export const AGENT_LINK_ALARM_MINUTES = 0.5;
 export const MIN_BRIDGE_VERSION = '0.2.0';
 /** Newest bridge this build knows; Settings suggests an update below it. */
 export const RECOMMENDED_BRIDGE_VERSION = '0.2.0';
+
+/** The bridge's npm package, as the pairing steps name it. */
+export const AGENT_BRIDGE_PACKAGE = '@gerowallet/agent-bridge';
+/** Where the pairing steps send people for the full setup (the package page shows the bridge's README). */
+export const AGENT_BRIDGE_GUIDE_URL = 'https://www.npmjs.com/package/@gerowallet/agent-bridge';

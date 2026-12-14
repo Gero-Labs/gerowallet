@@ -1,5 +1,5 @@
 <template>
-  <v-row v-if="visible" no-gutters class="py-2">
+  <v-row v-if="visible" ref="root" no-gutters class="py-2">
     <v-col cols="9" class="text-left">
       <div class="agent-access-title">
         <h3 class="agent-access-heading">{{ t('settings.agentAccess.title') }}</h3>
@@ -87,11 +87,41 @@
     >
       <v-card-text class="px-3 pt-4 pb-4">
         <div class="agent-access-code g-mono">{{ code }}</div>
+        <p class="t-caption agent-access-warning mt-2 mb-0">{{ t('settings.agentAccess.pairWarning') }}</p>
+
+        <div id="agent-access-app-label" class="t-label mt-4 mb-2">{{ t('settings.agentAccess.pairAppLabel') }}</div>
+        <div class="agent-access-apps" role="group" aria-labelledby="agent-access-app-label">
+          <button
+            v-for="app in PAIR_APPS"
+            :key="app.id"
+            type="button"
+            class="agent-access-app"
+            :aria-pressed="pairApp === app.id"
+            @click="pairApp = app.id"
+          >
+            {{ app.name ?? t('settings.agentAccess.pairAppOther') }}
+          </button>
+        </div>
         <ol class="t-body-sm agent-access-steps mt-3 mb-0">
-          <li>{{ t('settings.agentAccess.pairStepInstall', { version: status?.bridge.recommended ?? '' }) }}</li>
-          <li>{{ t('settings.agentAccess.pairStepPaste') }}</li>
+          <template v-if="pairApp === 'claudeDesktop'">
+            <li>{{ t('settings.agentAccess.pairDesktopInstall') }}</li>
+            <li>{{ t('settings.agentAccess.pairStepPaste') }}</li>
+          </template>
+          <template v-else>
+            <li>
+              {{ t('settings.agentAccess.pairStepRun') }}
+              <div class="agent-access-command g-mono">{{ pairCommand }}</div>
+            </li>
+            <li>
+              {{ pairApp === 'claudeCode' ? t('settings.agentAccess.pairStepAdd') : t('settings.agentAccess.pairStepAddOther') }}
+              <div class="agent-access-command g-mono">{{ pairApp === 'claudeCode' ? claudeCodeCommand : serverCommand }}</div>
+            </li>
+          </template>
+          <li>{{ t('settings.agentAccess.pairStepAsk', { minutes: PAIR_MINUTES }) }}</li>
         </ol>
-        <p class="t-caption agent-access-warning mt-3 mb-0">{{ t('settings.agentAccess.pairWarning') }}</p>
+        <a class="t-caption agent-access-guide" :href="AGENT_BRIDGE_GUIDE_URL" target="_blank" rel="noopener noreferrer">
+          {{ t('settings.agentAccess.setupGuide') }}
+        </a>
       </v-card-text>
       <v-card-actions class="px-3 pb-3">
         <v-btn variant="outlined" color="var(--g-text-0)" @click="copyCode()">
@@ -105,19 +135,36 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
-import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import { AGENT_BRIDGE_GUIDE_URL, AGENT_BRIDGE_PACKAGE, AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from '@/chrome/agentBridge/config';
 import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes } from '@/chrome/agentBridge/pairings';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient } from './agentAccessClient';
 
 const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'];
+
+/** The apps the pairing steps are written for. Product names are not translated. */
+type PairApp = 'claudeDesktop' | 'claudeCode' | 'other';
+const PAIR_APPS: readonly { id: PairApp; name?: string }[] = [
+  { id: 'claudeDesktop', name: 'Claude Desktop' },
+  { id: 'claudeCode', name: 'Claude Code' },
+  { id: 'other' },
+];
+const PAIR_MINUTES = AGENT_PAIRING_UNUSED_TTL_MS / 60_000;
+const serverCommand = `npx -y ${AGENT_BRIDGE_PACKAGE}`;
+const pairCommand = `${serverCommand} pair`;
+// On Windows an MCP client cannot start npx directly: it goes through cmd.
+const onWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+const claudeCodeCommand = `claude mcp add gero -- ${onWindows ? 'cmd /c ' : ''}${serverCommand}`;
+
+/** While the row is on screen, its connection states follow the worker's. */
+const STATUS_POLL_MS = 3_000;
 
 const { t } = useTranslation();
 const client = createAgentAccessClient();
@@ -129,6 +176,9 @@ const code = ref<string | null>(null);
 const copied = ref(false);
 const openActivity = ref<string | null>(null);
 const activity = ref<ActivityEntry[]>([]);
+const pairApp = ref<PairApp>('claudeDesktop');
+const root = ref<{ $el?: HTMLElement } | null>(null);
+let poll: ReturnType<typeof setTimeout> | null = null;
 
 // Flag on, or pairings already made: the person can always see and remove what reads their wallet.
 const visible = computed(() => featureFlagsStore.isAgentAccessEnabled() || (status.value?.pairings.length ?? 0) > 0);
@@ -236,7 +286,44 @@ async function toggleActivity(id: string): Promise<void> {
   });
 }
 
-onMounted(refresh);
+/**
+ * The worker connects to a bridge on its own schedule, so what this row shows goes stale: an AI
+ * app opened after the page would stay "Waiting" until a reload. Asks again while the row is on
+ * screen, the connector is on and nothing else is in flight. A hidden tab or a closed Settings
+ * dialog asks nothing, so this never keeps the worker awake on its own.
+ */
+function onScreen(): boolean {
+  const el = root.value?.$el;
+  return document.visibilityState === 'visible' && !!el && el.offsetParent !== null;
+}
+
+function schedulePoll(): void {
+  poll = setTimeout(async () => {
+    if (status.value?.enabled && busy.value === null && onScreen()) {
+      await refresh();
+      const open = openActivity.value;
+      if (open) {
+        try {
+          const { entries } = await client.activity(open);
+          if (openActivity.value === open) activity.value = entries;
+        } catch {
+          // keep what is shown
+        }
+      }
+    }
+    if (poll !== null) schedulePoll();
+  }, STATUS_POLL_MS);
+}
+
+onMounted(() => {
+  void refresh();
+  schedulePoll();
+});
+
+onBeforeUnmount(() => {
+  if (poll !== null) clearTimeout(poll);
+  poll = null;
+});
 </script>
 
 <style scoped lang="scss">
@@ -264,6 +351,7 @@ onMounted(refresh);
   align-items: flex-start;
   gap: var(--g-s-3);
   padding-top: var(--g-s-3);
+  padding-bottom: var(--g-s-4);
 }
 
 .agent-access-card {
@@ -315,8 +403,50 @@ onMounted(refresh);
   user-select: all;
 }
 
+.agent-access-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+}
+
+.agent-access-app {
+  padding: var(--g-s-1) var(--g-s-3);
+  border-radius: var(--g-r-pill);
+  border: 1px solid var(--g-hairline-2);
+  background: var(--g-raised); // solid: a control
+  color: var(--g-text-2);
+  cursor: pointer;
+
+  &[aria-pressed="true"] {
+    border-color: var(--g-accent);
+    color: var(--g-text-1);
+  }
+}
+
 .agent-access-steps {
   padding-left: var(--g-s-4);
+  // Room for the longest set of steps, so the dialog keeps its height when the app changes.
+  min-height: 16.5em;
+
+  li + li {
+    margin-top: var(--g-s-2);
+  }
+}
+
+.agent-access-command {
+  margin-top: var(--g-s-1);
+  padding: var(--g-s-2) var(--g-s-3);
+  border-radius: var(--g-r-control);
+  background: var(--g-raised); // solid: a command to read and copy, like the code above
+  border: 1px solid var(--g-hairline-2);
+  word-break: break-all;
+  user-select: all;
+}
+
+.agent-access-guide {
+  display: inline-block;
+  margin-top: var(--g-s-2);
+  color: var(--g-accent);
 }
 
 .agent-access-link {

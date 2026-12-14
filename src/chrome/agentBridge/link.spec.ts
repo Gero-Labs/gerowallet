@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createActivityLog } from './activity';
 import { createAgentBridge } from './bridge';
-import { AGENT_HANDSHAKE_TIMEOUT_MS, AGENT_PING_INTERVAL_MS, AGENT_RECONNECT_MIN_MS } from './config';
+import { AGENT_HANDSHAKE_TIMEOUT_MS, AGENT_PING_INTERVAL_MS, AGENT_RECONNECT_MIN_MS, AGENT_RECONNECT_WAITING_MAX_MS } from './config';
 import { createAgentLinks, type LinkSocket } from './link';
 import { createPairingStore } from './pairings';
 import { deriveMacKey, handshakeMac, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
@@ -37,6 +37,16 @@ describe('agent links', () => {
   let key: Uint8Array;
   let pairingId: string;
   let port: number;
+  let wanted: number[];
+
+  /** Runs the pending reconnect timer and says how long it was set for. */
+  async function nextRetry(): Promise<number> {
+    const timer = timers.filter(t => t.live).at(-1)!;
+    timer.live = false;
+    timer.fn();
+    await flush();
+    return timer.ms;
+  }
 
   function fire(ms: number): void {
     for (const timer of timers.filter(t => t.live && t.ms === ms)) {
@@ -48,6 +58,7 @@ describe('agent links', () => {
   beforeEach(async () => {
     sockets = [];
     timers = [];
+    wanted = [];
     enabled = true;
     const kv = memoryKv();
     const random = countingRandom();
@@ -77,6 +88,7 @@ describe('agent links', () => {
         return timer;
       },
       clearTimer: (handle) => { (handle as { live: boolean }).live = false; },
+      onWanted: count => wanted.push(count),
     });
   });
 
@@ -155,6 +167,56 @@ describe('agent links', () => {
     await links.refresh();
     expect(sockets[0].closed).toBe(true);
     expect(links.states()).toEqual({});
+  });
+
+  it('keeps looking often while nothing is listening', async () => {
+    await links.refresh();
+    const waits: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      // The AI app is closed: the connection fails before it opens.
+      sockets.at(-1)!.onerror?.();
+      expect(links.states()[pairingId]).toBe('waiting');
+      waits.push(await nextRetry());
+    }
+    expect(waits).toEqual([5_000, 10_000, AGENT_RECONNECT_WAITING_MAX_MS, AGENT_RECONNECT_WAITING_MAX_MS, AGENT_RECONNECT_WAITING_MAX_MS]);
+    expect(sockets).toHaveLength(6);
+  });
+
+  it('looks again soon after a proven bridge went away', async () => {
+    await links.refresh();
+    sockets[0].onopen?.();
+    await handshake(sockets[0]);
+    sockets[0].onclose?.();
+    expect(links.connected()).toBe(false);
+    expect(await nextRetry()).toBe(AGENT_RECONNECT_MIN_MS);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('backs off further from something at the port that is not the bridge', async () => {
+    await links.refresh();
+    const waits: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const socket = sockets.at(-1)!;
+      socket.onopen?.();
+      socket.receive({ hello: 'not a challenge' });
+      await flush();
+      expect(links.states()[pairingId]).toBe('refused');
+      waits.push(await nextRetry());
+    }
+    expect(waits).toEqual([5_000, 10_000, 20_000, 40_000, 80_000]);
+
+    // It accepts the connection and then closes it before any challenge: not "nothing listening".
+    sockets.at(-1)!.onopen?.();
+    sockets.at(-1)!.onclose?.();
+    expect(await nextRetry()).toBe(160_000);
+  });
+
+  it('says how many pairings want a connection, and none when switched off', async () => {
+    await links.refresh();
+    expect(wanted).toEqual([1]);
+    enabled = false;
+    await links.refresh();
+    expect(wanted).toEqual([1, 0]);
   });
 
   it('drops a removed pairing\'s connection at once', async () => {

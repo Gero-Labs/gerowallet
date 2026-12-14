@@ -115,7 +115,7 @@ export interface FeatureFlags {
   // talk to it (midnightProvingFlags.ts).
   isGeroProverEnabled: boolean;
   // The AI assistant connector (chrome/agentBridge/): a paired MCP client reads what the person
-  // allowed over native messaging. Default OFF, ships dark. The worker reads it from the
+  // allowed through the local Gero bridge (ws://127.0.0.1). Default OFF, ships dark. The worker reads it from the
   // private-store mirror and answers NOT_ENABLED while it is off; it never loosens a check.
   isAgentAccessEnabled: boolean;
   // Midnight proofs in the browser on several processor threads: a multi-threaded build of the

@@ -8,6 +8,7 @@ import { SENDER, TARGET } from '@/chrome/config';
 import { focusOrCreatePopup } from '@/chrome/serialization';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
+import { debugLog } from '@/utils/debug';
 import {
   dappStakedLockedLovelace,
   totalListedLockedLovelace,
@@ -52,6 +53,20 @@ function bigintOf(value: unknown): bigint {
   }
 }
 
+/**
+ * Lovelace in the wallet's spendable, proven UTxOs: what a send could use now. Counted from the
+ * UTxO set and not read from `account.controlled_amount`, which is the provider's stake-level
+ * total: it can include the withdrawable rewards (reported on their own), and the listed,
+ * dApp-staked and unproven shares come off it only in `spendableControlledAmount()`.
+ */
+function spendableLovelace(): bigint {
+  let sum = 0n;
+  for (const utxo of (walletStore.utxos ?? []) as unknown[]) {
+    sum += bigintOf((utxo as [unknown, { value?: { coins?: unknown } } | undefined] | null)?.[1]?.value?.coins);
+  }
+  return sum;
+}
+
 function loggedWallet(): AgentLoggedWallet | null {
   const record = walletStore.loggedWallet as Partial<Record<'id' | 'name' | 'chain' | 'network', unknown>> | null;
   if (!record || typeof record.id !== 'number') return null;
@@ -69,8 +84,11 @@ function loggedWallet(): AgentLoggedWallet | null {
     accountIndex,
     isLocked: walletStore.isLocked !== false,
     snapshot: () => ({
+      spendable: spendableLovelace(),
+      syncing: walletStore.isSyncing === true,
       account: walletStore.account,
       tokens: (walletStore.tokens ?? {}) as Record<string, AgentToken>,
+      programmableTokens: (walletStore.programmableTokens ?? {}) as Record<string, AgentToken>,
       transactions: Array.isArray(walletStore.transactions) ? walletStore.transactions : [],
       paymentKeys: (walletStore.keys?.payment ?? []) as AgentKey[],
       locked: {
@@ -95,7 +113,8 @@ let lockWallet: () => Promise<void> = () => Promise.reject(new Error('agent brid
 /** Gero's login window (the side panel page in a popup), told which pairing asked. */
 async function openUnlock(pairingId: string): Promise<{ closed: Promise<void> }> {
   const url = chrome.runtime.getURL(`sidepanel/index.html?agentUnlock=${encodeURIComponent(pairingId)}`);
-  const tab = await focusOrCreatePopup(url, 470, 600);
+  // As tall as the approval popups: the wallet list has to fit under the notice.
+  const tab = await focusOrCreatePopup(url, 470, 852);
   const windowId = tab.windowId;
   const closed = new Promise<void>((resolve) => {
     const onRemoved = (id: number) => {
@@ -114,12 +133,33 @@ const bridge = createAgentBridge({
   openUnlock,
 });
 
+/**
+ * Keeps the re-dial alarm only while a pairing wants a connection. It wakes a stopped worker twice
+ * a minute, so it must not exist for people who never turned the connector on.
+ */
+function keepAlarm(pairingCount: number): void {
+  try {
+    if (pairingCount === 0) {
+      void chrome.alarms.clear(AGENT_LINK_ALARM);
+      return;
+    }
+    // Created only when missing: creating it again would push its next run back each time.
+    void chrome.alarms.get(AGENT_LINK_ALARM).then((existing) => {
+      if (!existing) void chrome.alarms.create(AGENT_LINK_ALARM, { periodInMinutes: AGENT_LINK_ALARM_MINUTES });
+    });
+  } catch {
+    // No alarms (tests): the worker start and the settings requests still refresh.
+  }
+}
+
 // OX Agent: [javascript-authorization-security] the worker dials only 127.0.0.1 at a port a pairing
 // stored, and serves nothing on a connection until the bridge proved the pairing key.
 const links = createAgentLinks({
   bridge,
   pairings,
   enabled,
+  onWanted: keepAlarm,
+  log: message => debugLog('🤖', message),
   openSocket: (url) => new WebSocket(url) as unknown as LinkSocket,
   random,
   setTimer: (fn, ms) => setTimeout(fn, ms),
@@ -144,13 +184,13 @@ const settings = createAgentSettings({
 
 /**
  * Dials the paired bridges on worker start when everything allows it, and again on the alarm: a
- * stopped worker wakes for it and finds a bridge started since.
+ * stopped worker wakes for it and finds a bridge started since. The first refresh creates the
+ * alarm when a pairing wants a connection and removes it otherwise (`keepAlarm`).
  */
 export function startAgentBridge(deps: { lock: () => Promise<void> }): void {
   lockWallet = deps.lock;
   void links.refresh().catch(() => undefined);
   try {
-    void chrome.alarms.create(AGENT_LINK_ALARM, { periodInMinutes: AGENT_LINK_ALARM_MINUTES });
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === AGENT_LINK_ALARM) void links.refresh().catch(() => undefined);
     });
