@@ -145,11 +145,17 @@ onMounted(async () => {
 });
 </script>
 <style>
-.changelog-tabs-row {
+/* html-prefixed: Vuetify's .v-card-title { display: block } is emitted after this sheet. */
+html .v-card-title.changelog-tabs-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+}
+
+.changelog-tabs-row > .v-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .changelog-version {
