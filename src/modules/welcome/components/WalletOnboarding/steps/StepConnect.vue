@@ -1,17 +1,21 @@
 <template>
   <div class="step-connect" style="text-align: -webkit-center;">
     <div class="step-scroll" :class="{ 'step-scroll--center': isKeystone }">
-    <img
-      style="width: 400px; align-self: center;"
+    <!-- Drawn inline (bundled art, no outside input) so the cable takes the
+         chain accent: an <img> cannot read the page's CSS variables. -->
+    <div
       v-if="walletType === WalletType.Ledger"
-      :src="assets.connectLedgerSvg"
-      :alt="t('wallet.connectLedger')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectLedger')"
+      v-html="connectLedgerArt"
     />
-    <img
-      style="width: 400px; align-self: center;"
+    <div
       v-if="walletType === WalletType.Trezor"
-      :src="assets.connectTrezorSvg"
-      :alt="t('wallet.connectTrezor')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectTrezor')"
+      v-html="connectTrezorArt"
     />
     <!-- Keystone, both stages: the device and its steps beside the QR it scans,
          then beside the camera that scans its answer. -->
@@ -60,7 +64,7 @@
       </div>
     </v-alert>
 
-    <div style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
+    <div class="mt-4" style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
       <ToggleSwitch
         :text-left="$t('dashboard.usb')"
         icon-left="mdi-usb"
@@ -102,6 +106,7 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { getKeystoneSolanaAccountsUR, parseKeystoneSolanaAccounts } from '@/shared/utils/solanaKeystone';
 import QRCodeStyling from 'qr-code-styling';
 import assets from '@/utils/assets';
+import { connectLedgerArt, connectTrezorArt } from './connectArt';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import NumberedSteps, { type NumberedStep } from '@/shared/components/NumberedSteps.vue';
@@ -140,7 +145,6 @@ interface ConnectionPayload {
 }
 
 const { t } = useTranslation();
-
 const props = defineProps<{
   network: NetworkInfo;
   walletType: string | undefined;
@@ -498,6 +502,19 @@ const walletCreationStep2 = async (): Promise<void> => {
 </script>
 
 <style scoped lang="scss">
+.connect-art {
+  width: 400px;
+  max-width: 100%;
+  margin-inline: auto;
+  color: var(--g-accent);
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
 // Type comes from the ramp class in the markup; the alert sets the tone.
 .connect-steps {
   text-align: left;
