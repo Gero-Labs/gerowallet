@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { i18nPlugin } from '@/plugins/i18n';
 import { CHROME_WEB_STORE_ABOUT_URL } from '@/config/storeLinks';
+import assets from '@/utils/assets';
 import AboutContent from './AboutContent.vue';
 import { ADLABS_LINKEDIN_URL, ADLABS_WEBSITE_URL, COMMUNITY_LINKS } from './aboutLinks';
 
@@ -43,6 +44,18 @@ describe('About content', () => {
     }
     expect(wrapper.find('[data-test="about-rate"]').attributes('href')).toBe(CHROME_WEB_STORE_ABOUT_URL);
     expect(CHROME_WEB_STORE_ABOUT_URL).toContain('utm_source=ext_about');
+  });
+
+  it('resolves every bundled brand mark, so no icon renders with an empty src', () => {
+    const marks = COMMUNITY_LINKS.filter((link) => !link.icon.startsWith('mdi-'));
+    expect(marks.length).toBeGreaterThan(0);
+    for (const link of marks) {
+      expect((assets as unknown as Record<string, string>)[link.icon], link.icon).toBeTruthy();
+    }
+    const wrapper = show();
+    for (const img of wrapper.findAll('.about-social img')) {
+      expect(img.attributes('src')).toBeTruthy();
+    }
   });
 
   it('keeps help inside the wallet, closing the dialog around it, and support on email', async () => {

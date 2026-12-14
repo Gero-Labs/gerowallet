@@ -106,8 +106,10 @@ const props = defineProps({
 
 defineEmits(['close']);
 const activeTab = ref(props.initialTab === 'about' ? 1 : 0);
-watch(() => [props.isOpen, props.initialTab] as const, ([open, tab]) => {
-  if (open) activeTab.value = tab === 'about' ? 1 : 0;
+// Pick the tab when the dialog opens only: a later change of initialTab never moves the
+// user off the tab they chose.
+watch(() => props.isOpen, (open) => {
+  if (open) activeTab.value = props.initialTab === 'about' ? 1 : 0;
 });
 const { t } = useTranslation()
 const loading = ref(false);
