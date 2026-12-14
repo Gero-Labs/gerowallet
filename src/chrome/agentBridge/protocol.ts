@@ -1,8 +1,18 @@
 /**
- * Wire format between the worker and `gero-agent` (pure, no chrome APIs).
+ * Wire format between the worker and the Gero bridge (`gero-agent`) (pure, no chrome APIs).
  *
- * The native port carries JSON objects. On every connection the worker first sends a HELLO with a
- * fresh random session id. After that each frame is
+ * The worker dials the bridge at `ws://127.0.0.1:<pairing port>`; the WebSocket carries JSON text.
+ * Before any request both sides prove they hold the pairing key, against nonces each chose:
+ *
+ *   bridge → worker  { v: 1, t: 'challenge', p, nonce: <32 bytes hex>, bv: <bridge version> }
+ *   worker → bridge  { v: 1, t: 'hello', s: <session id>, nonce: <32 bytes hex>, mac }
+ *                    mac = HMAC-SHA256(key, "gero-agent/v1|hello-w|p|nonceB|s|nonceW")
+ *   bridge → worker  { v: 1, t: 'ready', mac }
+ *                    mac = HMAC-SHA256(key, "gero-agent/v1|hello-b|p|nonceB|s|nonceW")
+ *
+ * The worker proves first, over the bridge's nonce, so a process squatting the port learns a MAC
+ * it cannot use anywhere else; it cannot prove back, so the worker serves it nothing. After that
+ * each frame is
  *
  *   { v: 1, p: <pairing id>, s: <session id>, n: <seq>, body: <JSON text>, mac: <hex> }
  *
@@ -36,11 +46,29 @@ export interface AgentFrame {
   mac: string;
 }
 
-/** The first message of every connection, from the worker. Carries no secret. */
+/** The bridge's first message on a connection. */
+export interface AgentChallenge {
+  v: number;
+  t: 'challenge';
+  p: string;
+  nonce: string;
+  bv: string;
+}
+
+/** The worker's answer to a challenge: its session id and its proof. */
 export interface AgentHello {
   v: number;
   t: 'hello';
   s: string;
+  nonce: string;
+  mac: string;
+}
+
+/** The bridge's proof; after it, frames flow. */
+export interface AgentReady {
+  v: number;
+  t: 'ready';
+  mac: string;
 }
 
 /** What a request's body says. */
@@ -75,6 +103,8 @@ export type FrameRejection = 'MALFORMED' | 'TOO_LARGE' | 'VERSION' | 'SESSION' |
 
 const PAIRING_ID = /^[0-9a-f]{8}$/;
 const SESSION_ID = /^[0-9a-f]{32}$/;
+const NONCE_HEX = /^[0-9a-f]{64}$/;
+const VERSION_TEXT = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
 const MAC_HEX = /^[0-9a-f]{64}$/;
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 
@@ -147,18 +177,28 @@ export function isSessionId(value: unknown): value is string {
   return typeof value === 'string' && SESSION_ID.test(value);
 }
 
-/** The code the person copies into `gero-agent pair`: `<pairing id>.<base32 secret>`. */
-export function pairingCode(pairingId: string, secret: Uint8Array): string {
-  return `${pairingId}.${toBase32(secret)}`;
+/** Ports a pairing may use: the dynamic range, where nothing registered listens by default. */
+export const AGENT_PORT_MIN = 49152;
+export const AGENT_PORT_MAX = 65535;
+
+export function isAgentPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= AGENT_PORT_MIN && value <= AGENT_PORT_MAX;
 }
 
-/** Reads a pairing code, forgiving case, spaces and dashes in the secret. */
-export function parsePairingCode(code: string): { pairingId: string; secret: Uint8Array } | null {
-  const [id, rest, extra] = code.trim().toLowerCase().split('.');
-  if (extra !== undefined || !isPairingId(id) || !rest) return null;
+/** The code the person copies into the bridge: `gero1:<port>:<pairing id>:<base32 secret>`. */
+export function pairingCode(port: number, pairingId: string, secret: Uint8Array): string {
+  return `gero1:${port}:${pairingId}:${toBase32(secret)}`;
+}
+
+/** Reads a pairing code, forgiving case, surrounding space and spaces or dashes in the secret. */
+export function parsePairingCode(code: string): { port: number; pairingId: string; secret: Uint8Array } | null {
+  const [tag, portText, id, rest, extra] = code.trim().toLowerCase().split(':');
+  if (tag !== 'gero1' || extra !== undefined || !isPairingId(id) || !rest || !/^\d{5}$/.test(portText ?? '')) return null;
+  const port = Number(portText);
+  if (!isAgentPort(port)) return null;
   try {
     const secret = fromBase32(rest.replace(/[\s-]/g, ''));
-    return secret.length === PAIRING_SECRET_BYTES ? { pairingId: id, secret } : null;
+    return secret.length === PAIRING_SECRET_BYTES ? { port, pairingId: id, secret } : null;
   } catch {
     return null;
   }
@@ -174,8 +214,58 @@ export function frameMac(key: Uint8Array, dir: FrameDirection, pairingId: string
   return toHex(hmac(sha256, key, encoder.encode(`${DOMAIN}|${dir}|${pairingId}|${session}|${seq}|${body}`)));
 }
 
-export function hello(session: string): AgentHello {
-  return { v: AGENT_PROTOCOL_VERSION, t: 'hello', s: session };
+// ── handshake ───────────────────────────────────────────────────────────────
+
+export type HandshakeRole = 'w' | 'b';
+
+export function handshakeMac(key: Uint8Array, role: HandshakeRole, pairingId: string, nonceB: string, session: string, nonceW: string): string {
+  return toHex(hmac(sha256, key, encoder.encode(`${DOMAIN}|hello-${role}|${pairingId}|${nonceB}|${session}|${nonceW}`)));
+}
+
+export function verifyHandshakeMac(key: Uint8Array, role: HandshakeRole, pairingId: string, nonceB: string, session: string, nonceW: string, mac: string): boolean {
+  if (!MAC_HEX.test(mac)) return false;
+  return equalBytes(fromHex(handshakeMac(key, role, pairingId, nonceB, session, nonceW)), fromHex(mac));
+}
+
+function exactKeys(value: object, keys: readonly string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every(key => own.includes(key));
+}
+
+/** A bridge's challenge, shape only. */
+export function readChallenge(raw: unknown): AgentChallenge | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const value = raw as Partial<Record<keyof AgentChallenge, unknown>>;
+  if (!exactKeys(value, ['v', 't', 'p', 'nonce', 'bv'])) return null;
+  if (value.v !== AGENT_PROTOCOL_VERSION || value.t !== 'challenge' || !isPairingId(value.p)) return null;
+  if (typeof value.nonce !== 'string' || !NONCE_HEX.test(value.nonce)) return null;
+  if (typeof value.bv !== 'string' || !VERSION_TEXT.test(value.bv)) return null;
+  return { v: value.v, t: 'challenge', p: value.p, nonce: value.nonce, bv: value.bv };
+}
+
+/** A bridge's proof, shape only. */
+export function readReady(raw: unknown): AgentReady | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const value = raw as Partial<Record<keyof AgentReady, unknown>>;
+  if (!exactKeys(value, ['v', 't', 'mac'])) return null;
+  if (value.v !== AGENT_PROTOCOL_VERSION || value.t !== 'ready' || typeof value.mac !== 'string' || !MAC_HEX.test(value.mac)) return null;
+  return { v: value.v, t: 'ready', mac: value.mac };
+}
+
+/** The worker's proof for a challenge. */
+export function hello(key: Uint8Array, challenge: AgentChallenge, session: string, nonceW: string): AgentHello {
+  return { v: AGENT_PROTOCOL_VERSION, t: 'hello', s: session, nonce: nonceW, mac: handshakeMac(key, 'w', challenge.p, challenge.nonce, session, nonceW) };
+}
+
+/** Compares `a.b.c` versions; NaN parts count as 0. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff < 0 ? -1 : 1;
+  }
+  return 0;
 }
 
 /** Checks a received value's shape. Says nothing yet about who sent it. */

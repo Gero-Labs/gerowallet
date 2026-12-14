@@ -6,7 +6,8 @@
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import type { ActivityLog } from './activity';
 import type { AgentBridge } from './bridge';
-import { AGENT_BRIDGE_NETWORKS } from './config';
+import { AGENT_BRIDGE_NETWORKS, MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
+import type { LinkState } from './link';
 import type { PairingStore } from './pairings';
 import { isPairingId } from './protocol';
 
@@ -17,13 +18,14 @@ export interface AgentSettingsDeps {
   flagOn: () => Promise<boolean>;
   switchOn: () => Promise<boolean>;
   setSwitch: (on: boolean) => Promise<void>;
-  permissionGranted: () => Promise<boolean>;
   /** The logged wallet's id when it is unlocked, else null. */
   unlockedWalletId: () => number | null;
-  connected: () => boolean;
-  /** Reopens or closes the native connection to match the gates. */
+  /** Connection state per pairing id. */
+  linkStates: () => Record<string, LinkState>;
+  /** Opens or closes bridge connections to match the gates. */
   refresh: () => Promise<void>;
-  restart: () => Promise<void>;
+  /** Closes one pairing's connection (or every one) and dials again. */
+  restart: (pairingId?: string) => Promise<void>;
 }
 
 export class AgentSettingsError extends Error {
@@ -42,10 +44,16 @@ function pairingIdOf(data: Data): string {
 export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridgeMessage, (data: Data) => Promise<unknown>> {
   return {
     async AGENT_STATUS() {
-      const [flag, enabled, permission, pairings] = await Promise.all([
-        deps.flagOn(), deps.switchOn(), deps.permissionGranted(), deps.pairings.list(),
-      ]);
-      return { flag, enabled, permission, connected: deps.connected(), pairings, networks: [...AGENT_BRIDGE_NETWORKS] };
+      const [flag, enabled, pairings] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list()]);
+      const states = deps.linkStates();
+      return {
+        flag,
+        enabled,
+        connected: Object.values(states).includes('connected'),
+        pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
+        networks: [...AGENT_BRIDGE_NETWORKS],
+        bridge: { min: MIN_BRIDGE_VERSION, recommended: RECOMMENDED_BRIDGE_VERSION },
+      };
     },
 
     async AGENT_SET_ENABLED(data) {
@@ -71,8 +79,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       await deps.pairings.remove(id);
       await deps.activity.clear(id);
       deps.bridge.forget(id);
-      // A connection that was carrying the removed pairing's frames ends now.
-      await deps.restart();
+      // The removed pairing's connection ends now.
+      await deps.restart(id);
       return { removed: id };
     },
 

@@ -3319,8 +3319,8 @@ const vaultProposals = createVaultProposalBackground({
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
-// AI assistant connector (agentBridge/): read-only answers to a paired assistant over native
-// messaging, behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
+// AI assistant connector (agentBridge/): read-only answers to a paired assistant through the local
+// Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
 startAgentBridge({ lock: () => lockWallet() });

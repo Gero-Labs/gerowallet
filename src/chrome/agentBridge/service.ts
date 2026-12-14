@@ -1,6 +1,6 @@
 /**
  * Wires the agent connector to the worker: the private store, the flag mirror, the wallet store
- * and Chrome's native messaging. Background only.
+ * and the WebSocket links to the local Gero bridges. Background only.
  *
  * Never log a frame, a pairing code or a read result.
  */
@@ -18,9 +18,9 @@ import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/util
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, createAgentBridge } from './bridge';
-import { AGENT_ACCESS_FLAG } from './config';
+import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES } from './config';
+import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
-import { createAgentPort, type NativePort } from './port';
 import type { AgentKey, AgentToken } from './reads';
 import { AgentSettingsError, createAgentSettings } from './settings';
 
@@ -42,15 +42,6 @@ async function flagOn(): Promise<boolean> {
 
 async function switchOn(): Promise<boolean> {
   return (await getPrivate<unknown>(SWITCH_KEY)) === true;
-}
-
-async function permissionGranted(): Promise<boolean> {
-  try {
-    return typeof chrome !== 'undefined' && !!chrome.permissions?.contains
-      && await chrome.permissions.contains({ permissions: ['nativeMessaging'] });
-  } catch {
-    return false;
-  }
 }
 
 function bigintOf(value: unknown): bigint {
@@ -123,10 +114,14 @@ const bridge = createAgentBridge({
   openUnlock,
 });
 
-const port = createAgentPort({
+// OX Agent: [javascript-authorization-security] the worker dials only 127.0.0.1 at a port a pairing
+// stored, and serves nothing on a connection until the bridge proved the pairing key.
+const links = createAgentLinks({
   bridge,
-  shouldConnect: async () => (await enabled()) && (await permissionGranted()) && (await pairings.list()).length > 0,
-  connect: (host) => chrome.runtime.connectNative(host) as unknown as NativePort,
+  pairings,
+  enabled,
+  openSocket: (url) => new WebSocket(url) as unknown as LinkSocket,
+  random,
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 });
@@ -138,20 +133,30 @@ const settings = createAgentSettings({
   flagOn,
   switchOn,
   setSwitch: (on) => setPrivate(SWITCH_KEY, on),
-  permissionGranted,
   unlockedWalletId: () => {
     const wallet = loggedWallet();
     return wallet && !wallet.isLocked ? wallet.id : null;
   },
-  connected: port.connected,
-  refresh: port.refresh,
-  restart: port.restart,
+  linkStates: links.states,
+  refresh: links.refresh,
+  restart: links.restart,
 });
 
-/** Opens the connection on worker start when everything allows it. */
+/**
+ * Dials the paired bridges on worker start when everything allows it, and again on the alarm: a
+ * stopped worker wakes for it and finds a bridge started since.
+ */
 export function startAgentBridge(deps: { lock: () => Promise<void> }): void {
   lockWallet = deps.lock;
-  void port.refresh().catch(() => undefined);
+  void links.refresh().catch(() => undefined);
+  try {
+    void chrome.alarms.create(AGENT_LINK_ALARM, { periodInMinutes: AGENT_LINK_ALARM_MINUTES });
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === AGENT_LINK_ALARM) void links.refresh().catch(() => undefined);
+    });
+  } catch {
+    // No alarms (tests): the worker start and the settings requests still refresh.
+  }
 }
 
 interface Request {

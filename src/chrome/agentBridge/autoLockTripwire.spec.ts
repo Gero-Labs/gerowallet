@@ -27,7 +27,7 @@ describe('agent bridge and auto-lock', () => {
   const sources = readdirSync(DIR).filter(name => name.endsWith('.ts') && !name.endsWith('.spec.ts') && name !== 'testKit.ts');
 
   it('reads the bridge sources', () => {
-    expect(sources).toEqual(expect.arrayContaining(['bridge.ts', 'service.ts', 'port.ts', 'reads.ts']));
+    expect(sources).toEqual(expect.arrayContaining(['bridge.ts', 'service.ts', 'link.ts', 'reads.ts']));
   });
 
   it.each(sources)('%s never touches the auto-lock activity time', (name) => {

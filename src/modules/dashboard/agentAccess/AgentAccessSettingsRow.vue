@@ -24,19 +24,15 @@
     </v-col>
 
     <v-col v-if="status?.enabled" cols="12" class="agent-access-body">
-      <div v-if="!status.permission" class="glass-tier agent-access-card">
-        <p class="t-body-sm mb-2">{{ t('settings.agentAccess.permissionHelper') }}</p>
-        <v-btn variant="outlined" color="var(--g-text-0)" :loading="busy === 'allow'" @click="allowApps()">
-          {{ t('settings.agentAccess.allowApps') }}
-        </v-btn>
-      </div>
-
       <div v-for="pairing in status.pairings" :key="pairing.id" class="glass-tier agent-access-card">
         <div class="agent-access-pairing-head">
           <div>
             <div class="t-body">{{ t('settings.agentAccess.pairingName', { id: pairing.id }) }}</div>
             <div class="t-caption">
               {{ pairing.lastUsedAt ? t('settings.agentAccess.lastUsed', { date: formatDate(pairing.lastUsedAt) }) : t('settings.agentAccess.notUsedYet') }}
+            </div>
+            <div class="t-caption agent-access-link" :class="`agent-access-link--${pairing.link}`" role="status">
+              {{ linkText(pairing.link) }}
             </div>
           </div>
           <div class="agent-access-pairing-actions">
@@ -91,8 +87,10 @@
     >
       <v-card-text class="px-3 pt-4 pb-4">
         <div class="agent-access-code g-mono">{{ code }}</div>
-        <p class="t-body-sm mt-3 mb-2">{{ t('settings.agentAccess.pairStep') }}</p>
-        <div class="agent-access-command g-mono">gero-agent pair</div>
+        <ol class="t-body-sm agent-access-steps mt-3 mb-0">
+          <li>{{ t('settings.agentAccess.pairStepInstall', { version: status?.bridge.recommended ?? '' }) }}</li>
+          <li>{{ t('settings.agentAccess.pairStepPaste') }}</li>
+        </ol>
         <p class="t-caption agent-access-warning mt-3 mb-0">{{ t('settings.agentAccess.pairWarning') }}</p>
       </v-card-text>
       <v-card-actions class="px-3 pb-3">
@@ -115,11 +113,11 @@ import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes } from '@/chrome/agentBridge/pairings';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient } from './agentAccessClient';
 
 const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'];
-const NATIVE_MESSAGING: chrome.permissions.Permissions = { permissions: ['nativeMessaging'] };
 
 const { t } = useTranslation();
 const client = createAgentAccessClient();
@@ -144,6 +142,16 @@ const errorText = computed(() => {
     default: return t('common.somethingWentWrong');
   }
 });
+
+function linkText(link: LinkState): string {
+  switch (link) {
+    case 'connected': return t('settings.agentAccess.link.connected');
+    case 'connecting': return t('settings.agentAccess.link.connecting');
+    case 'outdated': return t('settings.agentAccess.link.outdated', { version: status.value?.bridge.recommended ?? '' });
+    case 'refused': return t('settings.agentAccess.link.refused');
+    default: return t('settings.agentAccess.link.waiting');
+  }
+}
 
 function formatDate(at: number): string {
   return new Date(at).toLocaleString(getLocaleCode(i18n.locale), { dateStyle: 'medium', timeStyle: 'short' });
@@ -171,20 +179,7 @@ async function refresh(): Promise<void> {
 
 function toggle(on: boolean): Promise<void> {
   return run('toggle', async () => {
-    // Turning it on asks for the permission in the same click, the browser's first call in it
-    // (the browser asks only in answer to the person). Declined: access is still on and the
-    // Allow card below asks again.
-    if (on && status.value?.permission === false) await chrome.permissions.request(NATIVE_MESSAGING);
     await client.setEnabled(on);
-    await refresh();
-  });
-}
-
-function allowApps(): Promise<void> {
-  return run('allow', async () => {
-    // Must run in the click: the browser asks only in answer to the person.
-    await chrome.permissions.request(NATIVE_MESSAGING);
-    await client.setEnabled(true);
     await refresh();
   });
 }
@@ -311,14 +306,25 @@ onMounted(refresh);
   }
 }
 
-.agent-access-code,
-.agent-access-command {
+.agent-access-code {
   padding: var(--g-s-3);
   border-radius: var(--g-r-control);
   background: var(--g-raised); // solid: a code to read and copy, like a QR box
   border: 1px solid var(--g-hairline-2);
   word-break: break-all;
   user-select: all;
+}
+
+.agent-access-steps {
+  padding-left: var(--g-s-4);
+}
+
+.agent-access-link {
+  color: var(--g-text-2);
+}
+
+.agent-access-link--connected {
+  color: var(--g-text-1);
 }
 
 .agent-access-warning,

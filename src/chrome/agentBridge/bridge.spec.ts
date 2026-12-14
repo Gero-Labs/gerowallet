@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { Blockchain, Network } from '@/models/types';
 import { createActivityLog } from './activity';
-import { type AgentLoggedWallet, AGENT_METHODS, createAgentBridge } from './bridge';
+import { type AgentLoggedWallet, AGENT_METHODS, type AgentSession, createAgentBridge } from './bridge';
 import {
   AGENT_PAIRING_IDLE_TTL_MS,
   AGENT_PAIRING_TOUCH_MS,
@@ -51,7 +51,7 @@ describe('agent bridge', () => {
   let pairings: ReturnType<typeof createPairingStore>;
   let key: Uint8Array;
   let pairingId: string;
-  let session: string;
+  let conn: AgentSession;
   let seq: number;
   let lock: Mock<() => Promise<void>>;
   let closeWindow: () => void;
@@ -59,7 +59,7 @@ describe('agent bridge', () => {
 
   async function call(m: string, a?: unknown): Promise<{ ok: boolean; result?: unknown; code?: string }> {
     seq += 1;
-    const outcome = await bridge.handle(sealFrame(key, 'a2w', pairingId, session, seq, a === undefined ? { m } : { m, a }));
+    const outcome = await bridge.handle(conn, sealFrame(key, 'a2w', pairingId, conn.id, seq, a === undefined ? { m } : { m, a }));
     if (!('reply' in outcome)) throw new Error(`closed: ${outcome.close}`);
     expect(verifyFrameMac(key, 'w2a', outcome.reply)).toBe(true);
     expect(outcome.reply.n).toBe(seq);
@@ -87,7 +87,7 @@ describe('agent bridge', () => {
     const parsed = parsePairingCode(created.code)!;
     pairingId = parsed.pairingId;
     key = deriveMacKey(parsed.secret, pairingId);
-    session = bridge.openSession();
+    conn = bridge.openSession(pairingId);
     seq = 0;
   });
 
@@ -159,19 +159,20 @@ describe('agent bridge', () => {
     expect(touched.lastUsedAt).toBe(clock);
     clock += AGENT_PAIRING_IDLE_TTL_MS + 1;
     expect(await pairings.list()).toEqual([]);
-    expect(await bridge.handle(sealFrame(key, 'a2w', pairingId, session, seq + 1, { m: 'wallet_status' }))).toEqual({ close: 'UNKNOWN_PAIRING' });
+    expect(await bridge.handle(conn, sealFrame(key, 'a2w', pairingId, conn.id, seq + 1, { m: 'wallet_status' }))).toEqual({ close: 'UNKNOWN_PAIRING' });
   });
 
   it('closes on a replay, a bad MAC, an unknown pairing or another session', async () => {
     await call('wallet_status');
-    const replay = sealFrame(key, 'a2w', pairingId, session, seq, { m: 'wallet_status' });
-    expect(await bridge.handle(replay)).toEqual({ close: 'REPLAY' });
-    const forged: AgentFrame = { ...sealFrame(key, 'a2w', pairingId, session, 99, { m: 'wallet_status' }), body: '{"m":"get_balance"}' };
-    expect(await bridge.handle(forged)).toEqual({ close: 'BAD_MAC' });
-    expect(await bridge.handle(sealFrame(key, 'a2w', 'ffffffff', session, 100, { m: 'x' }))).toEqual({ close: 'UNKNOWN_PAIRING' });
-    expect(await bridge.handle(sealFrame(key, 'a2w', pairingId, 'b'.repeat(32), 101, { m: 'x' }))).toEqual({ close: 'SESSION' });
+    const replay = sealFrame(key, 'a2w', pairingId, conn.id, seq, { m: 'wallet_status' });
+    expect(await bridge.handle(conn, replay)).toEqual({ close: 'REPLAY' });
+    const forged: AgentFrame = { ...sealFrame(key, 'a2w', pairingId, conn.id, 99, { m: 'wallet_status' }), body: '{"m":"get_balance"}' };
+    expect(await bridge.handle(conn, forged)).toEqual({ close: 'BAD_MAC' });
+    // A frame naming another pairing than the one this connection proved is never read further.
+    expect(await bridge.handle(conn, sealFrame(key, 'a2w', 'ffffffff', conn.id, 100, { m: 'x' }))).toEqual({ close: 'SESSION' });
+    expect(await bridge.handle(conn, sealFrame(key, 'a2w', pairingId, 'b'.repeat(32), 101, { m: 'x' }))).toEqual({ close: 'SESSION' });
     // A new session accepts sequence numbers from 1 again.
-    session = bridge.openSession();
+    conn = bridge.openSession(pairingId);
     seq = 0;
     expect((await call('wallet_status')).ok).toBe(true);
   });
@@ -272,7 +273,8 @@ describe('agent bridge', () => {
       await call('request_unlock');
       const parsed = parsePairingCode(other.code)!;
       const otherKey = deriveMacKey(parsed.secret, parsed.pairingId);
-      const outcome = await bridge.handle(sealFrame(otherKey, 'a2w', parsed.pairingId, session, 1, { m: 'request_unlock' }));
+      const otherConn = bridge.openSession(parsed.pairingId);
+      const outcome = await bridge.handle(otherConn, sealFrame(otherKey, 'a2w', parsed.pairingId, otherConn.id, 1, { m: 'request_unlock' }));
       if (!('reply' in outcome)) throw new Error('closed');
       expect(JSON.parse(outcome.reply.body)).toEqual({ ok: false, code: 'UNLOCK_PENDING' });
     });

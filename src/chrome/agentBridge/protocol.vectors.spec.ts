@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import vectors from './__fixtures__/protocol.vectors.json';
-import { deriveMacKey, fromHex, parsePairingCode, readFrame, readRequestBody, sealFrame, toHex, verifyFrameMac } from './protocol';
+import {
+  deriveMacKey, fromHex, hello, parsePairingCode, readChallenge, readFrame, readReady, readRequestBody, sealFrame, toHex, verifyFrameMac, verifyHandshakeMac,
+} from './protocol';
 
 type Dir = 'a2w' | 'w2a';
 
@@ -15,6 +17,7 @@ describe('shared protocol vectors', () => {
   it('derives the key from the code', () => {
     const parsed = parsePairingCode(vectors.code);
     expect(parsed?.pairingId).toBe(vectors.pairingId);
+    expect(parsed?.port).toBe(vectors.port);
     expect(toHex(parsed!.secret)).toBe(vectors.secretHex);
     expect(toHex(key)).toBe(vectors.keyHex);
   });
@@ -26,5 +29,14 @@ describe('shared protocol vectors', () => {
     expect(verifyFrameMac(key, dir as Dir, frame)).toBe(true);
     expect(verifyFrameMac(key, (dir === 'a2w' ? 'w2a' : 'a2w') as Dir, frame)).toBe(false);
     if (dir === 'a2w') expect(readRequestBody(frame.body)).toEqual(body);
+  });
+
+  it('runs the handshake', () => {
+    const { challenge, hello: sent, ready } = vectors.handshake;
+    const read = readChallenge(challenge)!;
+    expect(read).not.toBeNull();
+    expect(hello(key, read, sent.s, sent.nonce)).toEqual(sent);
+    expect(readReady(ready)).toEqual(ready);
+    expect(verifyHandshakeMac(key, 'b', vectors.pairingId, challenge.nonce, sent.s, sent.nonce, ready.mac)).toBe(true);
   });
 });

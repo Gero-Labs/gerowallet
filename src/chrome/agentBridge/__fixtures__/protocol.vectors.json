@@ -2,7 +2,7 @@
   "note": "Shared by gerowallet (src/chrome/agentBridge/__fixtures__) and gero-agent (src). Change both or neither.",
   "secretHex": "0102030405060708090a0b0c0d0e0f10",
   "pairingId": "0a0b0c0d",
-  "code": "0a0b0c0d.aebagbafaydqqcikbmga2dqpca",
+  "code": "gero1:51234:0a0b0c0d:aebagbafaydqqcikbmga2dqpca",
   "keyHex": "0c501dd2bee0669410684bff5e6f6763cedc05dd57e3bb71141a090ba6eb24b5",
   "session": "0123456789abcdef0123456789abcdef",
   "frames": [
@@ -78,5 +78,27 @@
         "mac": "3e190c1ce3fe8681bd513b1bd7999c5ef69c9206b20176ef22490e13258b319a"
       }
     }
-  ]
+  ],
+  "port": 51234,
+  "handshake": {
+    "challenge": {
+      "v": 1,
+      "t": "challenge",
+      "p": "0a0b0c0d",
+      "nonce": "1111111111111111111111111111111111111111111111111111111111111111",
+      "bv": "0.2.0"
+    },
+    "hello": {
+      "v": 1,
+      "t": "hello",
+      "s": "0123456789abcdef0123456789abcdef",
+      "nonce": "2222222222222222222222222222222222222222222222222222222222222222",
+      "mac": "66e1ce66462444ad70342b10c6368cf6137ce097e62c138f9c9f98ab99f492c5"
+    },
+    "ready": {
+      "v": 1,
+      "t": "ready",
+      "mac": "30c32fe61f09e05b617d387ec2b6039a1bd9d13e249c25bd5ce9518d31e55198"
+    }
+  }
 }

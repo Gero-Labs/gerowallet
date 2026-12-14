@@ -7,7 +7,7 @@
  * get `PairingView`s, which carry no key.
  */
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
-import { deriveMacKey, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
+import { AGENT_PORT_MAX, AGENT_PORT_MIN, deriveMacKey, isAgentPort, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
 
 export const PAIRING_PREFIX = 'agentPairing:';
 
@@ -40,6 +40,8 @@ export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
 
 export interface PairingRecord {
   id: string;
+  /** The `127.0.0.1` port this pairing's bridge listens on; the worker dials it. */
+  port: number;
   /** HKDF output, hex. Never sent to a page. */
   keyHex: string;
   createdAt: number;
@@ -55,6 +57,7 @@ export interface PairingRecord {
 /** A pairing as a page sees it. */
 export interface PairingView {
   id: string;
+  port: number;
   createdAt: number;
   usedAt: number | null;
   lastUsedAt: number | null;
@@ -74,13 +77,14 @@ export type CreatePairingResult =
   | { ok: false; code: 'TOO_MANY' | 'NO_WALLET' };
 
 function viewOf(record: PairingRecord): PairingView {
-  return { id: record.id, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt, walletIds: [...record.walletIds], scopes: { ...record.scopes } };
+  return { id: record.id, port: record.port, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt, walletIds: [...record.walletIds], scopes: { ...record.scopes } };
 }
 
 function isRecord(value: unknown): value is PairingRecord {
   if (!value || typeof value !== 'object') return false;
   const r = value as Partial<Record<keyof PairingRecord, unknown>>;
   return typeof r.id === 'string'
+    && isAgentPort(r.port)
     && typeof r.keyHex === 'string' && /^[0-9a-f]{64}$/.test(r.keyHex)
     && typeof r.createdAt === 'number'
     && (r.usedAt === null || typeof r.usedAt === 'number')
@@ -128,6 +132,11 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return (await all()).map(viewOf);
     },
 
+    /** Every live record with its key, for the worker's link only. */
+    records(): Promise<PairingRecord[]> {
+      return all();
+    },
+
     /** The record with its key, for the worker's frame check only. */
     async get(id: string): Promise<PairingRecord | null> {
       const value = await kv.get<unknown>(`${PAIRING_PREFIX}${id}`);
@@ -145,11 +154,19 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      */
     async create(walletId: number | null): Promise<CreatePairingResult> {
       if (walletId === null || !Number.isSafeInteger(walletId)) return { ok: false, code: 'NO_WALLET' };
-      if ((await all()).length >= AGENT_MAX_PAIRINGS) return { ok: false, code: 'TOO_MANY' };
+      const existing = await all();
+      if (existing.length >= AGENT_MAX_PAIRINGS) return { ok: false, code: 'TOO_MANY' };
       const id = toHex(deps.random(4));
+      const taken = new Set(existing.map(record => record.port));
+      let port = 0;
+      do {
+        const bytes = deps.random(2);
+        port = AGENT_PORT_MIN + (((bytes[0] << 8) | bytes[1]) % (AGENT_PORT_MAX - AGENT_PORT_MIN + 1));
+      } while (taken.has(port));
       const secret = deps.random(PAIRING_SECRET_BYTES);
       const record: PairingRecord = {
         id,
+        port,
         keyHex: toHex(deriveMacKey(secret, id)),
         createdAt: deps.now(),
         usedAt: null,
@@ -158,7 +175,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
         scopes: { ...DEFAULT_SCOPES },
       };
       await kv.set(`${PAIRING_PREFIX}${id}`, record);
-      const code = pairingCode(id, secret);
+      const code = pairingCode(port, id, secret);
       secret.fill(0);
       return { ok: true, view: viewOf(record), code };
     },

@@ -23,9 +23,8 @@ function setup(state: { flag?: boolean; on?: boolean; walletId?: number | null }
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
     setSwitch: async (value) => { on = value; },
-    permissionGranted: async () => true,
     unlockedWalletId: () => (state.walletId === undefined ? 7 : state.walletId),
-    connected: () => false,
+    linkStates: () => ({}),
     refresh, restart,
   });
   return { settings, kv, refresh, restart };
@@ -58,7 +57,7 @@ describe('agent settings messages', () => {
   it('shows the code once and never a key', async () => {
     const { settings, refresh } = setup();
     const started = await settings.AGENT_PAIR_START({}) as { code: string; pairing: { id: string } };
-    expect(started.code).toMatch(/^[0-9a-f]{8}\.[a-z2-7]{26}$/);
+    expect(started.code).toMatch(/^gero1:\d{5}:[0-9a-f]{8}:[a-z2-7]{26}$/);
     expect(refresh).toHaveBeenCalled();
     const status = JSON.stringify(await settings.AGENT_STATUS({}));
     expect(status).not.toContain(started.code.split('.')[1]);

@@ -74,6 +74,13 @@ function noArgs(args: unknown): boolean {
   return args === undefined || (!!args && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0);
 }
 
+/** One verified bridge connection: the pairing it proved and its own sequence numbers. */
+export interface AgentSession {
+  readonly id: string;
+  readonly pairingId: string;
+  lastSeq: number;
+}
+
 export type FrameOutcome =
   | { reply: AgentFrame }
   | { close: FrameRejection };
@@ -82,8 +89,6 @@ export type FrameOutcome =
 export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS)]);
 
 export function createAgentBridge(deps: AgentBridgeDeps) {
-  let session: string | null = null;
-  const lastSeq = new Map<string, number>();
   const windows = new Map<string, number[]>();
   // One unlock prompt at a time, whichever pairing asked; a declined one starts that pairing's cooldown.
   let prompt: UnlockPrompt | null = null;
@@ -207,30 +212,24 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
   }
 
   return {
-    /** A new connection: forget the previous session and its sequence numbers. */
-    openSession(): string {
-      session = toHex(deps.random(16));
-      lastSeq.clear();
-      return session;
+    /** A new connection for one pairing, with a fresh session id and sequence numbers. */
+    openSession(pairingId: string): AgentSession {
+      return { id: toHex(deps.random(16)), pairingId, lastSeq: 0 };
     },
 
-    closeSession(): void {
-      session = null;
-      lastSeq.clear();
-    },
-
-    async handle(raw: unknown): Promise<FrameOutcome> {
+    /** Checks and answers one frame of a connection whose bridge already proved the pairing. */
+    async handle(conn: AgentSession, raw: unknown): Promise<FrameOutcome> {
       const read = readFrame(raw);
       if ('reason' in read) return { close: read.reason };
       const frame = read.frame;
-      if (!session || frame.s !== session) return { close: 'SESSION' };
+      if (frame.s !== conn.id || frame.p !== conn.pairingId) return { close: 'SESSION' };
       const pairing = await deps.pairings.get(frame.p);
       if (!pairing) return { close: 'UNKNOWN_PAIRING' };
       const key = fromHex(pairing.keyHex);
       try {
         if (!verifyFrameMac(key, 'a2w', frame)) return { close: 'BAD_MAC' };
-        if (frame.n <= (lastSeq.get(frame.p) ?? 0)) return { close: 'REPLAY' };
-        lastSeq.set(frame.p, frame.n);
+        if (frame.n <= conn.lastSeq) return { close: 'REPLAY' };
+        conn.lastSeq = frame.n;
         if (needsTouch(pairing, deps.now())) await deps.pairings.markUsed(frame.p);
 
         const body = readRequestBody(frame.body);
@@ -254,7 +253,6 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
 
     /** Drops what the bridge remembers about a removed pairing. */
     forget(pairingId: string): void {
-      lastSeq.delete(pairingId);
       windows.delete(pairingId);
       declinedAt.delete(pairingId);
       lockedAt.delete(pairingId);

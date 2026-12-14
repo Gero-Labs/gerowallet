@@ -5,15 +5,17 @@
 import { Messaging } from '@/chrome/messaging';
 import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
+import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
 
 export interface AgentAccessStatus {
   flag: boolean;
   enabled: boolean;
-  permission: boolean;
   connected: boolean;
-  pairings: PairingView[];
+  pairings: (PairingView & { link: LinkState })[];
   networks: string[];
+  /** The bridge versions the worker accepts (`min`) and asks people to install (`recommended`). */
+  bridge: { min: string; recommended: string };
 }
 
 export class AgentAccessError extends Error {
