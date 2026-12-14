@@ -276,6 +276,9 @@ export enum MessageTypes {
   // An onboarding funnel step: { event: { type, subject? }, report } with report as USAGE_PAGE_OPENED's.
   // The worker decides whether it counts. Answers { success: true } always.
   USAGE_FUNNEL = 'USAGE_FUNNEL',
+  // The rating prompt (services/ratingPrompt): { action: 'success' | 'check' | 'rated' | 'dismissed' }.
+  // Answers { success: true, result: { due } }. Extension pages only.
+  RATING_PROMPT = 'RATING_PROMPT',
   // The CIP-113 signing refusal for a signer outside the worker (Trezor over WebUSB,
   // trezorDispatch.ts): the refusal index lives in the worker, so it asks before signing.
   // Answers { success, refused }. Extension-page-only (senderTrust).

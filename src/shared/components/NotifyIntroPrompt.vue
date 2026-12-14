@@ -32,7 +32,7 @@ import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { walletStore } from '@/stores/walletStore';
 
 const props = defineProps<{ suppressed?: boolean }>();
-const emit = defineEmits<{ (e: 'turn-on'): void }>();
+const emit = defineEmits<{ (e: 'turn-on'): void; (e: 'open-change', open: boolean): void }>();
 
 /** Let the dashboard settle, and any dialog it opens on its own come first. */
 const SETTLE_MS = 1_500;
@@ -55,6 +55,7 @@ const wanted = computed(() => {
   });
 });
 const open = computed(() => !props.suppressed && unlocked.value && settled.value && !answered.value && wanted.value);
+watch(open, (v) => emit('open-change', v));
 
 const hasChrome = () => typeof chrome !== 'undefined' && !!chrome.runtime?.id && !!chrome.storage;
 
