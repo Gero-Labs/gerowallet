@@ -1,8 +1,18 @@
 <template>
   <div class="about-content">
     <section class="glass-panel about-company" aria-labelledby="about-company-title">
-      <p class="t-label about-muted">{{ t('about.company.label') }}</p>
-      <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
+      <div class="about-company__head">
+        <div>
+          <p class="t-label about-muted">{{ t('about.company.label') }}</p>
+          <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
+        </div>
+        <div class="about-rate">
+          <span class="t-caption about-muted">{{ t('ratingPrompt.title') }}</span>
+          <GButton tier="primary" compact :href="CHROME_WEB_STORE_ABOUT_URL" target="_blank" rel="noopener noreferrer" data-test="about-rate">
+            <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
+          </GButton>
+        </div>
+      </div>
       <div class="about-story">
         <p v-for="n in 4" :key="n" class="t-body about-muted">{{ t(`about.company.body${n}`) }}</p>
       </div>
@@ -33,27 +43,19 @@
             {{ link.name }}
           </GButton>
         </div>
+        <hr class="about-rule" />
+        <nav class="about-footer" :aria-label="t('help.title')">
+          <router-link to="/help" class="about-footer__link" data-test="about-help" @click="emit('navigate')">
+            <v-icon size="16" aria-hidden="true">mdi-help-circle-outline</v-icon>{{ t('help.title') }}
+          </router-link>
+          <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-footer__link" data-test="about-support">
+            <v-icon size="16" aria-hidden="true">mdi-email-outline</v-icon>{{ GERO_SUPPORT_EMAIL }}
+          </a>
+          <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.termsOfService') }}</a>
+          <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.privacyPolicy') }}</a>
+          <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
+        </nav>
       </section>
-
-      <section class="glass-panel about-card" aria-labelledby="about-rate-title">
-        <h2 id="about-rate-title" class="t-label about-muted">{{ t('ratingPrompt.title') }}</h2>
-        <p class="t-body about-muted">{{ t('ratingPrompt.body') }}</p>
-        <GButton tier="primary" compact :href="CHROME_WEB_STORE_ABOUT_URL" target="_blank" rel="noopener noreferrer" data-test="about-rate">
-          <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
-        </GButton>
-      </section>
-
-      <footer class="glass-panel about-footer">
-        <router-link to="/help" class="about-footer__link" data-test="about-help" @click="emit('navigate')">
-          <v-icon size="16" aria-hidden="true">mdi-help-circle-outline</v-icon>{{ t('help.title') }}
-        </router-link>
-        <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-footer__link" data-test="about-support">
-          <v-icon size="16" aria-hidden="true">mdi-email-outline</v-icon>{{ GERO_SUPPORT_EMAIL }}
-        </a>
-        <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.termsOfService') }}</a>
-        <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.privacyPolicy') }}</a>
-        <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
-      </footer>
     </div>
   </div>
 </template>
@@ -114,8 +116,7 @@ function brandMark(key: string): string {
 }
 
 .about-company,
-.about-card,
-.about-footer {
+.about-card {
   border-radius: var(--g-r-card);
   padding: var(--g-s-4) var(--g-s-5);
 }
@@ -130,15 +131,37 @@ function brandMark(key: string): string {
   }
 }
 
+.about-company__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  margin-bottom: var(--g-s-1);
+}
+
+.about-rate {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  flex-shrink: 0;
+}
+
 .about-story {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-3);
+  gap: var(--g-s-2);
 }
 
 .about-story p {
   margin: 0;
-  line-height: 1.7;
+  line-height: 1.6;
+}
+
+.about-rule {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--g-hairline-1);
+  margin: 0;
 }
 
 .about-card {
@@ -164,6 +187,7 @@ function brandMark(key: string): string {
 
 .about-footer {
   display: flex;
+  width: 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--g-s-2) var(--g-s-4);
