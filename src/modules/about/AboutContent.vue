@@ -8,7 +8,7 @@
       </div>
     </section>
 
-    <div class="about-pair">
+    <div class="about-aside">
       <section class="glass-panel about-card" aria-labelledby="about-community-title">
         <h2 id="about-community-title" class="t-label about-muted">{{ t('about.community.label') }}</h2>
         <div class="about-links">
@@ -42,19 +42,19 @@
           <v-icon start size="16" aria-hidden="true">mdi-star-outline</v-icon>{{ t('ratingPrompt.rate') }}
         </GButton>
       </section>
-    </div>
 
-    <footer class="glass-panel about-footer">
-      <router-link to="/help" class="about-footer__link" data-test="about-help" @click="emit('navigate')">
-        <v-icon size="16" aria-hidden="true">mdi-help-circle-outline</v-icon>{{ t('help.title') }}
-      </router-link>
-      <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-footer__link" data-test="about-support">
-        <v-icon size="16" aria-hidden="true">mdi-email-outline</v-icon>{{ GERO_SUPPORT_EMAIL }}
-      </a>
-      <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.termsOfService') }}</a>
-      <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.privacyPolicy') }}</a>
-      <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
-    </footer>
+      <footer class="glass-panel about-footer">
+        <router-link to="/help" class="about-footer__link" data-test="about-help" @click="emit('navigate')">
+          <v-icon size="16" aria-hidden="true">mdi-help-circle-outline</v-icon>{{ t('help.title') }}
+        </router-link>
+        <a :href="`mailto:${GERO_SUPPORT_EMAIL}`" class="about-footer__link" data-test="about-support">
+          <v-icon size="16" aria-hidden="true">mdi-email-outline</v-icon>{{ GERO_SUPPORT_EMAIL }}
+        </a>
+        <a :href="GERO_TERMS_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.termsOfService') }}</a>
+        <a :href="GERO_PRIVACY_URL" target="_blank" rel="noopener noreferrer" class="about-footer__link">{{ t('navigation.privacyPolicy') }}</a>
+        <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
+      </footer>
+    </div>
   </div>
 </template>
 
@@ -86,10 +86,26 @@ function brandMark(key: string): string {
 </script>
 
 <style lang="scss" scoped>
+/* Two columns where the dialog is wide, so the whole tab fits without scrolling:
+   the story on the left, links, rating and legal on the right. */
 .about-content {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  align-items: start;
+  gap: var(--g-s-4);
+}
+
+@media (max-width: 1100px) {
+  .about-content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.about-aside {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-4);
+  gap: var(--g-s-3);
+  min-width: 0;
 }
 
 .about-muted {
@@ -118,18 +134,11 @@ function brandMark(key: string): string {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
-  max-width: 78ch;
 }
 
 .about-story p {
   margin: 0;
-  line-height: 1.75;
-}
-
-.about-pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--g-s-3);
+  line-height: 1.7;
 }
 
 .about-card {
@@ -157,7 +166,7 @@ function brandMark(key: string): string {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--g-s-3) var(--g-s-5);
+  gap: var(--g-s-2) var(--g-s-4);
 }
 
 .about-footer__link {
