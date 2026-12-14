@@ -2,12 +2,9 @@
   <div class="about-content">
     <section class="glass-panel about-company" aria-labelledby="about-company-title">
       <div class="about-company__head">
-        <div class="about-company__brand">
-          <img :src="adLabsLogo" alt="A.D. Labs" width="58" height="45" class="about-company__logo g-ink-in-light" />
-          <div>
-            <p class="t-label about-muted">{{ t('about.company.label') }}</p>
-            <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
-          </div>
+        <div>
+          <p class="t-label about-muted">{{ t('about.company.label') }}</p>
+          <h2 id="about-company-title" class="t-heading">{{ t('about.company.title') }}</h2>
         </div>
         <div class="about-rate">
           <span class="t-caption about-muted">{{ t('ratingPrompt.title') }}</span>
@@ -59,6 +56,9 @@
           <span class="t-caption about-muted">{{ t('about.copyright', { year }) }}</span>
         </nav>
       </section>
+      <a :href="ADLABS_WEBSITE_URL" target="_blank" rel="noopener noreferrer" class="about-logo" data-test="about-adlabs-logo">
+        <img :src="adLabsLogo" alt="A.D. Labs" width="103" height="80" class="g-ink-in-light" />
+      </a>
     </div>
   </div>
 </template>
@@ -143,16 +143,22 @@ function brandMark(key: string): string {
   margin-bottom: var(--g-s-1);
 }
 
-.about-company__brand {
-  display: flex;
-  align-items: center;
-  gap: var(--g-s-3);
-}
+.about-logo {
+  align-self: center;
+  display: block;
+  padding: var(--g-s-3);
+  opacity: 0.85;
+  transition: opacity var(--g-dur-fast) ease;
 
-.about-company__logo {
-  flex-shrink: 0;
-  height: 45px;
-  width: auto;
+  &:hover {
+    opacity: 1;
+  }
+
+  img {
+    display: block;
+    height: 80px;
+    width: auto;
+  }
 }
 
 .about-rate {
