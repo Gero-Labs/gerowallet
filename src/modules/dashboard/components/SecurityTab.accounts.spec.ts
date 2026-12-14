@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { env, stub } = vi.hoisted(() => ({
   env: {
     send: vi.fn(),
+    profile: vi.fn(),
     remoteSigning: false,
     // Each wallet's config rows, by wallet id: account #0's lock settings live under its own id.
     config: {} as Record<number, Record<string, unknown>>,
@@ -32,9 +33,10 @@ vi.mock('@/stores/walletStore', () => ({
   walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }),
   default: { hasBackup: () => true, setWebsiteProtection: vi.fn() },
 }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSolanaEnabled:()=>false, isBitcoinEnabled:()=>false, isBitcoinMainnetEnabled:()=>false, isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { state: { settings: { enabled: false } }, needsProof: () => false, ensureLoaded: async () => {} } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.send } }));
+vi.mock('@/db/gero-db', () => ({ getAllWallets: env.profile }));
 vi.mock('@/db/wallet-db', () => ({
   getDb: async (id: number) => ({
     table: () => ({ where: ({ key }: { key: string }) => ({ first: async () => (key in (env.config[id] ?? {}) ? { key, value: env.config[id][key] } : undefined) }) }),
@@ -56,7 +58,7 @@ const added = { id: 2, name: 'Account #1', ...base, publicKey: 'xpub-1', account
 function render(loggedWallet: Record<string, unknown>) {
   geroStore.wallets = { 1: daily, 2: added } as unknown as typeof geroStore.wallets;
   walletStore.loggedWallet = loggedWallet;
-  return mount(SecurityTab as unknown as Parameters<typeof mount>[0], {
+  return mount(SecurityTab, {
     global: {
       plugins: [createTestVuetify()],
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
@@ -69,6 +71,8 @@ afterEach(() => {
   vi.clearAllMocks();
   env.remoteSigning = false;
   env.config = {};
+  walletStore.isLocked = false;
+  env.profile.mockReset();
   document.body.innerHTML = '';
 });
 
@@ -120,6 +124,83 @@ describe('the Remote Signing gate of an added account', () => {
       wrapper.unmount();
       document.body.innerHTML = '';
     }
+  });
+});
+
+describe('wallet file export from Security', () => {
+  const profile = {
+    1: daily, 2: added,
+    3: { ...daily, id: 3, name: 'Development', network: 'Preview' },
+    4: { ...daily, id: 4, name: 'Staging', network: 'Preprod' },
+    5: { ...daily, id: 5, name: 'Watch', type: 'Watch', network: 'Testnet', chain: 'Bitcoin' },
+    6: { ...daily, id: 6, name: 'Solana dev', network: 'Devnet', chain: 'Solana' },
+  };
+  async function open() {
+    env.profile.mockResolvedValue(profile);
+    const wrapper = render({ ...added, secretsWalletId: 1 });
+    await wrapper.setProps({ active: true });
+    await flushPromises();
+    await wrapper.findAll('.v-list-item').find(item => item.text().includes('walletBackup.title'))!.trigger('click');
+    await flushPromises();
+    return wrapper;
+  }
+
+  it('asks for the parent lock before reading the profile', async () => {
+    env.config = { 1: { unlockMethod: 'pin', pinLength: 6 } };
+    const wrapper = await open();
+    expect(document.querySelector('.v-otp-input')).not.toBeNull();
+    expect(env.profile).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('uses a configured passkey even when there is no fallback lock', async () => {
+    env.config = { 1: { passKeyForUnlock: true, webAuthnCredentialId: 'fixture' } };
+    const wrapper = await open();
+    expect(document.querySelector('.verification-card')?.textContent).toContain('security.usePassKey');
+    expect(env.profile).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('keeps a missing configured passkey from granting access', async () => {
+    env.config = { 1: { passKeyForUnlock: true } };
+    const wrapper = await open();
+    expect(wrapper.text()).toContain('walletBackup.failed');
+    expect(env.profile).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('shows hidden networks, selects a subset and clears passwords on lock', async () => {
+    const wrapper = await open();
+    await vi.waitFor(() => expect(document.querySelectorAll('.wallet-choice')).toHaveLength(5));
+    const networks = Array.from(document.querySelectorAll('.network-label'));
+    expect(networks.map(row => row.textContent)).toEqual([
+      expect.stringContaining('Mainnet'), expect.stringContaining('Devnet'), expect.stringContaining('Preprod'),
+      expect.stringContaining('Preview'), expect.stringContaining('Testnet'),
+    ]);
+    for (const index of [0, 2, 4]) networks[index].querySelector('input')!.click();
+    await Vue.nextTick();
+    expect(document.querySelectorAll('.wallet-choice input:checked')).toHaveLength(3);
+    expect(document.querySelector<HTMLInputElement>('.export-all')!.indeterminate).toBe(true);
+    document.querySelector<HTMLButtonElement>('.review-wallets')!.click();
+    await Vue.nextTick();
+    expect(document.querySelectorAll('.review-item')).toHaveLength(3);
+    const input = document.querySelector<HTMLInputElement>('.wallet-export input')!;
+    input.value = 'public fixture value';
+    walletStore.isLocked = true;
+    await Vue.nextTick();
+    expect(input.value).toBe('');
+    expect(document.querySelector('.wallet-export')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it.each(['wallet', 'tab'])('drops the selection on %s change', async change => {
+    const wrapper = await open();
+    await vi.waitFor(() => expect(document.querySelector('.wallet-choice')).not.toBeNull());
+    if (change === 'wallet') walletStore.loggedWallet = daily;
+    else await wrapper.setProps({ active: false });
+    await Vue.nextTick();
+    expect(document.querySelector('.wallet-export')).toBeNull();
+    wrapper.unmount();
   });
 });
 

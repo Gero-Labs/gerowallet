@@ -1,5 +1,5 @@
 <template>
-  <div class="step-connect" style="text-align: -webkit-center;">
+  <div class="step-connect" :class="{ 'step-connect--guided': reconnectKey }" style="text-align: -webkit-center;">
     <div class="step-scroll" :class="{ 'step-scroll--center': isKeystone }">
     <img
       style="width: 400px; align-self: center;"
@@ -42,7 +42,7 @@
     <v-alert color="primary" density="compact" variant="outlined" type="info" border="start" class="connect-info text-left">
       <div v-if="walletType === WalletType.Ledger">
         <ul class="connect-steps t-body">
-          <li>{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
+          <li v-if="!reconnectKey">{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
           <li v-if="isBitcoin">{{ $t('welcome.installBitcoinApp', { walletType }) }}</li>
           <li v-else-if="isSolana">{{ $t('welcome.installSolanaApp', { walletType }) }}</li>
           <li v-else>{{ $t('welcome.installCardanoApp', { walletType }) }}</li>
@@ -54,7 +54,7 @@
       </div>
       <div v-if="walletType === WalletType.Trezor">
         <ul class="connect-steps t-body">
-          <li>{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
+          <li v-if="!reconnectKey">{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
           <li>{{ $t('welcome.unlockHardwareWallet') }}</li>
         </ul>
       </div>
@@ -73,7 +73,7 @@
     </div>
 
     <!-- Navigation buttons -->
-    <div class="onboarding-actions d-flex" style="text-align: initial;">
+    <div v-if="!reconnectKey" class="onboarding-actions d-flex" style="text-align: initial;">
       <GButton tier="tertiary" @click="$emit('back')">{{ $t('common.back') }}</GButton>
       <v-spacer />
       <GButton
@@ -144,6 +144,8 @@ const { t } = useTranslation();
 const props = defineProps<{
   network: NetworkInfo;
   walletType: string | undefined;
+  /** A backup's expected public account zero. Never use this as a device response. */
+  reconnectKey?: string;
   /** Accounts to ask the device for. Set only for multi-account pairing (Cardano and Solana). */
   accountIndices?: number[];
   /**
@@ -183,6 +185,8 @@ const accountsPayload = (accounts: AccountXpub[], btSupported: boolean, xfp?: st
 
 const emit = defineEmits<{
   (e: 'connected', payload: ConnectionPayload): void;
+  (e: 'mismatch'): void;
+  (e: 'interrupted'): void;
   (e: 'back'): void;
 }>();
 
@@ -249,7 +253,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
 
     if (isSolana.value) {
       const { xfp, accounts, firmwareVersion } = parseKeystoneSolanaAccounts(Buffer.from(ur.cbor, 'hex'), solanaIndices());
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', solanaPayload(accounts, false, xfp, firmwareVersion));
       return;
@@ -273,7 +277,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
         ...(bitcoinAccount.firmwareVersion ? { firmwareVersion: bitcoinAccount.firmwareVersion } : {}),
       };
 
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', payload);
       return;
@@ -281,7 +285,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
 
     if (multiAccount.value) {
       const { xfp, accounts, firmwareVersion } = parseKeystoneAccounts(Buffer.from(ur.cbor, 'hex'), props.accountIndices!);
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', accountsPayload(accounts, false, xfp, firmwareVersion));
       return;
@@ -302,12 +306,14 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
     keystoneScan.value = false;
     emit('connected', payload);
   } catch (error) {
+    if (props.reconnectKey) { emit('interrupted'); return; }
     console.error('[Keystone] Error processing QR code:', error);
     snackbar.setError(t('wallet.keystoneQRScanError') as string);
   }
 };
 
 const onKeystoneError = (error: string): void => {
+  if (props.reconnectKey) { emit('interrupted'); return; }
   console.error('[Keystone] Scanner error:', error);
   snackbar.setError(t('wallet.keystoneQRScanError') as string);
 };
@@ -357,6 +363,14 @@ async function accountZeroActivity(entries: TrezorDerivationAccounts[]): Promise
 async function pairCardanoTrezor(derivations: TrezorDerivationAccounts[], btSupported: boolean): Promise<void> {
   const entries = distinctTrezorDerivations((derivations ?? []).filter((entry) => isTrezorDerivationType(entry?.derivationType)));
   if (entries.length === 0) throw new Error('Trezor returned no Cardano account');
+  if (props.reconnectKey) {
+    // The archived key disambiguates derivations locally, without querying
+    // the chain about any other accounts the device may have returned.
+    const match = entries.find(entry => accountZero(entry).publicKey.toLowerCase() === props.reconnectKey!.toLowerCase());
+    if (!match) { emit('mismatch'); return; }
+    emitTrezor(match, btSupported);
+    return;
+  }
   if (entries.length === 1) {
     emitTrezor(entries[0], btSupported);
     return;
@@ -433,8 +447,11 @@ const walletCreationStep2 = async (): Promise<void> => {
           btSupported: coldWalletProps.btSupported,
         };
         emit('connected', payload);
+      } else if (props.reconnectKey) {
+        emit('interrupted');
       }
     } catch (e) {
+      if (props.reconnectKey) { emit('interrupted'); return; }
       console.error(e);
       snackbar.setError((e as Error)?.message || (t('welcome.hardwareConnectionFailed') as string));
     } finally {
@@ -482,6 +499,7 @@ const walletCreationStep2 = async (): Promise<void> => {
       };
       emit('connected', payload);
     } catch (e) {
+      if (props.reconnectKey) { emit('interrupted'); return; }
       console.error(e);
       snackbar.setError((e as Error)?.message || (t('welcome.hardwareConnectionFailed') as string));
     } finally {
@@ -495,9 +513,16 @@ const walletCreationStep2 = async (): Promise<void> => {
     }
   }
 };
+
+// The guided restore dialog supplies its own fixed action bar.
+defineExpose({ connect: walletCreationStep2, scanning: keystoneScan });
 </script>
 
 <style scoped lang="scss">
+.step-connect--guided {
+  .step-scroll { overflow: visible; }
+  .step-scroll > img { max-width: 100%; max-height: 110px; object-fit: contain; }
+}
 // Type comes from the ramp class in the markup; the alert sets the tone.
 .connect-steps {
   text-align: left;
