@@ -154,14 +154,15 @@ function brandMark(key: string): string {
 .about-story__intro {
   line-height: 1.6;
   max-width: 80ch;
+  margin-bottom: var(--g-s-4);
 }
 
 .about-pillars {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--g-s-4);
-  margin-top: var(--g-s-2);
-  padding-top: var(--g-s-3);
+  gap: var(--g-s-5);
+  margin-top: auto;
+  padding-top: var(--g-s-4);
   border-top: 1px solid var(--g-hairline-1);
 }
 
@@ -174,7 +175,7 @@ function brandMark(key: string): string {
 .about-pillar {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-2);
+  gap: var(--g-s-3);
 }
 
 .about-pillar__title {
@@ -189,12 +190,13 @@ function brandMark(key: string): string {
 
 .about-pillar__body {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
 .about-side {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
 }
 
 .about-side__block {

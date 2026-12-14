@@ -19,7 +19,7 @@
       </v-tabs>
     </v-card-title>
     <v-card-text class="px-0 pb-0" style="z-index: 1;">
-      <v-window class="transparent" v-model="activeTab">
+      <v-window class="transparent changelog-window" v-model="activeTab">
         <v-window-item :transition="false">
           <v-card-text class="px-3 justify-center text-center pb-0">
             <v-timeline align="start" density="compact" class="changelog-timeline pt-0 mt-4">
@@ -63,7 +63,7 @@
             </v-timeline>
           </v-card-text>
         </v-window-item>
-        <v-window-item :transition="false">
+        <v-window-item :transition="false" class="changelog-about">
           <AboutContent class="px-4 pb-4" @navigate="$emit('close')" />
         </v-window-item>
       </v-window>
@@ -141,6 +141,18 @@ onMounted(async () => {
 });
 </script>
 <style>
+/* The About tab fills the dialog's height (both tabs keep one size), so its cards reach the
+   bottom. min-height, not height: a short window still scrolls instead of clipping. */
+.changelog-window,
+.changelog-window > .v-window__container,
+.changelog-about {
+  min-height: 100%;
+}
+
+.changelog-about > * {
+  min-height: 100%;
+}
+
 /* Release notes fill the dialog: each card takes the whole timeline column, and the notes
    use the card's width instead of the 72ch reading cap of .g-prose. */
 .changelog-timeline.v-timeline--vertical.v-timeline--density-compact {
