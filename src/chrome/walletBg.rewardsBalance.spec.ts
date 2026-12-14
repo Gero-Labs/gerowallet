@@ -207,6 +207,34 @@ describe('controlled_amount and withdrawable rewards', () => {
     expect(walletStore.account?.controlled_amount).toBe((SPENDABLE_COINS + received).toString());
   });
 
+  // The REST account read is not under the sync mutex, so it can land between the rebuild's
+  // read of the row and its write. The rebuild owns the total: it must not write the rest of
+  // the row it read back over what the REST read just stored.
+  it('does not undo an account read that lands while the total is rebuilt', async () => {
+    const { bg } = boot();
+    await bg.applyUtxos([spendableUtxo(), programmableUtxo()], true);
+    await bg.setAccountInfo({ ...providerAccount(), active: true });
+    await bg.applyUtxos([spendableUtxo(SPENDABLE_COINS + 25_000_000n), programmableUtxo()], true);
+
+    const read = bg.getAccountInfo.bind(bg);
+    let landed = false;
+    vi.spyOn(bg, 'getAccountInfo').mockImplementation(async () => {
+      const row = await read();
+      if (!landed) {
+        landed = true;
+        // The stake key was just deregistered: the REST read says so before the rebuild writes.
+        await bg.setAccountInfo({ active: false, pool_id: null, drep_id: null });
+      }
+      return row;
+    });
+    await bg.syncService['reconcileControlledAmountFromUtxos']();
+    const row = await read();
+
+    expect(row).toMatchObject({ active: false, pool_id: null, drep_id: null });
+    expect(row?.controlled_amount).toBe((PROVIDER_TOTAL + 25_000_000n).toString());
+    expect(row?.withdrawable_amount).toBe(REWARDS.toString());
+  });
+
   // api.getAccountInfo answers a 404 for an unregistered stake with the rewards at zero and no
   // total. The total moves with the rewards, or the balance would gain them until the next push.
   it('moves the total with the rewards when an update carries the rewards alone', async () => {

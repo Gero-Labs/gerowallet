@@ -796,8 +796,11 @@ export class SyncService {
         + withdrawableRewards(prev.withdrawable_amount)
       ).toString();
       if (prev.controlled_amount === controlled) return; // no change — skip a redundant write
+      // Only the fields this rebuild owns. setAccountInfo() merges over the stored row, so
+      // nothing else needs repeating, and repeating the row read above would write it back
+      // over an account read that landed since (the REST repair is not under the sync mutex):
+      // the registration, pool and DRep it had just stored.
       await this.walletBg.setAccountInfo({
-        ...prev,
         controlled_amount: controlled,
         rewards_sum: prev.rewards_sum ?? '0',
         withdrawable_amount: prev.withdrawable_amount ?? '0',
