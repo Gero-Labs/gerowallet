@@ -159,6 +159,12 @@ let signTicket = 0;
 
 const loadMoonPay = async (chosen: string) => {
   const ticket = ++signTicket;
+  // No address means nowhere to send bought coins or refund a sale: open no widget.
+  const address = moonPayAddress(loggedWallet.value?.baseAddress);
+  if (!address) {
+    signingError.value = t('wallet.moonpayNoAddress');
+    return;
+  }
   method.value = chosen;
   url.value = '';
   loading.value = true;
@@ -170,7 +176,7 @@ const loadMoonPay = async (chosen: string) => {
   const unsigned = buildMoonPayUrl({
     side: chosen === methods.BUY ? 'buy' : 'sell',
     chain: loggedWallet.value?.chain,
-    address: moonPayAddress(loggedWallet.value?.baseAddress),
+    address,
     theme: resolvedTheme.value,
     apiKey: moonPayApiKey,
   });

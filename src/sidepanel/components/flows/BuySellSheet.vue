@@ -4,6 +4,7 @@
 
       <!-- ═══════ STEP 1: BUY or SELL ═══════ -->
       <div v-if="step === 1" class="step-content">
+        <div v-if="signingError" class="sign-warning t-caption" role="alert">{{ signingError }}</div>
         <div class="choice-grid">
           <div class="choice-card" @click="chooseMethod('BUY')">
             <v-icon size="36" color="success">mdi-arrow-bottom-left</v-icon>
@@ -104,6 +105,12 @@ let signTicket = 0;
 
 async function chooseMethod(m: 'BUY' | 'SELL') {
   const ticket = ++signTicket;
+  // No address means nowhere to send bought coins or refund a sale: open no widget.
+  const address = moonPayAddress(loggedWallet.value?.baseAddress);
+  if (!address) {
+    signingError.value = t('wallet.moonpayNoAddress');
+    return;
+  }
   method.value = m;
   iframeLoading.value = true;
   iframeUrl.value = '';
@@ -115,7 +122,7 @@ async function chooseMethod(m: 'BUY' | 'SELL') {
   const unsigned = buildMoonPayUrl({
     side: m === 'BUY' ? 'buy' : 'sell',
     chain: loggedWallet.value?.chain,
-    address: moonPayAddress(loggedWallet.value?.baseAddress),
+    address,
     theme: resolvedTheme.value,
     apiKey: moonPayApiKey,
   });

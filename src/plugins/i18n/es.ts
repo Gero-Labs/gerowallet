@@ -6114,6 +6114,7 @@ export default {
   'wallet.failedToGetTrezorVersion': 'No se pudo obtener la versión de la app de Trezor',
   'wallet.finalize': 'Finalizar',
   'wallet.grantPermission': 'Conceder permiso',
+  'wallet.moonpayNoAddress': 'La dirección de tu billetera aún no se ha cargado. Inténtalo de nuevo en un momento.',
   'wallet.moonpaySigningWarning': 'La firma de la URL de pago no está disponible. MoonPay podría mostrar un error de firma: revisa la configuración de tu backend.',
   'wallet.hardwarePromptHint': 'Esto terminará cuando lo apruebes o lo rechaces en el dispositivo.',
   'wallet.hardwarePromptStep': 'Esperando a que apruebes la transacción en tu {device}.',
