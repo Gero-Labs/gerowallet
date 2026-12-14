@@ -63,11 +63,10 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     version: '2.7.2',
     path: ['settings', 'profile', 'spanishLanguage']
   },
-  // Settings > Profile > Japanese Language (merged after 2.8.2: the release that ships it
-  // writes its version here)
+  // Settings > Profile > Japanese Language (merged after 2.8.2, ships in 2.8.3)
   {
     id: 'settings.profile.japaneseLanguage',
-    version: NEXT_RELEASE,
+    version: '2.8.3',
     path: ['settings', 'profile', 'japaneseLanguage']
   },
   // Navigation > Governance (the governance hub and its submenu)
