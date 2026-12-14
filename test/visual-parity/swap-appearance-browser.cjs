@@ -36,9 +36,9 @@ async function verify(browser, name, context, width, height) {
   await page.addStyleTag({ content: read('src/shared/styles/tokens.css') });
   await page.addStyleTag({ content: read('src/vendor/gero-swap/gero-swap.css') });
   await page.addStyleTag({ content: css.code });
+  const reset = await page.addStyleTag({ content: '*, *::before, *::after { box-sizing: border-box; }' });
   await page.addStyleTag({ content: `
     @font-face { font-family: "Inter Variable"; src: url(data:font/woff2;base64,${fs.readFileSync(path.join(root, 'node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')).toString('base64')}); }
-    *, *::before, *::after { box-sizing: border-box; }
     body { background: var(--g-surface); padding: 16px; margin: 0; }
     main { height: ${height ? height + 'px' : 'auto'}; }
   ` });
@@ -125,6 +125,16 @@ async function verify(browser, name, context, width, height) {
     el.getBoundingClientRect().bottom <= el.closest('.gs-body').getBoundingClientRect().bottom + 1,
   ), 'quote details visible above the action');
   await capture('quote');
+  // A standalone host can omit the wallet reset. Check the inner scroll area, since
+  // the outer card can fit while the last digits of both amounts are cut off.
+  const overflow = await reset.evaluate(style => {
+    style.sheet.disabled = true;
+    const body = document.querySelector('.gs-body');
+    const extraWidth = body.scrollWidth - body.clientWidth;
+    style.sheet.disabled = false;
+    return extraWidth;
+  });
+  assert.equal(overflow, 0, name + ' quote overflows without a host sizing reset');
   await page.locator('.gs-details-trigger').click();
   await page.locator('.gs-details').waitFor();
   await capture('details');
