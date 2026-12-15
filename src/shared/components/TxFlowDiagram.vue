@@ -79,7 +79,7 @@
           :tabindex="box.node.kind === 'more' ? undefined : 0"
           :aria-pressed="box.node.kind === 'more' ? undefined : pinnedNode === box.node.key"
           @focus="box.node.kind === 'more' ? undefined : focusHover($event, box.node.key)"
-          @blur="clearHover"
+          @blur="box.node.kind === 'more' ? undefined : clearHover()"
           @keydown.enter.prevent="box.node.kind === 'more' ? undefined : pinNode(box.node.key)"
           @keydown.space.prevent="box.node.kind === 'more' ? undefined : pinNode(box.node.key)"
         >
