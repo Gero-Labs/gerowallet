@@ -8,23 +8,26 @@
  *   1. The wallet address goes to whatever element has the id
  *      `bringweb3-iframe-<extension id>` (a page can create one), posted with
  *      targetOrigin "*".
- *   2. The content script acts on any window message tagged `from: 'bringweb3'`
- *      without checking who sent it, so a page can drive the bridge: prompt a
- *      login, flip the user's popup opt-out, open tabs.
+ *   2. The content script acts on window messages tagged `from: 'bringweb3'`
+ *      from any Bring origin (or one Bring's server lists), whatever frame sent
+ *      them, so a page that frames a genuine Bring page can drive the bridge:
+ *      prompt a login, flip the user's popup opt-out, open tabs.
  *   3. The worker opens any URL a message names (OPEN_CASHBACK_PAGE) and
  *      navigates the tab to any redirect URL (ACTIVATE).
  *
  * The patch posts the address only to Bring's own iframe, and only with that
- * iframe's https *.bringweb3.io or *.bring.network origin as targetOrigin. It acts
- * only on window messages from an https *.bringweb3.io or *.bring.network origin (Bring's iframe, or another
- * wallet's Bring popup announcing an activation). OPEN_CASHBACK_PAGE opens only
- * Gero's own cashback page (deep links included) or one of Bring's own https
- * pages, and a redirect must be http(s).
+ * iframe's https *.bringweb3.io or *.bring.network origin as targetOrigin. It
+ * acts only on window messages from an https *.bringweb3.io or *.bring.network
+ * origin: Bring's iframe, or another wallet's Bring popup announcing an
+ * activation. OPEN_CASHBACK_PAGE opens only Gero's own cashback page (deep
+ * links included) or one of Bring's own https pages, and a redirect must be
+ * http(s).
  *
  * The SDK attaches its stored wallet address to every request it makes to
  * Bring's API. While the user has cashback turned off ("Shop & Earn popups"),
  * the stored address reads as absent, so it no longer leaves the device. The
- * worker also stops handing the address over then (src/chrome/bringAddressSharing.ts).
+ * worker also stops handing the address over then
+ * (src/chrome/bringAddressSharing.ts).
  *
  * Since 1.10 the SDK also checks message origins itself, against Bring's own
  * iframe and an `originAllowlist` its server sends (`/domains`). The patch keeps
@@ -37,9 +40,9 @@
  * The SDK is minified, so every edit is a pattern over its 1.11.0 output. A
  * pattern that does not match exactly once FAILS THE BUILD: an upgrade cannot
  * silently drop a patch. The invariants pin the opt-out storage format that
- * src/chrome/bringAddressSharing.ts reads, for the same reason. The `vite` dev server
- * pre-bundles dependencies with esbuild, which skips this hook; the extension
- * bundles (content, background) are always Rollup builds.
+ * src/chrome/bringAddressSharing.ts reads, for the same reason. The `vite` dev
+ * server pre-bundles dependencies with esbuild, which skips this hook; the
+ * extension bundles (content, background) are always Rollup builds.
  */
 
 export const BRING_SDK_MODULE = /[\\/]@bringweb3[\\/]chrome-extension-kit[\\/]dist[\\/]index\.m?js$/;
