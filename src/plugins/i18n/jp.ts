@@ -2232,6 +2232,7 @@ export default {
   "navigation.signData": "データに署名",
   "navigation.staking": "ステーキング",
   "navigation.status": "ステータス",
+  "navigation.funds": "資金",
   "navigation.submitReport": "報告を送信",
   "navigation.summary": "概要",
   "navigation.swap": "スワップ",

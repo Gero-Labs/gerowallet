@@ -2327,6 +2327,7 @@ export default {
   'navigation.signData': 'Firmar datos',
   'navigation.staking': 'Staking',
   'navigation.status': 'Estado',
+  'navigation.funds': 'Fondos',
   'navigation.submitReport': 'Enviar reporte',
   'navigation.summary': 'Resumen',
   'navigation.swap': 'Intercambio',

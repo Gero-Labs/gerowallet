@@ -138,7 +138,7 @@
     <template v-else>
       <!-- Funds left out because their own transaction contradicts what was reported (issue 1515).
            Rare, and worth a line above the page. Funds still being confirmed are in the balance and
-           the table; the header's chip says so (ConfirmingFundsChip), and nothing here moves. -->
+           the table; the network status tooltip says so (ConfirmingFundsDot), and nothing here moves. -->
       <v-row v-if="walletStore.unconfirmedFunds?.count" no-gutters>
         <v-col cols="12" class="pa-2">
           <RefusedFundsNote />

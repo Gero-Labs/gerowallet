@@ -2351,6 +2351,7 @@ export default {
   'navigation.signData': 'Sign Data',
   'navigation.staking': 'Staking',
   'navigation.status': 'Status',
+  'navigation.funds': 'Funds',
   'navigation.submitReport': 'Submit Report',
   'navigation.summary': 'Summary',
   'navigation.swap': 'Swap',

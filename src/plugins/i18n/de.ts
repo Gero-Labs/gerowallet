@@ -2594,6 +2594,7 @@ export default {
   'navigation.signData': 'Daten signieren',
   'navigation.staking': 'Staking',
   'navigation.status': 'Status',
+  'navigation.funds': 'Guthaben',
   'navigation.submitReport': 'Bericht einreichen',
   'navigation.summary': 'Zusammenfassung',
   'navigation.swap': 'Tauschen',

@@ -29,11 +29,11 @@
            (MidnightNoticeSlot.vue). Renders nothing otherwise. -->
       <MidnightNoticeSlot v-if="isMidnight" layout="panel" class="home-upgrade-banner" @send-again="showMidnightSend = true" />
 
-      <!-- Funds still being confirmed are in the balance (issue 1515). The chip says so from a
-           corner of the balance, where it moves nothing. -->
+      <!-- Funds still being confirmed are in the balance (issue 1515). A dot in a corner of the
+           balance says so, with the words in its tooltip; it moves nothing. -->
       <div class="home-balance">
         <BalanceSection @buy-sell="handleBuySell" />
-        <ConfirmingFundsChip compact class="home-balance__status" />
+        <ConfirmingFundsDot explains class="home-balance__status" />
       </div>
       <!-- Funds left out because their own transaction contradicts what was reported: rare. -->
       <RefusedFundsNote class="mb-3" />
@@ -213,7 +213,7 @@ import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
-import ConfirmingFundsChip from '@/shared/components/ConfirmingFundsChip.vue';
+import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
