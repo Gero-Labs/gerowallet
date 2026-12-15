@@ -88,15 +88,19 @@
                             <v-icon size="small" color="warning">mdi-pause-circle-outline</v-icon>
                             {{ t('midnight.dataPaused.chip') }}
                           </span>
-                          <v-icon
-                            v-else
-                            size="small"
-                            :color="(isMidnight ? isMidnightConnected : connected) ? primaryColor : (isMidnight ? isMidnightConnecting : connecting) ? 'warning' : 'error'"
-                            :class="{ 'sync-animation': (isMidnight ? isMidnightConnected : isSyncing), 'connecting-animation': (isMidnight ? isMidnightConnecting : connecting) }"
-                            data-test="network-chip-icon"
-                          >
-                            {{ (isMidnight ? isMidnightConnected : connected) ? 'mdi-lan-connect' : (isMidnight ? isMidnightConnecting : connecting) ? 'mdi-lan-pending' : 'mdi-lan-disconnect' }}
-                          </v-icon>
+                          <span v-else class="network-icon-wrap">
+                            <v-icon
+                              size="small"
+                              :color="(isMidnight ? isMidnightConnected : connected) ? primaryColor : (isMidnight ? isMidnightConnecting : connecting) ? 'warning' : 'error'"
+                              :class="{ 'sync-animation': (isMidnight ? isMidnightConnected : isSyncing), 'connecting-animation': (isMidnight ? isMidnightConnecting : connecting) }"
+                              data-test="network-chip-icon"
+                            >
+                              {{ (isMidnight ? isMidnightConnected : connected) ? 'mdi-lan-connect' : (isMidnight ? isMidnightConnecting : connecting) ? 'mdi-lan-pending' : 'mdi-lan-disconnect' }}
+                            </v-icon>
+                            <!-- Funds in the balance still being checked against the chain (issue 1515):
+                                 a dot here, the words in the tooltip below, nothing on the page. -->
+                            <ConfirmingFundsDot class="network-icon-wrap__dot" />
+                          </span>
 
                           <!-- Small progress bar (hidden in compact mode).
                                Cardano: epoch-slot percentage as a definite value.
@@ -151,6 +155,14 @@
                             >{{ networkStatusText }}</span
                           >
                         </div>
+                        <!-- Funds still being checked against the chain: in the balance and usable. -->
+                        <template v-if="fundsConfirming">
+                          <div data-test="network-confirming">
+                            <strong class="mr-1">{{ t('common.labelColon', { label: t('navigation.funds') }) }}</strong>
+                            <span :style="fundsOverdue ? { color: 'var(--g-warning)' } : { color: 'inherit' }">{{ fundsLabel }}</span>
+                          </div>
+                          <div class="network-tooltip-detail" data-test="network-confirming-detail">{{ fundsHint }}</div>
+                        </template>
                         <!-- Last, after the facts it explains. -->
                         <div v-if="isMidnightPaused" class="network-tooltip-detail" data-test="network-paused-detail">
                           {{ t('midnight.dataPaused.detail', { block: midnightFreshness.heightLabel.value, age: midnightFreshness.ageLabel.value }) }}
@@ -321,6 +333,8 @@ import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, 
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
 import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
+import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
+import { useConfirmingFunds } from '@/shared/composables/useConfirmingFunds';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
@@ -549,6 +563,8 @@ const networkStatusText = computed(() => (isMidnightPaused.value
   : (isMidnight.value ? isMidnightConnected.value : connected.value) ? t('navigation.online')
     : (isMidnight.value ? isMidnightConnecting.value : connecting.value) ? t('navigation.connecting')
       : t('navigation.offline')));
+// Funds being checked against the chain are a status, said in the same tooltip (issue 1515).
+const { active: fundsConfirming, overdue: fundsOverdue, label: fundsLabel, hint: fundsHint } = useConfirmingFunds();
 
 const isWelcomeDone = computed({
   get() {
@@ -1048,6 +1064,18 @@ div.v-toolbar__content {
   ) !important;
   backdrop-filter: blur(10px);
   box-shadow: 0 0 20px rgba(0, 199, 243, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3); /* theme-invariant: sheen on the cyan progress fill */
+}
+
+/* The dot that says funds are still being confirmed: at the icon's corner, outside its pulse. */
+.network-icon-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.network-icon-wrap__dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
 }
 
 .network-tooltip {

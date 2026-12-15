@@ -1,9 +1,10 @@
 // src/chrome/walletBg.utxoProof.spec.ts
 //
-// Issue 1515: a UTxO reported at an own address becomes spendable only once the transaction that
-// created it proves it, with that value and those tokens. Until then it is unconfirmed: not in
-// `utxos` (so not offered to coin selection and not in the balance summed from them), and its
-// lovelace is off the spendable `controlled_amount`.
+// Issue 1515: a UTxO reported at an own address is checked against the transaction that created
+// it. While that check runs the output is shown and spendable, and the pages are told it is
+// being confirmed: funds never leave the balance or the token table for want of an answer. Only
+// a report its own transaction contradicts is left out of `utxos`, and its lovelace comes off
+// the spendable `controlled_amount`.
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -73,7 +74,7 @@ function utxo(txId: string, coins: bigint, assets?: [Cardano.AssetId, bigint][])
 
 const refs = () => (walletStore.utxos as Cardano.Utxo[]).map(([txIn]) => String(txIn.txId));
 
-describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
+describe('WalletBg: synced UTxOs are checked against the chain (issue 1515)', () => {
   beforeEach(() => {
     WalletStore.clearForWalletSwitch();
     WalletStore.setLocked(false);
@@ -134,48 +135,47 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     }
   });
 
-  it('keeps a made-up output unconfirmed and spends only the proven one', async () => {
+  it('shows funds at once and marks them as being confirmed until the proof lands', async () => {
+    const real = creatingTx('2');
+    const bg = bootWallet();
+    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
+    const before = Date.now();
+
+    await bg.applyUtxos([report]);
+    // No source has the transaction yet (gero-backend lags the tip): the funds are in the wallet
+    // all the same, spendable and in the token list.
+    expect(refs()).toEqual([real.hash]);
+    expect(Object.keys(walletStore.tokens)).toContain(TOKEN);
+    const funds = walletStore.unconfirmedFunds;
+    expect(funds).toMatchObject({ count: 0, lovelace: '0', units: [], confirming: { count: 1, lovelace: '10000000', units: [TOKEN] } });
+    expect(funds.confirming?.since).toBeGreaterThanOrEqual(before);
+    // Nothing comes off the spendable total for funds that are only being confirmed.
+    WalletStore.setAccount({ controlled_amount: '10000000' } as Account);
+    expect(walletStore.account?.controlled_amount).toBe('10000000');
+    expect(hasLockedLovelace()).toBe(false);
+
+    // The transaction reaches the wallet's records; the next push proves it.
+    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
+    await bg.applyUtxos([report]);
+    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.confirming).toBeUndefined());
+    expect(refs()).toEqual([real.hash]);
+  });
+
+  it('keeps an output nothing can prove in the wallet, still marked', async () => {
     const real = creatingTx('1');
-    // The wallet's own record of the transaction carries its CBOR (a send it submitted, or a synced one).
     WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
     const bg = bootWallet();
     const madeUp = utxo('f'.repeat(64), 500_000_000n);
 
     await bg.applyUtxos([utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]), madeUp]);
 
-    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
-    // Nothing contradicts the made-up output yet, so the user could still choose to spend it.
-    expect(walletStore.unconfirmedFunds).toEqual({
-      count: 1, lovelace: '500000000', units: [],
-      acceptable: { count: 1, lovelace: '500000000', units: [] },
-    });
-    expect(Object.keys(walletStore.tokens)).toContain(TOKEN);
-
-    // The provider's stake-level total counts the made-up output too; it is not spendable.
-    WalletStore.setAccount({ controlled_amount: '510000000' } as Account);
-    expect(walletStore.account?.controlled_amount).toBe('10000000');
-    expect(hasLockedLovelace()).toBe(true);
+    // The provable one is proven; the other stays, named as being confirmed.
+    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.confirming?.count).toBe(1));
+    expect(refs()).toEqual([real.hash, 'f'.repeat(64)]);
+    expect(walletStore.unconfirmedFunds).toMatchObject({ count: 0, confirming: { count: 1, lovelace: '500000000', units: [] } });
   });
 
-  it('shows nothing as spendable before the proof lands, then publishes it', async () => {
-    const real = creatingTx('2');
-    const bg = bootWallet();
-    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
-
-    await bg.applyUtxos([report]);
-    // No source has the transaction yet (gero-backend lags the tip): unconfirmed, not spendable.
-    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.count).toBe(1));
-    expect(refs()).toEqual([]);
-    expect(walletStore.tokens).toEqual({});
-
-    // The transaction reaches the wallet's records; the next push proves it.
-    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
-    await bg.applyUtxos([report]);
-    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
-    expect(walletStore.unconfirmedFunds.count).toBe(0);
-  });
-
-  it('never spends a real output reported with an inflated value', async () => {
+  it('leaves out an output its own transaction contradicts, and takes it off the spendable total', async () => {
     const real = creatingTx('3');
     WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -183,8 +183,14 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
 
     await bg.applyUtxos([utxo(real.hash, 900_000_000n, [[TOKEN, 7n]])]);
     await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-    expect(refs()).toEqual([]);
-    expect(walletStore.unconfirmedFunds.lovelace).toBe('900000000');
+    await vi.waitFor(() => expect(refs()).toEqual([]));
+    expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '900000000', units: [TOKEN] });
+    expect(walletStore.tokens).toEqual({});
+
+    // The provider's stake-level total counts the refused output too; it is not spendable.
+    WalletStore.setAccount({ controlled_amount: '900000000' } as Account);
+    expect(walletStore.account?.controlled_amount).toBe('0');
+    expect(hasLockedLovelace()).toBe(true);
     warn.mockRestore();
   });
 
@@ -201,17 +207,17 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     });
 
     await bg.applyUtxos([report]);
-    expect(walletStore.unconfirmedFunds.count).toBe(1);
+    expect(walletStore.unconfirmedFunds.confirming?.count).toBe(1);
     WalletStore.setLoggedWallet(null);
     WalletStore.clearForWalletSwitch();
     release(new Map([[real.hash, real.cbor]]));
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(refs()).toEqual([]);
-    expect(walletStore.unconfirmedFunds.count).toBe(0);
+    expect(walletStore.unconfirmedFunds).toEqual({ count: 0, lovelace: '0', units: [] });
   });
 
-  it('keeps its backoff across pushes that bring the same unconfirmed outputs', async () => {
+  it('keeps its backoff across pushes that bring the same confirming outputs', async () => {
     const bg = bootWallet();
     // gero-backend's CBOR writer lags: every ask comes back empty.
     const asked = vi.fn(async () => new Map<string, string>());
@@ -224,25 +230,25 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     await settle();
     expect(asked).toHaveBeenCalledTimes(1);
 
-    // New blocks, same unconfirmed output: the scheduled retry is left to run, no ask per block.
+    // New blocks, same confirming output: the scheduled retry is left to run, no ask per block.
     await bg.applyUtxos([waiting]);
     await bg.applyUtxos([waiting]);
     await settle();
     expect(asked).toHaveBeenCalledTimes(1);
 
-    // A push with a new unconfirmed output asks at once.
+    // A push with a new confirming output asks at once.
     await bg.applyUtxos([waiting, utxo('b'.repeat(64), 4_000_000n)]);
     await settle();
     expect(asked).toHaveBeenCalledTimes(2);
   });
 
-  it('remembers a proof across a restart, so a login does not wait for it again', async () => {
+  it('remembers a proof across a restart, so a login does not check it again', async () => {
     const real = creatingTx('4');
     WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
     const first = bootWallet();
     const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
     await first.applyUtxos([report]);
-    await vi.waitFor(() => expect(refs()).toEqual([real.hash]));
+    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.confirming).toBeUndefined());
 
     // A new worker: same wallet id, no transaction records, no source that could prove anything.
     WalletStore.clearForWalletSwitch();
@@ -252,135 +258,19 @@ describe('WalletBg: only proven UTxOs are spendable (issue 1515)', () => {
     second.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
     await second.applyUtxos([report]);
     expect(refs()).toEqual([real.hash]);
-    expect(walletStore.unconfirmedFunds.count).toBe(0);
-  });
-});
-
-// The override: the user may spend funds before their proof ("Spend anyway"), so no Gero server
-// being slow or down keeps anyone from their funds. What a proof contradicted stays refused.
-describe('WalletBg: spending unconfirmed funds anyway (issue 1515 override)', () => {
-  beforeEach(() => {
-    WalletStore.clearForWalletSwitch();
-    WalletStore.setLocked(false);
+    expect(walletStore.unconfirmedFunds).toEqual({ count: 0, lovelace: '0', units: [] });
   });
 
-  const waiting = () => vi.waitFor(() => expect(walletStore.unconfirmedFunds.acceptable?.count).toBe(1));
-
-  it('spends unconfirmed funds once the user says so, and keeps proving them', async () => {
-    const real = creatingTx('5');
-    const bg = bootWallet();
-    const report = utxo(real.hash, 10_000_000n, [[TOKEN, 7n]]);
-    await bg.applyUtxos([report]);
-    await waiting();
-    const seen = walletStore.unconfirmedFunds.acceptable;
-    expect(seen).toEqual({ count: 1, lovelace: '10000000', units: [TOKEN] });
-
-    expect(await bg.spendUnconfirmed(seen)).toBe('ok');
-    expect(refs()).toEqual([real.hash]);
-    expect(walletStore.unconfirmedFunds).toEqual({ count: 0, lovelace: '0', units: [], accepted: seen });
-    expect(Object.keys(walletStore.tokens)).toContain(TOKEN);
-    // Nothing comes off the spendable total for it any more.
-    WalletStore.setAccount({ controlled_amount: '10000000' } as Account);
-    expect(walletStore.account?.controlled_amount).toBe('10000000');
-
-    // The proof still runs: once the transaction is in the wallet's records, the output is proven.
-    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
-    await bg.applyUtxos([report]);
-    await vi.waitFor(() => expect(walletStore.unconfirmedFunds.accepted).toBeUndefined());
-    expect(refs()).toEqual([real.hash]);
-  });
-
-  it('accepts nothing when what waits is not what the page showed', async () => {
-    const bg = bootWallet();
-    await bg.applyUtxos([utxo('e'.repeat(64), 5_000_000n)]);
-    await waiting();
-    expect(await bg.spendUnconfirmed({ count: 1, lovelace: '4000000', units: [] })).toBe('CHANGED');
-    expect(await bg.spendUnconfirmed({ count: 1, lovelace: '5000000', units: [TOKEN] })).toBe('CHANGED');
-    expect(await bg.spendUnconfirmed(undefined)).toBe('CHANGED');
-    expect(await bg.spendUnconfirmed({ count: '1', lovelace: 5_000_000, units: null })).toBe('CHANGED');
-    expect(refs()).toEqual([]);
-  });
-
-  it('never spends an output its proof contradicted, whatever the user chooses', async () => {
-    const real = creatingTx('6');
-    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const bg = bootWallet();
-    await bg.applyUtxos([utxo(real.hash, 900_000_000n, [[TOKEN, 7n]])]);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
-    // The page is told it can no longer be accepted, so it offers nothing.
-    await vi.waitFor(() => expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '900000000', units: [TOKEN] }));
-    expect(await bg.spendUnconfirmed({ count: 1, lovelace: '900000000', units: [TOKEN] })).toBe('CHANGED');
-    expect(refs()).toEqual([]);
-    warn.mockRestore();
-  });
-
-  it('takes accepted funds out again when their proof contradicts the report', async () => {
-    const real = creatingTx('7');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const bg = bootWallet();
-    const inflated = utxo(real.hash, 900_000_000n, [[TOKEN, 7n]]);
-    await bg.applyUtxos([inflated]);
-    await waiting();
-    expect(await bg.spendUnconfirmed(walletStore.unconfirmedFunds.acceptable)).toBe('ok');
-    expect(refs()).toEqual([real.hash]);
-
-    WalletStore.setTransactions([{ tx_hash: real.hash, cbor: real.cbor }]);
-    await bg.applyUtxos([inflated]);
-    await vi.waitFor(() => expect(refs()).toEqual([]));
-    expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '900000000', units: [TOKEN] });
-    expect(walletStore.tokens).toEqual({});
-    warn.mockRestore();
-  });
-
-  it('leaves accepted funds out again when the user asks', async () => {
-    const bg = bootWallet();
-    await bg.applyUtxos([utxo('d'.repeat(64), 5_000_000n)]);
-    await waiting();
-    const seen = walletStore.unconfirmedFunds.acceptable;
-    await bg.spendUnconfirmed(seen);
-    expect(refs()).toHaveLength(1);
-
-    expect(await bg.leaveOutUnconfirmed()).toBe('ok');
-    expect(refs()).toEqual([]);
-    expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '5000000', units: [], acceptable: seen });
-  });
-
-  it('keeps the choice when one report leaves the output out (a stale or partial push)', async () => {
-    const bg = bootWallet();
-    const report = utxo('8'.repeat(64), 5_000_000n);
-    const other = utxo('7'.repeat(64), 3_000_000n);
-    await bg.applyUtxos([report]);
-    await waiting();
-    await bg.spendUnconfirmed(walletStore.unconfirmedFunds.acceptable);
-    expect(refs()).toEqual(['8'.repeat(64)]);
-
-    await bg.applyUtxos([other]);
-    await vi.waitFor(() => expect(refs()).toEqual([]));
-    await bg.applyUtxos([report, other]);
-    await vi.waitFor(() => expect(refs()).toEqual(['8'.repeat(64)]));
-    expect(walletStore.unconfirmedFunds.accepted?.lovelace).toBe('5000000');
-  });
-
-  it('changes nothing while the wallet is locked', async () => {
-    const bg = bootWallet();
-    await bg.applyUtxos([utxo('c'.repeat(64), 5_000_000n)]);
-    await waiting();
-    const seen = walletStore.unconfirmedFunds.acceptable;
-    WalletStore.setLocked(true);
-    expect(await bg.spendUnconfirmed(seen)).toBe('LOCKED');
-    expect(await bg.leaveOutUnconfirmed()).toBe('LOCKED');
-    WalletStore.setLocked(false);
-    expect(refs()).toEqual([]);
-  });
-
-  it('remembers the choice across a worker restart', async () => {
+  // The pages say so when a check has stayed unanswered for long; the worker is restarted all the
+  // time, so the clock must not start over with it.
+  it('keeps the time a confirming output was first reported across a restart', async () => {
     const first = bootWallet();
     const report = utxo('9'.repeat(64), 5_000_000n);
     await first.applyUtxos([report]);
-    await waiting();
-    await first.spendUnconfirmed(walletStore.unconfirmedFunds.acceptable);
+    const since = walletStore.unconfirmedFunds.confirming?.since;
+    expect(since).toBeGreaterThan(0);
 
+    await new Promise((resolve) => setTimeout(resolve, 15));
     WalletStore.clearForWalletSwitch();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture stands in for the persisted Wallet record
     const second = new WalletBg({ id: first.id, name: 'proof', chain: Blockchain.CARDANO, network: NETWORK, publicKey: XPUB, type: WalletType.Normal } as any);
@@ -388,6 +278,6 @@ describe('WalletBg: spending unconfirmed funds anyway (issue 1515 override)', ()
     second.syncService.syncAssets = vi.fn().mockResolvedValue(undefined);
     await second.applyUtxos([report]);
     expect(refs()).toEqual(['9'.repeat(64)]);
-    expect(walletStore.unconfirmedFunds.accepted?.count).toBe(1);
+    expect(walletStore.unconfirmedFunds.confirming?.since).toBe(since);
   });
 });

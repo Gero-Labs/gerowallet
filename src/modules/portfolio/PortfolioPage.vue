@@ -136,10 +136,12 @@
 
     <!-- Main unified portfolio + market view -->
     <template v-else>
-      <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
-      <v-row v-if="walletStore.unconfirmedFunds?.count || walletStore.unconfirmedFunds?.accepted?.count" no-gutters>
+      <!-- Funds left out because their own transaction contradicts what was reported (issue 1515).
+           Rare, and worth a line above the page. Funds still being confirmed are in the balance and
+           the table; the network status tooltip says so (ConfirmingFundsDot), and nothing here moves. -->
+      <v-row v-if="walletStore.unconfirmedFunds?.count" no-gutters>
         <v-col cols="12" class="pa-2">
-          <UnconfirmedFundsNote />
+          <RefusedFundsNote />
         </v-col>
       </v-row>
       <!-- Empty mainnet wallet: market-first hero. The ADA price chart takes
@@ -494,7 +496,7 @@ import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation'
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
-import UnconfirmedFundsNote from '@/shared/components/UnconfirmedFundsNote.vue';
+import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
 import { isClickInsidePanel } from '@/shared/utils/outsideClick';
 import { Blockchain, Network } from '@/models/types';
 import { midnightStore } from '@/stores/midnightStore';
