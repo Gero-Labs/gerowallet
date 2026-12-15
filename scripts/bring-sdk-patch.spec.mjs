@@ -347,6 +347,33 @@ describe('content-script bridge', () => {
  * origin is in the server's `originAllowlist`. The page's origin is listed here,
  * as a partner-hosted portal would be.
  */
+/** The argument text of the one `name({...})` call in `source`, braces balanced. */
+function initArgument(source, name) {
+  const at = source.indexOf(`${name}({`);
+  expect(source.indexOf(`${name}({`, at + 1)).toBe(-1);
+  let depth = 0;
+  for (let i = source.indexOf('{', at); i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    if (source[i] === '}' && --depth === 0) return source.slice(at, i + 1);
+  }
+  throw new Error(`${name} call not found`);
+}
+
+// The SDK's onboarding (a welcome tab on install, campaign capture, two late worker
+// listeners that scripts/worker-listener-guard.mjs allows by name) runs only when
+// Gero passes `onboarding`. Turning it on is a reviewed change, not a config tweak.
+describe('Gero leaves the SDK onboarding off', () => {
+  const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src/chrome');
+  it.each([
+    ['background.ts', 'bringInitBackground'],
+    ['content.ts', 'bringInitContentScript'],
+  ])('%s calls %s without onboarding', (file, name) => {
+    const call = initArgument(readFileSync(join(SRC, file), 'utf8'), name);
+    expect(call).toContain('{');
+    expect(call).not.toMatch(/onboarding/);
+  });
+});
+
 describe('portal listener', () => {
   let topDescriptor;
   beforeEach(() => {
