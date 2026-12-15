@@ -26,6 +26,7 @@ import WalletStore, {
   totalListedLockedLovelace,
   totalUnconfirmedLovelace,
   walletStore,
+  withdrawableRewards,
   type SolanaWalletState,
 } from '@/stores/walletStore';
 import { mergeSolanaTransactions, parseSolanaSyncMessage, type SolanaWireMessage } from '@/chains/solana/solanaWireSync';
@@ -769,6 +770,13 @@ export class SyncService {
    * Gero listings, by outputs still waiting for proof, and by every dApp-staked UTxO's lovelace.
    * `utxos` is already the spendable, proven partition, so all four are added back here to keep
    * the row on that meaning.
+   *
+   * The provider's total also counts the withdrawable rewards, and the store takes those off
+   * too (spendableControlledAmount). So the row's own `withdrawable_amount` is added back as
+   * well. Without it this path wrote a total short of the rewards while every push and REST
+   * read wrote one with them, and the balance moved by the rewards with each keep-alive
+   * (a SYNC_CHECK_OK that carries no account lands here). The same figure is added here and
+   * taken off in the store, so the spendable balance is the UTxO sum however stale it is.
    */
   private async reconcileControlledAmountFromUtxos(): Promise<void> {
     try {
@@ -778,17 +786,21 @@ export class SyncService {
         const coins = u?.[1]?.value?.coins;
         if (coins != null) sum += BigInt(coins);
       }
+      const prev = (await this.walletBg.getAccountInfo()) || {};
       const controlled = (
         sum
         + BigInt(WalletStore.state.programmableLockedLovelace || '0')
         + totalListedLockedLovelace()
         + totalUnconfirmedLovelace()
         + dappStakedLockedLovelace()
+        + withdrawableRewards(prev.withdrawable_amount)
       ).toString();
-      const prev = (await this.walletBg.getAccountInfo()) || {};
       if (prev.controlled_amount === controlled) return; // no change — skip a redundant write
+      // Only the fields this rebuild owns. setAccountInfo() merges over the stored row, so
+      // nothing else needs repeating, and repeating the row read above would write it back
+      // over an account read that landed since (the REST repair is not under the sync mutex):
+      // the registration, pool and DRep it had just stored.
       await this.walletBg.setAccountInfo({
-        ...prev,
         controlled_amount: controlled,
         rewards_sum: prev.rewards_sum ?? '0',
         withdrawable_amount: prev.withdrawable_amount ?? '0',
