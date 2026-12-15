@@ -61,6 +61,49 @@ describe('CBOR responses arriving after chain changes', () => {
     expect(await db.table('transactions').count()).toBe(0);
   });
 
+  it('uses height for a Preprod catch-up row with slot zero, even with a repair in flight', async () => {
+    const table = db.table('transactions');
+    await table.put({ ...original, block_height: 5524999, absolute_slot: 0, epoch_no: 0 });
+    const healing = service.healMissingTxCbor();
+    await vi.waitFor(() => expect(getTransactionsCbor).toHaveBeenCalledWith([hash]));
+    await service.handleRollback(141496827, 5524998);
+    expect(await table.get(hash)).toBeUndefined();
+    answer([{ tx_hash: hash, cbor, block_hash: 'block-a', block_height: 5524999, absolute_slot: 141496891 }]);
+    await healing;
+    expect(await table.get(hash)).toBeUndefined();
+  });
+
+  it('falls back to height only for confirmed rows without a usable slot', async () => {
+    const table = db.table('transactions');
+    await table.bulkPut([
+      { ...original, id: 'parent', absolute_slot: 0, block_height: 4 },
+      { ...original, id: 'unknown', absolute_slot: 0, block_height: 0 },
+      { ...original, id: 'pending', absolute_slot: 0, pending: true },
+      { ...original, id: 'missing', absolute_slot: undefined },
+      { ...original, id: 'valid-slot', absolute_slot: 8 },
+    ]);
+    await service.handleRollback(9, 4);
+    expect(await table.toCollection().primaryKeys()).toEqual(['parent', 'pending', 'unknown', 'valid-slot']);
+  });
+
+  it('does not guess a fork height when the rollback carries no usable height', async () => {
+    const table = db.table('transactions');
+    await table.put({ ...original, absolute_slot: 0 });
+    await service.handleRollback(9);
+    await service.handleRollback(9, -1);
+    await service.handleRollback(9, 1.5);
+    expect(await table.get(hash)).toBeDefined();
+  });
+
+  it('repairs a zero slot from signed bytes for the same block', async () => {
+    await db.table('transactions').put({ ...original, absolute_slot: 0, epoch_no: 0 });
+    const healing = service.healMissingTxCbor();
+    await vi.waitFor(() => expect(getTransactionsCbor).toHaveBeenCalledWith([hash]));
+    answer([{ tx_hash: hash, cbor, block_hash: 'block-a', block_height: 5, absolute_slot: 10, epoch_no: 2 }]);
+    await healing;
+    expect(await db.table('transactions').get(hash)).toMatchObject({ ...original, cbor, epoch_no: 2 });
+  });
+
   it('fills missing block details on legacy rows and preserves the recorded height', async () => {
     await db.table('transactions').put({ ...original, block_hash: null, absolute_slot: null });
     const healing = service.healMissingTxCbor();

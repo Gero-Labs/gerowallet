@@ -236,21 +236,32 @@ export class SyncService {
    * Handle a chain rollback by deleting transactions above the rollback point
    * and resetting the sync checkpoint.
    */
-  async handleRollback(rollbackToSlot: number): Promise<void> {
+  async handleRollback(rollbackToSlot: number, rollbackToHeight?: number): Promise<void> {
+    if (!Number.isSafeInteger(rollbackToSlot) || rollbackToSlot < 0) return;
     debugLog(`Handling rollback to slot ${rollbackToSlot}`);
 
     const db = await this.walletBg.getDb();
 
+    // Cardano catch-up can supply a real block height but zero for the slot.
+    // Prefer the slot whenever known. Never treat an omitted height as genesis.
+    const aboveFork = (slot?: number, height?: number): boolean => {
+      if (slot != null && Number.isSafeInteger(slot) && slot > 0) return slot > rollbackToSlot;
+      return this.walletBg.chain === Blockchain.CARDANO && rollbackToHeight != null
+        && Number.isSafeInteger(rollbackToHeight) && rollbackToHeight >= 0
+        && height != null && Number.isSafeInteger(height) && height > rollbackToHeight;
+    };
+    const withdrawn = (point: TransactionConfirmation) => aboveFork(point.absolute_slot, point.block_height);
     // A later duplicate can be withdrawn while its original confirmation survives.
     const txTable = db.table('transactions');
     await db.transaction('rw', txTable, async () => {
       const removed = [];
       const surviving = [];
       for (const tx of await txTable.toArray()) {
-        if (tx.absolute_slot > rollbackToSlot) {
+        if (tx.pending) continue;
+        if (withdrawn(tx)) {
           removed.push(tx.id);
-        } else if (tx.otherConfirmations?.some((point: TransactionConfirmation) => point.absolute_slot > rollbackToSlot)) {
-          tx.otherConfirmations = tx.otherConfirmations.filter((point: TransactionConfirmation) => point.absolute_slot <= rollbackToSlot);
+        } else if (tx.otherConfirmations?.some(withdrawn)) {
+          tx.otherConfirmations = tx.otherConfirmations.filter((point: TransactionConfirmation) => !withdrawn(point));
           if (!tx.otherConfirmations.length) delete tx.otherConfirmations;
           surviving.push(tx);
         } else {
@@ -265,7 +276,7 @@ export class SyncService {
     // Reset sync checkpoint to before the rollback point
     // gero-sync will push new fork blocks via normal SYNC flow
     const syncInfo = await this.walletBg.getLastSyncInfo();
-    if (syncInfo && syncInfo.slot > rollbackToSlot) {
+    if (syncInfo && aboveFork(syncInfo.slot, syncInfo.height)) {
       await db.table('sync').put({
         id: 1,
         height: 0,
@@ -1111,7 +1122,11 @@ export class SyncService {
             return [resolved];
           }
           const blockChanged = stored.block_hash && row.block_hash && stored.block_hash !== row.block_hash;
-          const slotChanged = stored.absolute_slot != null && row.absolute_slot != null
+          // A zero slot in a catch-up row is unknown. Only replace it when
+          // the signed response identifies the same block.
+          const repairSlot = stored.absolute_slot === 0 && !!stored.block_hash && stored.block_hash === row.block_hash
+            && Number.isSafeInteger(row.absolute_slot) && row.absolute_slot > 0;
+          const slotChanged = !repairSlot && stored.absolute_slot != null && row.absolute_slot != null
             && String(stored.absolute_slot) !== String(row.absolute_slot);
           if (blockChanged || slotChanged) {
             this.cborHealAttempted.delete(row.tx_hash);
@@ -1124,8 +1139,8 @@ export class SyncService {
             utxo: row.utxo ?? stored.utxo,
             block_hash: stored.block_hash ?? row.block_hash,
             block_height: stored.block_height ?? row.block_height,
-            absolute_slot: stored.absolute_slot ?? row.absolute_slot,
-            epoch_no: stored.epoch_no ?? row.epoch_no,
+            absolute_slot: repairSlot ? row.absolute_slot : stored.absolute_slot ?? row.absolute_slot,
+            epoch_no: repairSlot ? row.epoch_no ?? stored.epoch_no : stored.epoch_no ?? row.epoch_no,
             tx_timestamp: stored.tx_timestamp ?? row.tx_timestamp,
             tx_size: stored.tx_size ?? row.tx_size,
           }];

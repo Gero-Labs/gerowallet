@@ -170,11 +170,19 @@ it('restores the w40a input and applies both certified outputs once on each adop
   try {
     socketService.connect('CARDANO', 'MUSASHI', stake, parent.height, {
       onSync: data => service.setSync(data),
-      onRollback: data => service.handleRollback(data['rollbackToSlot'] as number),
+      onRollback: data => service.handleRollback(data['rollbackToSlot'] as number, data['rollbackToHeight'] as number),
     });
     const socket = Socket.current;
     socket.onopen?.();
     // The announcing parent contains no certified wallet transaction.
+    socket.deliver(snapshot);
+    await expectState(parent, false);
+    // The live Preprod catch-up feed supplied a block hash and height but no usable slot.
+    const withoutSlot = { ...certificate, slot: 0 };
+    socket.deliver({ ...certification(withoutSlot), block: certificate });
+    await vi.waitFor(async () => expect(await db.table('transactions').get(tx))
+      .toMatchObject({ absolute_slot: 0, block_height: certificate.height }));
+    socket.deliver(rollback);
     socket.deliver(snapshot);
     await expectState(parent, false);
     socket.deliver(certification(certificate));
@@ -192,7 +200,7 @@ it('restores the w40a input and applies both certified outputs once on each adop
     socket.deliver(certification(replacement));
     await expectState(replacement, true);
     expect(socket.sent.filter(frame => frame.type === 'SUBSCRIBE').map(frame => frame.lastSyncedBlock))
-      .toEqual([parent.height, parent.height, parent.height]);
+      .toEqual([parent.height, parent.height, parent.height, parent.height]);
   } finally {
     await db.delete();
     vi.restoreAllMocks();
