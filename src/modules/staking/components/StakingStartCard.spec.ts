@@ -33,6 +33,14 @@ describe('the start card', () => {
     expect(wrapper.emitted('choose')).toHaveLength(1);
   });
 
+  // Delegating stakes everything under the stake key, locked UTxOs included, not only what is spendable.
+  it('shows the stake-level total as what would be staked', () => {
+    Object.assign(walletStore.account!, { controlled_amount: '12480520000', controlled_amount_total: '12730520000' });
+    const text = mountCard(false).text();
+    expect(text).toContain('12.73K');
+    expect(text).not.toContain('12.48K');
+  });
+
   it('offers only choosing a pool where there is no Gero pool', () => {
     expect(mountCard(false).find('[data-test="staking-start-gero"]').exists()).toBe(false);
   });

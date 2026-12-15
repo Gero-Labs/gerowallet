@@ -10,7 +10,7 @@ import {
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
 
-describe('isBringOptedOut (Bring SDK 1.8.0 opt-out window)', () => {
+describe('isBringOptedOut (Bring SDK 1.11.0 opt-out window)', () => {
   it('is off when no opt-out is stored (the default: cashback on)', () => {
     expect(isBringOptedOut(undefined, NOW)).toBe(false);
     expect(isBringOptedOut(null, NOW)).toBe(false);

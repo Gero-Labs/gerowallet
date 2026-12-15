@@ -282,28 +282,28 @@ describe('NavigationDrawer: the GeroVault item', () => {
     expect(visible(vaultsRow(wrapper))).toBe(false);
   });
 
-  it('shows Vaults with the NEW badge under Financial hub, after Staking, once the flag is on', () => {
+  it('shows Vaults under Financial hub, after Staking, once the flag is on', () => {
     vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
     wrapper = mountDrawer('/');
     const row = vaultsRow(wrapper);
     expect(visible(row)).toBe(true);
     expect(row!.text()).toContain('gerovault.title');
-    expect(row!.find('v-chip-stub').exists()).toBe(true);
     const links = rowLinks(wrapper);
     expect(links.indexOf('/vaults')).toBeGreaterThan(links.indexOf('/staking'));
     expect(links.indexOf('/vaults')).toBeLessThan(links.indexOf('/card'));
   });
 
   // Rows a wallet cannot use are hidden, not removed, so this reads every row of the drawer:
-  // Midnight Swap, Earn, the Bitcoin pages and Pool Operator shipped in earlier releases.
-  it('is the only row that carries the NEW badge', () => {
+  // Multisig, Midnight Swap, Earn, the Bitcoin pages and Pool Operator shipped in earlier
+  // releases. A release that marks a row lists its link here, and the next one empties it.
+  it('carries the NEW badge on no row', () => {
     vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
     wrapper = mountDrawer('/');
     const marked = wrapper.findAll('.menuItem')
       .filter(row => row.find('v-chip-stub[color="primary"]').exists())
       .map(linkOf);
-    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
-    expect(marked).toEqual(['/vaults']);
+    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/vaults', '/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
+    expect(marked).toEqual([]);
   });
 
   it('keeps Vaults to Cardano wallets, as the route guard does', () => {

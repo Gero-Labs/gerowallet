@@ -103,6 +103,31 @@ describe('store messaging: one subscription per store and port', () => {
     service.destroy();
   });
 
+  it('can request a fresh snapshot after a lost reply even when the existing port stays open', async () => {
+    const { StoreMessagingService } = await import('./storeMessaging.service');
+    const service = new StoreMessagingService();
+    const mirror = vi.fn();
+    service.subscribe('walletStore', mirror);
+    await vi.advanceTimersByTimeAsync(20);
+    const port = ports.at(-1)!;
+    const recovered = vi.fn();
+    const leave = service.subscribe('walletStore', recovered, { refresh: true });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(port.sent).toEqual([
+      { type: 'STORE_SUBSCRIBE', storeName: 'walletStore' },
+      { type: 'STORE_SUBSCRIBE', storeName: 'walletStore' },
+    ]);
+    const snapshot = { loggedWallet: { id: 7 }, isLocked: false };
+    port.deliver({ type: 'STORE_UPDATE', storeName: 'walletStore', updates: snapshot });
+    expect(recovered).toHaveBeenCalledWith(snapshot);
+    leave();
+    port.deliver({ type: 'STORE_UPDATE', storeName: 'walletStore', updates: { isLocked: true } });
+    expect(recovered).toHaveBeenCalledTimes(1);
+    expect(mirror).toHaveBeenCalledTimes(2);
+    expect(port.disconnect).not.toHaveBeenCalled();
+    service.destroy();
+  });
+
   it('subscribes again once every subscriber of a store has left and a new one comes', async () => {
     const { StoreMessagingService } = await import('./storeMessaging.service');
     const service = new StoreMessagingService();

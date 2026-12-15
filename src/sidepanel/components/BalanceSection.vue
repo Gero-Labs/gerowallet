@@ -93,7 +93,7 @@ const { adaData } = useMarketData();
 // mini-Gero must mirror the dashboard's numbers exactly (house rule). The
 // old local re-implementation here lacked the token-registry price fallback and
 // drifted from the dashboard whenever a token was only priced there.
-const { totals, adaBalance } = useHoldingsValuation();
+const { totals, adaBalance, nativePriceUsd } = useHoldingsValuation();
 
 const priceChange = computed<number | null>(() => {
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
@@ -161,6 +161,7 @@ const formattedBalance = computed(() => {
     return `${night} ${nightTicker.value}`;
   }
   const val = totals.value.usd;
+  if (!nativePriceUsd.value && totals.value.ada > 0) return '—';
   if (val === 0) return '$0.00';
   if (val < 0.01) return '<$0.01';
   return '$' + val.toLocaleString('en-US', {

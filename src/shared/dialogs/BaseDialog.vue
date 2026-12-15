@@ -35,7 +35,7 @@
               class="base-dialog-img-mask"
               :style="{ '--bd-img': cssUrl(img), backgroundColor: imgColor }"
             ></span>
-            <v-img v-else :src="img" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
+            <v-img v-else :src="img" :cover="false" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
           </v-avatar>
           <div class="ml-5 mr-3 my-4 g-list-icon" v-if="icon">
             <v-icon style="font-size: 56px" :color="iconColor">{{icon}}</v-icon>

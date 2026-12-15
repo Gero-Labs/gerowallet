@@ -76,8 +76,11 @@ describe('signPayloadHex', () => {
 });
 
 describe('pinnedPortalUrl', () => {
-  it('pins the production portal origin', () => {
-    expect(BRING_PORTAL_ORIGINS).toEqual([ORIGIN]);
+  it('pins the production portal origins, old and new domain', () => {
+    expect(BRING_PORTAL_ORIGINS).toEqual([ORIGIN, 'https://portal.bring.network']);
+  });
+  it('accepts a portal URL on the new bring.network origin', () => {
+    expect(pinnedPortalUrl('https://portal.bring.network/gero?token=abc')).toBe('https://portal.bring.network/gero?token=abc');
   });
   it('accepts a portal URL on the pinned origin', () => {
     expect(pinnedPortalUrl(`${ORIGIN}/gero?token=abc`)).toBe(`${ORIGIN}/gero?token=abc`);
@@ -89,6 +92,9 @@ describe('pinnedPortalUrl', () => {
       'http://portal.bringweb3.io/portal',
       'https://portal.bringweb3.io:8443/portal',
       'https://portal.bringweb3.io.evil.example/portal',
+      'http://portal.bring.network/portal',
+      'https://other.bring.network/portal',
+      'https://portal.bring.network.evil.example/portal',
       'https://user:pw@portal.bringweb3.io/portal',
       'javascript:alert(1)',
       'not a url',
