@@ -31,7 +31,7 @@
             rel="noopener noreferrer"
             class="t-caption g-mono sol-stk__address"
             :title="account.address"
-          >{{ shortAddress(account.address) }}</a>
+          >{{ shortStakeId(account.address) }}</a>
           <span :class="['t-caption', `sol-stk__state--${account.state}`]">
             {{ $t(stakeStateKey(account.state)) }}<template v-if="account.lockedUp"> · {{ $t('solana.staking.lockedUp') }}</template>
           </span>
@@ -74,6 +74,7 @@ import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import {
   stakeActions,
   stakeStateKey,
+  shortStakeId,
   stakeValidatorName,
   totalStakedLamports,
   type SolanaStakeAccount,
@@ -97,10 +98,6 @@ function open(action: SolanaStakeAction, account: SolanaStakeAccount | null = nu
   sheetAction.value = action;
   sheetAccount.value = account;
   sheetOpen.value = true;
-}
-
-function shortAddress(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-6)}`;
 }
 
 function actionsOf(account: SolanaStakeAccount) {

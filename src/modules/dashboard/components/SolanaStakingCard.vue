@@ -35,7 +35,7 @@
             rel="noopener noreferrer"
             class="t-caption g-mono sol-stake-row__address"
             :title="account.address"
-          >{{ shortId(account.address) }}</a>
+          >{{ shortStakeId(account.address) }}</a>
         </div>
         <div class="sol-stake-row__side">
           <span class="g-num sol-stake-row__amount">{{ hide ? '••••' : formatSol(account.lamports) }} {{ ticker }}</span>
@@ -79,6 +79,7 @@ import { formatSol } from '@/chains/solana/solanaAmount';
 import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import {
   stakeActions,
+  shortStakeId,
   stakeValidatorName,
   stakeStateKey,
   totalActiveLamports,
@@ -107,10 +108,6 @@ function open(action: SolanaStakeAction, account: SolanaStakeAccount | null = nu
 
 function actionsOf(account: SolanaStakeAccount) {
   return stakeActions(account, owner.value);
-}
-
-function shortId(id: string): string {
-  return `${id.slice(0, 6)}…${id.slice(-6)}`;
 }
 
 function validatorName(account: SolanaStakeAccount): string {
