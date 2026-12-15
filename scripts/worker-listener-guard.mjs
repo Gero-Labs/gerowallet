@@ -143,6 +143,19 @@ export const KNOWN_LATE_LISTENERS = [
     event: ON_MESSAGE,
     marker: '[bg-msg]',
   },
+  // Bring SDK >= 1.10 onboarding (a welcome tab on first install, campaign capture).
+  // Added only when bringInitBackground gets `onboarding: { on: true }`, which Gero
+  // never passes, so neither listener exists at run time.
+  {
+    name: '@bringweb3/chrome-extension-kit (onboarding, off)',
+    event: ON_MESSAGE,
+    marker: '[onboarding-bg]',
+  },
+  {
+    name: '@bringweb3/chrome-extension-kit (onboarding, off)',
+    event: ON_INSTALLED,
+    marker: '[onboarding] First install',
+  },
 ];
 
 const describe = (event) => {
