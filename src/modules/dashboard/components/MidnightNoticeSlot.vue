@@ -75,8 +75,10 @@ function say(id: MidnightNoticeId, text: string): void {
   if (sayTimer) return;
   sayTimer = setTimeout(() => {
     sayTimer = null;
+    if (toSay.length === 0) return;
     const order = (id: MidnightNoticeId) => MIDNIGHT_NOTICE_ORDER.indexOf(id);
-    announcer.announce([...toSay].sort((a, b) => order(a.id) - order(b.id)).map((item) => item.text).join(' '));
+    const sentences = toSay.sort((a, b) => order(a.id) - order(b.id)).map((item) => item.text);
+    announcer.announce(sentences.reduce((first, next) => t('midnight.notice.sequence', { first, next })));
     toSay = [];
   }, ANNOUNCE_GATHER_MS);
 }
@@ -87,7 +89,10 @@ onBeforeUnmount(() => {
 const refreshSentence = useMidnightRefreshSentence();
 watch(updateRequired, (on) => { if (on) say('update', t('midnight.errors.updateRequired')); });
 watch(upgrading, (on) => {
-  if (on) say('upgrade', `${t('midnight.upgrade.title')}. ${t('midnight.errors.networkUpgrading', { network: midnightNetworkDisplayName(network.value) })}`);
+  if (on) say('upgrade', t('midnight.upgrade.announcement', {
+    title: t('midnight.upgrade.title'),
+    message: t('midnight.errors.networkUpgrading', { network: midnightNetworkDisplayName(network.value) }),
+  }));
 });
 watch(refreshSentence, (sentence) => { if (sentence) say('refreshing', sentence); });
 // The card's sentence when it appears, and again when it changes (another send, singular to plural).

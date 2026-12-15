@@ -16,3 +16,9 @@ export const CHROME_WEB_STORE_URL = `https://chromewebstore.google.com/detail/ge
  * banner. No `hl` param: the store localizes from the browser locale.
  */
 export const CHROME_WEB_STORE_URL_SIDEBAR = `${CHROME_WEB_STORE_URL}?utm_source=ext_sidebar`;
+
+/** The listing's reviews tab, for the in-wallet rating prompt (services/ratingPrompt). */
+export const CHROME_WEB_STORE_REVIEWS_URL = `${CHROME_WEB_STORE_URL}/reviews?utm_source=ext_rating`;
+
+/** The listing's reviews tab, for the "Rate Gero" card on the About page. */
+export const CHROME_WEB_STORE_ABOUT_URL = `${CHROME_WEB_STORE_URL}/reviews?utm_source=ext_about`;

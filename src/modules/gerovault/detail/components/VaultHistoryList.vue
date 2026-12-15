@@ -84,7 +84,7 @@
           </div>
           <ul class="vault-history__list">
             <li
-              v-for="{ item, view, entry, proposal, isOpen, look } in group.rows"
+              v-for="{ item, view, entry, proposal, comments, metadata, isOpen, look } in group.rows"
               :key="item.txHash"
               :ref="el => keepRow(item.txHash, el)"
               class="vault-history__item"
@@ -111,8 +111,16 @@
                       {{ $t(look.direction === 'to' ? 'gerovault.history.to' : 'gerovault.history.from') }}
                       <b class="vault-history__party" data-test="vault-history-party">{{ view.counterparty }}</b>
                     </span>
+                    <StateChip v-if="entry?.dustEvent" data-test="vault-history-policy-event">{{ $t('gerovault.detail.history.policyEvent') }}</StateChip>
                     <StateChip v-for="area in look.areas" :key="area" data-test="vault-history-area">{{ $t(`gerovault.tabs.${area}`) }}</StateChip>
                     <StateChip v-if="view.tag" data-test="vault-history-tag">{{ view.tag }}</StateChip>
+                    <span v-if="entry?.dustEvent" class="g-mono" :title="entry.dustEvent.dustAddress" data-test="vault-history-dust-address">
+                      {{ entry.dustEvent.dustAddress.slice(0, 18) }}…{{ entry.dustEvent.dustAddress.slice(-8) }}
+                    </span>
+                    <span v-if="metadata" class="vault-history__metadata" data-test="vault-history-metadata">
+                      <v-icon size="14" aria-hidden="true">mdi-tag-outline</v-icon>
+                      {{ metadata }}
+                    </span>
                     <!-- Who signed, as this device holds it. -->
                     <span v-if="proposal && proposal.signed.length > 0" class="vault-history__signers" :title="signedByText(proposal)" data-test="vault-history-quorum">
                       <span class="vault-history__avatars" aria-hidden="true">
@@ -130,7 +138,7 @@
                 <span class="vault-history__amount">
                   <template v-if="look.feeOnly && entry">
                     <span class="t-body g-num vault-history__figure vault-history__figure--muted" data-test="vault-history-amount">{{ $t('gerovault.history.feeAmount', { amount: adaAmount(entry.fee, t) }) }}</span>
-                    <span class="t-caption vault-history__no-funds" data-test="vault-history-no-funds">{{ $t('gerovault.history.noFundsMoved') }}</span>
+                    <span v-if="!entry.dustEvent" class="t-caption vault-history__no-funds" data-test="vault-history-no-funds">{{ $t('gerovault.history.noFundsMoved') }}</span>
                   </template>
                   <template v-else>
                     <span class="t-body g-num vault-history__figure" :class="look.delta" data-test="vault-history-amount">{{ view.amountText }}</span>
@@ -147,6 +155,11 @@
               </button>
 
               <div v-if="isOpen" :id="`${panelId}-${item.txHash}`" class="glass-tier vault-history__details" data-test="vault-history-details">
+                <div v-if="entry?.dustEvent" class="vault-history__dust t-body-sm">
+                  <span class="g-mono">{{ entry.dustEvent.dustAddress }}</span>
+                  <CopyButton small :value="entry.dustEvent.dustAddress" :label="$t('gerovault.detail.history.copyDust')" />
+                  <span>{{ $t(entry.dustEvent.kind === 'dust_registered' ? 'gerovault.dust.sheet.locked' : 'gerovault.dust.sheet.released') }} · {{ adaAmount(entry.dustEvent.mappingLovelace, t) }}</span>
+                </div>
                 <!-- Not read on this device: the id below is all that is known, and nothing is guessed. -->
                 <GNote v-if="!entry" icon="mdi-information-outline" role="status" data-test="vault-history-unread">
                   {{ $t(view.kind === 'reading' ? 'gerovault.history.reading' : 'gerovault.history.unread') }}
@@ -222,16 +235,20 @@
                       {{ $t('gerovault.proposals.preparedBy', { name: displayLabel(proposal.preparedBy.label) }) }}
                     </dd>
                     <dd v-if="proposal.signed.length > 0" class="t-caption">
-                      {{ $t('gerovault.history.signedBy') }}
-                      <span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span>
+                      <i18n-t keypath="gerovault.history.signedByNames">
+                        <template #names><span data-test="vault-history-signers">{{ proposal.signed.map(ownerName).join(', ') }}</span></template>
+                      </i18n-t>
                       <template v-if="ownerCount > 0"> · {{ signedCountText(proposal) }}</template>
                     </dd>
                   </div>
                 </dl>
 
+                <!-- What the vault paid out was signed by its owners; a deposit is anyone's text. -->
+                <PublicMessage :lines="entry?.publicMessage" :context="look.direction === 'to' ? 'sent' : 'history'" />
                 <!-- The owners' notes on this transaction (GV-114), a deposit's included. -->
                 <VaultHistoryNotes
-                  :notes="notes.get(item.txHash.toLowerCase()) ?? []"
+                  :key="`${walletId}:${vaultId}:${item.txHash}`"
+                  :notes="comments"
                   :tx-hash="item.txHash.toLowerCase()"
                   :wallet-id="walletId"
                   :vault-id="vaultId"
@@ -291,6 +308,8 @@
 </template>
 
 <script setup lang="ts">
+import CopyButton from '@/shared/components/CopyButton.vue';
+import PublicMessage from '@/shared/components/PublicMessage.vue';
 import { computed, getCurrentScope, nextTick, onScopeDispose, ref, useId, watch, type ComponentPublicInstance } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -306,6 +325,7 @@ import type { ChainReadState } from '@/modules/gerovault/detail/useVaultChain';
 import { GEROVAULT_PROPOSAL_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import VaultAssetIcon from '@/modules/gerovault/assets/VaultAssetIcon.vue';
 import VaultHistoryNotes from '@/modules/gerovault/history/VaultHistoryNotes.vue';
+import { metadataPreview } from '@/modules/gerovault/history/transactionMetadata';
 import type { NoteView } from '@/modules/gerovault/proposals/proposalClient';
 import { exactQuantityText } from '@/modules/gerovault/assets/assetDisplay';
 import { useVaultAssetMeta } from '@/modules/gerovault/assets/vaultAssetMeta';
@@ -441,7 +461,9 @@ const rows = computed(() => props.entries.map(item => {
   const entry = props.ledger.get(hash);
   const proposal = props.proposals.get(hash);
   const view = historyRow(item, entry, props.reading.has(hash), proposal, props.names, t);
-  return { item, entry, proposal, view, look: lookOf(view, entry), isOpen: props.open === item.txHash };
+  const comments = props.notes.get(hash) ?? [];
+  const metadata = metadataPreview(proposal, comments);
+  return { item, entry, proposal, comments, metadata, view, look: lookOf(view, entry), isOpen: props.open === item.txHash };
 }));
 type Row = (typeof rows.value)[number];
 
@@ -530,7 +552,7 @@ const statusOf = (item: VaultHistoryEntry) => historyStatus(item.blockHeight, pr
 function signedCountText(proposal: HistoryProposal): string {
   return props.ownerCount > 0 ? t('gerovault.history.signedOf', { n: proposal.signed.length, total: props.ownerCount }) : '';
 }
-const signedByText = (proposal: HistoryProposal): string => `${t('gerovault.history.signedBy')} ${proposal.signed.map(props.ownerName).join(', ')}`;
+const signedByText = (proposal: HistoryProposal): string => t('gerovault.history.signedByNames', { names: proposal.signed.map(props.ownerName).join(', ') });
 
 const proposalTo = (proposalId: string) => ({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: props.vaultId, proposalId } });
 
@@ -852,6 +874,7 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
   gap: var(--g-s-1) var(--g-s-2);
   min-width: 0;
 }
+.vault-history__metadata,
 .vault-history__party-line {
   min-width: 0;
   overflow: hidden;
@@ -1135,4 +1158,14 @@ watch(() => [props.open, props.entries.length] as const, async ([open]) => {
     padding: var(--g-s-2) var(--g-s-3);
   }
 }
+.vault-history__dust {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  color: var(--g-text-1);
+  overflow-wrap: anywhere;
+}
+.vault-history__dust .g-mono { flex: 1 1 20rem; min-width: 0; }
+.vault-history__dust > span:last-child { flex-basis: 100%; color: var(--g-text-2); }
 </style>

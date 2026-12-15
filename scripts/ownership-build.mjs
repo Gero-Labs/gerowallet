@@ -1,6 +1,6 @@
 // Wallet-owned CPU worker entry. Review any change before updating this pin
 // and runtimeIntegrity.ts. Both the build and the standalone ZIP gate use it.
-export const OWNERSHIP_GUARD_SHA256 = '5eb28a74e138210d44b9a4e7315f635d42db17e335b8ba9d74be82bafaa3e5fd';
+export const OWNERSHIP_GUARD_SHA256 = 'e6b0ca7fed522f61b3278f8ae6ee9194222b1c1bf28d241d611333cdc6080df9';
 
 // Build availability only. Each account must still opt in.
 // Keep the same defaults for Vite, the MV3 manifest and the independent ZIP check.

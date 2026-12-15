@@ -58,6 +58,7 @@
         :token-in="resolvedTokenIn"
         :token-out="resolvedTokenOut"
         :locale="widgetLocale"
+        :theme="widgetTheme"
       />
 
       <!-- Keystone QR sign dialog — the SAME component + wiring SwapSheet.vue uses
@@ -176,6 +177,8 @@ import { confirmTokenDecimals, TokenDecimalsError } from '@/shared/utils/verifie
 import { useSwapTokenResolver, buildHeldBalanceMap } from '../composables/useSwapTokenResolver';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import { refreshSwapTokensIfStale } from '../swapTokenRefresh';
+import { swapWidgetLocale } from '../swapWidgetLocale';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { getTokenByUnit, marketTokensRef } from '@/modules/market/composables/useMarketData';
 import { resolveAsset, resolvePaymentKeyHash } from '@/shared/utils/resolver';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -192,6 +195,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
 import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
 import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 interface Props {
   tokenIn?: string;
@@ -496,9 +500,11 @@ const canMerge = computed(() =>
 const mergeOffered = computed(() => mergeNeeded.value && canMerge.value);
 // The drawer holds the offer and then the merge landing: named for the merge, it fits both.
 const mergeDrawerLabel = computed(() => String(i18n.t('swap.mergeTitle')));
-// The widget renders its own copy (issue 1591): hand it the wallet's language
-// ('us' | 'de' | 'es'; the widget maps 'us' to English), and follow a change.
-const widgetLocale = computed(() => i18n.locale);
+// The widget renders its own copy (issue 1591): hand it the wallet's language where it
+// ships one, else English (swapWidgetLocale.ts), and follow a change.
+const widgetLocale = computed(() => swapWidgetLocale(i18n.locale));
+// Change the custom element's palette in place, preserving the pair, amount and open sheet.
+const widgetTheme = computed(() => JSON.stringify({ mode: resolvedTheme.value }));
 
 function swapUtxos(): Cardano.Utxo[] {
   return paymentUtxos((walletStore.utxos ?? []) as Cardano.Utxo[], walletStore.collateral as Cardano.Utxo | null | undefined, walletStore.transactions);
@@ -778,6 +784,7 @@ function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
   const detail = widgetPayload(e);
+  trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
   registerSwapForAlerts(detail);
 }
@@ -962,7 +969,25 @@ watch(network, async (value) => {
 /* Let the widget fill (and be bounded by) our height in the height-constrained
    contexts so its internal body scrolls and the swap CTA stays pinned. In 'page'
    context we leave the element at natural height (the page itself scrolls). */
-.gero-swap-embed > gero-swap { display: block; }
+.gero-swap-embed > gero-swap {
+  display: block;
+  --gero-font-family: var(--g-font-ui);
+  --gero-accent: var(--g-accent);
+  --gero-on-accent: var(--g-on-accent);
+  --gero-text: var(--g-text-1);
+  --gero-secondary: var(--g-text-2);
+  --gero-muted: var(--g-text-3);
+  --gero-bg: var(--g-surface);
+  --gero-surface: var(--g-glass-overlay-fill);
+  --gero-panel: var(--g-glass-popover-fill);
+  --gero-logo-plate: var(--g-logo-plate);
+  --gero-line: var(--g-hairline-2);
+  --gero-sheen: var(--g-glass-liquid-sheen);
+  --gero-shadow: var(--g-shadow-glass);
+  --gero-warning: var(--g-warning);
+  --gero-error: var(--g-error);
+  --gero-success: var(--g-success);
+}
 .gero-swap-embed--dialog > gero-swap,
 .gero-swap-embed--sidepanel > gero-swap { height: 100%; min-height: 0; }
 

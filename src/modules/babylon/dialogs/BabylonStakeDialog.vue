@@ -35,7 +35,7 @@
             <span class="bab-provider__text">
               <span class="bab-provider__name">{{ props.selectedProvider.description.moniker || $t('babylon.unknownProvider') }}</span>
               <span class="t-caption">
-                {{ $t('babylon.commission') }}:
+                {{ $t('common.labelColon', { label: $t('babylon.commission') }) }}
                 <span class="g-num" :style="{ color: commissionColor(props.selectedProvider.commission) }">
                   {{ formatCommission(props.selectedProvider.commission) }}
                 </span>
@@ -60,7 +60,7 @@
             </span>
             <span v-if="amountError" class="bab-field__error">{{ amountError }}</span>
             <span v-else class="t-caption g-num">
-              {{ $t('babylon.minStake') }} {{ formatBtc(props.params?.min_staking_amount ?? 0) }} · {{ $t('babylon.maxStake') }} {{ formatBtc(props.params?.max_staking_amount ?? 0) }} BTC
+              {{ $t('babylon.stakeAmountRange', { min: formatBtc(props.params?.min_staking_amount ?? 0), max: formatBtc(props.params?.max_staking_amount ?? 0) }) }}
             </span>
           </label>
 
@@ -87,8 +87,8 @@
               class="bab-slider"
             />
             <span class="bab-slider__ends t-caption g-num">
-              <span>{{ formatInt(props.params?.min_staking_time) }} {{ $t('babylon.blocks') }}</span>
-              <span>{{ formatInt(props.params?.max_staking_time) }} {{ $t('babylon.blocks') }}</span>
+              <span>{{ $t('babylon.blocksCount', { count: formatInt(props.params?.min_staking_time) }) }}</span>
+              <span>{{ $t('babylon.blocksCount', { count: formatInt(props.params?.max_staking_time) }) }}</span>
             </span>
           </div>
         </div>
@@ -481,7 +481,7 @@ async function confirmStake() {
     successTxId.value = response.data.txId;
     txStatus.value = {
       type: 'success',
-      message: `${t('babylon.stakeDialog.stakeSuccess')} ${response.data.txId.slice(0, 16)}…`,
+      message: t('babylon.stakeDialog.stakeSuccessTx', { txId: `${response.data.txId.slice(0, 16)}…` }),
     };
     emit('staked', response.data.txId);
   } catch (error: unknown) {

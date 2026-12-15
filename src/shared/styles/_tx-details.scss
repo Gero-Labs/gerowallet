@@ -81,6 +81,11 @@
   color: var(--g-warning);
 }
 
+/* Nothing moved for the wallet's keys: said in words, muted. */
+.tx-hero__amount-value--none {
+  color: var(--g-text-2);
+}
+
 .tx-hero__amount-value--failed {
   color: var(--g-text-3);
   text-decoration: line-through;

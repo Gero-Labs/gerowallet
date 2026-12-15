@@ -28,6 +28,7 @@ import { debugLog } from '@/utils/debug';
 import { DeviceModel } from '@ledgerhq/devices';
 import { signLedgerTransaction } from '@/shared/utils/ledgerSignTransaction';
 import { assertCip113SignAllowed } from '@/shared/utils/cip113SignPreflight';
+import { trackError } from '@/services/usageCounters/trackError';
 import { assertNoVaultSignature } from '@/shared/utils/vaultSignGuard';
 import { accountIndexFromKeys, assertAccountIndices, cardanoAccountPath, accountXpub, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { BitcoinHardwareAccount } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -42,6 +43,13 @@ const ledgerChainId = (network: NetworkInfo): Cardano.ChainId => ({
   networkId: network.networkId as Cardano.NetworkId,
   networkMagic: network.networkParams.networkMagic,
 });
+
+/** The device's status when the owner rejected on the device: 0x6985 on Cardano app 8, 0x6E09 on app 7. */
+const LEDGER_REJECTED_ON_DEVICE: ReadonlySet<number> = new Set([0x6985, 0x6E09]);
+
+/** No Ledger was found or picked (`wallet.ledgerNoDevice`). */
+const isLedgerNoDeviceMessage = (message: string | undefined): boolean =>
+  !!message && (message.includes('No device selected') || message.includes('device not found'));
 
 const timeout = (ms: number, message: string) => {
   return new Promise((_, reject) => {
@@ -689,7 +697,7 @@ export default {
     if (message?.includes('NetworkError') || message?.includes('Unable to reset the device')) {
       return { message: t('wallet.ledgerConnectionError'), recognized: true };
     }
-    if (message?.includes('No device selected') || message?.includes('device not found')) {
+    if (isLedgerNoDeviceMessage(message)) {
       return { message: t('wallet.ledgerNoDevice'), recognized: true };
     }
     // "Must be handling a user gesture to show a permission request": the Ledger may well be
@@ -711,7 +719,23 @@ export default {
     return { message: message || t('wallet.ledgerSigningFailed'), recognized: false };
   },
 
+  /**
+   * Counts a Ledger failure by code only, never its message: the device answering with a refusal
+   * (locked, wrong app, version, data it will not sign) is `hw_refused`, no Ledger found or picked
+   * is `hw_not_found`. The owner rejecting on the device is their choice, not a failure: not counted.
+   */
+  countLedgerFailure(e: unknown): void {
+    const device = this.ledgerDeviceStatus(e);
+    if (device) {
+      if (!LEDGER_REJECTED_ON_DEVICE.has(device.code)) trackError('hw_refused');
+      return;
+    }
+    const message = (e as { message?: unknown } | null | undefined)?.message;
+    if (isLedgerNoDeviceMessage(typeof message === 'string' ? message : undefined)) trackError('hw_not_found');
+  },
+
   ledgerErrorHandling(e: unknown) {
+    this.countLedgerFailure(e);
     const { message, recognized } = this.classifyLedgerError(e);
     if (recognized) {
       snackbar.setError(message);

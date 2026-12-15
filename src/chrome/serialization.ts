@@ -233,7 +233,9 @@ export function buildBaseAddress(networkId: Cardano.NetworkId, paymentKeyHash: H
  * returning other users' holdings. `listed` and `listed-other` are the same pair for the
  * Gero NFT market's listing contract: a UTxO at the listing script, under this wallet's
  * stake key or under someone else's. `listed` is only a candidate: whether it really is the
- * user's own listing is decided from its datum (nftMarket/ownListings.ts).
+ * user's own listing is decided from its datum (nftMarket/ownListings.ts). `dapp-staked` and
+ * `dapp-staked-other` are the same pair for an allowlisted dApp staking contract
+ * (dappStakingDeployments.ts): display only, never spendable.
  */
 export type UtxoPartition =
   | 'spendable'
@@ -241,12 +243,14 @@ export type UtxoPartition =
   | 'programmable-other'
   | 'listed'
   | 'listed-other'
+  | 'dapp-staked'
+  | 'dapp-staked-other'
   | 'foreign';
 
 /**
- * Classify a UTxO's address for the CIP-113 and Gero-listing partitions, kept standalone so the
- * security-critical branches are directly testable: a mistake either exposes a locked token or
- * a listed NFT to spending, or makes ordinary funds invisible and unspendable.
+ * Classify a UTxO's address for the CIP-113, Gero-listing and dApp-staking partitions, kept
+ * standalone so the security-critical branches are directly testable: a mistake either exposes a
+ * locked token or a listed NFT to spending, or makes ordinary funds invisible and unspendable.
  *
  * Order matters — the spendable checks run first, including keeping non-base and
  * unparseable addresses spendable, so nothing spendable can be demoted by the
@@ -268,6 +272,14 @@ export type UtxoPartition =
  *        a different reward address that gero-sync never returns for this wallet, and is not
  *        this wallet's to show or to subtract from its balance. Unlike the CIP-113 owner set,
  *        which accepts payment keys too. Empty (the default) recognises no listing as own.
+ * @param dappStakingScriptHashes the payment script hashes of the allowlisted dApp staking
+ *        contracts on this network (dappStakingDeployments.ts, re-validated in networks.ts).
+ *        Checked after the CIP-113 and listed branches, so a hash on either of those lists keeps
+ *        that meaning. Empty (the default) disables the branch.
+ * @param dappStakingOwnerCredentials what counts as "own stake" for the dApp staking branch:
+ *        the wallet's STAKE key credential only, as for listings. A staking UTxO under any other
+ *        stake key is `dapp-staked-other`. This decides the partition only: what is shown is
+ *        decided by the proof token (reduceDappStaked). Empty (the default) recognises none.
  */
 export function classifyUtxoAddress(
   address: string,
@@ -276,13 +288,18 @@ export function classifyUtxoAddress(
   programmableOwnerCredentials: Set<string>,
   listedScriptHashes: Set<string> = new Set<string>(),
   listedOwnerCredentials: Set<string> = new Set<string>(),
+  dappStakingScriptHashes: Set<string> = new Set<string>(),
+  dappStakingOwnerCredentials: Set<string> = new Set<string>(),
 ): UtxoPartition {
   // With CIP-113 or the listing contract configured, walletBg sends an empty `credentials`
   // list so gero-sync stops pre-filtering by payment credential — which makes these fallbacks
   // the only gate, so it fails closed. With the gate shut (a network not allowlisted or without
   // a deployment) the server-side filter stays on and this stays permissive, so an
   // enterprise-address wallet keeps seeing its own non-base UTxOs.
-  const gateActive = programmableBaseScriptHashes.size > 0 || listedScriptHashes.size > 0;
+  const gateActive =
+    programmableBaseScriptHashes.size > 0 ||
+    listedScriptHashes.size > 0 ||
+    dappStakingScriptHashes.size > 0;
 
   let parsed: Cardano.Address | undefined;
   let baseAddr: Cardano.BaseAddress | undefined;
@@ -331,6 +348,21 @@ export function classifyUtxoAddress(
     }
     // The listing script under someone else's stake key — somebody else's listing.
     return 'listed-other';
+  }
+
+  if (
+    paymentCred.type === Cardano.CredentialType.ScriptHash &&
+    dappStakingScriptHashes.has(paymentCred.hash)
+  ) {
+    const stakeCred = baseAddr.getStakeCredential();
+    if (
+      stakeCred?.type === Cardano.CredentialType.KeyHash &&
+      dappStakingOwnerCredentials.has(stakeCred.hash)
+    ) {
+      return 'dapp-staked';
+    }
+    // The staking script under someone else's stake key.
+    return 'dapp-staked-other';
   }
 
   return 'foreign';
@@ -1073,6 +1105,34 @@ export function createUtxoStructure(tx: LegacyTxRecord, utxos: Cardano.Utxo[]): 
   };
 }
 
+function outputAmounts(output: SdkLikeOutput): LegacyAmount[] {
+  const amount = [{ unit: 'lovelace', quantity: Number(output.value?.coins ?? output.value) }];
+  output.value?.assets?.forEach((quantity, unit) => {
+    amount.push({ unit, quantity: Number(quantity) });
+  });
+  return amount;
+}
+
+/** Keep backend fields such as data_hash while filling in assets from the body. */
+function storedOutputs(outputs: SdkLikeOutput[], previous: LegacyTxOutput[]): LegacyTxOutput[] {
+  return outputs.map((output, index) => ({
+    ...previous?.[index],
+    output_index: index,
+    address: output.address || previous?.[index]?.address,
+    amount: outputAmounts(output),
+  }));
+}
+
+function decodeForStorage(tx: LegacyTxRecord) {
+  // A serialized transaction starts with a CBOR array. A bare body is a map.
+  if (tx.body || typeof tx.cbor !== 'string' || (parseInt(tx.cbor.slice(0, 2), 16) >> 5) !== 4) return undefined;
+  try {
+    return { value: Serialization.TxCBOR.deserialize(Serialization.TxCBOR(tx.cbor)) };
+  } catch (error) {
+    return { error };
+  }
+}
+
 /**
  * Converts transactions to database schema format
  * Handles various transaction formats including Cardano JS SDK and legacy formats
@@ -1081,70 +1141,28 @@ export function createUtxoStructure(tx: LegacyTxRecord, utxos: Cardano.Utxo[]): 
  * @returns Array of converted transactions ready for database storage
  */
 export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Cardano.Utxo[]): LegacyTxRecord[] {
-  // First pass: build a lookup map of all outputs (txHash#index → amount[])
-  // so that inputs in other transactions can find their native token amounts.
-  // We deserialize CBOR for transactions that have it but no body yet.
+  // Inputs can reference later rows. Decode each raw transaction once while
+  // indexing outputs and reuse the result (including failures) for storage.
   const outputLookup = new Map<string, LegacyAmount[]>();
-  for (const tx of txs) {
+  const decoded = txs.map(tx => {
+    const parsed = decodeForStorage(tx);
     const txHash = tx.tx_hash || tx.id;
-    if (!txHash) continue;
-
-    let outputs: SdkLikeOutput[] | undefined;
-    if (tx.body?.outputs) {
-      outputs = tx.body.outputs;
-    } else if (tx.cbor && !tx.body) {
-      // Skip non-array CBOR (e.g. a bare TxBody)
-      const firstByte = typeof tx.cbor === 'string' ? parseInt(tx.cbor.slice(0, 2), 16) : 0;
-      if ((firstByte >> 5) === 4) {
-        try {
-          const deserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(tx.cbor));
-          outputs = deserialized.body?.outputs;
-        } catch { /* skip */ }
-      }
-    }
-
-    if (outputs) {
-      outputs.forEach((output, index) => {
-        const amount: LegacyAmount[] = [{
-          unit: 'lovelace',
-          quantity: Number(output.value?.coins ?? output.value),
-        }];
-        if (output.value?.assets && output.value.assets.size > 0) {
-          output.value.assets.forEach((qty: bigint, assetId: string) => {
-            amount.push({ unit: assetId, quantity: Number(qty) });
-          });
-        }
-        if (amount.length > 1) {
-          outputLookup.set(`${txHash}#${index}`, amount);
-        }
+    if (txHash) {
+      const outputs = tx.body?.outputs ?? parsed?.value?.body?.outputs;
+      outputs?.forEach((output, index) => {
+        if (output.value?.assets?.size) outputLookup.set(`${txHash}#${index}`, outputAmounts(output));
       });
     }
-  }
+    return parsed;
+  });
 
-  return txs.map(tx => {
+  return txs.map((tx, position) => {
     // Check if this is already a properly formatted transaction with utxo data
     if (tx.id && tx.utxo) {
       // Rebuild outputs from body if available — the sync backend may only include
       // lovelace in utxo.outputs[].amount, missing native tokens
       if (tx.body?.outputs) {
-        tx.utxo.outputs = tx.body.outputs.map((output, index) => {
-          const amount: LegacyAmount[] = [{
-            unit: 'lovelace',
-            quantity: Number(output.value?.coins ?? output.value),
-          }];
-          if (output.value?.assets && output.value.assets.size > 0) {
-            output.value.assets.forEach((qty: bigint, assetId: string) => {
-              amount.push({ unit: assetId, quantity: Number(qty) });
-            });
-          }
-          const existing = tx.utxo?.outputs?.[index] || {};
-          return {
-            ...existing,
-            output_index: index,
-            address: output.address || existing.address,
-            amount,
-          };
-        });
+        tx.utxo.outputs = storedOutputs(tx.body.outputs, tx.utxo.outputs);
       }
       return tx;
     }
@@ -1164,25 +1182,7 @@ export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Card
       // The sync backend may only send lovelace in utxo.outputs[].amount
       const utxo = tx.utxo || { inputs: [], outputs: [] };
       if (tx.body.outputs) {
-        utxo.outputs = tx.body.outputs.map((output, index) => {
-          const amount: LegacyAmount[] = [{
-            unit: 'lovelace',
-            quantity: Number(output.value?.coins ?? output.value),
-          }];
-          if (output.value?.assets && output.value.assets.size > 0) {
-            output.value.assets.forEach((qty: bigint, assetId: string) => {
-              amount.push({ unit: assetId, quantity: Number(qty) });
-            });
-          }
-          // Preserve existing output fields (address, data_hash, etc.) if available
-          const existing = tx.utxo?.outputs?.[index] || {};
-          return {
-            ...existing,
-            output_index: index,
-            address: output.address || existing.address,
-            amount,
-          };
-        });
+        utxo.outputs = storedOutputs(tx.body.outputs, utxo.outputs);
       }
       return {
         ...tx,
@@ -1193,19 +1193,14 @@ export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Card
 
     // Check if this is a raw transaction with CBOR that needs full conversion
     if (tx.cbor && !tx.body) {
-      // Cardano Tx CBOR is a top-level array (major type 4). A bare TxBody is
-      // a map (major type 5). Skip those silently —
-      // they will be stored as-is and the UI guards via isCardanoTx.
-      const firstByte = typeof tx.cbor === 'string' ? parseInt(tx.cbor.slice(0, 2), 16) : 0;
-      const majorType = firstByte >> 5;
-      if (majorType !== 4) {
+      const parsed = decoded[position];
+      if (!parsed) {
         const txId = tx.tx_hash || tx.hash || 'unknown_' + Date.now();
         return { ...tx, id: txId };
       }
       try {
-        // Use the already imported Serialization from the top of the file
-        // Deserialize the transaction
-        const txDeserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(tx.cbor));
+        if ('error' in parsed) throw parsed.error;
+        const txDeserialized = parsed.value;
         const txId = tx.tx_hash || Serialization.Transaction.fromCore(txDeserialized).getId();
 
         // Rebuild UTxO structure from deserialized body to include native tokens
@@ -1216,24 +1211,7 @@ export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Card
 
         // Rebuild outputs from CBOR body
         if (txDeserialized.body?.outputs) {
-          utxo.outputs = txDeserialized.body.outputs.map((output, index) => {
-            const amount: LegacyAmount[] = [{
-              unit: 'lovelace',
-              quantity: Number(output.value?.coins ?? output.value),
-            }];
-            if (output.value?.assets && output.value.assets.size > 0) {
-              output.value.assets.forEach((qty: bigint, assetId: string) => {
-                amount.push({ unit: assetId, quantity: Number(qty) });
-              });
-            }
-            const existing = tx.utxo?.outputs?.[index] || {};
-            return {
-              ...existing,
-              output_index: index,
-              address: output.address || existing.address,
-              amount,
-            };
-          });
+          utxo.outputs = storedOutputs(txDeserialized.body.outputs, utxo.outputs);
         }
 
         // Enrich inputs with native tokens from the output lookup map

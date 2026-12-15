@@ -1,4 +1,4 @@
-import { coin_type, Key, Keys, purpose } from '@/models/types';
+import { Key, Keys } from '@/models/types';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { hdPathToArray, toStakeAddress, getPublicKey } from '@/chrome/serialization';
 import TrezorConnect from '@trezor/connect-webextension';
@@ -37,7 +37,8 @@ import { bip32PathToString, txToTrezor } from '@/shared/utils/trezorTxMapping';
 import { solanaAccountPath } from '@/chains/solana/solanaPaths';
 import { solanaDeviceAccount, type SolanaDeviceAccount } from '@/chains/solana/solanaHardwarePolicy';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
-import { accountIndexFromKeys, assertAccountIndices, cardanoAccountPath, accountXpub, type AccountXpub } from '@/shared/utils/walletAccount';
+import { accountIndexFromKeys, assertAccountIndices, cardanoAccountPath, accountXpub } from '@/shared/utils/walletAccount';
+import { isTrezorDerivationType, type TrezorDerivationAccounts, type TrezorDerivationType } from '@/shared/utils/trezorDerivation';
 import { assertMultisigPathsAllowed, assertNoVaultSignature } from '@/shared/utils/vaultSignGuard';
 
 /**
@@ -130,14 +131,6 @@ const isMultiSig = (tx: Omit<Trezor.CardanoSignTransaction, 'signingMode'>): boo
 };
 
 /**
- * Map derivation type from TrezorConfig to Trezor PROTO format
- */
-const mapDerivationType = (derivationType: number): number => {
-  // Map derivation types - typically 0 for ICARUS, 1 for LEDGER, 2 for ICARUS_TREZOR
-  return derivationType;
-};
-
-/**
  * Transform transport errors to proper error types
  */
 const transportTypedError = (error: unknown): Error => {
@@ -153,9 +146,6 @@ const transportTypedError = (error: unknown): Error => {
 
 export default {
   initialized: false,
-  trezorConfig: {
-    derivationType: PROTO.CardanoDerivationType.ICARUS_TREZOR
-  },
 
   /**
    * Initialize TrezorConnect (lazy initialization)
@@ -196,91 +186,42 @@ export default {
   },
 
   /**
-   * Get extended public key for an account
-   * Returns in Bech32 format (xpub1...) compatible with Gero Wallet
+   * Pair Cardano accounts: one bundled request for every index and every derivation type
+   * asked, so the user approves the export once (issue 1495: pairing asks for all three
+   * types and keeps the one with history; a later scan, or accounts added to a paired
+   * wallet, ask for that wallet's type only).
    */
-  async getXpub(path: string): Promise<{
+  async getCardanoAccounts(accountIndices: number[], derivationTypes: readonly TrezorDerivationType[]): Promise<{
     productName: string;
     btSupported: boolean;
-    hwPublicKey: string;
-    keys: Array<{ chainCode: string; path: string; publicKey: string }>;
-  }> {
-    await this.init();
-
-    try {
-      // Extract account index from path (e.g., "m/1852'/1815'/0'" -> 0)
-      const pathParts = path.split('/');
-      const accountIndex = parseInt(pathParts[3].replace(/'/g, ""));
-
-      // Get device name
-      const features: Trezor.Features = await this.getDeviceInfo();
-      const deviceName = features['label'] || 'Trezor';
-      const model = features['model'];
-
-      // Get public key from Trezor. It follows getFeatures, so it can meet that call's popup closing (issue 1653).
-      const res = await callAfterPopup(() => TrezorConnect.cardanoGetPublicKey({
-        path: `m/${purpose.hdwallet}'/${coin_type.cardano}'/${accountIndex}'`,
-        showOnTrezor: false, // Don't show on device during pairing
-      } as Trezor.CardanoGetPublicKey));
-
-      if (!res.success) {
-        const errorMessage = connectError(res).message || 'Failed to get Trezor public key';
-        throw new Error(errorMessage);
-      }
-
-      if (!res.payload?.node || !/^[0-9a-f]{128}$/i.test(res.payload.xpub)) {
-        throw new Error('Trezor returned an incomplete public key. Please try again.');
-      }
-      const chainCode = res.payload.node.chain_code;
-      const publicKey = res.payload.node.public_key;
-      // Connect 10: `publicKey` is the raw 32-byte key; the extended key is `xpub`.
-      const bip32PublicKeyHex = res.payload.xpub;
-      const bip32PublicKeyBytes = Buffer.from(bip32PublicKeyHex, 'hex');
-      const words = bech32.toWords(bip32PublicKeyBytes);
-      const hwPublicKey = bech32.encode('xpub', words, 1023);
-
-      return {
-        productName: deviceName,
-        btSupported: model.toLowerCase() === 'safe 7',
-        hwPublicKey,
-        keys: [{
-          chainCode,
-          path,
-          publicKey,
-        }]
-      };
-    } catch (error) {
-      console.error('[TREZOR] Failed to get public key:', error);
-      throw error;
-    }
-  },
-
-  /**
-   * Pair several Cardano accounts at once: one bundled request, so the user
-   * approves the export once however many accounts are asked for.
-   */
-  async getAccountXpubs(accountIndices: number[]): Promise<{
-    productName: string;
-    btSupported: boolean;
-    accounts: AccountXpub[];
+    derivations: TrezorDerivationAccounts[];
   }> {
     await this.init();
     const paths = assertAccountIndices(accountIndices).map(cardanoAccountPath);
+    const types = [...new Set(derivationTypes)];
+    if (types.length === 0 || !types.every(isTrezorDerivationType)) {
+      throw new Error('Unknown Trezor derivation type');
+    }
+    const asked = types.flatMap((derivationType) => paths.map((path) => ({ path, derivationType })));
     const features: Trezor.Features = await this.getDeviceInfo();
     // It follows getFeatures, so it can meet that call's popup closing (issue 1653).
     const res = await callAfterPopup(() => TrezorConnect.cardanoGetPublicKey({
-      bundle: paths.map((path) => ({ path, showOnTrezor: false })),
+      bundle: asked.map(({ path, derivationType }) => ({ path, showOnTrezor: false, derivationType })),
     } as unknown as Trezor.BundledParams<Trezor.CardanoGetPublicKey>));
     if (!res.success) {
       throw new Error(connectError(res).message || 'Failed to get Trezor public keys');
     }
-    if (res.payload.length !== paths.length || !res.payload.every((key) => key?.node)) {
+    if (res.payload.length !== asked.length || !res.payload.every((key) => key?.node)) {
       throw new Error('Trezor returned an incomplete public key. Please try again.');
     }
+    const accounts = res.payload.map((key, i) => accountXpub(key.node.public_key, key.node.chain_code, asked[i].path));
     return {
       productName: features['label'] || 'Trezor',
       btSupported: features['model'].toLowerCase() === 'safe 7',
-      accounts: res.payload.map((key, i) => accountXpub(key.node.public_key, key.node.chain_code, paths[i])),
+      derivations: types.map((derivationType, t) => ({
+        derivationType,
+        accounts: accounts.slice(t * paths.length, (t + 1) * paths.length),
+      })),
     };
   },
 
@@ -378,8 +319,11 @@ export default {
     isUsb: boolean,
     network: NetworkInfo,
     xPub: string,
+    /** The wallet's own (`trezorDerivationOf`): the device derives every key it signs with by it. */
+    derivationType: TrezorDerivationType,
     originalTxCbor?: string,
   ): Promise<Cardano.Signatures> {
+    if (!isTrezorDerivationType(derivationType)) throw new Error('Unknown Trezor derivation type');
     await this.init();
     // Use original CBOR if provided (for multisig) to preserve exact byte representation
     // This is critical for multisig transactions where another party has already signed the original bytes
@@ -445,11 +389,7 @@ export default {
         ...trezorTxData,
         additionalWitnessRequests,
         signingMode,
-        ...(this.trezorConfig.derivationType
-          ? {
-            derivationType: mapDerivationType(this.trezorConfig.derivationType)
-          }
-          : {})
+        derivationType,
       };
       // The device witnesses every path the request carries (a Plutus one keeps them all, below):
       // none may be a CIP-1854 key other than 0/0, nor 0/0 while a stored vault holds it.
@@ -562,6 +502,8 @@ export default {
     payload: string,
     networkId: number,
     keys: Keys,
+    /** The wallet's own (`trezorDerivationOf`). */
+    derivationType: TrezorDerivationType,
     rewardHeader?: { readonly protocolMagic: number },
   ): Promise<{
     signatureHex: string;
@@ -569,6 +511,7 @@ export default {
     addressFieldHex: string;
   }> {
     await this.init();
+    if (!isTrezorDerivationType(derivationType)) throw new Error('Unknown Trezor derivation type');
 
     try {
       // Normalize address to bech32 for matching against wallet keys
@@ -607,6 +550,7 @@ export default {
         payload,  // Required: hex-encoded payload
         networkId,
         hashPayload: false,  // Don't hash, the payload is already in correct format
+        derivationType,
         ...(rewardHeader ? {
           protocolMagic: rewardHeader.protocolMagic,
           addressParameters: { addressType: PROTO.CardanoAddressType.REWARD, stakingPath: derivationPath },

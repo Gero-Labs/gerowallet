@@ -5,7 +5,7 @@ import { compileCatalogs, compileMessages, readLiteralModule } from './i18n-comp
 describe('production message compiler', () => {
   it('compiles every shipped catalog and push message using production options', async () => {
     const catalogs = await compileCatalogs();
-    expect(Object.keys(catalogs).sort()).toEqual(['de', 'es', 'us']);
+    expect(Object.keys(catalogs).sort()).toEqual(['de', 'es', 'jp', 'us']);
     const counts = Object.values(catalogs).map(catalog => catalog.count);
     expect(counts.every(count => count > 5500 && count === counts[0])).toBe(true);
     for (const catalog of Object.values(catalogs)) {

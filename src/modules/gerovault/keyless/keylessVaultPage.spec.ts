@@ -210,7 +210,7 @@ describe('the keyless vault page, what it shows and when', () => {
     const record = keylessRecordFor(room, 'proposer', room.proposers[0]);
     const notVerified = await mountPage(record, fakeClient(listing({ room: { available: false, reason: 'not_verified' } })));
     expect(notVerified.wrapper.get('[data-test="keyless-new-request"]').attributes('disabled')).toBeDefined();
-    expect(notVerified.wrapper.get('[data-test="keyless-request-blocked"]').text()).toContain('this device joins the vault’s requests');
+    expect(notVerified.wrapper.get('[data-test="keyless-request-blocked"]').text()).toContain('this device will receive the vault’s requests');
     // On every tab, not only Requests.
     expect(notVerified.wrapper.get('[data-test="keyless-requests-unavailable"]').text()).toBe('gerovault.keyless.page.checkFirst');
     notVerified.wrapper.unmount();

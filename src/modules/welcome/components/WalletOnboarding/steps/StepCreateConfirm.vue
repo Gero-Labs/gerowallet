@@ -66,10 +66,7 @@
           class="mb-1 mt-0"
         >
           <template v-slot:label>
-            <span class="t-body">
-              {{ $t('welcome.iHaveReadTerms') }}
-              <a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a>.
-            </span>
+            <TermsAgreementLabel />
           </template>
         </v-checkbox>
       </v-form>
@@ -146,10 +143,7 @@
           class="mb-1 mt-0"
         >
           <template v-slot:label>
-            <span class="t-body">
-              {{ $t('welcome.iHaveReadTerms') }}
-              <a class="terms-link" @click.stop="openTerms()">{{ $t('navigation.termsOfService') }}</a>.
-            </span>
+            <TermsAgreementLabel />
           </template>
         </v-checkbox>
       </v-form>
@@ -188,6 +182,8 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import TermsAgreementLabel from './TermsAgreementLabel.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface Props {
   network: NetworkInfo;
@@ -239,10 +235,6 @@ const canCreate = computed(() => {
   }
   return passwordFormValid.value;
 });
-
-const openTerms = (): void => {
-  window.open('https://gerowallet.io/legal/terms/', '_blank');
-};
 
 // ========================================================================
 // WALLET CREATION LOGIC — PRESERVED FROM CreateWallet.vue VERBATIM
@@ -390,6 +382,7 @@ const walletCreationStep = async (): Promise<void> => {
       method: MessageTypes.LOGIN,
       data: { wallet },
     });
+    trackWalletReady(props.securityMethod === 'prf' ? 'passkey' : 'create', wallet);
 
     const hasError = response && typeof response === 'object' && 'error' in response;
     if (response && !hasError) {
@@ -447,14 +440,6 @@ const addCreatedAccounts = async (wallet: Wallet | undefined, accounts: AccountX
 
 
 // Terms link
-.terms-link {
-  color: var(--g-accent);
-  text-decoration: none;
-  &:hover {
-    text-decoration: underline;
-  }
-}
-
 // Remove checkbox hover highlight
 :deep(.v-input--checkbox) {
   .v-input--selection-controls__ripple {

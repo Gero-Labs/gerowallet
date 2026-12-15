@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
+import { messageData } from '@/shared/utils/cip20Cbor';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock('axios', () => ({
@@ -24,9 +25,10 @@ const TX = '9'.repeat(64);
 const UTXO = { txHash: TX, outputIndex: 0, address: OWN, lovelace: '100000000' };
 
 /** Real transaction CBOR, as Nexus returns it. */
-function cbor(body: Partial<Cardano.TxBody>): string {
+function cbor(body: Partial<Cardano.TxBody>, auxiliaryData?: Cardano.AuxiliaryData): string {
   const core = {
     id: TX,
+    auxiliaryData,
     body: { inputs: [{ txId: TX, index: 0 }], outputs: [], fee: 200_000n, ...body },
     witness: { signatures: new Map() },
   } as unknown as Cardano.Tx;
@@ -44,6 +46,22 @@ describe('nexusTxApi refuses a built transaction that differs from the request',
     const txCbor = cbor({ outputs: [out(RECIPIENT, 5_000_000n), out(OWN, 94_800_000n)] });
     nexusReturns(txCbor);
     await expect(nexusTxApi.buildTransferTx(transfer, 'Preprod')).resolves.toMatchObject({ tx_cbor: txCbor });
+  });
+
+  it('verifies the public message, its absence, and the hash committed by the transfer', async () => {
+    const outputs = [out(RECIPIENT, 5_000_000n), out(OWN, 94_800_000n)];
+    const request = { ...transfer, metadata: { 674: { msg: ['Deposit'] } } };
+    const data = messageData(['Deposit']);
+    const auxiliaryDataHash = Cardano.computeAuxiliaryDataHash(data);
+    const expected = cbor({ outputs, auxiliaryDataHash }, data);
+    nexusReturns(expected);
+    await expect(nexusTxApi.buildTransferTx(request)).resolves.toMatchObject({ tx_cbor: expected });
+    for (const response of [cbor({ outputs }), cbor({ outputs }, data), cbor({ outputs, auxiliaryDataHash }, messageData(['Other']))]) {
+      nexusReturns(response);
+      await expect(nexusTxApi.buildTransferTx(request)).rejects.toMatchObject({ name: 'TxIntentMismatchError' });
+    }
+    nexusReturns(expected);
+    await expect(nexusTxApi.buildTransferTx(transfer)).rejects.toMatchObject({ name: 'TxIntentMismatchError' });
   });
 
   it('refuses a transfer with an extra output to someone else', async () => {

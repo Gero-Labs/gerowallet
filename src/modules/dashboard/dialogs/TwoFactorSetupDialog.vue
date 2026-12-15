@@ -375,10 +375,10 @@ function renderQRCode() {
       errorCorrectionLevel: 'M',
     },
     backgroundOptions: {
-      color: '#ffffff',
+      color: '#ffffff', // theme-invariant: scanners need the QR on white
     },
     dotsOptions: {
-      color: '#000000',
+      color: '#000000', // theme-invariant: QR modules stay black
       type: 'rounded'
     },
     cornersSquareOptions: {
@@ -571,7 +571,7 @@ function resetForm() {
 
 .qr-code-container {
   padding: 5px;
-  background: white;
+  background: white; /* theme-invariant: scanners need the QR on white */
   border-radius: 8px;
   display: inline-block;
   margin: 0 auto;
@@ -584,21 +584,21 @@ function resetForm() {
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   padding: 12px;
-  background: rgba(245, 245, 245, 0.08);
+  background: var(--g-tint-f5-08);
   border-radius: 8px;
   max-width: 350px;
   margin: 0 auto;
 }
 
 .backup-code-item {
-  background: rgba(0, 0, 0, 0.58);
+  background: var(--g-veil-58);
   padding: 8px;
   border-radius: 4px;
   font-weight: bold;
   text-align: center;
   font-family: monospace;
   font-size: 12px;
-  border: 1px solid rgba(224, 224, 224, 0.42);
+  border: 1px solid var(--g-line-e0-42);
 }
 
 .password-step {

@@ -352,7 +352,7 @@ describe('creating a vault', () => {
     expect(byTest(wrapper, 'create-continue').attributes('disabled')).toBeDefined();
   });
 
-  it('verifies, keeps funding closed, saves, and shows the technical layer on demand', async () => {
+  it('verifies, warns while not everyone is verified, saves, and shows the technical layer on demand', async () => {
     mocks.history.mockResolvedValue([{ txHash: 'ab'.repeat(32), blockHeight: 1, blockTime: 1 }]);
     const { wrapper } = await toCosigners();
     await fillCosigners(wrapper);
@@ -379,8 +379,9 @@ describe('creating a vault', () => {
     await click(wrapper, 'create-number-yes');
     expect(wrapper.text()).toContain('gerovault.create.holders.state.byNumber');
     expect(wrapper.text()).toContain('gerovault.create.holders.progress {"verified":1,"total":2}');
-    expect(byTest(wrapper, 'create-fund').attributes('disabled')).toBeDefined();
+    // Not everyone is verified: a warning, and Save is still offered (anyone can fund a vault).
     expect(wrapper.text()).toContain('gerovault.create.funding.closed');
+    expect(byTest(wrapper, 'create-funding-save').exists()).toBe(true);
 
     // The technical layer: the full vault id and the scripts.
     expect(byTest(wrapper, 'create-vault-details').exists()).toBe(false);

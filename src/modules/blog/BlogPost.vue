@@ -30,7 +30,7 @@
 
           <template v-else>
             <p class="t-caption g-num post-meta">
-              {{ formatDate(post.publishDate) }} · {{ post.readingTime }} {{ $t('blog.minRead') }}
+              {{ formatDate(post.publishDate) }} · {{ $t('blog.minReadCount', { minutes: post.readingTime }) }}
             </p>
             <h1 class="t-display post-title">{{ post.title }}</h1>
 

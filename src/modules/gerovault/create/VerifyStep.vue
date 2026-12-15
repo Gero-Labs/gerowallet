@@ -142,9 +142,10 @@
       </ul>
     </section>
 
-    <!-- Funding waits for the library's gate, whatever the amount. -->
+    <!-- Anyone can fund a vault (decided 8 Dec 2026): before everyone is verified, a warning says what
+         verifying protects against, and Save and Fund vault stay available. -->
     <div class="verify-step__funding">
-      <GNote v-if="!fundingOpen" icon="mdi-lock-outline" role="status" data-test="create-funding-closed">
+      <GNote v-if="!fundingOpen" icon="mdi-alert-outline" role="status" data-test="create-funding-closed">
         {{ $t('gerovault.create.funding.closed') }}
         <template v-if="devicesKey">{{ $t(devicesKey) }}</template>
       </GNote>
@@ -152,10 +153,10 @@
       <p v-else class="t-body-sm gvc-muted" role="status" data-test="create-funding-open">
         {{ saved ? $t('gerovault.create.funding.open') : $t('gerovault.create.funding.saveFirst') }}
       </p>
-      <GButton v-if="fundingOpen && !saved" tier="primary" :loading="flow.saving.value" data-test="create-funding-save" @click="flow.save()">
+      <GButton v-if="!saved" tier="primary" :loading="flow.saving.value" data-test="create-funding-save" @click="flow.save()">
         {{ $t('gerovault.create.save') }}
       </GButton>
-      <GButton v-else tier="secondary" :disabled="!fundingOpen || !saved" data-test="create-fund" :to="saved && fundingOpen ? vaultRoute : undefined">
+      <GButton v-else tier="secondary" data-test="create-fund" :to="vaultRoute">
         {{ $t('gerovault.create.funding.fund') }}
       </GButton>
     </div>

@@ -155,6 +155,15 @@ describe('side-panel Send to a vault whose deposits are off', () => {
     expect(wrapper.findComponent(VaultDepositNote).props('block')).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
   });
 
+  it('signs once the user confirms the warning (anyone can deposit)', async () => {
+    const { wrapper, view } = await atConfirm(f.address);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
+    wrapper.findComponent(VaultDepositNote).vm.$emit('confirm', f.id);
+    await view.signAndSubmit();
+    expect(methods()).toEqual([MessageTypes.VERIFY_SPENDING_PASSWORD, MessageTypes.SIGN_TX, MessageTypes.SUBMIT_TX]);
+    expect(view.txSuccess).toBe(true);
+  });
+
   it('signs once the vault\'s funding gate is open', async () => {
     const { view } = await atConfirm(f.address, { verifier: async () => true });
     await view.signAndSubmit();

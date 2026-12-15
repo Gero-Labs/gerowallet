@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import type { VaultBalance } from '@/modules/gerovault/detail/balance';
 import type { VaultHoldings, VaultValueTotals } from './vaultHoldings';
@@ -34,7 +35,7 @@ import VaultAssetsPanel from './VaultAssetsPanel.vue';
 enableAutoUnmount(afterEach);
 
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
-const global = { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) }, stubs: { RouterLink: true } };
+const global = { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) }, components: { 'i18n-t': I18nTStub }, stubs: { RouterLink: true } };
 
 const row = (over: Partial<MarketToken>): MarketToken => ({
   unit: 'lovelace', name: 'Cardano', ticker: 'ADA', img: '', verified: true, price: 0.45, priceAda: 1, priceEur: 0,
@@ -80,7 +81,7 @@ describe('the Assets tab', () => {
     expect(wrapper.findAll('[data-test="vault-assets-unverified"]')).toHaveLength(1);
     // Built in the script, so the real English strings.
     expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('Tokens without a market price are not counted (1).');
-    expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('NFTs are not in the total');
+    expect(wrapper.get('[data-test="vault-assets-not-counted"]').text()).toContain('NFTs are not included in the total');
   });
 
   it('keeps exact amounts and shows no value while prices are down', () => {

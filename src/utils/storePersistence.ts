@@ -76,6 +76,12 @@ export interface StorePersisterOptions {
 /** The longest a bulk read at hydration may hold writes back (hydrateWith's `bulk`). */
 export const BULK_HYDRATE_TIMEOUT_MS = 3_000;
 
+/**
+ * The longest a page waits for its own hydration and store-cache read before it asks the worker for
+ * the fields a snapshot named (adoptBulkRefs). A stalled IndexedDB must not leave a page without them.
+ */
+export const BULK_REFS_WAIT_MS = 10_000;
+
 /** `promise`'s value, or null when it takes longer than `ms` (or fails). */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   return new Promise((resolve) => {
@@ -133,9 +139,31 @@ function hash53(str: string): number {
   return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 }
 
-function fingerprint(scope: string | null, json: string): string {
-  return `${scope ?? ''}|${json.length}|${hash53(json)}`;
+/** Fingerprint of a JSON string alone, for telling a repeated value from a changed one. */
+export function jsonFingerprint(json: string): string {
+  return `${json.length}|${hash53(json)}`;
 }
+
+function fingerprint(scope: string | null, json: string): string {
+  return fingerprintOfContent(scope, jsonFingerprint(json));
+}
+
+function fingerprintOfContent(scope: string | null, content: string): string {
+  return `${scope ?? ''}|${content}`;
+}
+
+/** The jsonFingerprint part of a cache fingerprint (bulkRefs): its content without its scope. */
+export function contentFingerprint(cacheFingerprint: string): string {
+  return cacheFingerprint.split('|').slice(-2).join('|');
+}
+
+/** An entry's fingerprint: as written with it, or worked out for an entry from before that. */
+function entryFingerprint(entry: StoreCacheEntry): string {
+  return typeof entry.fp === 'string' ? entry.fp : fingerprint(entry.scope, entry.json);
+}
+
+/** Stands for a value written in place of the store's own (stand-in, held legacy value). */
+const NOT_THE_STORE_VALUE = Symbol('not the store value');
 
 /** What the private store holds for a store's trusted fields. */
 interface TrustedCopy {
@@ -183,6 +211,16 @@ export class StorePersister {
   private lastCompactJson: string | null = null;
   /** Fingerprint of each bulk field as last written (or hydrated) successfully. */
   private readonly lastBulk = new Map<string, string>();
+  /**
+   * The store's own value that `lastBulk` describes: the object written or hydrated. While the store
+   * still holds that same object, its cached copy is exactly the store's value (bulkRefs). Setters
+   * replace a bulk field's value, never change it in place, which is what makes identity enough.
+   */
+  private readonly lastBulkValue = new Map<string, unknown>();
+  /** Per bulk field, how many values the port has delivered (a page's context; see adoptBulkRefs). */
+  private readonly deliveries = new Map<string, number>();
+  /** Bulk fields whose IndexedDB write has started and not ended. */
+  private readonly bulkWriting = new Set<string>();
   /** Fields set while a hydration is awaiting storage; it must not overwrite them. */
   private readonly hydrationWatchers = new Set<Set<string>>();
   /**
@@ -265,6 +303,109 @@ export class StorePersister {
     this.schedule(immediate ? 0 : this.options.debounceMs ?? 300);
   }
 
+  /**
+   * The bulk fields whose copy in the store cache is exactly the store's current value, each with that
+   * copy's fingerprint. The owner (the worker) names these in its startup snapshot instead of sending
+   * them: the page reads them from the cache (adoptBulkRefs). A field with a write pending, or whose
+   * cached copy is a stand-in or a held legacy value, is left out and goes as a value.
+   */
+  bulkRefs(): Record<string, string> {
+    const refs: Record<string, string> = {};
+    for (const field of this.bulkFields) {
+      const fp = this.lastBulk.get(field);
+      if (fp === undefined || this.bulkDirty.has(field) || this.legacyHeld.has(field) || this.legacyInline.has(field)) continue;
+      if (!this.lastBulkValue.has(field) || !Object.is(this.lastBulkValue.get(field), this.state[field])) continue;
+      refs[field] = fp;
+    }
+    return refs;
+  }
+
+  /**
+   * A page connected before the next flush. A pending value can refer to the
+   * previous cache entry only if its content and wallet scope still match.
+   * Never name an entry that an outstanding write could replace.
+   */
+  matchingBulkRef(field: string, content: string): string | undefined {
+    if (!this.bulkFields.has(field) || this.bulkWriting.has(field)) return undefined;
+    if (this.legacyHeld.has(field) || this.legacyInline.has(field)) return undefined;
+    const fp = this.lastBulk.get(field);
+    if (fp !== fingerprintOfContent(this.scope(), content)) return undefined;
+    const own = this.state[field];
+    return Object.is(this.standInFor(field, own), own) ? fp : undefined;
+  }
+
+  /**
+   * `field` was just set to a value whose JSON has fingerprint `content` (jsonFingerprint). When that is
+   * exactly the cached copy of this session, the new value is taken as that copy and nothing needs
+   * writing: true, and the caller does not mark the field dirty. Login and every block set fields to
+   * what they already were; marking them dirty kept them out of bulkRefs until a write found nothing to
+   * do, and a page opening in that time was sent them whole. False for anything else, a field with a
+   * write pending or under way included.
+   */
+  adoptIfCached(field: string, content: string): boolean {
+    if (this.bulkDirty.has(field) || !this.matchingBulkRef(field, content)) return false;
+    this.lastBulkValue.set(field, this.state[field]);
+    return true;
+  }
+
+  /** A page's port delivered `field`: newer than any cached copy a snapshot named before it. */
+  noteDelivered(field: string): void {
+    if (!this.bulkFields.has(field)) return;
+    this.deliveries.set(field, (this.deliveries.get(field) ?? 0) + 1);
+    this.lastBulkValue.delete(field);
+  }
+
+  /**
+   * On a page: take the bulk fields a snapshot named (`refs`, see bulkRefs) from the store cache. Waits
+   * for `after` (the page's own hydration, which usually holds them already). A field the port
+   * delivered after the snapshot is left alone; that value is newer. Returns the fields that could not
+   * be read with the named fingerprint (the worker wrote a newer copy, or the cache failed): the
+   * caller asks the worker for those. Hydration and the read together get BULK_REFS_WAIT_MS; past
+   * that the fields still wanted count as missing, and a read that answers later is not applied.
+   */
+  async adoptBulkRefs(refs: Record<string, string>, after?: Promise<unknown>): Promise<string[]> {
+    const named = Object.entries(refs).filter(([field, fp]) => this.bulkFields.has(field) && typeof fp === 'string');
+    const seen = new Map(named.map(([field]) => [field, this.deliveries.get(field) ?? 0]));
+    const unchanged = (field: string) => (this.deliveries.get(field) ?? 0) === seen.get(field);
+    const deadline = Date.now() + BULK_REFS_WAIT_MS;
+    // A hydration that fails or does not end: the cache read below decides.
+    if (after) await withTimeout(after, BULK_REFS_WAIT_MS);
+    const wanted = named.filter(([field, fp]) => unchanged(field) && this.heldFingerprint(field) !== fp);
+    if (wanted.length === 0) return [];
+    const left = deadline - Date.now();
+    if (left <= 0) return wanted.map(([field]) => field);
+    const read = this.bulk.read(wanted.map(([field]) => this.bulkKey(field))).catch((error: unknown) => {
+      console.error(`Failed to read cached ${this.options.storeName}:`, error);
+      return null;
+    });
+    const entries = (await withTimeout(read, left)) ?? new Map<string, StoreCacheEntry>();
+    const missing: string[] = [];
+    for (const [field, fp] of wanted) {
+      if (!unchanged(field)) continue;
+      const entry = entries.get(this.bulkKey(field));
+      if (!entry || entryFingerprint(entry) !== fp) {
+        missing.push(field);
+        continue;
+      }
+      try {
+        this.state[field] = JSON.parse(entry.json);
+      } catch (error) {
+        console.error(`Discarding unreadable cached ${this.options.storeName}.${field}:`, error);
+        missing.push(field);
+        continue;
+      }
+      this.lastBulk.set(field, fp);
+      this.lastBulkValue.set(field, this.state[field]);
+    }
+    return missing;
+  }
+
+  /** The fingerprint of the cached copy the store holds for `field`, if it still holds one. */
+  private heldFingerprint(field: string): string | undefined {
+    if (!this.lastBulkValue.has(field) || !Object.is(this.lastBulkValue.get(field), this.state[field])) return undefined;
+    return this.lastBulk.get(field);
+  }
+
   private schedule(delayMs: number): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -317,10 +458,13 @@ export class StorePersister {
       const scope = this.scope();
       const entries: StoreCacheEntry[] = [];
       const pending = new Map<string, string>();
+      const written = new Map<string, unknown>();
       for (const field of bulkFields) {
         // A held legacy value is what the field still is on disk; the store's copy may
         // have been emptied without a setter (clearForWalletSwitch at login).
-        const value = this.legacyHeld.has(field) ? this.legacyHeld.get(field) : this.standInFor(field, this.state[field]);
+        const own = this.state[field];
+        const value = this.legacyHeld.has(field) ? this.legacyHeld.get(field) : this.standInFor(field, own);
+        const stored = this.legacyHeld.has(field) || !Object.is(value, own) ? NOT_THE_STORE_VALUE : own;
         let json: string;
         try {
           json = JSON.stringify(value ?? null, replacer);
@@ -333,16 +477,20 @@ export class StorePersister {
           // Already in IndexedDB as-is, so an inline legacy copy is now redundant.
           this.legacyHeld.delete(field);
           if (this.legacyInline.delete(field)) writeCompact = true;
+          this.lastBulkValue.set(field, stored);
           continue;
         }
-        entries.push({ key: this.bulkKey(field), scope, json, savedAt: Date.now() });
+        entries.push({ key: this.bulkKey(field), scope, json, savedAt: Date.now(), fp });
         pending.set(field, fp);
+        written.set(field, stored);
       }
       if (entries.length > 0) {
+        pending.forEach((_fp, field) => this.bulkWriting.add(field));
         try {
           await this.bulk.write(entries);
           pending.forEach((fp, field) => {
             this.lastBulk.set(field, fp);
+            this.lastBulkValue.set(field, written.get(field));
             // IndexedDB now holds the field, so the old record's copy is no longer the only one.
             this.legacyHeld.delete(field);
             if (this.legacyInline.delete(field)) writeCompact = true;
@@ -352,6 +500,8 @@ export class StorePersister {
           // A field still carried inline takes its latest value there instead.
           if (failedBulk.some((field) => this.legacyInline.has(field))) writeCompact = true;
           console.error(`Failed to persist ${storeName} (${failedBulk.join(', ')}):`, error);
+        } finally {
+          pending.forEach((_fp, field) => this.bulkWriting.delete(field));
         }
       }
     }
@@ -677,11 +827,22 @@ export class StorePersister {
           value = legacy[field];
           fromLegacy.push(field);
         } else if (entry && entry.scope === scope) {
-          try {
-            value = JSON.parse(entry.json);
-            this.lastBulk.set(field, fingerprint(entry.scope, entry.json));
-          } catch (error) {
-            console.error(`Discarding unreadable cached ${storeName}.${field}:`, error);
+          const fp = entryFingerprint(entry);
+          // A field the port already delivered (or a setter wrote) is not read back: on a page
+          // that is a multi-MB parse thrown away. lastBulk then names a copy the store does not
+          // hold; lastBulkValue (left unset, or cleared by noteDelivered) is what says so, so read
+          // the two together (heldFingerprint, bulkRefs), never lastBulk alone.
+          if (!keep(field)) this.lastBulk.set(field, fp);
+          else {
+            try {
+              value = JSON.parse(entry.json);
+              this.lastBulk.set(field, fp);
+              this.state[field] = value;
+              this.lastBulkValue.set(field, this.state[field]);
+              continue;
+            } catch (error) {
+              console.error(`Discarding unreadable cached ${storeName}.${field}:`, error);
+            }
           }
         }
         if (value !== undefined && keep(field)) this.state[field] = value;

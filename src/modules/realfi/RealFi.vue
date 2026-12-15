@@ -488,11 +488,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { formatUsd, formatInt, formatSignedChange } from '@/shared/utils/format';
-import i18n from '@/plugins/i18n';
+import i18n, { getLocaleCode } from '@/plugins/i18n';
 import snackbar from '@/plugins/snackbar';
 import WalletStore from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
@@ -707,7 +708,7 @@ const apyLabel = computed(() => {
   if (Number.isNaN(date.getTime())) return '';
   return t('realfi.apy', {
     rate: p.apyPercent.toFixed(1),
-    date: date.toLocaleDateString(i18n.locale, { dateStyle: 'medium', timeZone: 'UTC' }),
+    date: date.toLocaleDateString(getLocaleCode(i18n.locale), { dateStyle: 'medium', timeZone: 'UTC' }),
   });
 });
 
@@ -815,6 +816,7 @@ const amountMode = ref<'stake' | 'unstake' | null>(null);
 const flow = ref<{ run(req: RealFiBuildRequest): Promise<void> } | null>(null);
 
 function openAmount(mode: 'stake' | 'unstake'): void {
+  if (mode === 'stake') trackUsage({ type: 'feature_open', subject: 'realfi_stake' });
   amountMode.value = mode;
 }
 
@@ -826,7 +828,7 @@ function slotToDate(slot: string | null | undefined): string {
   const tip = currentSlot.value;
   if (!slot || tip === null) return '';
   const at = new Date(Date.now() + (Number(slot) - tip) * 1000);
-  return at.toLocaleString(i18n.locale, { dateStyle: 'medium', timeStyle: 'short' });
+  return at.toLocaleString(getLocaleCode(i18n.locale), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 const unlockDateLabel = computed(() => slotToDate(protocol.value?.nextCooldownSlot));
@@ -939,6 +941,7 @@ function schedulePendingCheck(): void {
 }
 
 function onPlaced(txId: string, kind: RealFiOrderKind): void {
+  if (kind === 'stake') trackUsage({ type: 'feature_done', subject: 'realfi_stake' });
   now.value = Date.now();
   pendingOrders.value = [
     { txId, kind, at: now.value },
@@ -1213,6 +1216,8 @@ function camel(value: string): string {
 }
 
 onMounted(load);
+// Kept alive by RouteContent: each visit to the page is one open.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 </script>
 
 <style lang="scss" scoped>

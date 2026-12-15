@@ -50,10 +50,14 @@ function render(state: { fundingOpen: boolean; saved: boolean }) {
 const byTest = (wrapper: ReturnType<typeof render>['wrapper'], id: string) => wrapper.find(`[data-test="${id}"]`);
 
 describe('the funding row', () => {
-  it('stays closed until every cosigner is verified', () => {
-    const { wrapper } = render({ fundingOpen: false, saved: false });
-    expect(byTest(wrapper, 'create-funding-closed').exists()).toBe(true);
-    expect(byTest(wrapper, 'create-fund').attributes('disabled')).toBeDefined();
+  it('warns before every co-owner is verified, and still offers Save, then Fund vault', async () => {
+    const { wrapper, save } = render({ fundingOpen: false, saved: false });
+    expect(byTest(wrapper, 'create-funding-closed').text()).toContain('gerovault.create.funding.closed');
+    await byTest(wrapper, 'create-funding-save').trigger('click');
+    expect(save).toHaveBeenCalledTimes(1);
+    const saved = render({ fundingOpen: false, saved: true });
+    expect(byTest(saved.wrapper, 'create-funding-closed').exists()).toBe(true);
+    expect([undefined, 'false']).toContain(byTest(saved.wrapper, 'create-fund').attributes('disabled'));
   });
 
   it('asks for the save first once everyone is verified, with Save vault right there', async () => {

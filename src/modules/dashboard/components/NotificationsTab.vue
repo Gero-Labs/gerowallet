@@ -12,7 +12,7 @@
         <v-row no-gutters class="py-2">
           <v-col cols="9" class="text-left">
             <button type="button" class="notify-row__label" :disabled="busy || serverDisabled" @click="browserOn = !browserOn">
-              <h3 style="color: white">{{ $t('notify.browser.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.browser.title') }}</h3>
               <span class="helper my-0">{{ $t('notify.browser.hint') }}</span>
             </button>
             <div class="notify-status mt-1" :class="statusClass">
@@ -42,7 +42,7 @@
         <v-row no-gutters class="py-2" v-if="logged">
           <v-col cols="9" class="text-left">
             <button type="button" class="notify-row__label" :disabled="walletDisabled" @click="walletOn = !walletOn">
-              <h3 style="color: white">{{ $t('notify.wallet.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.wallet.title') }}</h3>
               <span class="helper my-0">{{ walletHint }}</span>
             </button>
             <button
@@ -61,7 +61,7 @@
         <template v-if="logged && walletOn && link">
           <!-- Alert categories (synced) -->
           <div class="text-left pt-2">
-            <h3 style="color: white">{{ $t('notify.categories.title') }}</h3>
+            <h3 style="color: var(--g-text-0)">{{ $t('notify.categories.title') }}</h3>
             <span class="helper my-0">{{ $t('notify.categories.synced') }}</span>
             <div>
               <button type="button" class="notify-types__toggle" :aria-expanded="showTypes ? 'true' : 'false'" @click="showTypes = !showTypes">
@@ -123,7 +123,7 @@
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
               <button type="button" class="notify-row__label" :disabled="busy" @click="setShowAmounts(!synced.showAmounts)">
-                <h3 style="color: white">{{ $t('notify.showAmounts.title') }}</h3>
+                <h3 style="color: var(--g-text-0)">{{ $t('notify.showAmounts.title') }}</h3>
                 <span class="helper my-0">{{ $t('notify.showAmounts.hint') }}</span>
               </button>
             </v-col>
@@ -133,7 +133,7 @@
           </v-row>
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
-              <h3 style="color: white">{{ $t('notify.minAmount.title') }}</h3>
+              <h3 style="color: var(--g-text-0)">{{ $t('notify.minAmount.title') }}</h3>
               <span class="helper my-0">{{ $t('notify.minAmount.hint') }}</span>
             </v-col>
             <v-col cols="3" style="display: flex;">
@@ -161,7 +161,7 @@
           <v-row no-gutters class="py-2">
             <v-col cols="9" class="text-left">
               <button type="button" class="notify-row__label" :disabled="busy" @click="setMuted(!muted)">
-                <h3 style="color: white">{{ $t('notify.mute.title') }}</h3>
+                <h3 style="color: var(--g-text-0)">{{ $t('notify.mute.title') }}</h3>
                 <span class="helper my-0">{{ $t('notify.mute.hint') }}</span>
               </button>
             </v-col>
@@ -175,7 +175,7 @@
         <template v-if="others.length">
           <div class="notify-divider" role="separator"></div>
           <div class="text-left pt-2">
-            <h3 style="color: white">{{ $t('notify.others.title') }}</h3>
+            <h3 style="color: var(--g-text-0)">{{ $t('notify.others.title') }}</h3>
           </div>
           <v-row v-for="w in others" :key="w.id" no-gutters class="py-1">
             <v-col cols="8" class="text-left">

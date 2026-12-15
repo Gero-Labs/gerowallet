@@ -24,7 +24,7 @@
   const sizes = new Map([[cdn + 'ownership-destination.ccs', 101185815]]);
   for (let i = 0; i < 64; i++) sizes.set(cdn + 'ownership.pk.part' + String(i).padStart(4, '0'), i === 63 ? 8998123 : 16777216);
   const allowed = new Set([
-    ...['manifest.json', 'manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
+    ...['key-manifest.json', 'key-manifest.sig', 'chunk-manifest.json', 'chunk-manifest.sig',
       'reclaim-deployment.json', 'ownership.vk', 'ownership.pk.idx.json'].map(name => resolve('../assets/' + name)),
     resolve('proof-destination.wasm'), resolve('msm-worker.js'), resolve('msmworker.wasm'),
     ...sizes.keys(),

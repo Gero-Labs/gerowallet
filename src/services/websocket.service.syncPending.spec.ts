@@ -80,6 +80,49 @@ describe('syncPending: "the list is last session\'s until gero-sync answers"', (
     vi.useRealTimers();
   });
 
+  it('waits for a full manual rebuild to commit, ignoring a keep-alive', async () => {
+    let commit!: () => void;
+    const applied = new Promise<void>(resolve => { commit = resolve; });
+    const { ws, onSync } = open(vi.fn(() => applied));
+    const done = vi.fn();
+    const rebuild = webSocketService.rebuildCardanoHistory().then(done);
+    expect(subscribes(ws).at(-1).lastSyncedBlock).toBe(0);
+    ws.deliver(KEEP_ALIVE);
+    ws.deliver({ type: 'SYNC', transactions: [{ id: 'first' }] });
+    ws.deliver({ type: 'CATCH_UP_COMPLETE', totalTransactions: 1, block: BLOCK });
+    await settle();
+    expect(onSync).toHaveBeenCalledTimes(1);
+    expect(onSync).toHaveBeenCalledWith(expect.objectContaining({ transactions: [{ id: 'first' }] }), expect.any(Function));
+    expect(done).not.toHaveBeenCalled();
+    commit();
+    await rebuild;
+    expect(webSocketService.getLastSyncedBlock()).toBe(BLOCK.height);
+  });
+
+  it.each(['timeout', 'closed', 'error', 'missing batch', 'truncated'])(
+    'does not flush partial manual history on %s',
+    async reason => {
+      const { ws, onSync } = open();
+      const rejected = expect(webSocketService.rebuildCardanoHistory(100)).rejects.toThrow();
+      ws.deliver({ type: 'SYNC', transactions: [{ id: 'partial' }] });
+      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(101);
+      if (reason === 'closed') webSocketService.close();
+      if (reason === 'error') ws.deliver({ type: 'ERROR', code: 'FAILED' });
+      if (reason === 'missing batch') ws.deliver({ type: 'CATCH_UP_COMPLETE', totalTransactions: 2, block: BLOCK });
+      if (reason === 'truncated') ws.deliver({ type: 'CATCH_UP_COMPLETE', totalTransactions: 1, history_truncated: true, block: BLOCK });
+      await rejected;
+      expect(onSync).not.toHaveBeenCalled();
+    }
+  );
+
+  it('propagates storage errors from a manual rebuild', async () => {
+    const { ws } = open(async () => { throw new Error('commit failed'); });
+    const rejected = expect(webSocketService.rebuildCardanoHistory()).rejects.toThrow('commit failed');
+    ws.deliver({ type: 'CATCH_UP_COMPLETE', totalTransactions: 0, block: BLOCK });
+    await rejected;
+    expect(webSocketService.getLastSyncedBlock()).toBe(99);
+  });
+
   it('is armed when the socket opens, before `connecting` drops, and SUBSCRIBE goes out', () => {
     const arm = vi.spyOn(LoadingState, 'setSyncPending');
     const connecting = vi.spyOn(LoadingState, 'setConnecting');

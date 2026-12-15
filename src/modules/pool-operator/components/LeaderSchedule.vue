@@ -80,7 +80,7 @@
             <div class="slot-index">#{{ i + 1 }}</div>
             <div class="slot-info">
               <span class="slot-time">{{ slot.time }}</span>
-              <span class="slot-detail">{{ $t('poolOperator.slot') }} {{ slot.slotInEpoch }}</span>
+              <span class="slot-detail">{{ $t('gerovault.spend.sheet.slot', { slot: slot.slotInEpoch }) }}</span>
             </div>
             <div class="slot-status">
               <template v-if="slot.isPast">
@@ -362,7 +362,7 @@ watch(scheduleView, () => {
 }
 
 .slot-item:last-child { border-bottom: none; }
-.slot-item:hover { background: rgba(255,255,255,0.02); }
+.slot-item:hover { background: var(--g-tint-02); }
 
 .slot-past { opacity: 0.45; }
 .slot-next {

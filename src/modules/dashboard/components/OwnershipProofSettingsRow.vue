@@ -2,7 +2,10 @@
   <v-row v-if="OWNERSHIP_ENABLED" no-gutters class="proof-setting pa-4">
     <v-col cols="9" class="text-left">
       <div class="proof-title">
-        <h3>{{ t('settings.ownership.title') }}</h3>
+        <h3>
+          {{ t('settings.ownership.title') }}
+          <v-icon v-if="isNew" class="proof-new ml-1" color="error" size="x-small" aria-hidden="true">mdi-circle</v-icon>
+        </h3>
         <span class="t-caption">{{ t('settings.ownership.beta') }}</span>
       </div>
       <p v-if="enabled && lastCheck" id="ownership-help" class="proof-last-check t-body-sm mt-1 mb-0" role="status">
@@ -14,11 +17,11 @@
       <p v-if="historyError" class="t-caption mt-1 mb-0 proof-error" role="alert">{{ t('settings.ownership.historyError') }}</p>
       <p v-if="saveError" class="t-caption mt-1 mb-0 proof-error" role="alert">{{ t('settings.ownership.preference') }}</p>
       <div class="d-flex flex-wrap ga-2 mt-2">
-        <GButton v-if="enabled" compact :disabled="busy" @click="open = true">
+        <GButton v-if="enabled" compact :disabled="busy" @click="seen(); open = true">
           <v-icon start size="small">mdi-shield-key-outline</v-icon>
           {{ t(lastCheck ? 'settings.ownership.again' : 'settings.ownership.open') }}
         </GButton>
-        <GButton compact tier="tertiary" class="proof-guide-open" @click="guide = true">
+        <GButton compact tier="tertiary" class="proof-guide-open" @click="seen(); guide = true">
           {{ t('settings.ownership.intro.learn') }}
         </GButton>
       </div>
@@ -50,12 +53,13 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 import {
   isOwnershipEnabled, onOwnershipEnabledChange, recordOwnershipCheck, setOwnershipEnabled,
 } from '@/chains/cardano/ownership/preference';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { isFeatureNew, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import OwnershipProofDialog from './OwnershipProofDialog.vue';
@@ -72,6 +76,14 @@ const open = ref(false);
 const guide = ref(false);
 let unsubscribe: (() => void) | undefined;
 let revision = 0;
+
+// The "new in this release" dot. It goes once the row is used, and when the row leaves
+// the screen: this row is mounted only while its Security tab is open.
+const FEATURE_ID = 'settings.security.ownershipProof';
+const isNew = computed(() => isFeatureNew(FEATURE_ID));
+function seen(): void {
+  if (isNew.value) markFeatureAsSeen(FEATURE_ID);
+}
 
 async function rememberCheck(): Promise<void> {
   if (!enabled.value || !open.value) return;
@@ -106,10 +118,14 @@ onMounted(async () => {
     busy.value = false;
   }
 });
-onBeforeUnmount(() => unsubscribe?.());
+onBeforeUnmount(() => {
+  unsubscribe?.();
+  seen();
+});
 
 async function save(value: boolean): Promise<void> {
   if (busy.value) return;
+  seen();
   const current = revision;
   busy.value = true;
   if (!value) open.value = false;

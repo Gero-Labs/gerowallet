@@ -2,36 +2,47 @@
  * Build-time patch for the Bring cashback SDK (@bringweb3/chrome-extension-kit).
  *
  * The SDK runs inside our content script on every page and inside our service
- * worker, so its trust decisions are ours. Version 1.8.0 makes three that a web
+ * worker, so its trust decisions are ours. Version 1.11.0 makes three that a web
  * page can abuse:
  *
  *   1. The wallet address goes to whatever element has the id
  *      `bringweb3-iframe-<extension id>` (a page can create one), posted with
  *      targetOrigin "*".
- *   2. The content script acts on any window message tagged `from: 'bringweb3'`
- *      without checking who sent it, so a page can drive the bridge: prompt a
- *      login, flip the user's popup opt-out, open tabs.
+ *   2. The content script acts on window messages tagged `from: 'bringweb3'`
+ *      from any Bring origin (or one Bring's server lists), whatever frame sent
+ *      them, so a page that frames a genuine Bring page can drive the bridge:
+ *      prompt a login, flip the user's popup opt-out, open tabs.
  *   3. The worker opens any URL a message names (OPEN_CASHBACK_PAGE) and
  *      navigates the tab to any redirect URL (ACTIVATE).
  *
  * The patch posts the address only to Bring's own iframe, and only with that
- * iframe's https *.bringweb3.io origin as targetOrigin. It acts only on window
- * messages from an https *.bringweb3.io origin (Bring's iframe, or another
- * wallet's Bring popup announcing an activation). OPEN_CASHBACK_PAGE opens only
- * Gero's own cashback page (deep links included) or one of Bring's own https
- * pages, and a redirect must be http(s).
+ * iframe's https *.bringweb3.io or *.bring.network origin as targetOrigin. It
+ * acts only on window messages from an https *.bringweb3.io or *.bring.network
+ * origin: Bring's iframe, or another wallet's Bring popup announcing an
+ * activation. OPEN_CASHBACK_PAGE opens only Gero's own cashback page (deep
+ * links included) or one of Bring's own https pages, and a redirect must be
+ * http(s).
  *
  * The SDK attaches its stored wallet address to every request it makes to
  * Bring's API. While the user has cashback turned off ("Shop & Earn popups"),
  * the stored address reads as absent, so it no longer leaves the device. The
- * worker also stops handing the address over then (src/chrome/bringAddressSharing.ts).
+ * worker also stops handing the address over then
+ * (src/chrome/bringAddressSharing.ts).
  *
- * The SDK is minified, so every edit is a pattern over its 1.8.0 output. A
+ * Since 1.10 the SDK also checks message origins itself, against Bring's own
+ * iframe and an `originAllowlist` its server sends (`/domains`). The patch keeps
+ * its fixed checks on top: what Bring's server lists never widens who may drive
+ * the bridge, and a genuine Bring page framed elsewhere still cannot activate
+ * for us. The SDK's onboarding (a welcome tab on install) runs only when
+ * `onboarding` is passed to bringInitBackground / bringInitContentScript, and
+ * Gero passes neither.
+ *
+ * The SDK is minified, so every edit is a pattern over its 1.11.0 output. A
  * pattern that does not match exactly once FAILS THE BUILD: an upgrade cannot
  * silently drop a patch. The invariants pin the opt-out storage format that
- * src/chrome/bringAddressSharing.ts reads, for the same reason. The `vite` dev server
- * pre-bundles dependencies with esbuild, which skips this hook; the extension
- * bundles (content, background) are always Rollup builds.
+ * src/chrome/bringAddressSharing.ts reads, for the same reason. The `vite` dev
+ * server pre-bundles dependencies with esbuild, which skips this hook; the
+ * extension bundles (content, background) are always Rollup builds.
  */
 
 export const BRING_SDK_MODULE = /[\\/]@bringweb3[\\/]chrome-extension-kit[\\/]dist[\\/]index\.m?js$/;
@@ -43,7 +54,10 @@ export function __geroIsBringOrigin(origin) {
   try {
     const url = new URL(origin);
     if (url.protocol !== 'https:' || url.origin !== origin) return false;
-    return url.hostname === 'bringweb3.io' || url.hostname.endsWith('.bringweb3.io');
+    // Bring is moving from bringweb3.io to bring.network: both are Bring's own.
+    const host = url.hostname;
+    return host === 'bringweb3.io' || host.endsWith('.bringweb3.io')
+      || host === 'bring.network' || host.endsWith('.bring.network');
   } catch {
     return false;
   }
@@ -120,7 +134,7 @@ const HELPERS = [__geroIsBringOrigin, __geroBringFrameOrigin, __geroBringEvent, 
 const ID = '([\\w$]+)';
 
 // getTurnOff's read: `let e=await d.get("optOut"),t=_(e);`. Its fourth group is
-// the SDK's own "opted out now" predicate (`_` in 1.8.0), reused by a patch below.
+// the SDK's own "opted out now" predicate (`N` in 1.11.0), reused by a patch below.
 const OPT_OUT_READ = new RegExp(`let ${ID}=await ${ID}\\.get\\("optOut"\\),${ID}=${ID}\\(\\1\\);`);
 
 /** Pins the opt-out format src/chrome/bringAddressSharing.ts mirrors. Matched, never changed. */
@@ -134,20 +148,20 @@ export const BRING_SDK_INVARIANTS = [
   },
   {
     name: 'opted out while now is inside the window',
-    pattern: new RegExp(`${ID}=\\(e,t\\)=>\\{if\\(!${ID}\\(e\\)\\)return!0;let\\[n,r\\]=e;return t=t\\?\\?Date\\.now\\(\\),t<n\\|\\|t>r\\}`),
+    pattern: new RegExp(`${ID}=\\(e,t\\)=>\\{if\\(!${ID}\\(e\\)\\)return!0;let\\[n,${ID}\\]=e;return t=t\\?\\?Date\\.now\\(\\),t<n\\|\\|t>\\3\\}`),
   },
   { name: 'getTurnOff reads the "optOut" window', pattern: OPT_OUT_READ },
   {
     name: 'an empty WALLET_ADDRESS_UPDATE removes the stored address',
-    pattern: new RegExp(`case"WALLET_ADDRESS_UPDATE":\\{let\\{walletAddress:${ID}\\}=${ID};return [^;]{0,200}?\\1\\?${ID}\\.set\\("walletAddress",\\1\\)[^;]{0,120}?:\\3\\.remove\\("walletAddress"\\)`),
+    pattern: new RegExp(`case"WALLET_ADDRESS_UPDATE":\\{let\\{walletAddress:${ID}\\}=${ID};return [^;]{0,200}?\\1\\?${ID}\\.get\\("lastCheckedWalletAddress"\\)[\\s\\S]{0,200}?\\3\\.set\\("walletAddress",\\1\\)[\\s\\S]{0,300}?:\\3\\.remove\\("walletAddress"\\)\\.then`),
   },
 ];
 
 // The content-script window listener. Its third argument is the module-level
-// variable holding the iframe the SDK injected (`V` in 1.8.0).
-const MESSAGE_LISTENER = new RegExp(`window\\.addEventListener\\("message",${ID}=>${ID}\\(\\{event:\\1,iframeEl:${ID},promptLogin:${ID},onClose:${ID}\\}\\)\\)`);
+// variable holding the iframe the SDK injected (`Y` in 1.11.0).
+const MESSAGE_LISTENER = new RegExp(`window\\.addEventListener\\("message",${ID}=>${ID}\\(\\{event:\\1,iframeEl:${ID},promptLogin:${ID},originAllowlist:${ID},onClose:${ID}\\}\\)\\)`);
 
-// The SDK's storage getter (`ve` in 1.8.0): cache first, then chrome.storage.local.
+// The SDK's storage getter (`ue` in 1.11.0): cache first, then chrome.storage.local.
 export const STORAGE_GETTER = new RegExp(`${ID}=async\\(e,t=!0\\)=>\\{if\\(t\\)\\{let n=${ID}\\.get\\(e\\);if\\(n!==null\\)return n\\}return new Promise`);
 
 /**
@@ -172,14 +186,14 @@ export const BRING_SDK_PATCHES = [
   {
     name: 'content-script bridge acts only on messages from Bring\'s iframe (and other wallets\' activations, defused)',
     pattern: MESSAGE_LISTENER,
-    replace: () => (_m, ev, handler, frameVar, promptLogin, onClose) =>
-      `window.addEventListener("message",${ev}=>{let __geroEv=__geroBringEvent(${ev},${frameVar});__geroEv&&${handler}({event:__geroEv,iframeEl:${frameVar},promptLogin:${promptLogin},onClose:${onClose}})})`,
+    replace: () => (_m, ev, handler, frameVar, promptLogin, allowlist, onClose) =>
+      `window.addEventListener("message",${ev}=>{let __geroEv=__geroBringEvent(${ev},${frameVar});__geroEv&&${handler}({event:__geroEv,iframeEl:${frameVar},promptLogin:${promptLogin},originAllowlist:${allowlist},onClose:${onClose}})})`,
   },
   {
     name: 'portal listener acts only on Bring-origin messages',
-    pattern: new RegExp(`window\\.addEventListener\\("message",${ID}=>\\{if\\(!\\1\\.data\\|\\|\\1\\.data\\.from!=="bringweb3"\\|\\|\\1\\.data\\.action!=="PORTAL_ACTIVATE"\\)return;`),
-    replace: () => (_m, ev) =>
-      `window.addEventListener("message",${ev}=>{if(!__geroIsBringOrigin(${ev}.origin)||!${ev}.data||${ev}.data.from!=="bringweb3"||${ev}.data.action!=="PORTAL_ACTIVATE")return;`,
+    pattern: new RegExp(`window\\.addEventListener\\("message",${ID}=>\\{if\\(!\\1\\.data\\|\\|\\1\\.data\\.from!=="bringweb3"\\|\\|!\\["PORTAL_ACTIVATE","GET_USER_ID",\\.\\.\\.${ID}\\]\\.includes\\(\\1\\.data\\.action\\)\\)return;`),
+    replace: () => (_m, ev, country) =>
+      `window.addEventListener("message",${ev}=>{if(!__geroIsBringOrigin(${ev}.origin)||!${ev}.data||${ev}.data.from!=="bringweb3"||!["PORTAL_ACTIVATE","GET_USER_ID",...${country}].includes(${ev}.data.action))return;`,
   },
   {
     name: 'OPEN_CASHBACK_PAGE opens only Gero\'s cashback page or one of Bring\'s own pages',
@@ -221,7 +235,7 @@ export function patchBringSdk(code, id = '@bringweb3/chrome-extension-kit') {
   }
   if (problems.length || !frameVar || !optedOut) {
     throw new Error(
-      `[bring-sdk-patch] ${id} does not match the reviewed Bring SDK 1.8.0 build. `
+      `[bring-sdk-patch] ${id} does not match the reviewed Bring SDK 1.11.0 build. `
       + 'Re-review the SDK and update scripts/bring-sdk-patch.mjs (and src/chrome/bringAddressSharing.ts) before upgrading.\n  '
       + problems.join('\n  '),
     );

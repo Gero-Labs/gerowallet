@@ -14,7 +14,7 @@
         <v-btn color="primary" block class="mt-3" :loading="saving" @click="accept(chainHash)">
           {{ $t('poolOperator.useThisVrfKey') }}
         </v-btn>
-        <v-btn variant="text" size="x-small" color="grey" class="mt-2" @click="showUpload = true">
+        <v-btn variant="text" size="x-small" color="var(--g-icon-faint)" class="mt-2" @click="showUpload = true">
           {{ $t('poolOperator.rotatingVrfKey') }}
         </v-btn>
       </template>

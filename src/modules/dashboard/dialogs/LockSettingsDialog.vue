@@ -172,7 +172,7 @@
       <v-card class="transparent" flat v-if="showPassKeySection">
         <v-card-title class="justify-center pt-0">
           <v-avatar size="18" class="mr-1">
-            <v-img :src="assets.passKeySvg"  style="filter: brightness(0) saturate(100%) invert(71%) sepia(43%) saturate(4033%) hue-rotate(146deg) brightness(95%) contrast(103%);"></v-img>
+            <span class="passkey-icon" :style="{ maskImage: cssUrl(assets.passKeySvg) }" aria-hidden="true"></span>
           </v-avatar>
           <span class="subtitle-1 font-weight-bold">{{ $t('security.passKeySettings') }}</span>
           <v-tooltip location="bottom"  content-class="custom-tooltip">
@@ -283,7 +283,7 @@
 
             <!-- Auto-Trigger PassKey Authentication (Normal non-PRF wallets only) -->
             <v-list-item v-if="isNormalWallet && !isPrfWallet" :disabled="!passKeyForPasswordAutofill">
-              <v-avatar class="my-0">
+              <v-avatar class="my-0 g-ink-in-light">
                 <v-img :src="assets.autoTriggerSvg"  :style="{
                   width: '24px',
                   height: '24px',
@@ -342,7 +342,7 @@
 
             <!-- Auto-Trigger PassKey Authentication for Unlock (not MPC) -->
             <v-list-item v-if="!isMpcWallet" :disabled="!passKeyForUnlock">
-              <v-avatar class="my-0">
+              <v-avatar class="my-0 g-ink-in-light">
                 <v-img :src="assets.autoTriggerSvg"  :style="{
                   width: '24px',
                   height: '24px',
@@ -418,6 +418,7 @@
 </template>
 
 <script setup lang="ts">
+import { cssUrl } from '@/shared/utils/cssUrl';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, computed, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -1210,6 +1211,13 @@ function handleClose() {
 }
 </script>
 <style scoped>
+.passkey-icon {
+  width: 100%;
+  height: 100%;
+  background: var(--g-cyan-text);
+  mask: no-repeat center / contain;
+}
+
 .lock-settings-dialog {
   border-radius: 16px;
 }

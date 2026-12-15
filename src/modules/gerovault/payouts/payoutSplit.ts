@@ -29,6 +29,7 @@ export type PayoutSplit =
   | { readonly ok: false; readonly reason: 'funds' | 'too_few_utxos' | 'fee' | 'build'; readonly error?: unknown };
 
 export interface SplitInput {
+  readonly publicMessage?: string;
   readonly context: VaultSpendContext;
   readonly utxos: readonly Cardano.Utxo[];
   readonly protocolParameters: SpendProtocolParameters;
@@ -59,6 +60,7 @@ export async function splitPayout(rows: readonly PayoutRow[], input: SplitInput)
           context: input.context,
           utxos: remaining,
           recipients: chunk.map(row => row.recipient),
+          publicMessage: input.publicMessage,
           protocolParameters: input.protocolParameters,
           currentSlot: input.currentSlot,
           ...(input.random ? { random: input.random } : {}),

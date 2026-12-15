@@ -192,7 +192,7 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     // The summary measures the proposal on a trial build a moment after the last change (GV-100).
     await new Promise(resolve => setTimeout(resolve, 800));
     await settle();
-    expect(spend.get('[data-test="spend-size-text"]').text()).toMatch(/gerovault\.send\.size\.share|% of one transaction/);
+    expect(spend.get('[data-test="spend-size-text"]').text()).toMatch(/gerovault\.send\.size\.share|% of the space in one transaction/);
     expect(spend.get('[data-test="spend-summary-fee"]').text()).toContain('gerovault.spend.ada');
     expect(spend.find('[data-test="spend-size-too-big"]').exists()).toBe(false);
 
@@ -268,7 +268,7 @@ describe('sending tokens and NFTs from a vault (GV-100)', () => {
     await spend.get('[data-test="recipient-asset-amount"] input').setValue('1001');
     await spend.get('[data-test="spend-form"] form').trigger('submit');
     await settle();
-    expect(spend.get('[data-test="recipient"]').text()).toContain('The vault holds 1,000');
+    expect(spend.get('[data-test="recipient"]').text()).toContain('The vault only holds 1,000');
     expect(reader.txCbor).not.toHaveBeenCalled();
 
     // Max fills what the vault holds.
@@ -295,7 +295,7 @@ describe('GeroVault spend screens', () => {
 
     // A wrong password signs nothing; the right one adds this wallet's signature.
     await signWith(spend, 'wrong');
-    expect(spend.get('[data-test="sign-error"]').text()).toContain('spending password was not accepted');
+    expect(spend.get('[data-test="sign-error"]').text()).toContain('Wrong spending password');
     await signWith(spend, 'right');
     expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":1');
     await spend.get('[data-test="save-bundle"]').trigger('click');

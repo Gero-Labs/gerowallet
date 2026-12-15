@@ -112,7 +112,7 @@ describe('the DRep keys card', () => {
 
   it.each([
     ['sent', async () => ({ posted: true as const }), 'sent to the other owners'],
-    ['no room', async () => { throw new ProposalClientError('NO_ROOM'); }, 'send to the other owners from this device'],
+    ['no room', async () => { throw new ProposalClientError('NO_ROOM'); }, 'send your key to the other owners from this device'],
     ['unreachable', async () => { throw new ProposalClientError('rate_limited'); }, 'reach the other owners'],
   ] as const)('sends a shared key again: %s', async (_, announce, text) => {
     const { wrapper, announceDRepKey } = mountCard({ shared: true, announce });

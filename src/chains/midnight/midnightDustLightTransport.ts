@@ -27,6 +27,71 @@ function retryDelay(header: string | null, retry: number): number | null {
   return delay <= MAX_RETRY_DELAY_MS ? delay : null;
 }
 
+/**
+ * Pace of light-sync requests: at most this many a second, evenly spaced (one start every
+ * 250 ms), for every transport in this context that talks to the same light-sync URL. The URL
+ * names the network, so a wallet's syncs and fee builds share one pace. The spend scan runs
+ * `DUST_SPEND_CONCURRENCY` requests side by side and a cached page answers in milliseconds,
+ * so without this a sync sent its pages in bursts. Every attempt takes a slot: retries,
+ * re-authentication and the first try alike. Other Midnight calls go out beside these, so
+ * the pace leaves them room.
+ */
+export const DUST_LIGHT_SYNC_REQUESTS_PER_SECOND = 4;
+const PACE_GAP_MS = 1000 / DUST_LIGHT_SYNC_REQUESTS_PER_SECOND;
+/**
+ * The pace's clock. Monotonic: a wall clock stepped back would hold every request until it
+ * caught up, and one stepped forward would let a burst through.
+ */
+const paceNow = (): number => performance.now();
+interface Pace {
+  next: number;
+  tail: Promise<void>;
+}
+
+const paces = new Map<string, Pace>();
+
+function paceFor(url: string): Pace {
+  let pace = paces.get(url);
+  if (!pace) {
+    pace = { next: 0, tail: Promise.resolve() };
+    paces.set(url, pace);
+  }
+  return pace;
+}
+
+/**
+ * Queue only request starts. Responses can still overlap. Recheck the deadline
+ * after every wake-up in case another response extended it with Retry-After.
+ * Spacing from the actual start prevents a burst when a suspended page resumes.
+ */
+function waitForSlot(url: string, signal: AbortSignal): Promise<void> {
+  const pace = paceFor(url);
+  const slot = pace.tail.then(async () => {
+    for (;;) {
+      signal.throwIfAborted();
+      const now = paceNow();
+      if (now >= pace.next) {
+        pace.next = now + PACE_GAP_MS;
+        return;
+      }
+      await waitForRetry(Math.ceil(pace.next - now), signal);
+    }
+  });
+  // A cancelled caller leaves immediately and consumes no slot when its turn comes.
+  pace.tail = slot.catch(() => {});
+  return withMidnightAbort(slot, signal);
+}
+
+/** A 429's Retry-After holds every request to this URL, not just the one refused. */
+function holdSlots(url: string, milliseconds: number): void {
+  const pace = paceFor(url);
+  pace.next = Math.max(pace.next, paceNow() + milliseconds);
+}
+
+export function resetDustLightSyncPaceForTest(): void {
+  paces.clear();
+}
+
 function waitForRetry(milliseconds: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
@@ -67,13 +132,14 @@ export function createDustLightTransport(
     };
     for (;;) {
       signal.throwIfAborted();
+      await waitForSlot(url, signal);
       let response: Response;
       // Not reported as activity: no answer is silence, and the caller's watchdog bounds it.
       try { response = await attempt(token); } catch (error) { await waitAfterFailure(error); continue; }
       onActivity();
       if ((response.status === 401 || response.status === 403) && !refreshed) {
         await response.body?.cancel();
-        token = await withMidnightAbort(reauthenticateNexus(), signal);
+        token = await withMidnightAbort(reauthenticateNexus(token), signal);
         refreshed = true;
         continue;
       }
@@ -93,9 +159,14 @@ export function createDustLightTransport(
         operation: body.operation, status: response.status, retryInMs: delay,
       });
       if (delay !== null) {
-        if (response.status === 429) rateLimitRetries++;
-        else transientRetries++;
-        await waitForRetry(delay, signal);
+        if (response.status === 429) {
+          // The retry, and every other request to this URL, waits in `waitForSlot` until then.
+          rateLimitRetries++;
+          holdSlots(url, delay);
+        } else {
+          transientRetries++;
+          await waitForRetry(delay, signal);
+        }
         continue;
       }
       if (response.status === 429) throw new Error('DUST synchronization is busy. Please try again shortly.');

@@ -85,9 +85,16 @@
   <!-- History › Tax: Nexus's tax data for the vault (`?view=tax`). -->
   <VaultTaxPanel
     v-else-if="tab === 'history' && record && view && historyView === 'tax'"
+    :key="`${walletId}:${record.vaultId}`"
     :record="record"
     :others="taxOthers"
+    :ledger="view.ledger.entries.value"
     :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
+    :wallet-id="walletId"
+    :owner-name="ownerName"
+    :can-add-note="view.canAddNote.value"
+    @note-added="view.reloadNotes()"
     @view="setHistoryView"
   />
   <!-- History: transactions that touched the vault address, from the chain reader. -->
@@ -130,6 +137,7 @@
   />
   <VaultExportDialog
     v-if="exportOpen && record && view"
+    :key="`export:${walletId}:${record.vaultId}`"
     :is-open="exportOpen"
     :vault-id="record.vaultId"
     :vault-name="record.name"

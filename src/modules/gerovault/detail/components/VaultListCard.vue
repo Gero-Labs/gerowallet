@@ -3,7 +3,6 @@
        glass panel over the lower part for everything that is read. A look is a label, never proof. -->
   <router-link
     v-if="record.status === 'accepted'"
-    ref="cardLink"
     :to="{ name: GEROVAULT_TAB_ROUTES.home, params: { vaultId: record.vaultId } }"
     class="vault-card vault-card--look"
     data-test="vault-card"
@@ -33,9 +32,8 @@
       <p class="t-body-sm vault-card__description" :class="{ 'vault-card__description--prompt': !description }" data-test="vault-card-description">
         {{ description ?? (record.look ? '' : $t('gerovault.look.noDescription')) }}
       </p>
-      <!-- The vault's address in full, the one thing a look must never stand in for: once its
-           first-spend drill is known to be over (GV-21), and its room kept until then. -->
-      <VaultCardAddress v-if="facts" :address="facts.addresses.base" :phase="addressPhase" />
+      <!-- The vault's address in full, the one thing a look must never stand in for. -->
+      <VaultCardAddress v-if="facts" :address="facts.addresses.base" />
       <div class="vault-card__stats">
         <div class="vault-card__balance">
           <span class="t-label">{{ $t('gerovault.detail.balance.title') }}</span>
@@ -58,7 +56,6 @@
   <!-- A candidate is not the user's yet: the plain row, no look. -->
   <router-link
     v-else
-    ref="cardLink"
     :to="{ name: GEROVAULT_TAB_ROUTES.home, params: { vaultId: record.vaultId } }"
     class="vault-card vault-card--candidate glass-panel"
     data-test="vault-card"
@@ -77,7 +74,7 @@
         <v-chip v-if="windDownKey" size="x-small" variant="outlined" data-test="vault-card-wind-down">{{ $t(windDownKey) }}</v-chip>
         <v-chip v-if="backupChip" size="x-small" variant="outlined" color="var(--g-warning)" data-test="vault-card-backup">{{ backupChip }}</v-chip>
       </div>
-      <VaultCardAddress v-if="detailsVisible && facts" :address="facts.addresses.base" :phase="addressPhase" />
+      <VaultCardAddress v-if="detailsVisible && facts" :address="facts.addresses.base" />
       <span class="t-caption">{{ $t(originKey) }}</span>
     </div>
 
@@ -86,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, useTemplateRef, watch, type ComponentPublicInstance } from 'vue';
+import { computed } from 'vue';
 import { displayLabel } from '@/shared/gerovault';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
@@ -94,7 +91,6 @@ import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useVaultChain, type VaultChainTarget } from '@/modules/gerovault/detail/useVaultChain';
 import { vaultFacts } from '@/modules/gerovault/detail/vaultFacts';
 import VaultCardAddress from './VaultCardAddress.vue';
-import { useCardDrill } from '@/modules/gerovault/release/useCardDrill';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import VaultLookAvatar from '@/modules/gerovault/look/VaultLookAvatar.vue';
 import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
@@ -124,28 +120,6 @@ const description = computed(() => (props.record.look?.description ? displayLabe
 const target = computed<VaultChainTarget | undefined>(() =>
   props.record.status === 'accepted' && facts.value ? { network: props.record.network, address: facts.value.addresses.base } : undefined);
 const chain = useVaultChain(target, { history: false });
-// The first-spend drill (GV-21): read only while the card would show the address (an accepted
-// vault's always, a candidate's in the Details layer), once the card comes near the screen. A
-// closed-out vault is read-only, as on its page: the drill does not apply and its address shows.
-const closedOut = computed(() => props.record.closeOut?.closedAt !== undefined);
-const cardLink = useTemplateRef<ComponentPublicInstance>('cardLink');
-const drill = useCardDrill(
-  computed(() => props.record),
-  computed(() => !!facts.value && !closedOut.value && (props.record.status === 'accepted' || props.detailsVisible)),
-  computed(() => cardLink.value?.$el as Element | undefined),
-);
-const addressPhase = computed(() => {
-  if (closedOut.value || drill.addressShown.value) return 'shown';
-  return drill.state.value === null ? 'reading' : 'drill';
-});
-// The balance moved while the overview is open: the drill spend may just have confirmed.
-watch(
-  () => (chain.balance.value ? `${chain.balance.value.lovelace}:${chain.balance.value.assets.length}` : undefined),
-  (now, before) => {
-    if (before !== undefined && now !== undefined && now !== before) drill.refresh();
-  },
-);
-
 const originKey = computed(() => {
   switch (props.record.origin) {
     case 'restored':

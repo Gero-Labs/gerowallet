@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 
+const testTheme = await vi.hoisted(async () => (await import('vue')).ref<'light' | 'dark'>('light'));
+vi.mock('@/shared/appearance/useAppearance', () => ({ resolvedTheme: testTheme }));
+
 // useMarketData.ts uses module-level auto-imported `ref` (undefined under vitest);
 // the catalog builder needs getTokenByUnit/getTokenImage for token logos, and
 // GeroSwapEmbed.vue also watch()es `allTokens` directly (to rebuild the catalog once
@@ -66,6 +69,23 @@ beforeEach(() => {
 });
 
 describe('GeroSwapEmbed', () => {
+  it.each(['dialog', 'sidepanel', 'page'] as const)('updates the %s theme without replacing the widget', async (context) => {
+    const wrapper = mount(GeroSwapEmbed, { props: { context, tokenOut: 'SNEK' } });
+    const el = wrapper.get('gero-swap').element;
+    const theme = () => JSON.parse(el.getAttribute('theme')!);
+    try {
+      expect(theme().mode).toBe('light');
+      testTheme.value = 'dark';
+      await wrapper.vm.$nextTick();
+      expect(wrapper.get('gero-swap').element).toBe(el);
+      expect(theme().mode).toBe('dark');
+      expect(el.getAttribute('token-out')).toBe('SNEK');
+    } finally {
+      testTheme.value = 'light';
+      wrapper.unmount();
+    }
+  });
+
   it('renders <gero-swap native> and sets signer + resolveToken as element properties', async () => {
     const wrapper = mount(GeroSwapEmbed, { props: { tokenOut: 'SNEK' } });
     const el = wrapper.find('gero-swap').element as HTMLElement & { signer?: unknown; resolveToken?: unknown };

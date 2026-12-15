@@ -3,7 +3,7 @@ import {
   hasOwnershipAssets, OWNERSHIP_ASSET_BASE, OWNERSHIP_ASSET_BYTES, OWNERSHIP_CACHE, OWNERSHIP_FILES,
   type OwnershipAssetProgress,
 } from './assetInventory';
-import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, MANIFEST_PUBLIC_KEY } from './runtimeIntegrity';
+import { asset, checkRuntime, CHUNK_MANIFEST_PUBLIC_KEY, KEY_MANIFEST, MANIFEST_PUBLIC_KEY } from './runtimeIntegrity';
 
 type Progress = (progress: OwnershipAssetProgress) => void;
 interface PublicFile {
@@ -37,7 +37,7 @@ async function signed(name: string, hash: string, publicKey: string) {
 // The signer cannot change our URLs, byte limits or build without new pins.
 export async function publicFiles(): Promise<PublicFile[]> {
   await checkRuntime();
-  await signed('manifest', 'f8fbd655fafc371f7c431af93f7d76856998af9007e660c27856c1d5f0e34a02', MANIFEST_PUBLIC_KEY);
+  await signed(KEY_MANIFEST, 'f8fbd655fafc371f7c431af93f7d76856998af9007e660c27856c1d5f0e34a02', MANIFEST_PUBLIC_KEY);
   const manifest = await signed('chunk-manifest',
     'f1cd2d1159dd56200815a43a2449d0deb5b65517842ae0f2c81b6b0b46d820db', CHUNK_MANIFEST_PUBLIC_KEY);
   await bundled('ownership.vk', '5e69f5519407d789c5bd9da6ec8b16cf00434df188f8a7162fa1363439631eb6');

@@ -12,10 +12,9 @@
       </div>
       <div class="gerovault-vault__actions" data-test="vault-header-actions">
         <DetailsToggle v-model="detailsOn" :peeking="peeking" />
-        <!-- Deposit: the wallet's own Send, to this vault's address. Only once deposits are open; during the
-             first-spend drill only from an owner's own wallet (GV-21). -->
+        <!-- Deposit: the vault's address and QR, to pay in from anywhere; the open wallet's Send is one option in it. -->
         <GButton
-          v-if="canDeposit && !closedOut && drill.mayDeposit.value"
+          v-if="canDeposit && !closedOut"
           tier="secondary"
           data-test="vault-deposit"
           @click="deposit()"
@@ -87,7 +86,9 @@
     <!-- Technical layer: the vault's identifier as the route names it. Under the header, never in
          it: the title, the chips and the buttons stay exactly where they are when Details turns on. -->
     <p v-if="detailsVisible" class="t-caption gerovault-vault__id" data-test="vault-id-line">
-      {{ $t('gerovault.vault.id') }} <span class="g-mono">{{ vaultId }}</span>
+      <i18n-t keypath="gerovault.vault.idValue">
+        <template #id><span class="g-mono">{{ vaultId }}</span></template>
+      </i18n-t>
     </p>
 
     <div v-if="state === 'loading'" class="g-skeleton gerovault-vault__skeleton" role="status" :aria-label="$t('common.loading')"></div>
@@ -147,10 +148,13 @@
         {{ $t('gerovault.release.closedNote') }}
       </GNote>
 
-      <!-- The first-spend drill (GV-21): what the vault takes until its owners have spent from it once. -->
-      <GNote v-if="drillNote" icon="mdi-shield-check-outline" role="status" data-test="vault-drill">
+      <!-- The recommended first test (GV-21): a suggestion until the owners have spent from the vault once. -->
+      <GNote v-if="drill.suggestTest.value" icon="mdi-shield-check-outline" role="status" data-test="vault-drill">
         <strong>{{ $t('gerovault.drill.title') }}</strong>
-        {{ drillNote }}
+        {{ $t('gerovault.drill.note', { threshold: facts.template.threshold }) }}
+        <div class="gerovault-vault__drill-actions">
+          <GButton tier="tertiary" compact data-test="vault-drill-skip" @click="drill.skipTest()">{{ $t('gerovault.drill.skip') }}</GButton>
+        </div>
       </GNote>
 
       <div class="gerovault-vault__summary">
@@ -165,7 +169,6 @@
         <VaultAddressPanel
           :address="facts.addresses.base"
           :receiving="canDeposit && !closedOut"
-          :drill="drill.inDrill.value"
           :arrivals="arrivals"
           :threshold="{ threshold: facts.template.threshold, owners: facts.template.ownerCount }"
         >
@@ -186,6 +189,9 @@
       />
       <!-- The limited release's cap for this vault (GV-37), on a capped network only. -->
       <VaultCapMeter v-if="capMeter" :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
+
+      <!-- cNIGHT held by the vault and DUST generation for its stake credential. -->
+      <VaultDustPanel v-if="record.status === 'accepted' && record.network === 'preprod'" :record="record" :utxos="chain.utxos.value" />
 
       <VaultTechnicalPanel v-if="detailsVisible" :record="record" :facts="facts" />
     </template>
@@ -208,9 +214,28 @@
         </v-tab>
       </v-tabs>
 
-      <router-view />
+      <!-- At least one screen tall, so a short tab never makes the page shorter than where it is
+           scrolled: the browser would pull the page up for a frame on every switch. -->
+      <div class="gerovault-vault__tab-area">
+        <router-view />
+      </div>
     </template>
 
+    <!-- Deposit (issue 1989): mounted only while open, as the vault's other dialogs are. -->
+    <VaultReceiveDialog
+      v-if="depositOpen && record && facts"
+      :is-open="depositOpen"
+      :address="facts.addresses.base"
+      :title="depositTitle"
+      :intro="$t('gerovault.deposit.intro')"
+      :send-from-wallet="walletCanPay"
+      @send="depositFromWallet()"
+      @close="depositOpen = false"
+    >
+      <template v-if="capMeter" #limit>
+        <VaultCapMeter :network="capMeter.network" :lovelace="capMeter.lovelace" :assets="capMeter.assets" />
+      </template>
+    </VaultReceiveDialog>
     <VaultLookDialog
       v-if="lookOpen && record && walletId !== undefined"
       :is-open="lookOpen"
@@ -275,12 +300,14 @@ import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
 import VaultLookDialog from '@/modules/gerovault/look/VaultLookDialog.vue';
 import { formatLovelaceAsAda } from '@/shared/utils/format';
 import VaultCapMeter from '@/modules/gerovault/release/VaultCapMeter.vue';
+import VaultReceiveDialog from '@/modules/gerovault/assets/VaultReceiveDialog.vue';
+import { WalletType } from '@/models/types';
 import { useVaultDrill } from '@/modules/gerovault/release/useVaultDrill';
 import { GEROVAULT_DRILL_INPUTS, GEROVAULT_STAGE_RESERVATION } from '@/modules/gerovault/detail/contextKeys';
 import { nativeChainFacts } from '@/modules/gerovault/recovery/chainFacts';
 import { releaseVaultCount } from '@/modules/gerovault/release/releaseCaps';
 import { isNeverUsed, vaultCountRefusal, withStageReservation } from '@/modules/gerovault/release/stageVaultCount';
-import { DRILL_MAX_LOVELACE, isOwnerWallet } from '@/modules/gerovault/release/firstSpendDrill';
+import VaultDustPanel from '@/modules/gerovault/dust/components/VaultDustPanel.vue';
 
 defineOptions({ name: 'GerovaultVault' });
 
@@ -323,8 +350,12 @@ const arrivals = computed(() => {
 });
 
 /** The deposit banner: the reason as this device sees it, and the step left to take. */
-/** Deposits are open: an accepted vault whose funding check this device passed (no banner shown). */
-const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && funding.value?.verified === true && !releaseClosed.value);
+/**
+ * Deposits are open: an accepted vault on a network open to new value. Anyone can deposit (decided
+ * 8 Dec 2026): a vault this device has not verified yet still takes deposits, with the funding note
+ * above and a warning to confirm on the Send screen.
+ */
+const canDeposit = computed(() => record.value?.status === 'accepted' && !!facts.value && !releaseClosed.value);
 /**
  * The vault's network is closed to new value (`releaseGate.ts`): no Deposit and no Receive from
  * here, and the wallet's Send refuses the address. Everything else on this page stays as it is.
@@ -363,21 +394,36 @@ watch(() => [walletId.value, record.value?.closeOut?.toVaultId] as const, async 
   walletVaults.value = elsewhere ? [...own, elsewhere] : own;
 }, { immediate: true });
 /**
- * The first-spend drill (GV-21), while deposits are open: Receive and the address stay hidden, and
- * only an owner's own wallet deposits, at most 100 ADA in all and no token, until the owners spend once.
+ * The recommended first test (GV-21), while deposits are open: until the owners have spent from the
+ * vault once, an owner is shown a suggestion to try a small test. Nothing is limited or hidden.
  */
 const injectedDrill = inject(GEROVAULT_DRILL_INPUTS, null);
 const drill = useVaultDrill(record, chain.reader, chain.history, computed(() => canDeposit.value && !closedOut.value), injectedDrill ? r => injectedDrill.state(r) : undefined);
-const drillNote = computed(() => {
-  const state = drill.state.value;
-  if (!drill.inDrill.value || !state || !record.value || !facts.value) return '';
-  if (state.kind === 'unknown') return t('gerovault.drill.noteUnknown');
-  const params = { threshold: facts.value.template.threshold, max: formatLovelaceAsAda(DRILL_MAX_LOVELACE) };
-  return t(isOwnerWallet(record.value) ? 'gerovault.drill.note' : 'gerovault.drill.noteNotOwner', params);
-});
 const { openSendDialog } = useQuickActionDialogs();
+/** Deposit (issue 1989): where to pay in from, any wallet or exchange, with the open wallet's Send as one option. */
+const depositOpen = ref(false);
 function deposit(): void {
+  if (canDeposit.value && facts.value) depositOpen.value = true;
+}
+const depositTitle = computed(() => t('gerovault.deposit.title', { name: record.value?.name ? displayLabel(record.value.name) : t('gerovault.vault.title') }));
+/**
+ * Whether Deposit offers "Send from this wallet": never for a watch wallet, which cannot sign, nor for
+ * one whose spendable ADA is known to be zero. An account not read yet still offers it.
+ */
+const walletCanPay = computed(() => {
+  const logged = walletStore.loggedWallet as { type?: unknown } | null | undefined;
+  if (!logged || logged.type === WalletType.Watch) return false;
+  const amount = walletStore.account?.controlled_amount;
+  if (amount === undefined || amount === null) return true;
+  try {
+    return BigInt(amount) > 0n;
+  } catch {
+    return true;
+  }
+});
+function depositFromWallet(): void {
   const address = facts.value?.addresses.base;
+  depositOpen.value = false;
   if (canDeposit.value && address) openSendDialog(address);
 }
 
@@ -620,6 +666,15 @@ async function accept(): Promise<void> {
 }
 .gerovault-vault__candidate p {
   margin: 0;
+}
+.gerovault-vault__drill-actions {
+  margin-top: var(--g-s-2);
+}
+.gerovault-vault__tab-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-4);
+  min-height: 100vh;
 }
 .gerovault-vault__summary {
   display: grid;

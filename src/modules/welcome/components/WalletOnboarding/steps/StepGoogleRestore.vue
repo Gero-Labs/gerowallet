@@ -193,6 +193,7 @@ import { authPayloadToWireFields, type GoogleWalletBgResponse, type GoogleAuthPa
 import { useExistingGoogleWallet } from './useExistingGoogleWallet';
 import UnlockWalletDialog from '@/modules/dashboard/dialogs/UnlockWalletDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 const props = defineProps<{
   network: NetworkInfo;
@@ -390,6 +391,7 @@ const restore = async (): Promise<void> => {
       method: MessageTypes.LOGIN,
       data: { wallet },
     });
+    trackWalletReady('google', wallet);
 
     const hasError = loginResponse && typeof loginResponse === 'object' && 'error' in loginResponse;
     if (loginResponse && !hasError) {

@@ -134,7 +134,7 @@ function openFullPage() {
 .mini-ps__toggle {
   display: flex;
   gap: 4px;
-  background: rgba(2, 6, 18, 0.35);
+  background: var(--g-navy-well-35);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   padding: 3px;

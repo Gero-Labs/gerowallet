@@ -2,7 +2,7 @@
 // it derives the narration set from the i18n files themselves (every `copilot.feed.*`
 // key that is not feed chrome), so a new narration template can never dodge the scan by
 // simply not being added to NARRATION_TEXT_KEYS. Checks:
-//  1. Forbidden-token scan over every narration string in EN, DE and ES.
+//  1. Forbidden-token scan over every narration string in EN, DE, ES and JA.
 //  2. Registry match: the i18n narration set === NARRATION_TEXT_KEYS (both directions),
 //     so emit-without-register and register-without-string are both caught.
 //  3. Coverage: every narration key exists (non-empty) in every language.
@@ -11,11 +11,13 @@ import { describe, it, expect } from 'vitest';
 import us from '@/plugins/i18n/us';
 import de from '@/plugins/i18n/de';
 import es from '@/plugins/i18n/es';
+import jp from '@/plugins/i18n/jp';
 import { NARRATION_TEXT_KEYS } from './narrator';
 
 const EN = us as unknown as Record<string, string>;
 const DE = de as unknown as Record<string, string>;
 const ES = es as unknown as Record<string, string>;
+const JA = jp as unknown as Record<string, string>;
 
 // `copilot.feed.*` keys that are UI chrome, not agent narration. Chrome copy may
 // reference advice in order to negate it (the disclaimer), so it is out of scan scope.
@@ -59,6 +61,17 @@ const EDGE_AFTER = '(?![\\p{L}\\p{N}])';
 const word = (src: string) => new RegExp(`${EDGE_BEFORE}(?:${src})${EDGE_AFTER}`, 'iu');
 const stem = (src: string) => new RegExp(`${EDGE_BEFORE}(?:${src})`, 'iu');
 
+// Neither helper works for a language written without spaces. In Japanese the
+// character before a term is nearly always another letter (the を in
+// この銘柄を購入すべきです, "you should buy this token"), so the edge before the term
+// never holds: `word('購入')` and `stem('購入')` both pass that sentence. A Japanese
+// list writes every term with `anywhere()`, a Latin one left in the text included
+// (`word('pump')` misses ADAをpumpする). Without edges nothing keeps a term out of a
+// longer, neutral word either: 買 (buy) is also in 売買高 (trading volume). Such a
+// word is excluded by name with a lookaround, as the Spanish list does for
+// "sigue a la baja". The list's own test must hold both kinds of sentence.
+const anywhere = (src: string) => new RegExp(src, 'iu');
+
 // Spanish future tense is morphological, so "will" is covered by a future-tense
 // ending pattern and the "va a + infinitive" periphrasis rather than one token. Whole words, not bare
 // stems, wherever a stem is also an everyday word: `venta` starts "ventana"
@@ -82,6 +95,24 @@ const ES_FORBIDDEN: RegExp[] = [
   word('(sigue|siguen|seguir|siguiendo) a(?! la (baja|alza))'), word('s[ií]gue(me|nos|los|las|lo|la)'), stem('copi'),
   /dinero inteligente/iu, /smart money/iu, /ballena/iu, stem('top trader'), /mejor(es)? trader/iu, /rentable/iu,
 ];
+
+// Japanese (the shared glossary's list). Every term is matched `anywhere()`: see the
+// note above. The terms are whole inflected stems (買い, 買う, 買っ), never a bare kanji, so
+// neutral compounds such as 売買高 stay out without a lookaround. Two need one: a number
+// followed by 倍 is a multiple ("10倍"), while 「約{mult}倍」 carries a placeholder and
+// states a measured ratio; and "moon" is hype unless it is MoonPay.
+const JA_FORBIDDEN: RegExp[] = [
+  '買い', '買う', '買っ', '購入', '売り', '売る', '売っ', '売却', 'ホールド', 'ガチホ', '保有し続け',
+  '参入', '飛びつ', '乗り遅れ', '撤退', '手放', '利確', '損切り',
+  'べき', 'した方がいい', 'したほうがいい', 'おすすめ', 'お勧め', 'オススメ', '推奨', '向いてい', '適してい', 'ぴったり',
+  'でしょう', 'はずです', '見込み', '予想', '目標価格', 'ターゲット',
+  'ムーン', '爆上げ', 'パンプ', 'ダンプ', 'ラグプル', '無価値', 'ゼロに', '\\d+倍',
+  '急いで', 'お急ぎ', 'ラストチャンス', '最後のチャンス', '見逃', '今すぐ', '今が',
+  // smart-money / copy-trading slide
+  'フォロー', '真似', 'コピー', 'スマートマネー', 'クジラ', '大口', 'トップトレーダー', '儲か', '稼げ',
+  // English slang left in Japanese copy, with no word edge to rely on
+  'pump', 'dump', 'moon(?!pay)', '\\d+x(?![a-z0-9])',
+].map(anywhere);
 
 const NEW_COPY_PREFIXES = [
   'copilot.onboarding.',
@@ -135,6 +166,47 @@ describe('feed no-advice rule (every narration string, every language)', () => {
     }
   });
 
+  it('a term in a language written without spaces is matched inside the sentence', () => {
+    const advice = 'この銘柄を購入すべきです';
+    expect(word('購入').test(advice)).toBe(false);
+    expect(stem('購入').test(advice)).toBe(false);
+    expect(anywhere('購入').test(advice)).toBe(true);
+    expect(word('pump').test('ADAをpumpする')).toBe(false);
+    expect(anywhere('pump').test('ADAをpumpする')).toBe(true);
+    // No edges, so no protection: the neutral word is excluded by name.
+    expect(anywhere('買').test('売買高が増えています')).toBe(true);
+    expect(anywhere('(?<!売)買').test('売買高が増えています')).toBe(false);
+    expect(anywhere('(?<!売)買').test('今すぐ買うべきです')).toBe(true);
+  });
+
+  it('the Japanese list matches inside a sentence and leaves neutral narration alone', () => {
+    const matches = (s: string) => JA_FORBIDDEN.some((re) => re.test(s));
+    for (const s of [
+      'この銘柄を購入すべきです', '今すぐ買うべきです', '{ticker}は10倍になります', 'ADAをpumpする', '売却を推奨します',
+      'クジラが動きました', '{ticker}は上がるでしょう', '乗り遅れないでください', 'トップトレーダーをフォロー', '利確のタイミングです',
+      '{ticker}がMoonしています', '保有し続けてください',
+    ]) {
+      expect(matches(s), s).toBe(true);
+    }
+    for (const s of [
+      '{ticker}は{pct}%上昇しています（{window}）。保有中のトークンです。', '{ticker}の出来高が増えています。週平均の約{mult}倍です。',
+      'ウォッチリストの{ticker}は{pct}%下落しています（{window}）。', '売買高が増えています', 'MoonPayの手数料が変わりました',
+    ]) {
+      expect(matches(s), s).toBe(false);
+    }
+  });
+
+  it('no Japanese narration string contains a forbidden advice/prediction token', () => {
+    for (const key of narrationKeys) {
+      const v = JA[key];
+      expect(typeof v, `missing JA narration key ${key}`).toBe('string');
+      // Latin slang survives translation, so the English list runs here too.
+      for (const re of [...JA_FORBIDDEN, ...EN_FORBIDDEN]) {
+        expect(re.test(v), `JA ${key} matched forbidden ${re}: "${v}"`).toBe(false);
+      }
+    }
+  });
+
   it('no Spanish narration string contains a forbidden advice/prediction token', () => {
     for (const key of narrationKeys) {
       const v = ES[key];
@@ -158,14 +230,16 @@ describe('feed i18n integrity', () => {
       expect(EN[key], `EN ${key}`).toBeTruthy();
       expect(DE[key], `DE ${key}`).toBeTruthy();
       expect(ES[key], `ES ${key}`).toBeTruthy();
+      expect(JA[key], `JA ${key}`).toBeTruthy();
     }
   });
 
-  it('wizard/vibe/category/settings copy has full EN<->DE<->ES parity', () => {
+  it('wizard/vibe/category/settings copy has full EN<->DE<->ES<->JA parity', () => {
     const keysOf = (dict: Record<string, string>) => Object.keys(dict).filter((k) => NEW_COPY_PREFIXES.some((p) => k.startsWith(p))).sort();
     const enKeys = keysOf(EN);
     expect(enKeys.length).toBeGreaterThan(0);
     expect(keysOf(DE)).toEqual(enKeys);
     expect(keysOf(ES)).toEqual(enKeys);
+    expect(keysOf(JA)).toEqual(enKeys);
   });
 });

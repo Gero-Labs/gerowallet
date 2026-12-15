@@ -117,11 +117,7 @@ function serializeValue(key: string, value: unknown): unknown {
  */
 function broadcastFromBackground(updates: Partial<NetworkStore>) {
   if (context === 'background') {
-    // Serialize data for broadcasting (handle BigInt, Maps, etc.)
-    const serializedUpdates = JSON.parse(JSON.stringify(updates, serializeValue));
-
-    // Broadcast to all connected browser contexts (immediate)
-    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+    backgroundStoreMessaging.broadcastUpdate(STORE_NAME, updates, serializeValue);
 
     // Persist only what changed: a new tip no longer rewrites the asset map.
     persister.markDirty(Object.keys(updates));

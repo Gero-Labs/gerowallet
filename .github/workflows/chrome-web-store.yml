@@ -59,12 +59,13 @@ permissions:
 # upgrade-fixtures). Move all four together when a newer version reaches users, and keep
 # gerowallet-e2e-tests' tests/release/upgrade-recovery.spec.ts on the same version.
 env:
-  OLD_RELEASE_VERSION: '2.7.2'
-  OLD_RELEASE_SHA: b17ac752c38a0a59b370feedf60af80cd6e95e77
-  OLD_RELEASE_NODE: '22.11.0'
+  OLD_RELEASE_VERSION: '2.8.2'
+  OLD_RELEASE_SHA: 805c53a7ddbd9f6f559ed8fd886bee25fafb7fbb
+  OLD_RELEASE_NODE: '24.19.0'
   # SHA-256 of the store's own Gero-v<version>.zip attached to release v<version>.
   # Empty: no store package is retained, so the old package is rebuilt (with a warning).
-  OLD_RELEASE_ZIP_SHA256: ''
+  # 2.8.2: the ZIP its release run uploaded to the store and attached to the release.
+  OLD_RELEASE_ZIP_SHA256: d4d4505216d0d877cdcf680c317283ba8f1e9a239e164ff622661699adcfef35
 
 # One store operation per listing at a time; never cancel one halfway through.
 concurrency:
@@ -117,7 +118,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
 
@@ -308,7 +309,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           package-manager-cache: false
@@ -373,7 +374,8 @@ jobs:
       matrix:
         fixture: [old, recovery]
     env:
-      NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=128"
+      # The build heap: one value wherever a production build runs (dev-bundle-gate.yml says why).
+      NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=128"
       MANIFEST_KEY: ${{ vars.MANIFEST_KEY || secrets.MANIFEST_KEY }}
       EXPECTED_EXTENSION_ID: ${{ vars.CHROME_EXTENSION_ID }}
       RELEASE_VERSION: ${{ inputs.version }}
@@ -442,7 +444,7 @@ jobs:
 
       - name: Set up Node.js
         if: env.RETAINED != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.fixture == 'old' && env.OLD_RELEASE_NODE || '24.19.0' }}
           package-manager-cache: false
@@ -705,7 +707,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
 

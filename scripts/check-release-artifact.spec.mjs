@@ -42,6 +42,16 @@ describe('release artifact gate', () => {
     expect(report.wasmFiles).toEqual(['assets/crypto.wasm']);
   });
 
+  // Gero 2.8.2 passed every gate and the store refused it: "More than one manifest found in
+  // package: manifest.json, ownership/assets/manifest.json".
+  it.each(['ownership/assets/manifest.json', 'assets/manifest.json', 'vendor/deep/Manifest.JSON'])(
+    'refuses a second manifest.json at %s, which the store would fail', file => {
+      write(file, '{}');
+      const problems = inspectReleaseArtifact(directory, options).problems.join(' | ');
+      expect(problems).toContain(`one manifest.json; this one has `);
+      expect(problems).toContain(file);
+    });
+
   describe('ownership build opt-ins', () => {
     const browser = { VITE_OWNERSHIP_ENABLED: 'true' };
     const legacyNative = { ...browser, VITE_OWNERSHIP_NATIVE: 'true' };

@@ -180,14 +180,14 @@ describe('Nexus read client', () => {
     reauth.mockReset();
   });
 
-  it('sends the device token, and after a 401 logs in again once and retries with the new token', async () => {
+  it.each([401, 403])('passes the token refused with %i and retries once with the current device token', async status => {
     token.mockResolvedValueOnce('old-token').mockResolvedValue('new-token');
     reauth.mockResolvedValue('new-token');
     const seen: string[] = [];
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
       seen.push(String(AxiosHeaders.from(config.headers).get('Authorization')));
       if (seen.length === 1) {
-        throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, { status: 401, data: {}, headers: {}, statusText: '', config } as AxiosResponse);
+        throw new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, { status, data: {}, headers: {}, statusText: '', config } as AxiosResponse);
       }
       return { status: 200, data: [], headers: {}, statusText: 'OK', config };
     });
@@ -196,7 +196,7 @@ describe('Nexus read client', () => {
 
     expect(response.status).toBe(200);
     expect(seen).toEqual(['Bearer old-token', 'Bearer new-token']);
-    expect(reauth).toHaveBeenCalledTimes(1);
+    expect(reauth).toHaveBeenCalledExactlyOnceWith('old-token');
   });
 
   it('does not retry twice', async () => {
@@ -207,6 +207,7 @@ describe('Nexus read client', () => {
     });
     await expect(createNexusReadClient({ adapter }).get('/x')).rejects.toMatchObject({ response: { status: 403 } });
     expect(adapter).toHaveBeenCalledTimes(2);
+    expect(reauth).toHaveBeenCalledExactlyOnceWith('token');
   });
 });
 

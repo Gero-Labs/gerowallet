@@ -60,6 +60,17 @@ export interface VaultSpendContext {
   readonly threshold: number;
   /** Owner payment key hashes, in script order. */
   readonly owners: readonly string[];
+  /** Signatures the owners' branch of the stake script needs. */
+  readonly stakeThreshold: number;
+  /** The key hashes of the stake script's owners' branch, in script order. */
+  readonly stakeOwners: readonly string[];
+  /**
+   * The stake credential is the payment script itself, as some CIP-1854 wallets build a vault:
+   * then the payment keys also authorise every stake operation, and the one script serves both.
+   */
+  readonly sharedStakeCredential: boolean;
+  /** The reward address of the vault's stake credential, bech32. */
+  readonly rewardAccount: string;
   /** The vault's full address (script payment, script stake), bech32. */
   readonly baseAddress: string;
   /** The same address, raw bytes as lowercase hex: what an output's address is compared with. */
@@ -176,9 +187,20 @@ async function contextOf(record: VaultRecord, options: { readonly path?: 'backup
   for (const owner of owners) {
     if (!participants.some(p => p.role === 'owner' && p.credential === owner)) spendError('VAULT_INVALID', 'An owner key of the script has no participant');
   }
+  const sharedStakeCredential = stake.script.hash === payment.script.hash;
+  const stakeOwners = [...stake.parsed.owners];
+  if (!sharedStakeCredential) {
+    for (const owner of stakeOwners) {
+      if (!participants.some(p => p.role === 'owner' && p.stakeKeyHash === owner)) spendError('VAULT_INVALID', 'An owner key of the stake script has no participant');
+    }
+  }
   const selves = participants.filter(p => p.self);
   if (selves.length !== 1) spendError('VAULT_INVALID', 'Exactly one participant is this wallet');
   const self = selves[0];
+  const rewardAccount = Cardano.RewardAddress.fromCredentials(NETWORK_ID[record.network], {
+    type: Cardano.CredentialType.ScriptHash,
+    hash: Hash28ByteBase16(stake.script.hash),
+  }).toAddress().toBech32();
   const address = vaultBaseAddress(record.network, payment.script.hash, stake.script.hash);
   if (options.path === 'backup') {
     const parsed = payment.parsed;
@@ -200,6 +222,10 @@ async function contextOf(record: VaultRecord, options: { readonly path?: 'backup
       template: parsed,
       threshold: parsed.backupThreshold,
       owners: Object.freeze(backups),
+      stakeThreshold: stake.parsed.threshold,
+      stakeOwners: Object.freeze(stakeOwners),
+      sharedStakeCredential,
+      rewardAccount,
       baseAddress: address.bech32,
       baseAddressHex: address.hex,
       participants: Object.freeze(participants),
@@ -236,6 +262,10 @@ async function contextOf(record: VaultRecord, options: { readonly path?: 'backup
     template: payment.parsed,
     threshold: payment.parsed.threshold,
     owners: Object.freeze(owners),
+    stakeThreshold: stake.parsed.threshold,
+    stakeOwners: Object.freeze(stakeOwners),
+    sharedStakeCredential,
+    rewardAccount,
     baseAddress: address.bech32,
     baseAddressHex: address.hex,
     participants: Object.freeze(participants),
@@ -243,6 +273,11 @@ async function contextOf(record: VaultRecord, options: { readonly path?: 'backup
     ownIndex: record.ownIndex,
     accepted: record.status === 'accepted',
   });
+}
+
+/** The owner whose stake key hashes to `stakeKeyHash`, if any. */
+export function participantByStakeKey(context: VaultSpendContext, stakeKeyHash: string): VaultSpendParticipant | undefined {
+  return context.participants.find(p => p.stakeKeyHash === stakeKeyHash);
 }
 
 /** The participant whose payment key hashes to `credential`, if any. */
@@ -305,6 +340,12 @@ export async function keylessReadContextOf(record: KeylessVaultRecord): Promise<
   for (const owner of owners) {
     if (!participants.some(p => p.role === 'owner' && p.credential === owner)) spendError('VAULT_INVALID', 'An owner key of the script has no participant');
   }
+  const sharedStakeCredential = stake.script.hash === payment.script.hash;
+  const stakeOwners = [...stake.parsed.owners];
+  const rewardAccount = Cardano.RewardAddress.fromCredentials(NETWORK_ID[record.network], {
+    type: Cardano.CredentialType.ScriptHash,
+    hash: Hash28ByteBase16(stake.script.hash),
+  }).toAddress().toBech32();
   const address = vaultBaseAddress(record.network, payment.script.hash, stake.script.hash);
   return Object.freeze({
     vaultId: record.vaultId,
@@ -318,6 +359,10 @@ export async function keylessReadContextOf(record: KeylessVaultRecord): Promise<
     template: payment.parsed,
     threshold: payment.parsed.threshold,
     owners: Object.freeze(owners),
+    stakeThreshold: stake.parsed.threshold,
+    stakeOwners: Object.freeze(stakeOwners),
+    sharedStakeCredential,
+    rewardAccount,
     baseAddress: address.bech32,
     baseAddressHex: address.hex,
     participants: Object.freeze(participants),

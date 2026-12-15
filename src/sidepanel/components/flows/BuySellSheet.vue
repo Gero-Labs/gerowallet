@@ -1,6 +1,8 @@
 <template>
   <BottomSheet :model-value="modelValue" @update:model-value="onClose" :title="title" height="92%">
     <div class="buy-sell-sheet">
+      <!-- One warning for both steps: a missing address (step 1) or an unsigned link (step 2). -->
+      <div v-if="signingError" class="sign-warning t-caption" role="alert">{{ signingError }}</div>
 
       <!-- ═══════ STEP 1: BUY or SELL ═══════ -->
       <div v-if="step === 1" class="step-content">
@@ -8,19 +10,19 @@
           <div class="choice-card" @click="chooseMethod('BUY')">
             <v-icon size="36" color="success">mdi-arrow-bottom-left</v-icon>
             <div class="choice-label white--text font-weight-bold mt-2">
-              {{ $t('wallet.buyADA') }}
+              {{ buyLabel }}
             </div>
             <div class="choice-desc text-caption mt-1">
-              {{ $t('wallet.buyADADescription') }}
+              {{ buyDescription }}
             </div>
           </div>
           <div class="choice-card" @click="chooseMethod('SELL')">
             <v-icon size="36" color="error">mdi-arrow-top-right</v-icon>
             <div class="choice-label white--text font-weight-bold mt-2">
-              {{ $t('wallet.sellADA') }}
+              {{ sellLabel }}
             </div>
             <div class="choice-desc text-caption mt-1">
-              {{ $t('wallet.sellADADescription') }}
+              {{ sellDescription }}
             </div>
           </div>
         </div>
@@ -28,7 +30,6 @@
 
       <!-- ═══════ STEP 2: MOONPAY WIDGET ═══════ -->
       <div v-else class="step-content iframe-step">
-        <div v-if="signingError" class="sign-warning t-caption">{{ signingError }}</div>
         <v-progress-circular
           v-if="iframeLoading"
           size="48"
@@ -67,6 +68,9 @@ import { walletStore } from '@/stores/walletStore';
 import moonPayApi from '@/api/moonpay-api';
 import BottomSheet from '../BottomSheet.vue';
 import { useChainContext } from '../../composables/useChainContext';
+import { Blockchain } from '@/models/types';
+import { buildMoonPayUrl, moonPayAddress } from '@/shared/utils/moonpayUrl';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 const { themeColors } = useChainContext();
 const primaryColor = computed(() => themeColors.value.primary);
@@ -89,12 +93,24 @@ const signingError = ref('');
 // choosing Buy or Sell loads the widget directly — no provider step.
 const title = computed(() => (step.value === 1 ? t('wallet.buySell') : t('wallet.finalize')));
 
+const isBitcoin = computed(() => loggedWallet.value?.chain === Blockchain.BITCOIN);
+const buyLabel = computed(() => isBitcoin.value ? t('wallet.buyBTC') : t('wallet.buyADA'));
+const buyDescription = computed(() => isBitcoin.value ? t('wallet.buyBTCDescription') : t('wallet.buyADADescription'));
+const sellLabel = computed(() => isBitcoin.value ? t('wallet.sellBTC') : t('wallet.sellADA'));
+const sellDescription = computed(() => isBitcoin.value ? t('wallet.sellBTCDescription') : t('wallet.sellADADescription'));
+
 // A slow signing request must not be overwritten by a later pick: each call
 // takes a ticket, and only the newest one is allowed to commit its URL.
 let signTicket = 0;
 
 async function chooseMethod(m: 'BUY' | 'SELL') {
   const ticket = ++signTicket;
+  // No address means nowhere to send bought coins or refund a sale: open no widget.
+  const address = moonPayAddress(loggedWallet.value?.baseAddress);
+  if (!address) {
+    signingError.value = t('wallet.moonpayNoAddress');
+    return;
+  }
   method.value = m;
   iframeLoading.value = true;
   iframeUrl.value = '';
@@ -103,10 +119,13 @@ async function chooseMethod(m: 'BUY' | 'SELL') {
   // request while the first is still signing.
   step.value = 2;
 
-  const address = loggedWallet.value?.baseAddress?.value || '';
-  const unsigned = m === 'BUY'
-    ? `https://buy.moonpay.com/?apiKey=${moonPayApiKey}&enabledPaymentMethods=credit_debit_card&theme=dark&currencyCode=ada&walletAddress=${address}&colorCode=%232f9cac&baseCurrencyCode=usd`
-    : `https://sell.moonpay.com/?apiKey=${moonPayApiKey}&paymentMethod=credit_debit_card&theme=dark&currencyCode=ada&refundWalletAddress=${address}&colorCode=%232f9cac&baseCurrencyCode=eur`;
+  const unsigned = buildMoonPayUrl({
+    side: m === 'BUY' ? 'buy' : 'sell',
+    chain: loggedWallet.value?.chain,
+    address,
+    theme: resolvedTheme.value,
+    apiKey: moonPayApiKey,
+  });
 
   try {
     const signed = await moonPayApi.moonPaySign(unsigned);
@@ -190,7 +209,7 @@ watch(() => props.modelValue, (open) => {
 }
 
 .choice-card:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--g-tint-08);
   border-color: color-mix(in srgb, var(--g-accent) 30%, transparent);
 }
 

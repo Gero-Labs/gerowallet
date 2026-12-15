@@ -601,6 +601,7 @@ export const Messaging = {
         request.method === METHOD.isEnabled ||
         request.method === MIDNIGHT_METHOD.connect ||
         request.method === METHOD.signTx ||
+        request.method === METHOD.signTxs ||
         request.method === METHOD.signData ||
         request.method === MIDNIGHT_METHOD.signData ||
         request.method === MIDNIGHT_METHOD.makeTransfer ||
