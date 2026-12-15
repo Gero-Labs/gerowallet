@@ -124,7 +124,7 @@ it('restores the w40a input and applies both certified outputs once on each adop
     id: 954342, name: 'Musashi socket', chain: Blockchain.CARDANO, network: Network.PREPROD,
     type: WalletType.Watch, watchAddress: decoded.body.outputs[0].address,
   });
-  // With no independent proofs the reported outputs must stay pending across replays.
+  // With no proof source these outputs stay spendable but marked as confirming (#2040).
   wallet.utxoProofGate = new UtxoProofGate({
     sources: () => [], store: { load: async () => [], save: async () => {} },
   });
@@ -154,9 +154,12 @@ it('restores the w40a input and applies both certified outputs once on each adop
       const rows = await db.table('utxos').toArray();
       expect(rows.map(row => [row.txId, row.index, row.coins, row.partition]))
         .toEqual(expected.map(row => [row.txHash, row.txIndex, row.value, 'spendable']));
-      expect(WalletStore.state.utxos).toEqual([]);
+      expect(WalletStore.state.utxos).toMatchObject(expected.map(row => [
+        { txId: row.txHash, index: row.txIndex }, { value: { coins: BigInt(row.value) } },
+      ]));
       expect(WalletStore.state.unconfirmedFunds).toMatchObject({
-        count: expected.length, lovelace: confirmed ? adopted.toString() : input.value,
+        count: 0, lovelace: '0',
+        confirming: { count: expected.length, lovelace: confirmed ? adopted.toString() : input.value },
       });
       expect(await wallet.getAccountInfo()).toMatchObject({ controlled_amount: confirmed ? adopted.toString() : input.value });
       const history = await db.table('transactions').toArray();

@@ -309,12 +309,6 @@ export enum MessageTypes {
   NFT_MARKET_PREPARE_CANCEL = 'NFT_MARKET_PREPARE_CANCEL',
   NFT_MARKET_PREPARE_BUY = 'NFT_MARKET_PREPARE_BUY',
   NFT_MARKET_PREPARE_MIGRATE = 'NFT_MARKET_PREPARE_MIGRATE',
-  // Issue 1515 override ("Spend anyway"): the user's choice to spend the funds still waiting for
-  // proof, or to leave them out again. Extension pages only (senderTrust). The page sends
-  // { action: 'spend', seen } with the summary it showed (walletStore.unconfirmedFunds.acceptable)
-  // or { action: 'leaveOut' }; the worker picks the outputs itself (WalletBg.spendUnconfirmed).
-  // Answers { success: true } or { success: false, error: 'CHANGED' | 'LOCKED' | 'FAILED' }.
-  SPEND_UNCONFIRMED_FUNDS = 'SPEND_UNCONFIRMED_FUNDS',
   // Submit API (Settings → Advanced): the per-wallet custom Cardano submit endpoint.
   // Extension-page-only (addToOptions, default-deny for content scripts); each acts on
   // the logged-in wallet and refuses a request naming another wallet id.
