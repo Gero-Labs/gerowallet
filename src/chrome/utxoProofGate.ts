@@ -27,6 +27,17 @@ import { outputRef, proveOutputs, sameOutput, tokenEntries, type OutputRef, type
  * sync after an update or a restore that emptied the balance, the token table and the portfolio
  * value at once. Never bring that back, and never hold an output back for want of an answer.
  *
+ * What that accepts (product decision, 2026-12-15): until its proof arrives a report is shown at its
+ * word, so this gate no longer guarantees that the displayed balance is proven. A server that
+ * invents an output (a transaction that does not exist, so neither a proof nor a contradiction ever
+ * comes) can make it show in the balance and the portfolio value, marked as confirming and, after
+ * `CONFIRMING_OVERDUE_MS`, as not confirmed yet. That is the outcome the first version prevented,
+ * accepted because its own failure (real funds gone from view while a server is slow) was worse.
+ * What still holds: the invented output cannot be spent (the chain refuses the input, and the send
+ * says so: `errors.inputsUnavailable`), a report its own transaction contradicts is never shown or
+ * used, and a proven output is exactly what the chain has. So the pages never word "confirming" as
+ * proof, and `utxos` is not a proven set: code that needs proof asks `partition()`.
+ *
  * Proven outputs are remembered per wallet as `ref|digest` (the digest is the proven address and
  * value), in the extension's private store, so a login does not prove them again. The digest is
  * compared with every later report: a cache hit for a ref whose reported value changed is not proof.
