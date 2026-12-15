@@ -73,7 +73,30 @@
     :checks="view?.checks.value ?? []"
     :details-visible="detailsVisible"
   />
+  <!-- The shared address book (GV-33): names the owners give addresses, beside the owners and threshold. -->
+  <VaultAddressBookCard
+    v-if="tab === 'policy' && record && facts && walletId !== undefined && record.status === 'accepted'"
+    :key="`book-${record.vaultId}`"
+    :wallet-id="walletId"
+    :vault-id="record.vaultId"
+    :participants="facts.participants"
+  />
 
+  <!-- History › Tax: Nexus's tax data for the vault (`?view=tax`). -->
+  <VaultTaxPanel
+    v-else-if="tab === 'history' && record && view && historyView === 'tax'"
+    :key="`${walletId}:${record.vaultId}`"
+    :record="record"
+    :others="taxOthers"
+    :ledger="view.ledger.entries.value"
+    :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
+    :wallet-id="walletId"
+    :owner-name="ownerName"
+    :can-add-note="view.canAddNote.value"
+    @note-added="view.reloadNotes()"
+    @view="setHistoryView"
+  />
   <!-- History: transactions that touched the vault address, from the chain reader. -->
   <VaultHistoryList
     v-else-if="tab === 'history' && record && view"
@@ -86,19 +109,35 @@
     :ledger="view.ledger.entries.value"
     :reading="view.ledger.reading.value"
     :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
+    :wallet-id="walletId"
+    :can-add-note="view.canAddNote.value"
     :names="historyNames"
     :owner-name="ownerName"
     :owner-count="facts?.participants.length ?? 0"
     :open="openTx"
     :details-visible="detailsVisible"
     :tip-height="tipHeight"
+    :view-switch="taxViewOpen"
+    @view="setHistoryView"
     @retry="view.chain.refresh()"
     @more="view.chain.loadMoreHistory()"
     @open="openHistoryRow"
     @export="exportOpen = true"
+    @activity="activityOpen = true"
+    @note-added="view.reloadNotes()"
+  />
+  <VaultActivityDialog
+    v-if="activityOpen && record && walletId !== undefined"
+    :is-open="activityOpen"
+    :wallet-id="walletId"
+    :vault-id="record.vaultId"
+    :owner-name="ownerName"
+    @close="activityOpen = false"
   />
   <VaultExportDialog
     v-if="exportOpen && record && view"
+    :key="`export:${walletId}:${record.vaultId}`"
     :is-open="exportOpen"
     :vault-id="record.vaultId"
     :vault-name="record.name"
@@ -106,9 +145,11 @@
     :history="view.chain.history.value"
     :entries="view.ledger.entries.value"
     :proposals="view.proposalsByTx.value"
+    :notes="view.notesByTx.value"
     :more="view.chain.historyMore.value"
     :load-all="loadAllHistory"
     :owner-name="ownerName"
+    :participants="facts?.participants ?? []"
     :tip-height="tipHeight"
     @close="exportOpen = false"
   />
@@ -146,8 +187,14 @@ import type { HistoryNames } from '@/modules/gerovault/history/historyDisplay';
 import { vaultBaseAddress } from '@/modules/gerovault/spend/vaultSpendContext';
 import VaultHistoryList from '@/modules/gerovault/detail/components/VaultHistoryList.vue';
 import VaultExportDialog from '@/modules/gerovault/history/VaultExportDialog.vue';
+import VaultActivityDialog from '@/modules/gerovault/history/VaultActivityDialog.vue';
+import VaultTaxPanel from '@/modules/gerovault/tax/VaultTaxPanel.vue';
+import type { HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
+import { otherTaxVaults, type TaxVault } from '@/modules/gerovault/tax/taxVaults';
 import { networkStore } from '@/stores/networkStore';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import VaultPolicyPanel from '@/modules/gerovault/detail/components/VaultPolicyPanel.vue';
+import VaultAddressBookCard from '@/modules/gerovault/addressBook/VaultAddressBookCard.vue';
 import VaultBackupCountdown from '@/modules/gerovault/backup/VaultBackupCountdown.vue';
 import VaultBackupClaimDialog from '@/modules/gerovault/backup/VaultBackupClaimDialog.vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
@@ -213,6 +260,8 @@ const historyNames = computed(() => {
 // A migration (GV-32): the vaults that moved to this one, and the one this one moved to, by address.
 const gerovaultStore = useGerovaultStore();
 const migrationNames = ref<Pick<HistoryNames, 'migratedFrom' | 'migratedTo'>>({});
+/** The other mainnet vaults of this wallet, which History › Tax can read together with this one. */
+const taxOthers = ref<readonly TaxVault[]>([]);
 watch([walletId, () => record.value?.vaultId, () => record.value?.closeOut?.toVaultId], async ([id, vaultId, to]) => {
   if (id === undefined || !vaultId) return;
   try {
@@ -225,8 +274,10 @@ watch([walletId, () => record.value?.vaultId, () => record.value?.closeOut?.toVa
       ...(from.size > 0 ? { migratedFrom: from } : {}),
       ...(target ? { migratedTo: { address: addressOf(target), name: nameOf(target) } } : {}),
     };
+    taxOthers.value = otherTaxVaults(vaults, vaultId, nameOf);
   } catch {
     migrationNames.value = {};
+    taxOthers.value = [];
   }
 }, { immediate: true });
 function ownerName(credential: string): string {
@@ -242,6 +293,8 @@ function ownerName(credential: string): string {
 
 // The ledger export (GV-45): every page of the history is read first, and every transaction on it.
 const exportOpen = ref(false);
+/** The activity log (GV-113). */
+const activityOpen = ref(false);
 const tipHeight = computed(() => {
   const n = (networkStore.tip as { blockNo?: unknown } | null)?.blockNo;
   return typeof n === 'number' && Number.isSafeInteger(n) ? n : null;
@@ -254,6 +307,19 @@ async function loadAllHistory(): Promise<void> {
   for (let page = 0; page < EXPORT_MAX_PAGES && v.chain.historyMore.value; page++) await v.chain.loadMoreHistory();
   const until = Date.now() + EXPORT_READ_WAIT_MS;
   while (v.ledger.reading.value.size > 0 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 250));
+}
+
+/**
+ * Whether History offers the Tax view: an accepted vault, while `isTaxViewEnabled` is on (as the
+ * account's Tax view). Until gero-backend's tax routes and Nexus's taxData add-on are live, the
+ * switch would only ever lead to "unavailable".
+ */
+const taxViewOpen = computed(() => record.value?.status === 'accepted' && featureFlagsStore.isTaxViewEnabled());
+/** History's view, as the route names it (`?view=tax`); the ledger otherwise, a deep link included while the Tax view is off. */
+const historyView = computed<HistoryView>(() => (route.query['view'] === 'tax' && taxViewOpen.value ? 'tax' : 'ledger'));
+function setHistoryView(next: HistoryView): void {
+  const { view: _view, tx: _tx, ...rest } = route.query;
+  void router.replace({ query: next === 'tax' ? { ...rest, view: 'tax' } : rest }).catch(() => undefined);
 }
 
 /** The transaction whose details are open, as the route names it (`?tx=`): the Last activity tile and a proposal link here. */

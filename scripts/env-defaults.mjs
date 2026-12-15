@@ -9,6 +9,7 @@
  * content, inject) and in the dev server.
  */
 import { loadEnv } from 'vite';
+import { ownershipBuildEnv } from './ownership-build.mjs';
 import { derivedEnv } from './derived-env.mjs';
 
 export { derivedEnv };
@@ -16,9 +17,23 @@ export { derivedEnv };
 export function envDefaults() {
   return {
     name: 'gero-env-defaults',
+    // Set defaults on this build only. A dev server restart must pick up
+    // changes to .env.development without inheriting an earlier build's flags.
+    configResolved: {
+      order: 'pre',
+      handler(config) {
+        Object.assign(config.env, ownershipBuildEnv(config.env));
+      },
+    },
     config(config, { mode }) {
       const env = loadEnv(mode, config.envDir ?? process.cwd(), 'VITE_');
       for (const [name, value] of Object.entries(derivedEnv(env))) process.env[name] = value;
+      // Vite snapshots replacements before configResolved. Use the same
+      // values for inlined checks and for the packaging plugins above.
+      const define = Object.fromEntries(Object.entries(ownershipBuildEnv(env)).map(
+        ([key, value]) => ['import.meta.env.' + key, JSON.stringify(value)],
+      ));
+      return { define };
     },
   };
 }

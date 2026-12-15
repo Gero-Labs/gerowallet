@@ -32,10 +32,8 @@
       <p class="t-body-sm vault-card__description" :class="{ 'vault-card__description--prompt': !description }" data-test="vault-card-description">
         {{ description ?? (record.look ? '' : $t('gerovault.look.noDescription')) }}
       </p>
-      <!-- The vault's address, always and in full: the one thing a look must never stand in for. -->
-      <span v-if="facts" class="t-caption vault-card__address" data-test="vault-card-address">
-        <ChunkedValue :value="facts.addresses.base" bech32 />
-      </span>
+      <!-- The vault's address in full, the one thing a look must never stand in for. -->
+      <VaultCardAddress v-if="facts" :address="facts.addresses.base" />
       <div class="vault-card__stats">
         <div class="vault-card__balance">
           <span class="t-label">{{ $t('gerovault.detail.balance.title') }}</span>
@@ -76,9 +74,7 @@
         <v-chip v-if="windDownKey" size="x-small" variant="outlined" data-test="vault-card-wind-down">{{ $t(windDownKey) }}</v-chip>
         <v-chip v-if="backupChip" size="x-small" variant="outlined" color="var(--g-warning)" data-test="vault-card-backup">{{ backupChip }}</v-chip>
       </div>
-      <span v-if="detailsVisible && facts" class="t-caption vault-card__address">
-        <ChunkedValue :value="facts.addresses.base" bech32 />
-      </span>
+      <VaultCardAddress v-if="detailsVisible && facts" :address="facts.addresses.base" />
       <span class="t-caption">{{ $t(originKey) }}</span>
     </div>
 
@@ -94,7 +90,7 @@ import type { VaultRecord } from '@/modules/gerovault/contracts';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useVaultChain, type VaultChainTarget } from '@/modules/gerovault/detail/useVaultChain';
 import { vaultFacts } from '@/modules/gerovault/detail/vaultFacts';
-import ChunkedValue from './ChunkedValue.vue';
+import VaultCardAddress from './VaultCardAddress.vue';
 import { vaultBackupStatus } from '@/modules/gerovault/backup/backupCountdown';
 import VaultLookAvatar from '@/modules/gerovault/look/VaultLookAvatar.vue';
 import VaultLookBanner from '@/modules/gerovault/look/VaultLookBanner.vue';
@@ -124,7 +120,6 @@ const description = computed(() => (props.record.look?.description ? displayLabe
 const target = computed<VaultChainTarget | undefined>(() =>
   props.record.status === 'accepted' && facts.value ? { network: props.record.network, address: facts.value.addresses.base } : undefined);
 const chain = useVaultChain(target, { history: false });
-
 const originKey = computed(() => {
   switch (props.record.origin) {
     case 'restored':
@@ -267,12 +262,6 @@ const originKey = computed(() => {
   flex-wrap: wrap;
   gap: var(--g-s-2);
   min-width: 0;
-}
-/* In full, wrapping inside the panel: never cut short, never wider than the card. */
-.vault-card__address {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  word-break: break-all;
 }
 .vault-card__amount {
   display: flex;

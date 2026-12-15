@@ -44,7 +44,7 @@ const env = vi.hoisted(() => {
 });
 
 vi.mock('@/utils/storageSync', () => ({ getContextType: () => env.context }));
-vi.mock('@/chrome/storeMessagingBg', () => ({ default: { registerSnapshot: vi.fn(), broadcastUpdate: vi.fn() } }));
+vi.mock('@/chrome/storeMessagingBg', () => ({ default: { registerSnapshot: vi.fn(), registerBulkSnapshot: vi.fn(), broadcastUpdate: vi.fn() } }));
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
 vi.mock('@/utils/privateStore', () => ({
   getPrivate: async (key: string) => {

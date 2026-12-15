@@ -11,8 +11,8 @@
  *   reproduce-release.mjs finds it in the package and checks it against this hash.
  *
  * MANIFEST_KEY is not recorded: it is manifest.json's `key`, and the rebuild reads it there.
- * Values derived from these (VITE_NEXUS_URL, VITE_FLAGS_BASE_URL) and the pinned
- * VITE_DEBUG_STORES=false are written again by write-production-env.mjs from the same inputs.
+ * write-production-env.mjs regenerates the derived URLs and pinned settings
+ * (debug logging and ownership methods) from the same source commit.
  */
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';

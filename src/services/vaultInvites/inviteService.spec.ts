@@ -1,7 +1,7 @@
 // The background side of GeroVault invitations against a fake gero-sync: two devices, an
 // initiator and a cosigner, run the whole remote, QR and link flows, and every answer that does
 // not open and check is refused. Test keys only (the manifest specs' participants).
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Bip32PrivateKey, ready } from '@cardano-sdk/crypto';
 import { blake2b } from '@noble/hashes/blake2.js';
 import {
@@ -16,11 +16,12 @@ import { deriveRoleKeys, deriveVaultPublicKeys, multisigAccountPublicKey, vaultK
 import { testAccounts } from '@/shared/gerovault/__fixtures__/manifest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { OwnAccountKeyError } from '@/modules/gerovault/create/ownAccountKeyFlow';
+import { LedgerVaultError } from '@/modules/gerovault/ledger/ledgerVaultRules';
 import { FakeSync } from './__fixtures__/fakeSync';
 import { createInviteApi } from './inviteApi';
 import { cip8AttestationOf, type VaultIndexChooser, type VaultKeyMaterial } from './inviteKeys';
 import { createInviteRecords, memoryInviteKv, type StoredSetup } from './inviteRecords';
-import { InviteServiceError, createInviteService, type InviteService } from './inviteService';
+import { InviteServiceError, createInviteService, type InviteService, type InviteServiceDeps } from './inviteService';
 import type { VaultIndexRow } from '@/modules/gerovault/contracts';
 
 const NETWORK = 'cardano-preprod';
@@ -63,7 +64,7 @@ async function material(walletId: number, chooseOrIndex: number | VaultIndexChoo
     },
     // The DRep key (GV-93) is not used by invitations.
     drepKey: '00'.repeat(32),
-    signWithDRepKey: () => '00'.repeat(64),
+    proveDRepKey: async () => ({ v: 1, possession: '00'.repeat(64) }),
     wipe: () => { wiped = true; },
   };
 }
@@ -89,6 +90,10 @@ function device(
   keyGroup: (walletId: number) => Promise<readonly number[]> = async () => [],
   /** The registration scan's key hashes (`walletRegisteredKeyHashes`); none registered by default. */
   registeredKeyHashes: () => Promise<ReadonlySet<string>> = async () => new Set<string>(),
+  /** Wraps the opened key (a Ledger's, GV-105). */
+  wrap: (key: VaultKeyMaterial) => VaultKeyMaterial = key => key,
+  /** More service dependencies (the release stage's count, GV-37). */
+  extra: Partial<InviteServiceDeps> = {},
 ): Device {
   const kv = memoryInviteKv();
   const records = createInviteRecords(kv);
@@ -104,7 +109,7 @@ function device(
       open: async (walletId, auth, index) => {
         if (auth.password !== 'right') throw new OwnAccountKeyError('wrong-password');
         d.opened++;
-        return material(walletId, index);
+        return wrap(await material(walletId, index));
       },
     },
     wallets: {
@@ -121,6 +126,7 @@ function device(
     now,
     // PUT /device publishes the new key at once.
     onDeviceKeyCreated: () => { void records.deviceKey().then(k => sync.device(name, { inviteKey: k?.publicKey })); },
+    ...extra,
   });
   return d;
 }
@@ -156,6 +162,89 @@ describe('index allocation and removed vaults (GV-90)', () => {
     const { invites } = await dana.service.refreshInvites();
     const joined = await dana.service.accept({ ref: invites[0].ref, walletId: 2, auth: RIGHT, label: 'Dana' });
     expect(joined.join?.ownIndex).toBe(2);
+  });
+});
+
+// The release stage's vault count (GV-37), counted in the worker's queue: a test stage of ONE vault on
+// preprod, so the last place is taken by whichever operation reaches the queue first.
+describe('the release stage count', () => {
+  const noVaults = { list: async () => [], get: async () => undefined, addCandidate: vi.fn(), accept: vi.fn(), update: vi.fn() };
+  const oneVault = { stageLimit: (network: string) => (network === 'preprod' ? 1 : null), vaults: noVaults } as unknown as Partial<InviteServiceDeps>;
+  const staged = (name: string, ids: number[]) => device(name, ids, [], undefined, undefined, undefined, oneVault);
+
+  it('lets only one of two setups started at once take the last place (review 2, finding 1)', async () => {
+    const adam = staged('adam', [1]);
+    const codes = await Promise.all([code(startSetup(adam)), code(startSetup(adam))]);
+    expect(codes.sort()).toEqual(['STAGE_FULL', 'resolved']);
+  });
+
+  it('lets only one of two invitations joined at once take the last place (review 2, finding 1)', async () => {
+    const adam = device('adam', [1]);
+    const dana = staged('dana', [2]);
+    await dana.service.status();
+    for (let i = 0; i < 2; i++) {
+      const { setup } = await startSetup(adam);
+      await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana'), label: 'Dana' });
+    }
+    const { invites } = await dana.service.refreshInvites();
+    expect(invites).toHaveLength(2);
+    const codes = await Promise.all(invites.map(i => code(dana.service.accept({ ref: i.ref, walletId: 2, auth: RIGHT, label: 'Dana' }))));
+    expect(codes.sort()).toEqual(['STAGE_FULL', 'resolved']);
+  });
+
+  it('gives page reservations out one at a time, and takes one back when released', async () => {
+    const adam = staged('adam', [1]);
+    const [a, b] = await Promise.all([adam.service.stageReserve({ network: 'preprod' }), adam.service.stageReserve({ network: 'preprod' })]);
+    expect([a.answer.ok, b.answer.ok].sort()).toEqual([false, true]);
+    const held = a.token ?? b.token;
+    await adam.service.stageRelease({ token: held });
+    expect((await adam.service.stageCheck({ network: 'preprod' })).ok).toBe(true);
+  });
+
+  it('never gives the last place twice while a page writes its vault and releases (review 3, finding 1)', async () => {
+    const stored: { vaultId: string; network: string; status: string }[] = [];
+    let open = () => undefined as void;
+    const gate = new Promise<void>(resolve => { open = resolve; });
+    let read = () => undefined as void;
+    const asked = new Promise<void>(resolve => { read = resolve; });
+    let holdNext = false;
+    const vaults = {
+      ...noVaults,
+      list: async () => {
+        const rows = [...stored];
+        if (holdNext) { holdNext = false; read(); await gate; }
+        return rows;
+      },
+    };
+    const adam = device('adam', [1], [], undefined, undefined, undefined, { ...oneVault, vaults } as unknown as Partial<InviteServiceDeps>);
+    const first = await adam.service.stageReserve({ network: 'preprod', adding: ['07'.repeat(32)] });
+    expect(first.token).not.toBeNull();
+    holdNext = true;
+    const second = adam.service.stageReserve({ network: 'preprod', adding: ['08'.repeat(32)] });
+    await asked;
+    // The first page writes its vault and gives its place back; it is not kept waiting.
+    stored.push({ vaultId: '07'.repeat(32), network: 'preprod', status: 'accepted' });
+    expect(await adam.service.stageRelease({ token: first.token })).toEqual({ released: true });
+    open();
+    expect(await second).toMatchObject({ answer: { ok: false, reason: 'STAGE_FULL' }, token: null });
+  });
+
+  it('stops counting a setup once it expired (review 2, finding 2)', async () => {
+    const adam = staged('adam', [1]);
+    await startSetup(adam);
+    expect(await code(startSetup(adam))).toBe('STAGE_FULL');
+    clock += 8 * 86_400_000;
+    expect(await code(startSetup(adam))).toBe('resolved');
+  });
+
+  it('refuses a request it cannot read', async () => {
+    const adam = staged('adam', [1]);
+    expect(await code(adam.service.stageCheck({ network: 'nowhere' }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageReserve({ network: 'preprod', replacing: { kind: 'renewal', walletId: 1, vaultId: 'x' } }))).toBe('INVALID_INPUT');
+    // A claim says what it replaces by: a change of owners by its start time (review 3, finding 2).
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { walletId: 1, vaultId: 'ab'.repeat(32) } }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { kind: 'ownerChange', walletId: 1, vaultId: 'ab'.repeat(32) } }))).toBe('INVALID_INPUT');
+    expect(await code(adam.service.stageCheck({ network: 'preprod', replacing: { kind: 'ownerChange', walletId: 1, vaultId: 'ab'.repeat(32), startedAt: 5 } }))).toBe('resolved');
   });
 });
 
@@ -580,5 +669,63 @@ describe('push text', () => {
     await dana.service.accept({ ref: (pushed as { ref: string }).ref, walletId: 2, auth: RIGHT, label: 'Dana' });
     expect(await adam.service.forPush('vault_response', setup.setupId)).toMatchObject({ kind: 'joined', cosigner: 'Dana', vault: 'Ops petty cash' });
     expect(await dana.service.forPush('vault_invite', 'cd'.repeat(16))).toBeNull();
+  });
+});
+
+describe('a bell row of an invitation', () => {
+  it('waits while the invitation is open, and no longer once it is answered or expired', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(true);
+    expect(await dana.service.inboxNeedsYou('unknown-ref')).toBe(false);
+    expect(await dana.service.inboxNeedsYou(7)).toBe(false);
+
+    clock += 8 * 86_400_000;
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+
+  it('no longer waits once this device accepted', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2]);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    await dana.service.accept({ ref: invite.ref, walletId: 2, auth: RIGHT });
+    expect(await dana.service.inboxNeedsYou(invite.ref)).toBe(false);
+  });
+});
+
+describe('a vault key held on a Ledger (GV-105)', () => {
+  const refusing = (key: VaultKeyMaterial): VaultKeyMaterial => ({
+    ...key,
+    attest: async () => { throw new LedgerVaultError('LEDGER_WRONG_DEVICE'); },
+  });
+
+  it('sends no ACCEPT when the device attestation is not by this participant', async () => {
+    const adam = device('adam', [1]);
+    const dana = device('dana', [2], [], async () => [], undefined, refusing);
+    await dana.service.status();
+    const { setup } = await startSetup(adam);
+    await adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') });
+    const [invite] = (await dana.service.refreshInvites()).invites;
+    const thrown = await dana.service.accept({ ref: invite.ref, walletId: 2, auth: RIGHT }).catch((e: unknown) => e);
+    expect((thrown as LedgerVaultError).code).toBe('LEDGER_WRONG_DEVICE');
+    expect(sync.setups.get(setup.setupId)!.responses).toHaveLength(0);
+    expect((await dana.service.getReceived({ ref: invite.ref })).state).toBe('open');
+  });
+
+  it('asks for the Ledger again once the page that reached it is gone', async () => {
+    let connected = true;
+    const adam = device('adam', [1], [], async () => [], undefined, key => ({ ...key, live: () => connected }));
+    const { setup } = await startSetup(adam);
+    expect(setup.signerReady).toBe(true);
+    connected = false;
+    expect(await code(adam.service.invite({ setupId: setup.setupId, n: 0, stakeCredential: credentialOf('Dana') }))).toBe('LOCKED');
+    expect((await adam.service.getSetup({ setupId: setup.setupId })).signerReady).toBe(false);
   });
 });

@@ -5,8 +5,14 @@
  * data provider says which transactions touched the vault's address, and nothing more: no amount,
  * direction or counterparty here comes from a provider's summary. Pure.
  */
+import type { DustPolicyEvent, PolicyEventVault } from '../dust/historyEvents';
 import { Cardano, Serialization } from '@cardano-sdk/core';
+import { blake2b } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { readPublicMessage } from '@/shared/utils/cip20';
+import { auxiliaryHash } from '@/shared/utils/cip20Cbor';
+import { ed25519 } from '@noble/curves/ed25519';
+import { hexToBytes } from '@/shared/gerovault/cbor';
 import type { ValueView } from '@/shared/gerovault/decode';
 import { outputRef, type OutputRef } from '@/shared/utils/provenInputs';
 
@@ -38,6 +44,8 @@ export interface LedgerInput {
 }
 
 export interface LedgerEntry {
+  readonly dustEvent?: DustPolicyEvent;
+  readonly publicMessage?: readonly string[];
   readonly txHash: string;
   readonly kind: LedgerKind;
   /**
@@ -66,6 +74,11 @@ export interface LedgerEntry {
   readonly policyAreas?: readonly LedgerPolicyArea[];
   /** A donation to the treasury in the transaction's body. Absent: none. */
   readonly donationLovelace?: bigint;
+  /**
+   * The key hashes whose witness in the transaction verifies over its id (`verifiedSigners`): who
+   * signed it, as the chain holds it. Absent: not read.
+   */
+  readonly signers?: readonly string[];
 }
 
 export type LedgerPolicyArea = 'staking' | 'governance';
@@ -78,6 +91,7 @@ function policyAreasOf(certificateTypes: readonly string[], votes: number): Ledg
 }
 
 export interface LedgerContext {
+  readonly dustVault?: PolicyEventVault;
   /** The vault's base address, bech32. */
   readonly vaultAddress: string;
   /** The stake key hash of the open wallet's own account, when known: an address under it is "this wallet". */
@@ -122,6 +136,33 @@ function partyOf(address: string, context: LedgerContext): LedgerParty {
   return 'external';
 }
 
+/**
+ * The key hashes (blake2b-224 of each key) whose vkey witness in `txCbor` is a valid signature over
+ * the transaction id, sorted and once each. The id covers the body only, so a witness a provider
+ * served is believed only once its signature checks here. Empty when the bytes are not
+ * transaction `txHash`, or its scripts failed.
+ */
+export function verifiedSigners(txCbor: string, txHash: string): string[] {
+  try {
+    const tx = Serialization.Transaction.fromCbor(HexBlob(txCbor) as unknown as Serialization.TxCBOR);
+    const id = String(tx.getId()).toLowerCase();
+    if (id !== txHash.toLowerCase() || !tx.isValid()) return [];
+    const message = hexToBytes(id) as Uint8Array;
+    const signers = new Set<string>();
+    for (const [vkey, signature] of tx.witnessSet().vkeys()?.toCore() ?? []) {
+      try {
+        if (!ed25519.verify(hexToBytes(String(signature)) as Uint8Array, message, hexToBytes(String(vkey)) as Uint8Array)) continue;
+        signers.add(String(blake2b.hash(HexBlob(String(vkey)), 28)).toLowerCase());
+      } catch {
+        // A witness that does not read is no signer.
+      }
+    }
+    return [...signers].sort();
+  } catch {
+    return [];
+  }
+}
+
 /** The ids of the transactions that created `txCbor`'s inputs, or undefined when it is not transaction `txHash`. */
 export function inputRefsOf(txCbor: string, txHash: string): OutputRef[] | undefined {
   const tx = readTransaction(txCbor, txHash);
@@ -133,7 +174,11 @@ function readTransaction(txCbor: string, txHash: string): Cardano.Tx | undefined
     const tx = Serialization.Transaction.fromCbor(HexBlob(txCbor) as unknown as Serialization.TxCBOR);
     // Only the real transaction hashes to its id, and one whose scripts failed moved its collateral, not its outputs.
     if (String(tx.getId()).toLowerCase() !== txHash.toLowerCase() || !tx.isValid()) return undefined;
-    return tx.toCore();
+    const core = tx.toCore();
+    // The id authenticates the body. Only display metadata bound to it by key 7.
+    const auxiliary = tx.auxiliaryData();
+    if (auxiliary && auxiliaryHash(auxiliary.toCbor()) !== core.body.auxiliaryDataHash) delete core.auxiliaryData;
+    return core;
   } catch {
     return undefined;
   }
@@ -143,7 +188,7 @@ function readTransaction(txCbor: string, txHash: string): Cardano.Tx | undefined
  * The ledger entry of transaction `txHash`, read from `txCbor` and the proven outputs its inputs
  * spend (`proveOutputs`). Undefined when the bytes are not that transaction.
  */
-export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<OutputRef, Cardano.TxOut>, context: LedgerContext): LedgerEntry | undefined {
+export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<OutputRef, Cardano.TxOut>, context: LedgerContext, event?: DustPolicyEvent): LedgerEntry | undefined {
   const tx = readTransaction(txCbor, txHash);
   if (!tx) return undefined;
 
@@ -168,7 +213,11 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   const votes = tx.body.votingProcedures?.length ?? 0;
   const policyAreas = policyAreasOf((tx.body.certificates ?? []).map(c => String(c.__typename)), votes);
   const donationLovelace = tx.body.donation ?? 0n;
+  const publicMessage = readPublicMessage(tx.auxiliaryData?.blob);
+  const dustEvent = event?.txId === txHash.toLowerCase() ? event : undefined;
   const base = {
+    ...(dustEvent && { dustEvent }),
+    ...(publicMessage && { publicMessage }),
     txHash: txHash.toLowerCase(), fee: tx.body.fee, feeFromVault: fromVault.length > 0, inputs, outputs, left, arrived,
     ...(withdrawnLovelace > 0n ? { withdrawnLovelace } : {}),
     ...(certificates > 0 ? { certificates } : {}),
@@ -178,7 +227,9 @@ export function ledgerEntry(txCbor: string, txHash: string, proven: ReadonlyMap<
   };
 
   if (fromVault.length > 0) {
-    const paid = outputs.filter(o => o.party !== 'vault');
+    // A mapping lock is neither an external payment nor a token leaving the vault.
+    // Keep it in outputs and the net balance change, alongside the actual network fee.
+    const paid = outputs.filter(o => o.party !== 'vault' && o.index !== dustEvent?.registrationOutput);
     if (paid.length === 0) {
       return { ...base, kind: 'moved', amount: { lovelace: 0n, tokens: [] }, counterparty: { address: context.vaultAddress, party: 'vault' }, more: 0 };
     }

@@ -1,17 +1,21 @@
 <template>
   <div class="step-connect" style="text-align: -webkit-center;">
     <div class="step-scroll" :class="{ 'step-scroll--center': isKeystone }">
-    <img
-      style="width: 400px; align-self: center;"
+    <!-- Drawn inline (bundled art, no outside input) so the cable takes the
+         chain accent: an <img> cannot read the page's CSS variables. -->
+    <div
       v-if="walletType === WalletType.Ledger"
-      :src="assets.connectLedgerSvg"
-      :alt="t('wallet.connectLedger')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectLedger')"
+      v-html="connectLedgerArt"
     />
-    <img
-      style="width: 400px; align-self: center;"
+    <div
       v-if="walletType === WalletType.Trezor"
-      :src="assets.connectTrezorSvg"
-      :alt="t('wallet.connectTrezor')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectTrezor')"
+      v-html="connectTrezorArt"
     />
     <!-- Keystone, both stages: the device and its steps beside the QR it scans,
          then beside the camera that scans its answer. -->
@@ -33,6 +37,11 @@
         />
       </QrViewfinder>
     </div>
+    <TrezorDerivationChoice
+      v-else-if="derivationOptions"
+      v-model="chosenDerivation"
+      :options="derivationOptions"
+    />
     <template v-else>
     <v-alert color="primary" density="compact" variant="outlined" type="info" border="start" class="connect-info text-left">
       <div v-if="walletType === WalletType.Ledger">
@@ -55,7 +64,7 @@
       </div>
     </v-alert>
 
-    <div style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
+    <div class="mt-4" style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
       <ToggleSwitch
         :text-left="$t('dashboard.usb')"
         icon-left="mdi-usb"
@@ -71,7 +80,12 @@
     <div class="onboarding-actions d-flex" style="text-align: initial;">
       <GButton tier="tertiary" @click="$emit('back')">{{ $t('common.back') }}</GButton>
       <v-spacer />
-      <GButton tier="primary" @click="walletCreationStep2()" class="step-next">{{ $t('common.continue') }}</GButton>
+      <GButton
+        tier="primary"
+        class="step-next"
+        :disabled="!!derivationOptions && chosenDerivation === null"
+        @click="derivationOptions ? confirmDerivation() : walletCreationStep2()"
+      >{{ $t('common.continue') }}</GButton>
     </div>
 
     <!-- The device prompt is mounted globally in options/App.vue and driven by
@@ -92,6 +106,7 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { getKeystoneSolanaAccountsUR, parseKeystoneSolanaAccounts } from '@/shared/utils/solanaKeystone';
 import QRCodeStyling from 'qr-code-styling';
 import assets from '@/utils/assets';
+import { connectLedgerArt, connectTrezorArt } from './connectArt';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import NumberedSteps, { type NumberedStep } from '@/shared/components/NumberedSteps.vue';
@@ -105,6 +120,16 @@ import type { NetworkInfo } from '@/utils/networks';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import TrezorDerivationChoice, { type TrezorDerivationOption } from './TrezorDerivationChoice.vue';
+import { discoverAccounts, discoveredBalance, type DiscoveredAccount } from '@/shared/utils/accountDiscovery';
+import { formatBalance } from '@/shared/utils/format';
+import {
+  chooseTrezorDerivation,
+  distinctTrezorDerivations,
+  isTrezorDerivationType,
+  type TrezorDerivationAccounts,
+  type TrezorDerivationType,
+} from '@/shared/utils/trezorDerivation';
 
 interface ConnectionPayload {
   publicKey: string;
@@ -115,15 +140,21 @@ interface ConnectionPayload {
   firmwareVersion?: string;
   /** Multi-account pairing: every account the device exported, by index. */
   accounts?: AccountXpub[];
+  /** Trezor Cardano: the derivation type the accounts were read with (trezorDerivation.ts). */
+  trezorDerivationType?: number;
 }
 
 const { t } = useTranslation();
-
 const props = defineProps<{
   network: NetworkInfo;
   walletType: string | undefined;
   /** Accounts to ask the device for. Set only for multi-account pairing (Cardano and Solana). */
   accountIndices?: number[];
+  /**
+   * Trezor Cardano: read with this derivation only, no probe. Set for a further scan and for
+   * accounts added to a paired wallet; otherwise pairing reads all three (issue 1495).
+   */
+  trezorDerivationType?: number;
 }>();
 
 const multiAccount = computed(() => props.network?.blockchain === Blockchain.CARDANO && !!props.accountIndices?.length);
@@ -289,6 +320,82 @@ const onKeystoneProgress = (progress: number): void => {
   debugLog('[Keystone] Scan progress', Math.round(progress * 100) + '%');
 };
 
+// Trezor Cardano (issue 1495): the device's wallets by derivation type, when the user must choose.
+const derivationOptions = ref<TrezorDerivationOption[] | null>(null);
+const chosenDerivation = ref<TrezorDerivationType | null>(null);
+let pendingDerivations: { entries: TrezorDerivationAccounts[]; btSupported: boolean } | null = null;
+
+const accountZero = (entry: TrezorDerivationAccounts): AccountXpub => {
+  const account = entry.accounts.find((a) => a.accountIndex === 0);
+  if (!account) throw new Error('Trezor returned no account #0');
+  return account;
+};
+
+/** Every account of one derivation, with the type it was read with. */
+const emitTrezor = (entry: TrezorDerivationAccounts, btSupported: boolean): void => {
+  const first = accountZero(entry);
+  const payload: ConnectionPayload = multiAccount.value
+    ? accountsPayload([...entry.accounts], btSupported)
+    : { publicKey: first.publicKey, keys: first.keys, btSupported };
+  derivationOptions.value = null;
+  chosenDerivation.value = null;
+  pendingDerivations = null;
+  emit('connected', { ...payload, trezorDerivationType: entry.derivationType });
+};
+
+/** Account 0 of each distinct wallet, read over REST; a failed read is 'unknown'. */
+async function accountZeroActivity(entries: TrezorDerivationAccounts[]): Promise<DiscoveredAccount[] | null> {
+  try {
+    return await discoverAccounts(props.network.blockchain, props.network.network, entries.map(accountZero));
+  } catch (error) {
+    debugLog('[TREZOR] derivation lookup failed', error);
+    return null;
+  }
+}
+
+/**
+ * Keep the derivation whose wallet has history: one wallet, or one with history, is paired
+ * at once; two with history, or one that could not be checked, are offered to the user;
+ * none with history pairs ICARUS, Suite's default (trezorDerivation.ts).
+ */
+async function pairCardanoTrezor(derivations: TrezorDerivationAccounts[], btSupported: boolean): Promise<void> {
+  const entries = distinctTrezorDerivations((derivations ?? []).filter((entry) => isTrezorDerivationType(entry?.derivationType)));
+  if (entries.length === 0) throw new Error('Trezor returned no Cardano account');
+  if (entries.length === 1) {
+    emitTrezor(entries[0], btSupported);
+    return;
+  }
+  hardwareLoading.setText(t('trezorDerivation.checking') as string);
+  const found = await accountZeroActivity(entries);
+  const choice = chooseTrezorDerivation(entries.map((entry, i) => ({
+    derivationType: entry.derivationType,
+    activity: found?.[i]?.activity ?? 'unknown',
+  })));
+  if (choice.kind === 'pick') {
+    emitTrezor(entries.find((entry) => entry.derivationType === choice.derivationType)!, btSupported);
+    return;
+  }
+  pendingDerivations = { entries, btSupported };
+  chosenDerivation.value = null;
+  derivationOptions.value = choice.options.map((derivationType) => {
+    const i = entries.findIndex((entry) => entry.derivationType === derivationType);
+    const account = found?.[i];
+    const balance = account?.activity === 'used' ? discoveredBalance(account) : undefined;
+    return {
+      derivationType,
+      address: account?.address ?? '',
+      balance: balance === undefined ? '' : `${formatBalance(balance)} ${props.network.currencySymbol}`,
+      activity: account?.activity ?? 'unknown',
+    };
+  });
+}
+
+const confirmDerivation = (): void => {
+  const entry = pendingDerivations?.entries.find((e) => e.derivationType === chosenDerivation.value);
+  if (!entry || !pendingDerivations) return;
+  emitTrezor(entry, pendingDerivations.btSupported);
+};
+
 const walletCreationStep2 = async (): Promise<void> => {
   if (props.walletType === WalletType.Ledger) {
     hardwareLoading.begin('Ledger', t('wallet.followHardwareInstructions', { walletType: props.walletType }) as string);
@@ -348,9 +455,13 @@ const walletCreationStep2 = async (): Promise<void> => {
         emit('connected', solanaPayload(accounts, btSupported));
         return;
       }
+      const isCardano = props.network?.blockchain === Blockchain.CARDANO;
+      const fixed = isCardano && props.trezorDerivationType !== undefined;
+      if (fixed && !isTrezorDerivationType(props.trezorDerivationType)) throw new Error('Unknown Trezor derivation type');
       const data = {
         method: 'initTrezor', chain: props.network?.blockchain, network: props.network?.network,
         ...(multiAccount.value ? { accountIndices: props.accountIndices } : {}),
+        ...(fixed ? { derivationType: props.trezorDerivationType } : {}),
       };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const response: any = featureFlagsStore.state.flags.isTrezorWebUsbEnabled
@@ -359,20 +470,21 @@ const walletCreationStep2 = async (): Promise<void> => {
 
       debugLog('[TREZOR] init success', response?.data?.success);
 
-      if (response.data.success && response.data.coldWalletProps?.accounts) {
-        const { btSupported, accounts } = response.data.coldWalletProps;
-        emit('connected', accountsPayload(accounts, btSupported));
-      } else if (response.data.success && response.data.coldWalletProps) {
-        const coldWalletProps = response.data.coldWalletProps;
-        const payload: ConnectionPayload = {
-          publicKey: coldWalletProps.hwPublicKey,
-          keys: coldWalletProps.keys,
-          btSupported: coldWalletProps.btSupported,
-        };
-        emit('connected', payload);
-      } else {
-        throw new Error(response.data.error || 'Failed to initialize Trezor');
+      if (!response?.data?.success || !response.data.coldWalletProps) {
+        throw new Error(response?.data?.error || 'Failed to initialize Trezor');
       }
+      if (isCardano) {
+        const { btSupported, derivations } = response.data.coldWalletProps as { btSupported: boolean; derivations: TrezorDerivationAccounts[] };
+        await pairCardanoTrezor(derivations, btSupported);
+        return;
+      }
+      const coldWalletProps = response.data.coldWalletProps;
+      const payload: ConnectionPayload = {
+        publicKey: coldWalletProps.hwPublicKey,
+        keys: coldWalletProps.keys,
+        btSupported: coldWalletProps.btSupported,
+      };
+      emit('connected', payload);
     } catch (e) {
       console.error(e);
       snackbar.setError((e as Error)?.message || (t('welcome.hardwareConnectionFailed') as string));
@@ -390,6 +502,19 @@ const walletCreationStep2 = async (): Promise<void> => {
 </script>
 
 <style scoped lang="scss">
+.connect-art {
+  width: 400px;
+  max-width: 100%;
+  margin-inline: auto;
+  color: var(--g-accent);
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
 // Type comes from the ramp class in the markup; the alert sets the tone.
 .connect-steps {
   text-align: left;
@@ -441,7 +566,7 @@ const walletCreationStep2 = async (): Promise<void> => {
   &__qr {
     flex: none;
     padding: var(--g-s-2);
-    background: white;
+    background: white; /* theme-invariant: scanners need the QR on white */
     border-radius: var(--g-r-control);
     line-height: 0;
   }

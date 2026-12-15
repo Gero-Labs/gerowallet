@@ -1,5 +1,7 @@
 // GV-93 slice 2: DRep key announcements, the worker flow that makes this owner's, and the store
-// rules that keep them (first key per owner counts, verified against the vault).
+// rules that keep them (first key per owner counts, verified against the vault). GV-109: the v 2
+// form a Ledger makes (a CIP-8 possession proof) is made, verified and kept the same way, and the
+// vault's DRep script from it is the one software owners compute.
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -13,7 +15,10 @@ import {
   encodeDRepKeyAnnouncement,
   verifyDRepKeyAnnouncement,
 } from '@/shared/gerovault/drepKeys';
-import type { VaultNetwork } from '@/shared/gerovault';
+import type { AttestedDigest, VaultNetwork } from '@/shared/gerovault';
+import { ledgerAttestationOf } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { encodeCanonicalCbor, type CborWritable } from '@/shared/gerovault/canonicalCbor';
+import { bytesToHex, hexToBytes } from '@/shared/gerovault/cbor';
 import { cip8AttestationOf, type VaultKeyMaterial } from '@/services/vaultInvites/inviteKeys';
 import { clearDbCache } from '@/db/wallet-db';
 import { vaultStore } from '@/db/vaultStore';
@@ -40,6 +45,25 @@ function announcementOf(
   const digest = drepKeyDigest(body);
   const attestation = cip8AttestationOf(options.attestBy ?? keyOf(owner, 0), owner.credential, { kind: 'drepKey', digest, network });
   return encodeDRepKeyAnnouncement({ ...body, attestation, possession: (options.possessBy ?? drep).sign(HexBlob(digest)).hex() });
+}
+
+/** The stored CIP-8 proof a Ledger gives for `digest` signed by `key` (key hash as the address field). */
+function deviceProof(key: Ed25519PrivateKey, subject: AttestedDigest, message = subject.digest): string {
+  const publicKey = key.toPublic();
+  const keyHash = hexToBytes(publicKey.hash().hex()) as Uint8Array;
+  const protectedBytes = encodeCanonicalCbor(new Map<number | string, CborWritable>([[1, -8], ['address', keyHash]]));
+  const toSign = encodeCanonicalCbor(['Signature1', protectedBytes, new Uint8Array(0), hexToBytes(message) as Uint8Array]);
+  const signed = { signatureHex: key.sign(HexBlob(bytesToHex(toSign))).hex(), signingPublicKeyHex: publicKey.hex(), addressFieldHex: bytesToHex(keyHash) };
+  return ledgerAttestationOf(signed, { ...subject, digest: message }).proof;
+}
+
+/** An owner's announcement as a Ledger makes it (v 2): both signatures are the device's CIP-8. */
+function ledgerAnnouncementOf(owner: TestOwner, options: { possessBy?: Ed25519PrivateKey; message?: string } = {}): string {
+  const drep = keyOf(owner, 3);
+  const body = { network: 'preprod' as const, vaultId: record.vaultId, credential: owner.credential, drepKey: drep.toPublic().hex() };
+  const subject: AttestedDigest = { kind: 'drepKey', digest: drepKeyDigest(body), network: 'preprod' };
+  const attestation = { method: 0, proof: deviceProof(keyOf(owner, 0), subject) };
+  return encodeDRepKeyAnnouncement({ ...body, v: 2, attestation, possession: deviceProof(options.possessBy ?? drep, subject, options.message) });
 }
 
 const vaultOf = () => ({ vaultId: record.vaultId, network: record.network, owners: owners.map(o => o.credential) });
@@ -78,6 +102,28 @@ describe('a DRep key announcement', () => {
     expect(check).toEqual({ ok: false, code: 'NOT_AN_OWNER' });
   });
 
+  it('verifies the v 2 form a Ledger makes, and reads it back as v 2 with the same key', async () => {
+    const check = await verifyDRepKeyAnnouncement(ledgerAnnouncementOf(owners[1]), vaultOf());
+    expect(check.ok && check.announcement).toMatchObject({ v: 2, credential: owners[1].credential, drepKey: keyOf(owners[1], 3).toPublic().hex() });
+    const v1 = await verifyDRepKeyAnnouncement(announcementOf(owners[1]), vaultOf());
+    expect(v1.ok && v1.announcement.v).toBe(1);
+  });
+
+  it.each([
+    ['a CIP-8 possession by another key', () => ledgerAnnouncementOf(owners[1], { possessBy: keyOf(owners[2], 3) })],
+    ['a CIP-8 possession whose payload is not the digest', () => ledgerAnnouncementOf(owners[1], { message: '99'.repeat(32) })],
+  ])('refuses %s', async (_, make) => {
+    expect(await verifyDRepKeyAnnouncement(make(), vaultOf())).toEqual({ ok: false, code: 'BAD_POSSESSION' });
+  });
+
+  it('writes no version it cannot read', () => {
+    const v2 = decodeDRepKeyAnnouncement(ledgerAnnouncementOf(owners[0]));
+    expect(() => encodeDRepKeyAnnouncement({ ...v2, v: 3 as never })).toThrow();
+    // A CIP-8 proof cannot be written as v 1's 64 bytes. (Raw bytes written as v 2 are refused by
+    // the reader, BAD_POSSESSION: a refused vector.)
+    expect(() => encodeDRepKeyAnnouncement({ ...v2, v: 1 })).toThrow();
+  });
+
   it('reads only canonical bytes', () => {
     const hex = announcementOf(owners[0]);
     expect(decodeDRepKeyAnnouncement(hex).credential).toBe(owners[0].credential);
@@ -95,8 +141,15 @@ describe('the worker making the announcement of this owner', () => {
     credential: owner.credential,
     attest: async subject => cip8AttestationOf(keyOf(owner, 0), owner.credential, subject),
     drepKey: keyOf(owner, 3).toPublic().hex(),
-    signWithDRepKey: digest => keyOf(owner, 3).sign(HexBlob(digest)).hex(),
+    proveDRepKey: async subject => ({ v: 1, possession: keyOf(owner, 3).sign(HexBlob(subject.digest)).hex() }),
     wipe,
+  });
+
+  /** Key material as a Ledger wallet's (`openLedgerVaultKey`): the device signs both, CIP-8. */
+  const ledgerMaterial = (owner: TestOwner, wipe = vi.fn()): VaultKeyMaterial => ({
+    ...material(owner, wipe),
+    attest: async subject => ({ method: 0, proof: deviceProof(keyOf(owner, 0), subject) }),
+    proveDRepKey: async subject => ({ v: 2, possession: deviceProof(keyOf(owner, 3), subject) }),
   });
 
   it('signs with the key at the index of the record, stores it, wipes the key, and gives the text', async () => {
@@ -112,6 +165,21 @@ describe('the worker making the announcement of this owner', () => {
     expect(wipe).toHaveBeenCalled();
     expect(stored).toEqual([result.announcement]);
     expect(drepKeyFromText(result.text)).toBe(result.announcement);
+    expect((await verifyDRepKeyAnnouncement(result.announcement, vaultOf())).ok).toBe(true);
+  });
+
+  it('makes the v 2 form on a Ledger, with the device credential the page sent', async () => {
+    const stored: string[] = [];
+    const ledger = { cardanoAccountKey: 'aa'.repeat(64), multisigAccountKey: 'bb'.repeat(64), attesterId: 'cc'.repeat(16) };
+    const openKey = vi.fn(async () => ledgerMaterial(owners[0]));
+    const result = await announceDRepKeyFlow({ walletId: 3, vaultId: record.vaultId, ledger }, {
+      getVault: async () => record,
+      openKey,
+      storeDRepKey: async (_w, _v, announcement) => { stored.push(announcement); },
+    });
+    expect(openKey).toHaveBeenCalledWith(3, { ledger }, record.ownIndex);
+    expect(decodeDRepKeyAnnouncement(result.announcement).v).toBe(2);
+    expect(stored).toEqual([result.announcement]);
     expect((await verifyDRepKeyAnnouncement(result.announcement, vaultOf())).ok).toBe(true);
   });
 
@@ -163,6 +231,18 @@ describe('the store keeping DRep keys', () => {
     expect(after.drep?.announcements?.[owners[1].credential]).toBe(announcementOf(owners[1]));
     const context = await spendContextOf({ ...after, status: 'accepted' });
     expect(context.drep?.drepId).toMatch(/^drep1/);
+  });
+
+  it('builds the same DRep script when one owner shares from a Ledger', async () => {
+    const software = await stored();
+    for (const owner of owners) await vaultStore.update(software, record.vaultId, { drepKey: announcementOf(owner) });
+    const mixed = await stored();
+    for (const [i, owner] of owners.entries()) await vaultStore.update(mixed, record.vaultId, { drepKey: i === 1 ? ledgerAnnouncementOf(owner) : announcementOf(owner) });
+    const idOf = async (walletId: number) => (await spendContextOf({ ...(await vaultStore.get(walletId, record.vaultId) as VaultRecord), status: 'accepted' })).drep?.drepId;
+    expect(await idOf(mixed)).toMatch(/^drep1/);
+    expect(await idOf(mixed)).toBe(await idOf(software));
+    // The same key in either form is the same owner's key: no conflict.
+    await vaultStore.update(software, record.vaultId, { drepKey: ledgerAnnouncementOf(owners[1]) });
   });
 
   it('takes the same key twice, and refuses a different one for the same owner', async () => {

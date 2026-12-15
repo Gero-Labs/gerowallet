@@ -462,6 +462,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import NetworkStore, { networkStore } from '@/stores/networkStore';
 import governanceActionsStore from '@/stores/governanceActionsStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -541,7 +542,7 @@ const lockedRewardsDisplay = computed(() =>
 );
 
 const votingPowerDisplay = computed(() =>
-  toCurrency(walletStore.account?.controlled_amount ?? '0', false, 0, currencySymbol.value, '', true),
+  toCurrency(delegatedStakeLovelace(walletStore.account) ?? '0', false, 0, currencySymbol.value, '', true),
 );
 
 const notAvailable = computed(() => String(t('common.notAvailable')));
@@ -1049,7 +1050,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   height: 2px;
   background: var(--g-hairline-3);
 }
-.my-governance__hero--success::before { background: var(--g-grad); }
+.my-governance__hero--success::before { background: var(--g-grad-ui); }
 .my-governance__hero--warning::before { background: var(--g-warning); }
 .my-governance__hero--critical::before { background: var(--g-error); }
 .my-governance__hero-top {

@@ -2,6 +2,7 @@
 import { ref, type Ref } from 'vue';
 import type { SwapIntent } from '@/services/agent/swapIntent';
 import type { SwapVerdict } from '@/services/agent/swapGuardrail';
+import { woundDownMessage } from '@/shared/utils/tokenSunset';
 
 // ---------------------------------------------------------------------------
 // Adaptation A: two asset-id formats
@@ -157,7 +158,10 @@ export function createAgentSwap(deps: AgentSwapDeps) {
         reasons: verdict.reasons,
       };
     } catch (e) {
-      error.value = e instanceof Error ? e.message : 'Could not prepare the swap.';
+      // The aggregator refuses to buy a wound-down token (issue 1780) with a 422 whose message
+      // says why and that selling still works; axios's own message would only name the status.
+      error.value = woundDownMessage((e as { response?: { data?: unknown } } | null)?.response?.data)
+        ?? (e instanceof Error ? e.message : 'Could not prepare the swap.');
     } finally {
       busy.value = false;
     }

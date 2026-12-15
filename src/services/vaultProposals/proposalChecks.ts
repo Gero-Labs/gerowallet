@@ -10,7 +10,7 @@ import { HexBlob } from '@cardano-sdk/util';
 import { signingBundleHash, type UnsignedTxBundle, type VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { checkBundleForVault, parseUnsignedBundle } from '@/modules/gerovault/spend/bundle';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
-import type { VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
+import type { VaultReadContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { parseWitnessFile, verifyWitnessFile, type VerifiedSignature } from '@/modules/gerovault/spend/witnesses';
 import { backupPathOpensAtMs, type VaultNetwork } from '@/shared/gerovault';
 import { refuseProposal, type ProposalHead } from '@/shared/gerovault/proposals';
@@ -102,7 +102,7 @@ export interface ReadProposalWitness {
 export async function readProposalWitness(
   bytes: Uint8Array | string,
   bundle: UnsignedTxBundle,
-  context: VaultSpendContext,
+  context: VaultReadContext,
   senderCredential?: string,
 ): Promise<ReadProposalWitness> {
   const fileText = typeof bytes === 'string' ? bytes : text(bytes, 'witness');

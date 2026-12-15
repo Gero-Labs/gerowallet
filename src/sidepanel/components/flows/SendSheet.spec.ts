@@ -56,6 +56,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, Network, WalletType } from '@/models/types';
 
 interface View {
+  publicMessage: string;
   tx: Cardano.Tx | undefined; step: number; address: string; paymentAddress: string; adaAmount: string;
   spendingPassword: string; txSuccess: boolean; txBuilt: boolean; passwordError: string; txBuildError: string;
   extraTokens: { unit: string; sendAmount: string; decimals?: number; balance?: string }[]; selectedNfts: { unit: string; toSendQuantity: number }[];
@@ -126,6 +127,18 @@ describe('side-panel exact transaction amounts', () => {
     return view;
   };
   const output = (): Cardano.TxOut => mocks.build.mock.calls[0][0].outputs[0];
+
+  it('includes the public message in the payment and invalidates approval when edited', async () => {
+    const view = recipient();
+    view.adaAmount = '5';
+    view.publicMessage = 'Funding\nDecember';
+    await view.goToStep(3);
+    expect(mocks.build.mock.calls[0][0].metadata).toEqual({ 674: { msg: ['Funding', 'December'] } });
+    expect(view.txBuilt).toBe(true);
+    view.publicMessage = '';
+    expect(view.txBuilt).toBe(false);
+    expect(view.tx).toBeUndefined();
+  });
 
   it.each(['', 'invalid', '0', '-1', '0.0000001'])('does not build when ADA input %s has no positive base-unit amount', async amount => {
     const view = recipient();

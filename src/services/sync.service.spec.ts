@@ -3,7 +3,7 @@ import { SyncService } from './sync.service';
 import type { WalletBg } from '@/chrome/walletBg';
 import type { WsSyncMessage } from '@/services/websocket.service';
 import { Blockchain } from '@/models/types';
-import WalletStore from '@/stores/walletStore';
+import WalletStore, { walletStore as walletStoreState } from '@/stores/walletStore';
 
 vi.mock('@/api/api', () => ({ Api: class {} }));
 vi.mock('@/api/blockchain-api', () => ({ default: {} }));
@@ -11,8 +11,13 @@ vi.mock('@/chrome/walletBg', () => ({ WalletBg: class {} }));
 vi.mock('@cardano-sdk/core', () => ({ Serialization: {} }));
 vi.mock('@/stores/loading', () => ({ default: {} }));
 vi.mock('@/stores/networkStore', () => ({ default: { setTip: vi.fn() } }));
-vi.mock('@/stores/walletStore', () => ({ default: { state: {}, setUtxos: vi.fn() }, walletStore: {} }));
-vi.mock('@/services/websocket.service', () => ({ default: {} }));
+vi.mock('@/stores/walletStore', () => ({
+  default: { state: {}, setUtxos: vi.fn(), setTransactions: vi.fn(), setBitcoinHistoryTruncated: vi.fn() },
+  walletStore: {},
+}));
+vi.mock('@/services/websocket.service', () => ({
+  default: { setBitcoinAddresses: vi.fn(), resubscribe: vi.fn(), getLastSyncedBlock: vi.fn(() => 900) },
+}));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
 
 function setup(chain = Blockchain.CARDANO, enterprise = false) {
@@ -267,6 +272,8 @@ describe('Bitcoin UTxOs from Gero Sync', () => {
     const wallet = {
       chain: Blockchain.BITCOIN,
       deriveBitcoinAddressSet: () => ({ derivationMap: { 'tb1q-change-2': { addressType: 'segwit', chain: 1, index: 2 } } }),
+      getBitcoinWatchDepth: () => ({ 0: 20, 1: 20 }),
+      growBitcoinWatchDepth: vi.fn().mockResolvedValue(false),
     };
     const service = new SyncService(wallet as unknown as WalletBg);
 
@@ -281,5 +288,131 @@ describe('Bitcoin UTxOs from Gero Sync', () => {
     const [utxos] = vi.mocked(WalletStore.setUtxos).mock.calls[0];
     expect(utxos).toMatchObject([{ txHash: 'aa', derivationChain: 1, derivationIndex: 2 }, { txHash: 'bb' }]);
     expect(utxos[1]).not.toHaveProperty('derivationChain');
+  });
+});
+
+describe('Bitcoin cursor from Gero Sync', () => {
+  function btcWallet(syncRow: Record<string, unknown> | null) {
+    const put = vi.fn().mockResolvedValue(undefined);
+    const wallet = {
+      chain: Blockchain.BITCOIN,
+      deriveBitcoinAddressSet: () => ({ derivationMap: {} }),
+      getBitcoinWatchDepth: () => ({ 0: 20, 1: 20 }),
+      growBitcoinWatchDepth: vi.fn().mockResolvedValue(false),
+      getLastSyncInfo: vi.fn().mockResolvedValue(syncRow),
+      getDb: vi.fn().mockResolvedValue({ table: () => ({ put }) }),
+    };
+    return { service: new SyncService(wallet as unknown as WalletBg), put };
+  }
+
+  afterEach(() => {
+    (walletStoreState as { transactions?: unknown[] }).transactions = undefined;
+  });
+
+  it('a catch-up batch moves neither the display tip nor the checkpoint', async () => {
+    const NetworkStore = (await import('@/stores/networkStore')).default;
+    vi.mocked(NetworkStore.setTip).mockClear();
+    const { service, put } = btcWallet({ id: 1, height: 0 });
+    vi.spyOn(WalletStore, 'setTransactions').mockImplementation(() => {});
+    await service.applyBitcoinSync({
+      type: 'SYNC',
+      block: { height: 120, hash: '00old', time: 1 },
+      transactions: [],
+      catch_up_total: 3,
+      catch_up_sent: 1,
+    } as unknown as WsSyncMessage);
+    expect(NetworkStore.setTip).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('a live SYNC moves both', async () => {
+    const NetworkStore = (await import('@/stores/networkStore')).default;
+    vi.mocked(NetworkStore.setTip).mockClear();
+    const { service, put } = btcWallet({ id: 1, height: 800 });
+    await service.applyBitcoinSync({
+      type: 'SYNC',
+      block: { height: 900, hash: '00tip', time: 1 },
+      catch_up_total: null,
+    } as unknown as WsSyncMessage);
+    expect(NetworkStore.setTip).toHaveBeenCalledWith(expect.objectContaining({ height: 900 }));
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ height: 900, hash: '00tip' }));
+  });
+
+  it('resets a checkpoint that claims history the empty store does not hold', async () => {
+    const { service, put } = btcWallet({ id: 1, height: 850, hash: '00h' });
+    (walletStoreState as { transactions?: unknown[] }).transactions = [];
+    await expect(service.resetStaleBitcoinCheckpoint()).resolves.toBe(0);
+    expect(put).toHaveBeenCalledWith({ id: 1, height: 0, hash: '' });
+  });
+
+  it('resumes from the checkpoint while the store holds the history', async () => {
+    const { service, put } = btcWallet({ id: 1, height: 850, hash: '00h' });
+    (walletStoreState as { transactions?: unknown[] }).transactions = [{ id: 'a' }];
+    await expect(service.resetStaleBitcoinCheckpoint()).resolves.toBe(850);
+    expect(put).not.toHaveBeenCalled();
+  });
+});
+
+describe('Bitcoin history ceiling and watched set growth', () => {
+  function grower(grows: boolean) {
+    let depth = { 0: 20, 1: 20 };
+    const addressesAt = () => Array.from({ length: depth[0] }, (_, i) => `recv${i}`);
+    const wallet = {
+      chain: Blockchain.BITCOIN,
+      deriveBitcoinAddressSet: () => ({
+        addresses: addressesAt(),
+        derivationMap: Object.fromEntries(addressesAt().map((a, index) => [a, { addressType: 'segwit', chain: 0, index }])),
+      }),
+      getBitcoinWatchDepth: () => ({ ...depth }),
+      growBitcoinWatchDepth: vi.fn(async (next: { 0: number; 1: number }) => {
+        if (!grows) return false;
+        depth = next;
+        return true;
+      }),
+    };
+    return { service: new SyncService(wallet as unknown as WalletBg), wallet };
+  }
+
+  beforeEach(async () => {
+    const ws = (await import('@/services/websocket.service')).default as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    Object.values(ws).forEach((fn) => fn.mockClear());
+    vi.mocked(WalletStore.setBitcoinHistoryTruncated).mockClear();
+  });
+
+  it('re-subscribes with the grown set when a coin sits near the end of it', async () => {
+    const ws = (await import('@/services/websocket.service')).default as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const { service, wallet } = grower(true);
+    await service.applyBitcoinSync({ type: 'SYNC', utxos: [{ txid: 'aa', vout: 0, value: 1, address: 'recv17' }] } as unknown as WsSyncMessage);
+    expect(wallet.growBitcoinWatchDepth).toHaveBeenCalledWith({ 0: 38, 1: 20 });
+    expect(ws['setBitcoinAddresses']).toHaveBeenCalledWith(expect.arrayContaining(['recv37']));
+    expect(ws['resubscribe']).toHaveBeenCalledWith(900);
+  });
+
+  it('does not grow mid catch-up, which a re-SUBSCRIBE would restart', async () => {
+    const ws = (await import('@/services/websocket.service')).default as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const { service, wallet } = grower(true);
+    await service.applyBitcoinSync({
+      type: 'SYNC', transactions: [], catch_up_total: 5, catch_up_sent: 1,
+      utxos: [{ txid: 'aa', vout: 0, value: 1, address: 'recv17' }],
+    } as unknown as WsSyncMessage);
+    expect(wallet.growBitcoinWatchDepth).not.toHaveBeenCalled();
+    expect(ws['resubscribe']).not.toHaveBeenCalled();
+  });
+
+  it('does not re-subscribe when nothing grew', async () => {
+    const ws = (await import('@/services/websocket.service')).default as unknown as Record<string, ReturnType<typeof vi.fn>>;
+    const { service } = grower(false);
+    await service.applyBitcoinSync({ type: 'SYNC', utxos: [{ txid: 'aa', vout: 0, value: 1, address: 'recv1' }] } as unknown as WsSyncMessage);
+    expect(ws['resubscribe']).not.toHaveBeenCalled();
+  });
+
+  it('flags a truncated history and clears it on the next full answer', async () => {
+    const { service } = grower(false);
+    await service.applyBitcoinSync({ type: 'SYNC', history_truncated: true } as unknown as WsSyncMessage);
+    expect(WalletStore.setBitcoinHistoryTruncated).toHaveBeenLastCalledWith(true);
+    await service.applyBitcoinSync({ type: 'SYNC', catch_up_total: null } as unknown as WsSyncMessage);
+    expect(WalletStore.setBitcoinHistoryTruncated).toHaveBeenCalledTimes(1); // a live SYNC says nothing about older history
+    await service.applyBitcoinSync({ type: 'SYNC', addresses: ['recv0'] } as unknown as WsSyncMessage);
+    expect(WalletStore.setBitcoinHistoryTruncated).toHaveBeenLastCalledWith(false);
   });
 });

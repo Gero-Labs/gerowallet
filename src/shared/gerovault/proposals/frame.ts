@@ -27,6 +27,7 @@ import {
   MAX_CHUNKS,
   MAX_FRAME_BYTES,
   MAX_HEAD_BYTES,
+  MAX_NOTE_BYTES,
   MAX_PLAINTEXT_BYTES,
   MAX_REJECT_BYTES,
   MAX_SIGN_BYTES,
@@ -84,6 +85,17 @@ export interface PartBody {
 
 export type EmptyBody = Readonly<Record<string, never>>;
 
+/**
+ * A note on a vault transaction (GV-114, PROTOCOL 4.9): a fresh content key wrapped to the owners'
+ * devices as a freeze wraps it, and the note sealed under it. It belongs to no proposal.
+ */
+export interface NoteBody {
+  /** Sorted by `to`, bytewise; no duplicates. */
+  readonly wraps: readonly Wrap[];
+  readonly recipientSetHash: Uint8Array;
+  readonly part: Sealed;
+}
+
 /** A vault announcement in the clear (the envelope seals the whole frame): its own signatures make it what it is. */
 export interface AnnounceBody {
   readonly announcement: Uint8Array;
@@ -109,7 +121,8 @@ export type FrameContent =
   | { readonly type: 'reject'; readonly body: PartBody }
   | { readonly type: 'submitted'; readonly body: PartBody }
   | { readonly type: 'cancel'; readonly body: EmptyBody }
-  | { readonly type: 'announce'; readonly body: AnnounceBody };
+  | { readonly type: 'announce'; readonly body: AnnounceBody }
+  | { readonly type: 'note'; readonly body: NoteBody };
 
 export type UnsignedFrame = FrameBase & FrameContent;
 export type Frame = UnsignedFrame & { readonly sig: Uint8Array };
@@ -134,6 +147,8 @@ function bodyWritable(frame: FrameContent): CborWritableMap {
       return {};
     case 'announce':
       return { announcement: frame.body.announcement };
+    case 'note':
+      return { wraps: frame.body.wraps.map(w => ({ to: w.to, eph: w.eph, n: w.n, wk: w.wk })), recipientSetHash: frame.body.recipientSetHash, part: sealedWritable(frame.body.part) };
     default:
       return { part: sealedWritable(frame.body.part) };
   }
@@ -158,7 +173,18 @@ const isBytes = (v: unknown, length: number): v is Uint8Array => v instanceof Ui
 
 /** The largest plaintext each sealed part may hold. */
 function partLimit(type: Exclude<FrameType, 'freeze' | 'cancel' | 'announce'>): number {
-  return type === 'chunk' ? CHUNK_BYTES : type === 'sign' ? MAX_SIGN_BYTES : type === 'reject' ? MAX_REJECT_BYTES : MAX_SUBMITTED_BYTES;
+  return type === 'chunk' ? CHUNK_BYTES : type === 'sign' ? MAX_SIGN_BYTES : type === 'reject' ? MAX_REJECT_BYTES : type === 'note' ? MAX_NOTE_BYTES : MAX_SUBMITTED_BYTES;
+}
+
+/** Wraps sorted strictly by `to` (no device twice), each well formed: a freeze's and a note's. */
+function wrapsProblem(wraps: readonly Wrap[] | undefined): string | null {
+  if (!Array.isArray(wraps) || wraps.length === 0 || wraps.length > MAX_WRAPS) return 'body.wraps';
+  for (let i = 0; i < wraps.length; i++) {
+    const w = wraps[i];
+    if (!isBytes(w?.to, DEVICE_ID_BYTES) || !isBytes(w.eph, KEY_BYTES) || !isBytes(w.n, SEAL_NONCE_BYTES) || !isBytes(w.wk, KEY_BYTES + TAG_BYTES)) return 'body.wraps';
+    if (i > 0 && compareBytes(wraps[i - 1].to, w.to) >= 0) return 'body.wraps.order';
+  }
+  return null;
 }
 
 function sealedOk(s: Sealed | undefined, maxPlain: number): boolean {
@@ -185,6 +211,12 @@ function shapeProblem(frame: UnsignedFrame): string | null {
   if (frame.type === 'announce') {
     const a = frame.body?.announcement;
     return a instanceof Uint8Array && a.length >= 1 && a.length <= MAX_ANNOUNCE_BYTES ? null : 'body.announcement';
+  }
+  if (frame.type === 'note') {
+    const wraps = wrapsProblem(frame.body?.wraps);
+    if (wraps) return wraps;
+    if (!isBytes(frame.body.recipientSetHash, HASH_BYTES)) return 'body.hash';
+    return sealedOk(frame.body.part, MAX_NOTE_BYTES) ? null : 'body.part';
   }
   if (frame.type === 'freeze') {
     const b = frame.body;
@@ -275,6 +307,17 @@ function readContent(type: FrameType, f: Fields): FrameContent {
       return { type, body: {} };
     case 'announce':
       return { type, body: { announcement: f.record('body', ['announcement']).boundedBytes('announcement', MAX_ANNOUNCE_BYTES) } };
+    case 'note': {
+      const b = f.record('body', ['wraps', 'recipientSetHash', 'part']);
+      return {
+        type,
+        body: {
+          wraps: b.list('wraps', MAX_WRAPS).map((w, i) => readWrap(w, `body.wraps.${i}`)),
+          recipientSetHash: b.bytes('recipientSetHash', HASH_BYTES),
+          part: readSealed(b, 'part', MAX_NOTE_BYTES),
+        },
+      };
+    }
     default:
       return { type, body: { part: readSealed(f.record('body', ['part']), 'part', partLimit(type)) } };
   }

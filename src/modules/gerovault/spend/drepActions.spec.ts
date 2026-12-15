@@ -12,7 +12,7 @@ import { buildVaultStake, type VaultStakeAction } from './buildStake';
 import { createUnsignedBundle } from './bundle';
 import { reviewBundle } from './review';
 import { signWithRootKey } from './signer';
-import { drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
+import { actsAsScriptDRep, drepWitnessNeeded, stakeWitnessNeeded } from './stakeWitness';
 import { spendContextOf, type VaultSpendContext } from './vaultSpendContext';
 import { addSignature, assembleTransaction, createWitnessFile, emptyCollection, verifyWitnessFile, witnessKeyHashes } from './witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, seededRandom, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
@@ -126,6 +126,14 @@ describe('a vault acting as a DRep', () => {
     expect(review.votes).toEqual([{ voter: { kind: 'drep_script', hash: alice.drep?.hash }, actionTxId: ACTION, actionIndex: 2, vote: 'yes', anchor: { url: ANCHOR.url, dataHash: ANCHOR.dataHash } }]);
     expect(review.leaves.lovelace).toBe(fee);
     await expect(assembled(bundle)).resolves.toMatch(/^[0-9a-f]+$/);
+    // A keyless proposer (GV-153) can tell it acts as a script DRep without knowing the vault's DRep script.
+    expect(actsAsScriptDRep(bundle.bodyCbor)).toBe(true);
+  });
+
+  it('tells a DRep certificate without the vault’s DRep script, and refuses an unreadable body (GV-153)', async () => {
+    const { bundle } = await propose({ kind: 'drep_register', depositLovelace: DEPOSIT, anchor: ANCHOR });
+    expect(actsAsScriptDRep(bundle.bodyCbor)).toBe(true);
+    expect(actsAsScriptDRep('zz')).toBe(true);
   });
 
   it('updates its anchor, and retires with the deposit returned', async () => {

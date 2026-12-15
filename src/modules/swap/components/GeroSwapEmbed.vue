@@ -32,6 +32,24 @@
         </section>
       </DialogDrawer>
 
+      <!-- A token on either side that its issuer is winding down (issue 1780), said in a tooltip
+           on that token's button in the widget: it opens when the token is picked and on hover,
+           and floats over the widget, so the dialog around it keeps its size. Once buying it is
+           over the swap API refuses the swap, so the tooltip offers the way out instead. -->
+      <TokenSunsetTooltip
+        v-for="side in (hideSunsetNotice ? [] : sunsetSides)"
+        :key="side.unit"
+        v-model="sunsetTipOpen[side.unit]"
+        :sunset="side.sunset"
+        :activator="sunsetAnchors[side.unit] ?? null"
+      >
+        <div v-if="side.unit === buyingWoundDownUnit && canFlipToSell" class="mt-2">
+          <GButton tier="secondary" compact data-test="token-sunset-sell-instead" @click="sellWoundDownInstead(side.unit)">
+            {{ $t('tokenSunset.sellInstead', { ticker: side.ticker }) }}
+          </GButton>
+        </div>
+      </TokenSunsetTooltip>
+
       <gero-swap
         ref="geroSwapEl"
         mode="native"
@@ -40,6 +58,7 @@
         :token-in="resolvedTokenIn"
         :token-out="resolvedTokenOut"
         :locale="widgetLocale"
+        :theme="widgetTheme"
       />
 
       <!-- Keystone QR sign dialog — the SAME component + wiring SwapSheet.vue uses
@@ -158,6 +177,8 @@ import { confirmTokenDecimals, TokenDecimalsError } from '@/shared/utils/verifie
 import { useSwapTokenResolver, buildHeldBalanceMap } from '../composables/useSwapTokenResolver';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import { refreshSwapTokensIfStale } from '../swapTokenRefresh';
+import { swapWidgetLocale } from '../swapWidgetLocale';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { getTokenByUnit, marketTokensRef } from '@/modules/market/composables/useMarketData';
 import { resolveAsset, resolvePaymentKeyHash } from '@/shared/utils/resolver';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -172,11 +193,16 @@ import snackbar from '@/plugins/snackbar';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n from '@/plugins/i18n';
+import TokenSunsetTooltip from '@/shared/components/TokenSunsetTooltip.vue';
+import { isWoundDown, TOKEN_WOUND_DOWN } from '@/shared/utils/tokenSunset';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 interface Props {
   tokenIn?: string;
   tokenOut?: string;
   context?: 'page' | 'dialog' | 'sidepanel';
+  /** The host already shows the wind-down notice (issue 1780), so the widget leaves its own out. */
+  hideSunsetNotice?: boolean;
 }
 const props = defineProps<Props>();
 
@@ -239,6 +265,75 @@ const resolvedTokenOut = keepBoundToken(() => {
   if (userPickedTokens.value) return pickFor(pickedTokenOut.value, props.tokenIn);
   return defaultGeroTokenOut.value;
 });
+
+// ── Tokens being wound down (issue 1780) ──
+// The pair the widget shows: the user's pick once there is one, otherwise what is bound.
+// Selling defaults to ADA in the widget.
+const pairIn = computed(() => (userPickedTokens.value ? pickedTokenIn.value : resolvedTokenIn.value) || 'lovelace');
+const pairOut = computed(() => (userPickedTokens.value ? pickedTokenOut.value : resolvedTokenOut.value));
+const sunsetSides = computed(() => [...new Set([pairIn.value, pairOut.value])]
+  .filter((unit): unit is string => !!unit)
+  .map(unit => ({ unit, token: getTokenByUnit(unit) }))
+  .filter(({ token }) => !!token?.sunset)
+  .map(({ unit, token }) => ({ unit, ticker: token?.ticker || unit, sunset: token?.sunset ?? null })));
+/** The token to receive, when buying it is over: the swap API refuses that swap. */
+const buyingWoundDownUnit = computed(() => {
+  const unit = pairOut.value;
+  return unit && isWoundDown(getTokenByUnit(unit)?.sunset) ? unit : undefined;
+});
+/** A host that fixes the token to receive (a dialog opened to buy one token) keeps it. */
+const canFlipToSell = computed(() => props.tokenOut === undefined);
+/** Turn the pair around: sell the wound-down token for ADA, the way a holder exits. */
+function sellWoundDownInstead(unit: string) {
+  pickedTokenIn.value = unit;
+  pickedTokenOut.value = 'lovelace';
+  userPickedTokens.value = true;
+  sellingUnit.value = unit;
+}
+
+// The tooltip hangs on the widget's own button for the token (`.gs-pill`, sell side first),
+// found by its ticker and, failing that, by side. It opens by itself when the token comes into
+// the pair and closes after SUNSET_TIP_MS; hovering the button shows it again.
+const SUNSET_TIP_MS = 8000;
+const sunsetAnchors = ref<Record<string, Element>>({});
+const sunsetTipOpen = ref<Record<string, boolean>>({});
+const sunsetTipTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function sunsetAnchorFor(unit: string, ticker: string): Element | undefined {
+  const pills = Array.from(geroSwapEl.value?.querySelectorAll('.gs-pill') ?? []);
+  const byTicker = pills.find(pill => pill.querySelector('.gs-pill-ticker')?.textContent?.trim() === ticker);
+  if (byTicker) return byTicker;
+  if (unit === pairIn.value) return pills[0];
+  return unit === pairOut.value ? pills[1] : undefined;
+}
+async function showSunsetTips(units: string[]) {
+  // The widget re-renders its buttons after its props change: wait for that frame.
+  await nextTick();
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  const anchors: Record<string, Element> = {};
+  for (const side of sunsetSides.value) {
+    const anchor = sunsetAnchorFor(side.unit, side.ticker);
+    if (anchor) anchors[side.unit] = anchor;
+  }
+  sunsetAnchors.value = anchors;
+  for (const unit of units) {
+    if (!anchors[unit]) continue;
+    sunsetTipOpen.value = { ...sunsetTipOpen.value, [unit]: true };
+    clearTimeout(sunsetTipTimers.get(unit));
+    sunsetTipTimers.set(unit, setTimeout(() => {
+      sunsetTipOpen.value = { ...sunsetTipOpen.value, [unit]: false };
+      sunsetTipTimers.delete(unit);
+    }, SUNSET_TIP_MS));
+  }
+}
+watch(() => sunsetSides.value.map(side => side.unit), (units, previous = []) => {
+  const added = units.filter(unit => !previous.includes(unit));
+  if (props.hideSunsetNotice || !units.length) {
+    sunsetAnchors.value = {};
+    return;
+  }
+  void showSunsetTips(added);
+}, { immediate: true });
+onBeforeUnmount(() => { for (const timer of sunsetTipTimers.values()) clearTimeout(timer); });
 
 function resolveGeroUnit(): string | undefined {
   const stored = Object.values(TokenMetadataStore.state.tokens || {}) as StoredCatalogToken[];
@@ -405,9 +500,11 @@ const canMerge = computed(() =>
 const mergeOffered = computed(() => mergeNeeded.value && canMerge.value);
 // The drawer holds the offer and then the merge landing: named for the merge, it fits both.
 const mergeDrawerLabel = computed(() => String(i18n.t('swap.mergeTitle')));
-// The widget renders its own copy (issue 1591): hand it the wallet's language
-// ('us' | 'de' | 'es'; the widget maps 'us' to English), and follow a change.
-const widgetLocale = computed(() => i18n.locale);
+// The widget renders its own copy (issue 1591): hand it the wallet's language where it
+// ships one, else English (swapWidgetLocale.ts), and follow a change.
+const widgetLocale = computed(() => swapWidgetLocale(i18n.locale));
+// Change the custom element's palette in place, preserving the pair, amount and open sheet.
+const widgetTheme = computed(() => JSON.stringify({ mode: resolvedTheme.value }));
 
 function swapUtxos(): Cardano.Utxo[] {
   return paymentUtxos((walletStore.utxos ?? []) as Cardano.Utxo[], walletStore.collateral as Cardano.Utxo | null | undefined, walletStore.transactions);
@@ -687,6 +784,7 @@ function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
   const detail = widgetPayload(e);
+  trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
   registerSwapForAlerts(detail);
 }
@@ -708,7 +806,9 @@ function onSwapError(e: Event) {
 
   const refusal = signRefusal;
   signRefusal = null;
-  const key = detail?.code ? SWAP_ERROR_CODE_TO_I18N_KEY[detail.code] : undefined;
+  // A wound-down token (issue 1780): the server decides and says why, so its message is shown
+  // as it is (never mapped to a key here), which also covers a clock or cached price row behind.
+  const key = detail?.code && detail.code !== TOKEN_WOUND_DOWN ? SWAP_ERROR_CODE_TO_I18N_KEY[detail.code] : undefined;
   const text = refusal && detail?.message === refusal
     ? refusal
     : key ? (i18n.t(key) as string) : detail?.message || (i18n.t('errors.unknownError') as string);
@@ -869,7 +969,25 @@ watch(network, async (value) => {
 /* Let the widget fill (and be bounded by) our height in the height-constrained
    contexts so its internal body scrolls and the swap CTA stays pinned. In 'page'
    context we leave the element at natural height (the page itself scrolls). */
-.gero-swap-embed > gero-swap { display: block; }
+.gero-swap-embed > gero-swap {
+  display: block;
+  --gero-font-family: var(--g-font-ui);
+  --gero-accent: var(--g-accent);
+  --gero-on-accent: var(--g-on-accent);
+  --gero-text: var(--g-text-1);
+  --gero-secondary: var(--g-text-2);
+  --gero-muted: var(--g-text-3);
+  --gero-bg: var(--g-surface);
+  --gero-surface: var(--g-glass-overlay-fill);
+  --gero-panel: var(--g-glass-popover-fill);
+  --gero-logo-plate: var(--g-logo-plate);
+  --gero-line: var(--g-hairline-2);
+  --gero-sheen: var(--g-glass-liquid-sheen);
+  --gero-shadow: var(--g-shadow-glass);
+  --gero-warning: var(--g-warning);
+  --gero-error: var(--g-error);
+  --gero-success: var(--g-success);
+}
 .gero-swap-embed--dialog > gero-swap,
 .gero-swap-embed--sidepanel > gero-swap { height: 100%; min-height: 0; }
 

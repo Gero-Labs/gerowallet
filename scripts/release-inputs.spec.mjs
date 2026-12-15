@@ -26,8 +26,8 @@ describe('buildInputs', () => {
     expect(buildInputs({ envText: productionEnv(ENV), commit: COMMIT }).secrets.VITE_MOONPAY_API_KEY).toBeNull();
   });
 
-  it('gives back the env file it was made from, through productionEnv', () => {
-    const envText = productionEnv({ ...ENV, VITE_MOONPAY_API_KEY: 'pk_live_abc' });
+  it.each(['false', 'true'])('reproduces the release with the ownership guide set to %s', guide => {
+    const envText = productionEnv({ ...ENV, VITE_MOONPAY_API_KEY: 'pk_live_abc', VITE_OWNERSHIP_GUIDE_PUBLISHED: guide });
     const inputs = readBuildInputs(serializeBuildInputs(buildInputs({ envText, commit: COMMIT })));
     expect(productionEnv({ ...inputs.env, VITE_MOONPAY_API_KEY: 'pk_live_abc' })).toBe(envText);
   });

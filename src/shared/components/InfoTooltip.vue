@@ -5,6 +5,9 @@
        hover and on keyboard focus. -->
   <v-tooltip
     :location="location"
+    :open-on-focus="true"
+    :open-on-hover="!touch"
+    :open-on-click="touch"
     content-class="custom-tooltip"
     :transition="reducedMotion ? false : undefined"
   >
@@ -14,6 +17,7 @@
         class="info-tooltip__trigger"
         v-bind="activatorProps"
         :aria-label="label"
+        @pointerenter="touch = openOnTap && $event.pointerType === 'touch'"
       >
         <v-icon size="16" aria-hidden="true">mdi-information-outline</v-icon>
       </button>
@@ -23,6 +27,8 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue';
+
 /**
  * An info icon whose explanation lives in a tooltip, so explanatory copy stays off
  * the page. Reachable without a mouse: the trigger is a real button and keyboard
@@ -34,7 +40,11 @@ withDefaults(defineProps<{
   /** The explanation. */
   text: string;
   location?: 'top' | 'bottom' | 'start' | 'end';
-}>(), { location: 'bottom' });
+  /** On touch, handle the tap without also opening on the emulated hover. */
+  openOnTap?: boolean;
+}>(), { location: 'bottom', openOnTap: false });
+
+const touch = ref(false);
 
 // Reduced motion: no open or close transition at all (the global reduced-motion rule
 // only shortens CSS transitions; this drops Vuetify's scale/fade).

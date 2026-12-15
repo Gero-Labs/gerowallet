@@ -31,6 +31,7 @@ import {
   revokeHashOf,
 } from '../payloads';
 import { buildBindingVectors } from './bindingVectors';
+import { buildKeylessVectors } from './keylessVectors';
 import { SealRandomness, bodyAad, decoyInviteKey, sealForRecipients, sealWithLinkKey, wrapAad, wrapKey, x25519PublicKey } from '../seal';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
@@ -272,6 +273,7 @@ export async function buildInviteVectors(): Promise<Record<string, unknown>> {
       inviterStakeCredential: INVITER_STAKE_CREDENTIAL,
       cosignerStakeCredential: COSIGNER_STAKE_CREDENTIAL,
     }),
+    keyless: await buildKeylessVectors({ now: NOW, setupId: SETUP_ID, fixed, people: [initiator, cosigner], inviterStakeCredential: INVITER_STAKE_CREDENTIAL }),
   };
 }
 

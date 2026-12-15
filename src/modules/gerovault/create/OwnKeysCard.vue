@@ -31,7 +31,7 @@
           data-test="create-unlock"
           @click="submit()"
         >
-          {{ keySource === 'passkey' ? $t('gerovault.create.own.unlockPassKey') : $t('gerovault.create.own.unlock') }}
+          {{ $t(UNLOCK_KEYS[keySource] ?? 'gerovault.create.own.unlock') }}
         </GButton>
       </div>
       <GNote v-if="unlockProblem" tone="error" icon="mdi-alert-circle-outline" role="alert">{{ $t(UNLOCK_PROBLEM_KEYS[unlockProblem]) }}</GNote>
@@ -79,6 +79,12 @@ import { UNLOCK_PROBLEM_KEYS } from './messages';
 import type { CreateVaultFlow } from './useCreateVault';
 
 const props = defineProps<{ flow: CreateVaultFlow; keySource: KeySource; details: boolean }>();
+const UNLOCK_KEYS: Readonly<Partial<Record<KeySource, string>>> = {
+  passkey: 'gerovault.create.own.unlockPassKey',
+  ledger: 'gerovault.ledger.unlock',
+  keystone: 'gerovault.keystone.unlock',
+  trezor: 'gerovault.trezor.unlock',
+};
 const emit = defineEmits<{ (e: 'cancelPending', setupId: string): void }>();
 const { own, unlocking, unlockProblem, unlock } = props.flow;
 

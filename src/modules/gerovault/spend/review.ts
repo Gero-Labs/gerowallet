@@ -30,9 +30,18 @@ import type { CertificateView, CredentialView, OutputView, Refusal, RefusalCode,
 /** Certificates of a DRep credential, as opposed to a stake credential. */
 const DREP_CERTIFICATE_KINDS: readonly CertificateView['kind'][] = ['drep_registration', 'drep_retirement', 'drep_update'];
 import type { UnsignedTxBundle, VaultRecord } from '@/modules/gerovault/contracts';
+import { mappingValidatorFor } from '@/modules/gerovault/dust/mappingValidator';
+import {
+  hasOperationFields,
+  isOperationInput,
+  isOperationOutput,
+  readOperation,
+  type OperationRefusalCode,
+  type VaultOperation,
+} from '@/modules/gerovault/dust/operations';
 import { MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE, NATIVE_FEE_WARN_LOVELACE, VALIDITY_START_TOLERANCE_SLOTS } from './constants';
 import { bundleTxSource, unsignedTransaction } from './bundle';
-import { vaultBaseAddress, type VaultSpendContext } from './vaultSpendContext';
+import { vaultBaseAddress, type VaultReadContext } from './vaultSpendContext';
 
 /** Refusals of the vault rules, added to the decoder's own. */
 export type VaultSpendRefusalCode =
@@ -40,7 +49,7 @@ export type VaultSpendRefusalCode =
   | 'bundle_other_vault'
   /** An input is not locked by this vault's payment script. */
   | 'input_not_vault'
-  /** Collateral, reference inputs or required signers: not a plain spend. */
+  /** Reference inputs or required signers: neither a plain spend nor an operation. */
   | 'not_a_plain_spend'
   /** A certificate or withdrawal for a stake credential other than the vault's own stake script. */
   | 'stake_other_credential'
@@ -65,7 +74,7 @@ export type VaultSpendRefusalCode =
   /** Signed on the dated backup path (GV-71) and valid before the date, or with no validity start. */
   | 'claim_before_date';
 
-export type SpendRefusalCode = RefusalCode | VaultSpendRefusalCode;
+export type SpendRefusalCode = RefusalCode | VaultSpendRefusalCode | OperationRefusalCode;
 
 export interface SpendRefusal {
   readonly code: SpendRefusalCode;
@@ -97,8 +106,10 @@ export interface SpendWarning {
  * - `vault_script_other_stake`: the vault's payment script with another stake key; it leaves the vault.
  * - `other_vault`: another vault this wallet has accepted; it leaves this vault too.
  * - `change`: back to this vault's full address.
+ * - `dust_registration`: the DUST registration output, locked at the mapping validator until the
+ *   registration is removed.
  */
-export type ReviewOutputKind = 'external' | 'vault_script_other_stake' | 'other_vault' | 'change';
+export type ReviewOutputKind = 'external' | 'vault_script_other_stake' | 'other_vault' | 'change' | 'dust_registration';
 
 export interface ReviewOutput {
   readonly index: number;
@@ -150,6 +161,8 @@ export interface SpendReviewReady {
   /** For a sweep that returns a little ADA to the vault (what pays for ending staking later): how much. */
   readonly sweepKeeps?: bigint;
   readonly summary: VaultTxSummary;
+  /** The stake or DUST operation this is; absent for a plain spend. */
+  readonly operation?: VaultOperation;
 }
 
 export interface SpendReviewRefused {
@@ -184,6 +197,14 @@ export interface ReviewOptions {
   readonly currentSlot: number | null;
   /** Other vaults this wallet has accepted. */
   readonly knownVaults?: readonly KnownVault[];
+  /** The protocol's collateral percentage, for a DUST operation's collateral bound. */
+  readonly collateralPercentage?: number;
+  /** The protocol's Plutus V3 cost model, for a DUST operation's script data hash. */
+  readonly plutusV3CostModel?: readonly number[];
+  /** This wallet's own first address, raw hex: its ADA is collateral only for what this device built. */
+  readonly ownCollateralAddressHex?: string;
+  /** Whether this device built this transaction. */
+  readonly builtHere?: boolean;
 }
 
 class TokenSum {
@@ -204,7 +225,7 @@ class TokenSum {
   }
 }
 
-function classify(output: OutputView, context: VaultSpendContext, known: readonly KnownVault[]): Pick<ReviewOutput, 'kind' | 'vault'> {
+function classify(output: OutputView, context: VaultReadContext, known: readonly KnownVault[]): Pick<ReviewOutput, 'kind' | 'vault'> {
   if (output.address.hex === context.baseAddressHex) return { kind: 'change' };
   const other = known.find(vault => vault.vaultId !== context.vaultId && vault.baseAddressHex === output.address.hex);
   if (other) return { kind: 'other_vault', vault: { vaultId: other.vaultId, ...(other.name !== undefined ? { name: other.name } : {}) } };
@@ -213,14 +234,27 @@ function classify(output: OutputView, context: VaultSpendContext, known: readonl
 }
 
 /** Applies the vault rules to a decoded summary. Exported for tests; the sheet calls `reviewBundle`. */
-export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContext, options: ReviewOptions): SpendReview {
+export function reviewSummary(summary: VaultTxSummary, context: VaultReadContext, options: ReviewOptions): SpendReview {
   const refusals: SpendRefusal[] = [];
   const warnings: SpendWarning[] = [];
   const refuse = (code: SpendRefusalCode, path: string, detail?: string) => refusals.push(detail === undefined ? { code, path } : { code, path, detail });
 
+  const isOperation = hasOperationFields(summary, context.baseAddressHex);
+  let operation: VaultOperation | undefined;
+  if (isOperation) {
+    const reading = readOperation(summary, context, {
+      ...(options.collateralPercentage !== undefined ? { collateralPercentage: options.collateralPercentage } : {}),
+      ...(options.plutusV3CostModel !== undefined ? { plutusV3CostModel: options.plutusV3CostModel } : {}),
+      ...(options.ownCollateralAddressHex !== undefined ? { ownCollateralAddressHex: options.ownCollateralAddressHex } : {}),
+      ...(options.builtHere !== undefined ? { builtHere: options.builtHere } : {}),
+    });
+    if (reading.status === 'operation') operation = reading.operation;
+    else for (const refusal of reading.refusals) refuse(refusal.code, refusal.path, refusal.detail);
+  }
+  const isVaultInput = (input: VaultTxSummary['inputs'][number]) =>
+    input.output.address.payment.kind === 'script' && input.output.address.payment.hash === context.paymentScriptHash;
   summary.inputs.forEach((input, i) => {
-    const payment = input.output.address.payment;
-    if (payment.kind !== 'script' || payment.hash !== context.paymentScriptHash) refuse('input_not_vault', `body.0[${i}]`);
+    if (!isVaultInput(input) && !isOperationInput(operation, input)) refuse('input_not_vault', `body.0[${i}]`);
   });
   // Staking acts on the vault's own stake script only, and governance as its own DRep script only
   // (GV-93); anything else is refused by position.
@@ -239,7 +273,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
   summary.withdrawals.forEach((withdrawal, i) => {
     if (!ownStake(withdrawal.rewardAccount.credential)) refuse('stake_other_credential', `body.5[${i}]`);
   });
-  if (summary.collateral) refuse('not_a_plain_spend', 'body.13', 'collateral');
+  if (!isOperation && summary.collateral) refuse('not_a_plain_spend', 'body.13', 'collateral');
   if (summary.referenceInputs.length > 0) refuse('not_a_plain_spend', 'body.18', 'reference_inputs');
   if (summary.requiredSigners.length > 0) refuse('not_a_plain_spend', 'body.14', 'required_signers');
 
@@ -264,9 +298,20 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
 
   const known = options.knownVaults ?? [];
   const outputs: ReviewOutput[] = summary.outputs.map((output, index) => {
-    const { kind, vault } = classify(output, context, known);
     const hasDatum = output.datum !== null;
     const hasReferenceScript = output.referenceScript !== null;
+    if (isOperation) {
+      // An operation pays nothing out: change to the vault, and the registration output it locks.
+      // When the operation itself was refused, its own refusals say why; outputs are not judged again.
+      const registration = isOperationOutput(operation, index);
+      if (operation && !registration) {
+        if (output.address.hex !== context.baseAddressHex) refuse('operation_output', `body.1[${index}]`);
+        else if (hasDatum) refuse('vault_output_datum', `body.1[${index}]`);
+        else if (hasReferenceScript) refuse('vault_output_script', `body.1[${index}]`);
+      }
+      return { index, kind: registration ? 'dust_registration' : 'change', address: output.address.bech32, value: output.value, hasDatum, hasReferenceScript };
+    }
+    const { kind, vault } = classify(output, context, known);
     if (kind === 'change' || kind === 'other_vault') {
       if (hasDatum) refuse('vault_output_datum', `body.1[${index}]`);
       if (hasReferenceScript) refuse('vault_output_script', `body.1[${index}]`);
@@ -288,7 +333,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
   const withdrawnLovelace = summary.withdrawals.reduce((sum, w) => sum + w.lovelace, 0n);
   const leaves = new TokenSum();
   const change = new TokenSum();
-  for (const input of summary.inputs) leaves.add(input.output.value);
+  for (const input of summary.inputs) if (isVaultInput(input)) leaves.add(input.output.value);
   leaves.add({ lovelace: withdrawnLovelace + summary.deposits.refundedLovelace, tokens: [] });
   for (const output of outputs) {
     if (output.kind !== 'change') continue;
@@ -315,6 +360,7 @@ export function reviewSummary(summary: VaultTxSummary, context: VaultSpendContex
       depositRefundedLovelace: summary.deposits.refundedLovelace,
     },
     summary,
+    ...(operation ? { operation } : {}),
   };
 }
 
@@ -343,14 +389,17 @@ function fromDecoder(refusal: Refusal): SpendRefusal {
  * then held to the vault rules. Call `parseUnsignedBundle` first; this also refuses a bundle for
  * another vault.
  */
-export async function reviewBundle(bundle: UnsignedTxBundle, context: VaultSpendContext, options: ReviewOptions): Promise<SpendReview> {
+export async function reviewBundle(bundle: UnsignedTxBundle, context: VaultReadContext, options: ReviewOptions): Promise<SpendReview> {
   if (bundle.vaultId !== context.vaultId || bundle.network !== context.network) {
     return { status: 'refused', txId: bundle.txId, refusals: [{ code: 'bundle_other_vault', path: 'bundle' }] };
   }
-  const decoded = await decodeVaultTransaction(unsignedTransaction(bundle.bodyCbor), {
+  // The DUST mapping validator's token is the one mint a vault signs; with it the script data hash is read.
+  const validator = mappingValidatorFor(context.network);
+  const decoded = await decodeVaultTransaction(unsignedTransaction(bundle.bodyCbor, bundle.auxiliaryDataCbor), {
     networkId: context.networkId,
     inputSources: [bundleTxSource(bundle)],
     maxFeeLovelace: NATIVE_FEE_MAX_LOVELACE,
+    ...(validator ? { plutusMintPolicies: [validator.scriptHash] } : {}),
   });
   if (decoded.status === 'refused') return { status: 'refused', txId: decoded.txId, refusals: decoded.refusals.map(fromDecoder) };
   if (decoded.summary.txId !== bundle.txId) return { status: 'refused', txId: decoded.summary.txId, refusals: [{ code: 'tx_undecodable', path: 'bundle', detail: 'tx_id' }] };

@@ -41,6 +41,7 @@ import assets from '@/utils/assets';
 import type { NetworkInfo } from '@/utils/networks';
 import type { WalletTypeValue } from '@/models/types';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { trackHardwareStarted } from '@/services/usageCounters/trackFunnel';
 
 const { t } = useTranslation();
 
@@ -85,6 +86,7 @@ const selectType = (name: string): void => {
 
 const onContinue = (): void => {
   if (!localWalletType.value) return;
+  trackHardwareStarted(localWalletType.value);
   emit('next');
 };
 </script>
@@ -125,7 +127,10 @@ const onContinue = (): void => {
     height: 41px;
     object-fit: contain;
     object-position: left center;
-    filter: invert(100%) sepia(20%) saturate(2%) hue-rotate(213deg) brightness(112%) contrast(101%);
+
+    :root:not([data-theme='light']) & {
+      filter: brightness(0) invert(1);
+    }
   }
 
   &__text {

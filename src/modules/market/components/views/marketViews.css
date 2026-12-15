@@ -1,0 +1,69 @@
+/* Shared, scoped (each view loads it with <style scoped src>) look of the card's market views:
+   the same compact rows as MarketTokenTable and NftCollectionTable, in tokens only. Specificity
+   comes from the `html` prefix and Vuetify's own row-height variable, not override flags. */
+
+.market-view-table {
+  --v-table-row-height: 40px;
+}
+
+.market-view-table :deep(.v-table__wrapper) {
+  overflow-x: auto;
+}
+
+.market-view-table :deep(tbody tr) {
+  cursor: pointer;
+}
+
+.market-view-table :deep(tbody tr.no-hover) {
+  cursor: default;
+}
+
+.market-view-table :deep(tbody tr:hover) {
+  background: var(--g-hairline-1);
+}
+
+html .market-view-table :deep(.v-table__wrapper > table > thead > tr > th) {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+html .market-view-table :deep(.v-table__wrapper > table > tbody > tr > td) {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--g-hairline-1);
+}
+
+.market-view-cell {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.market-view-cell-lg {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.market-view-muted {
+  color: var(--g-text-3);
+}
+
+.market-view-note {
+  font-size: 11px;
+  color: var(--g-text-3);
+}
+
+/* A chip is a control: a solid token with a hairline reads on any row. `html`-prefixed so it wins
+   the tie with Vuetify's chip sizes (its CSS is emitted twice). */
+html .market-view-chip {
+  height: var(--g-s-4);
+  padding: 0 var(--g-s-1);
+  font-size: 11px;
+  color: var(--g-text-2);
+  background: var(--g-raised);
+  border: 1px solid var(--g-hairline-2);
+}
+
+html .market-view-chip.market-view-chip-open {
+  color: var(--g-accent);
+  border-color: var(--g-accent);
+}

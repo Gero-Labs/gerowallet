@@ -2,12 +2,15 @@
  * Page side of `GEROVAULT_ANNOUNCE_DREP_KEY` (`drepKeyFlow.ts`, GV-93): this wallet's DRep key
  * announcement for a vault, made in the background worker behind the spending password. Only the
  * announcement comes back (public keys and signatures), with its text form for copy and paste.
+ * A Ledger wallet sends its device credential instead (`ledgerKeyAuth`): the worker has the device
+ * sign through this page while the Ledger sheet shows what it asks (GV-109).
  *
  * Never log `password`.
  */
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { VaultSpendError, type VaultSpendErrorCode } from '@/modules/gerovault/spend/errors';
+import { isLedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
 
 export type SendToBackground = (request: { method: string; data: unknown }) => Promise<unknown>;
 
@@ -28,14 +31,25 @@ const CODES: Readonly<Record<string, VaultSpendErrorCode>> = {
 
 const defaultSend: SendToBackground = request => Messaging.sendToBackgroundFromOptions(request);
 
-/** Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`, and the rest of `CODES`. */
+/** A Ledger wallet's device credential for one announcement (`ledgerAttester.ts` `ledgerKeyAuth`). */
+export interface DRepKeyLedgerAuth {
+  readonly cardanoAccountKey: string;
+  readonly multisigAccountKey: string;
+  readonly attesterId: string;
+}
+
+/**
+ * Throws `VaultSpendError`: `WRONG_PASSWORD` (detail `throttled` during a wait), `KEY_MISMATCH`,
+ * `LEDGER` (detail the Ledger code) and the rest of `CODES`.
+ */
 export async function requestDRepKeyAnnouncement(
-  input: { readonly walletId: number; readonly vaultId: string; readonly password: string },
+  input: { readonly walletId: number; readonly vaultId: string } & ({ readonly password: string } | { readonly ledger: DRepKeyLedgerAuth }),
   send: SendToBackground = defaultSend,
 ): Promise<{ readonly announcement: string; readonly text: string }> {
+  const credential = 'ledger' in input ? { ledger: input.ledger } : { password: input.password };
   const reply = await send({
     method: MessageTypes.GEROVAULT_ANNOUNCE_DREP_KEY,
-    data: { walletId: input.walletId, vaultId: input.vaultId, password: input.password },
+    data: { walletId: input.walletId, vaultId: input.vaultId, ...credential },
   }).catch(() => undefined) as AnnounceReply | null | undefined;
   const data = reply?.data;
   if (!data) throw new VaultSpendError('UNSUPPORTED_WALLET', 'The background did not answer', 'unavailable');
@@ -43,6 +57,7 @@ export async function requestDRepKeyAnnouncement(
     return { announcement: data.announcement, text: data.text };
   }
   const error = typeof data.error === 'string' ? data.error : '';
+  if (isLedgerVaultErrorCode(error)) throw new VaultSpendError('LEDGER', 'The DRep key was not announced on the Ledger', error);
   const code = Object.prototype.hasOwnProperty.call(CODES, error) ? CODES[error] : 'UNSUPPORTED_WALLET';
   throw new VaultSpendError(code, 'The DRep key was not announced', error === 'throttled' ? 'throttled' : undefined);
 }

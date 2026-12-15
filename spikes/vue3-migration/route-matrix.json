@@ -87,7 +87,7 @@
           "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "note": "Redirect to the dashboard's market view (/?view=all)."
+      "note": "Redirect to the dashboard's market view (/?view=market)."
     },
     "options:/swap": {
       "checks": [
@@ -496,6 +496,19 @@
         }
       ],
       "manual": "signData from a live dApp with Ledger and Keystone."
+    },
+    "options:/sign-txs": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/popup/modules/views/SignTxs.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/shared/components/BatchTxReview.spec.ts"
+        }
+      ],
+      "manual": "CIP-103 signTxs from a live dApp with a password, PassKey and Google wallet; a hardware wallet is refused."
     },
     "options:/sign-tx": {
       "checks": [

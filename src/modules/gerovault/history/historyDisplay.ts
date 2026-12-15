@@ -20,7 +20,7 @@ export const HISTORY_FILTERS: readonly HistoryFilter[] = ['all', 'money', 'rewar
 
 export function categoryOf(entry: LedgerEntry | undefined): HistoryCategory | undefined {
   if (!entry || entry.kind === 'unknown') return undefined;
-  if ((entry.certificates ?? 0) > 0 || (entry.votes ?? 0) > 0) return 'policy';
+  if (entry.dustEvent || (entry.certificates ?? 0) > 0 || (entry.votes ?? 0) > 0) return 'policy';
   if ((entry.withdrawnLovelace ?? 0n) > 0n) return 'income';
   return entry.kind === 'received' ? 'incoming' : entry.kind === 'sent' ? 'outgoing' : 'internal';
 }
@@ -54,6 +54,10 @@ export interface HistoryProposal {
   /** Owners whose valid signature this device holds, by payment key hash. */
   readonly signed: readonly string[];
   readonly proposer?: string;
+  /** The proposer's reference (GV-114): a claim. */
+  readonly reference?: string;
+  /** A proposer device prepared it (GV-111): its label (a claim) and whether it is still a proposer of the vault. */
+  readonly preparedBy?: { readonly label: string; readonly standing: 'bound' | 'lapsed' | 'removed' };
 }
 
 export interface HistoryNames {
@@ -125,7 +129,9 @@ export function historyRow(
   const base = {
     txHash: item.txHash,
     kind,
-    title: memo || t(TITLE_KEYS[kind]),
+    title: entry?.dustEvent
+      ? t(entry.dustEvent.kind === 'dust_registered' ? 'gerovault.detail.history.dustRegistered' : 'gerovault.detail.history.dustDeregistered')
+      : memo || t(TITLE_KEYS[kind]),
     ...(proposal ? { proposalId: proposal.proposalId } : {}),
   };
   if (!entry || entry.kind === 'unknown' || !entry.amount) {

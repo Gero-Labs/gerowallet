@@ -59,6 +59,8 @@ interface PortfolioResult {
    * not because the wallet has no history. Ask again after this many seconds.
    */
   pendingRetryAfterSeconds?: number;
+  /** Set when the read failed: the empty series mean "unknown", so the caller keeps what it shows. */
+  failed?: true;
 }
 
 export class PortfolioCacheService {
@@ -97,7 +99,7 @@ export class PortfolioCacheService {
       return { adaData, usdData, eurData };
     } catch (error) {
       console.error('Error loading portfolio data:', error);
-      return { adaData: [], usdData: [], eurData: [] };
+      return { adaData: [], usdData: [], eurData: [], failed: true };
     }
   }
 

@@ -222,7 +222,7 @@ describe('Trezor', () => {
 
   const sign = (core: Cardano.Tx, keys: Keys, utxos: Cardano.Utxo[]) => {
     currentTxId = txId(core);
-    return trezor.signTransaction(core, keys, utxos, false, MAINNET, TREZOR_XPUB);
+    return trezor.signTransaction(core, keys, utxos, false, MAINNET, TREZOR_XPUB, 2);
   };
   const deviceRequest = () => connect.cardanoSignTransaction.mock.lastCall![0] as Trezor.CardanoSignTransaction;
 

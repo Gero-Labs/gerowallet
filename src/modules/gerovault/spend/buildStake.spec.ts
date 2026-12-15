@@ -66,12 +66,12 @@ describe('a vault staking action', () => {
   it('registers the stake script and delegates, and is assembled with both keys of each owner and both scripts', async () => {
     const { bundle, fee } = await propose({ kind: 'register_delegate', poolId: POOL, depositLovelace: DEPOSIT });
     const body = bodyOf(bundle.bodyCbor);
-    expect(body.certificates).toEqual([{
-      __typename: Cardano.CertificateType.StakeRegistrationDelegation,
-      stakeCredential: { type: Cardano.CredentialType.ScriptHash, hash: alice.stakeScriptHash },
-      poolId: POOL,
-      deposit: DEPOSIT,
-    }]);
+    const stakeCredential = { type: Cardano.CredentialType.ScriptHash, hash: alice.stakeScriptHash };
+    // Two certificates, never the combined one: a Trezor owner could not sign that (GV-107).
+    expect(body.certificates).toEqual([
+      { __typename: Cardano.CertificateType.Registration, stakeCredential, deposit: DEPOSIT },
+      { __typename: Cardano.CertificateType.StakeDelegation, stakeCredential, poolId: POOL },
+    ]);
     expect(body.withdrawals).toBeUndefined();
     expect(body.outputs.every(o => o.address === alice.baseAddress)).toBe(true);
     expect(stakeWitnessNeeded(bundle.bodyCbor, alice)).toBe(true);
@@ -79,8 +79,9 @@ describe('a vault staking action', () => {
     // The co-owner's sheet: the registration with its pool and deposit, and the deposit leaving with the fee.
     const review = await reviewBundle(bundle, bob, { currentSlot: TIP });
     if (review.status !== 'ready') throw new Error(JSON.stringify(review.refusals));
-    expect(review.stake.certificates).toHaveLength(1);
-    expect(review.stake.certificates[0]).toMatchObject({ kind: 'stake_registration_delegation', pool: { poolId: POOL }, deposit: { lovelace: DEPOSIT } });
+    expect(review.stake.certificates).toHaveLength(2);
+    expect(review.stake.certificates[0]).toMatchObject({ kind: 'stake_registration', form: 'conway', deposit: { lovelace: DEPOSIT } });
+    expect(review.stake.certificates[1]).toMatchObject({ kind: 'stake_delegation', pool: { poolId: POOL } });
     expect(review.stake.depositPaidLovelace).toBe(DEPOSIT);
     expect(review.leaves.lovelace).toBe(fee + DEPOSIT);
 
@@ -205,10 +206,11 @@ describe('a vault vote delegation', () => {
 
   it('registers an unregistered vault with its vote delegation, paying the deposit', async () => {
     const { bundle, fee } = await propose({ kind: 'register_vote', drep: 'drep_always_no_confidence', depositLovelace: DEPOSIT });
-    expect(bodyOf(bundle.bodyCbor).certificates?.map(c => c.__typename)).toEqual([Cardano.CertificateType.VoteRegistrationDelegation]);
+    expect(bodyOf(bundle.bodyCbor).certificates?.map(c => c.__typename)).toEqual([Cardano.CertificateType.Registration, Cardano.CertificateType.VoteDelegation]);
     const review = await reviewBundle(bundle, bob, { currentSlot: TIP });
     if (review.status !== 'ready') throw new Error(JSON.stringify(review.refusals));
-    expect(review.stake.certificates[0]).toMatchObject({ kind: 'vote_registration_delegation', drep: { kind: 'always_no_confidence' }, deposit: { lovelace: DEPOSIT } });
+    expect(review.stake.certificates[0]).toMatchObject({ kind: 'stake_registration', form: 'conway', deposit: { lovelace: DEPOSIT } });
+    expect(review.stake.certificates[1]).toMatchObject({ kind: 'vote_delegation', drep: { kind: 'always_no_confidence' } });
     expect(review.leaves.lovelace).toBe(fee + DEPOSIT);
     await expect(assembled(bundle)).resolves.toMatch(/^[0-9a-f]+$/);
   });

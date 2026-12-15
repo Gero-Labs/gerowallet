@@ -1201,8 +1201,7 @@ function broadcastFromBackground(updates: Partial<MidnightStore>, immediate = fa
   // Apply to in-memory state in background context
   applyUpdates(updates);
 
-  const serializedUpdates = JSON.parse(JSON.stringify(withBootStandIns(updates), serializeValue));
-  backgroundStoreMessaging.broadcastUpdate(STORE_NAME, serializedUpdates);
+  backgroundStoreMessaging.broadcastUpdate(STORE_NAME, withBootStandIns(updates), serializeValue);
 
   persister.markDirty(Object.keys(updates));
   if (immediate || 'isActive' in updates) {

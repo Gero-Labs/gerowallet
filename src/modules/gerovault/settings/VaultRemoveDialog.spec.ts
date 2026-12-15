@@ -97,7 +97,7 @@ describe('removing a vault from this wallet', () => {
 
     confirmButton().click();
     await flushPromises();
-    expect(client.leave).toHaveBeenCalledWith(7, record.vaultId);
+    expect(client.leave).toHaveBeenCalledWith(7, record.vaultId, false);
     expect(wrapper.emitted('removed')).toHaveLength(1);
   });
 
@@ -139,6 +139,22 @@ describe('removing a vault from this wallet', () => {
     expect(wrapper.emitted('removed')).toHaveLength(1);
   });
 
+  it('removes the vault’s request records with it unless the owner keeps them (GV-112)', async () => {
+    const first = await mountDialog();
+    expect((byTest('vault-remove-keep-records')?.querySelector('input') as HTMLInputElement).checked).toBe(false);
+    confirmButton().click();
+    await flushPromises();
+    expect(first.client.leave).toHaveBeenCalledWith(7, record.vaultId, false);
+    first.wrapper.unmount();
+
+    const { client } = await mountDialog();
+    (byTest('vault-remove-keep-records')?.querySelector('input') as HTMLInputElement).click();
+    await flushPromises();
+    confirmButton().click();
+    await flushPromises();
+    expect(client.leave).toHaveBeenCalledWith(7, record.vaultId, true);
+  });
+
   it('says which of the open proposals are this owner’s, cancelled by removing', async () => {
     await mountDialog({ mineOpen: 2 });
     expect(byTest('vault-remove-proposals')?.textContent?.trim()).toBe('2');
@@ -149,7 +165,7 @@ describe('removing a vault from this wallet', () => {
     const { wrapper } = await mountDialog({ leave: async () => { throw new ProposalClientError('UNSENT'); } });
     confirmButton().click();
     await flushPromises();
-    expect(byTest('vault-remove-problem')?.textContent).toContain("Your requests couldn't be cancelled");
+    expect(byTest('vault-remove-problem')?.textContent).toContain("Gero couldn't reach the other owners to cancel your requests");
     expect(wrapper.emitted('removed')).toBeUndefined();
   });
 });

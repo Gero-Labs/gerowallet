@@ -30,6 +30,7 @@ import {
 import { isVaultNetwork, type VaultChainReader, type VaultRecord, type VaultStore } from '@/modules/gerovault/contracts';
 import { RoleKeysError, type VaultRoleKeysSource } from '@/modules/gerovault/detail/roleKeys';
 import { vaultNetworkOpenNow, type VaultNetworkGate } from '@/modules/gerovault/release/releaseGate';
+import { stageVaultRoom, withStageReservation, type StageReservation, type StageRoom } from '@/modules/gerovault/release/stageVaultCount';
 import { nativeChainFacts, plutusChainUtxos } from './chainFacts';
 import { candidateInputFromRestore } from './packageContents';
 
@@ -53,7 +54,9 @@ export type RecoveryImportStep =
  *   (truncated, tampered or an invalid payload: use another copy);
  * - `WRONG_PASSPHRASE`;
  * - the vault: `NETWORK_CLOSED` (a network this version has no vaults on, or one closed to new
- *   vaults for a vault the chain has never seen), `OTHER_NETWORK` (not this
+ *   vaults for a vault the chain has never seen), `STAGE_FULL` / `COUNT_UNKNOWN` (a vault the chain
+ *   has never seen, on a network whose release stage this device's vaults already fill, or whose
+ *   count could not be read: `stageVaultCount.ts`), `OTHER_NETWORK` (not this
  *   wallet's network), `SEED_MISMATCH` (this wallet's seed is not
  *   the exporter's), `INCONSISTENT` (the keys do not build the scripts);
  * - role keys: `KEYS_UNAVAILABLE`, `WRONG_PASSWORD`, `LOCKED`, `NOT_SUPPORTED`;
@@ -69,6 +72,8 @@ export const RECOVERY_IMPORT_ERRORS = [
   'DAMAGED',
   'WRONG_PASSPHRASE',
   'NETWORK_CLOSED',
+  'STAGE_FULL',
+  'COUNT_UNKNOWN',
   'OTHER_NETWORK',
   'SEED_MISMATCH',
   'INCONSISTENT',
@@ -139,6 +144,10 @@ export interface RecoveryImportDeps {
   readonly attestationTimeoutMs?: number;
   /** The release gate (`releaseGate.ts`): whether a network is open to a NEW vault. The pages' own by default. */
   readonly networkOpen?: VaultNetworkGate;
+  /** The release stage's vault count on this device (`stageVaultCount.ts`). The device's own by default. */
+  readonly vaultRoom?: StageRoom;
+  /** Takes the place for the accept of a never-used vault (the worker's). A test hands in its own. */
+  readonly stageReservation?: StageReservation;
 }
 
 /**
@@ -186,6 +195,8 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
   let controller: AbortController | undefined;
   /** The wallet and network the package's keys were checked against at unlock. */
   let checkedFor: { walletId: number; network: VaultNetwork | undefined } | undefined;
+  /** The chain was read and shows the restored vault never used: a new vault for the stage's count. */
+  let newVault = false;
 
   const needsPassword = computed(() => deps.roleKeys.needsSpendingPassword);
   const canUnlock = computed(() => Boolean(bytes) && passphrase.value.length > 0 && (!needsPassword.value || spendingPassword.value.length > 0));
@@ -240,6 +251,7 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     // whose vault the chain has never seen is not imported. A vault that holds funds, has a
     // history, or could not be read is a recovery and passes whatever the flags say (GV-14).
     if (!(deps.networkOpen ?? vaultNetworkOpenNow)(pkg.network) && neverUsedOnChain(chain)) return fail('NETWORK_CLOSED');
+    newVault = neverUsedOnChain(chain);
     let result = await restoreVaultFromPackage(pkg, {
       roleKeys,
       chain,
@@ -257,6 +269,13 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     }
     if (signal.aborted) return;
     if (result.ok === true) {
+      // A never-used vault is a new one for the stage's vault count too; a vault in use never is.
+      // Asked with the vault itself, so one this device already counts is not refused.
+      if (newVault) {
+        const problem = await stageProblem(pkg.network, result.candidate.vaultId);
+        if (signal.aborted) return;
+        if (problem) return fail(problem);
+      }
       candidate.value = result.candidate;
       await lookUpHeld(pkg, result.candidate);
       step.value = 'review';
@@ -347,6 +366,12 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     }
   }
 
+  /** The stage's vault count for this never-used vault, or null when it fits. */
+  async function stageProblem(network: VaultNetwork, vaultId: string): Promise<'STAGE_FULL' | 'COUNT_UNKNOWN' | null> {
+    const room = await (deps.vaultRoom ?? stageVaultRoom)(network, { adding: [vaultId] });
+    return 'reason' in room ? room.reason : null;
+  }
+
   /** Keeps the restored vault as a quarantined candidate in this wallet. */
   async function saveCandidate(): Promise<VaultRecord | undefined> {
     const wallet = deps.wallet();
@@ -377,7 +402,20 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     if (!row) return undefined;
     step.value = 'saving';
     try {
-      const accepted = await deps.store.accept(wallet.walletId, row.vaultId);
+      // A never-used vault takes its place in the worker as it is accepted (another may have been
+      // accepted meanwhile, in this window or another), given back once the row is accepted.
+      const accept = () => deps.store.accept(wallet.walletId, row.vaultId);
+      let accepted: VaultRecord;
+      if (newVault && row.status !== 'accepted') {
+        const held = await withStageReservation(row.network, { adding: [row.vaultId] }, accept, deps.stageReservation);
+        if ('check' in held) {
+          fail(held.check.reason);
+          return undefined;
+        }
+        accepted = held.value;
+      } else {
+        accepted = await accept();
+      }
       saved.value = accepted;
       step.value = 'accepted';
       return accepted;
@@ -404,6 +442,7 @@ export function useRecoveryImport(deps: RecoveryImportDeps) {
     controller?.abort();
     controller = undefined;
     checkedFor = undefined;
+    newVault = false;
     bytes = undefined;
     step.value = 'pick';
     error.value = undefined;

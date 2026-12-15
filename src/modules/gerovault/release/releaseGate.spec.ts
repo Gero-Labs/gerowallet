@@ -1,4 +1,4 @@
-// The release gate of vaults (Stage 0): mainnet opens to NEW value only while the flag service
+// The release gate of vaults: mainnet opens to NEW value only while the flag service
 // says `isVaultsMainnetEnabled` is true; off, missing or not loaded is closed. It holds back
 // creating, joining, importing a never-used vault and the wallet's own Send into a vault. It never
 // holds back the way out: spending, signing, closing out, migrating and a backup claim read no flag.
@@ -16,10 +16,18 @@ import { depositGuard } from '@/modules/gerovault/detail/depositGuard';
 import { neverUsedOnChain } from '@/modules/gerovault/recovery/useRecoveryImport';
 
 const mocks = vi.hoisted(() => ({ mainnet: undefined as unknown, flagReads: 0 }));
+// GV-105: Ledger as a reviewed vault-key type (`vaultHardware.ts`).
+const hardware = vi.hoisted(() => ({ allowed: ['Ledger'] as string[] }));
+vi.mock('@/modules/gerovault/vaultHardware', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/modules/gerovault/vaultHardware')>();
+  return { ...actual, isVaultKeyHardware: (type: string | null | undefined) => actual.isVaultKeyHardware(type, hardware.allowed) };
+});
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isVaultsMainnetEnabled: () => { mocks.flagReads++; return mocks.mainnet === true; },
     isVaultsEnabled: () => true,
+    // The device flags (vaultHardware.ts) are their own gate, tested in vaultHardwareGate.spec.ts: open here.
+    vaultHardwareFlags: () => ({ isVaultsLedgerEnabled: true, isVaultsTrezorEnabled: true, isVaultsKeystoneEnabled: true }),
   },
 }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: null as unknown }) }));
@@ -113,7 +121,12 @@ describe('creating a vault, and joining one by invitation (both read createEligi
     expect(vaultKeyEligibility(wallet(Network.MAINNET))).toEqual({ ok: true, walletId: 7, network: 'mainnet', keySource: 'password' });
     expect(vaultKeyEligibility(wallet(Network.MAINNET, { encryptionMethod: 'prf' }))).toMatchObject({ ok: true, keySource: 'passkey' });
     expect(vaultKeyEligibility(wallet(Network.PREVIEW))).toEqual({ ok: false, reason: 'NETWORK_CLOSED' });
-    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    // GV-105: a Ledger holds its vault key on the device; a Trezor (GV-107) and a Keystone wait to be listed.
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Ledger }))).toMatchObject({ ok: true, keySource: 'ledger' });
+    // GV-108: a Keystone, reached by QR codes, only once listed (VAULT_KEY_HARDWARE_WALLET_TYPES, ownAccountKey.spec).
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Keystone }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Trezor }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
+    expect(vaultKeyEligibility(wallet(Network.MAINNET, { type: WalletType.Keystone }))).toEqual({ ok: false, reason: 'WALLET_NOT_SUPPORTED' });
     expect(mocks.flagReads).toBe(before);
   });
 });
@@ -208,7 +221,8 @@ describe('the way out reads no release flag', () => {
     'src/chrome/gerovaultHandlers.ts',
     'src/shared/utils/vaultSignGuard.ts',
   ];
-  const FORBIDDEN = /releaseGate|isVaultsMainnetEnabled|vaultNetworkOpenNow|isVaultNetworkOpen|openVaultNetworks|createEligibility\b/;
+  // The stage's vault count (`stageVaultCount.ts`) holds back a NEW vault only, never the way out.
+  const FORBIDDEN = /releaseGate|isVaultsMainnetEnabled|vaultNetworkOpenNow|isVaultNetworkOpen|openVaultNetworks|createEligibility\b|stageVaultRoom|withStageReservation|workerStageReservation|stageReservations|GEROVAULT_STAGE_|release\/stageVaultCount/;
   let files: string[] = [];
 
   beforeAll(() => {

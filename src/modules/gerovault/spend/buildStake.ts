@@ -5,8 +5,11 @@
  * abstain or No confidence, with the registration when the vault is not registered yet. Each is a vault transaction like a spend: the vault's own UTxOs pay the fee (and
  * the deposit), change goes back to the vault's full address, and the threshold of owners signs.
  *
- * Every certificate is in its Conway form, which states its deposit (tags 11, 2, 8, 9 and 12), so the
- * approval sheet shows the amount from the body itself. Each acts on the vault's stake script, so
+ * Every certificate is in its Conway form, which states its deposit (tags 7, 2, 8 and 9), so the
+ * approval sheet shows the amount from the body itself. A first registration is two certificates,
+ * the registration and then the delegation, never the combined forms (tags 11 and 12): a Trezor
+ * cannot sign a combined certificate (its firmware has none), and whoever proposes cannot know
+ * whether a co-owner holds their key on one (GV-107). Each acts on the vault's stake script, so
  * each owner signs with their stake key too, and the stake script goes in the witness set
  * (`stakeWitness.ts`); the fee is sized for that witness set.
  *
@@ -152,7 +155,10 @@ export function stakeParts(action: VaultStakeAction, context: VaultSpendContext)
     case 'register_delegate': {
       const deposit = positive(action.depositLovelace, 'deposit');
       return {
-        certificates: [{ __typename: Cardano.CertificateType.StakeRegistrationDelegation, stakeCredential, poolId: readPoolId(action.poolId), deposit }],
+        certificates: [
+          { __typename: Cardano.CertificateType.Registration, stakeCredential, deposit },
+          { __typename: Cardano.CertificateType.StakeDelegation, stakeCredential, poolId: readPoolId(action.poolId) },
+        ],
         withdrawals: [],
         coin: { deposit, reclaimDeposit: 0n, withdrawals: 0n },
       };
@@ -185,7 +191,10 @@ export function stakeParts(action: VaultStakeAction, context: VaultSpendContext)
     case 'register_vote': {
       const deposit = positive(action.depositLovelace, 'deposit');
       return {
-        certificates: [{ __typename: Cardano.CertificateType.VoteRegistrationDelegation, stakeCredential, dRep: readDRep(action.drep), deposit }],
+        certificates: [
+          { __typename: Cardano.CertificateType.Registration, stakeCredential, deposit },
+          { __typename: Cardano.CertificateType.VoteDelegation, stakeCredential, dRep: readDRep(action.drep) },
+        ],
         withdrawals: [],
         coin: { deposit, reclaimDeposit: 0n, withdrawals: 0n },
       };

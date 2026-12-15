@@ -26,7 +26,6 @@ function makeLoader(): LoaderInternals {
     network: 'Mainnet',
     isEnterpriseAddress: () => false,
     networkId: () => 1,
-    setUtxosAndAddresses: async () => {},
   };
   return new TransactionsLoader(async () => ({}) as never, ctx as never) as unknown as LoaderInternals;
 }

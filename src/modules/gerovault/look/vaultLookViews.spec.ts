@@ -13,7 +13,9 @@ import GerovaultOverview from '@/modules/gerovault/views/GerovaultOverview.vue';
 import GerovaultVault from '@/modules/gerovault/views/GerovaultVault.vue';
 import { GEROVAULT_CREATE_ROUTE, GEROVAULT_OVERVIEW_ROUTE, GEROVAULT_SPEND_ROUTE, GEROVAULT_TAB_ROUTES, GEROVAULT_TABS, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_CHAIN_READER, GEROVAULT_CHAIN_TICK, GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/context';
+import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
 import { memoryStore, mockReader, utxo, vaultFixture, type VaultFixture } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
+import { stubEverythingOnScreen } from '@/modules/gerovault/detail/__fixtures__/nearScreen';
 import { bannerImage, picture } from './__fixtures__/webp';
 import type { VaultLook } from './lookRules';
 
@@ -39,9 +41,11 @@ beforeEach(() => {
     return url;
   });
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(url => { revoked.push(url); });
+  stubEverythingOnScreen();
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const withLook = (look: VaultLook | undefined, overrides: Partial<VaultRecord> = {}): VaultRecord => ({ ...f.record, ...(look ? { look } : {}), ...overrides });
@@ -82,6 +86,8 @@ async function mountAt(path: string, store: VaultStore) {
         [GEROVAULT_CHAIN_READER as symbol]: () => reader,
         [GEROVAULT_FUNDING_VERIFIER as symbol]: async () => true,
         [GEROVAULT_CHAIN_TICK as symbol]: () => undefined,
+        // The vault has made its first spend (GV-21): its card shows the address.
+        [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => ({ kind: 'done' as const, txId: 'cd'.repeat(32) }), held: async () => ({ lovelace: 0n, assets: 0 }) },
       },
     },
   });

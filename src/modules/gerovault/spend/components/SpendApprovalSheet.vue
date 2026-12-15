@@ -57,7 +57,18 @@
         </div>
       </section>
 
-      <dl class="approval-sheet__rows">
+      <PublicMessage :lines="review.summary?.publicMessage" context="approval" />
+      <!-- A stake or DUST operation: what it does, by name; it pays nothing out of the vault. -->
+      <OperationSheetRows
+        v-if="review.operation"
+        :operation="review.operation"
+        :fee="review.fee"
+        :own-collateral-address-hex="ownCollateralAddressHex"
+        :collateral-provider="collateralProvider"
+        :details="details"
+      />
+
+      <dl v-else class="approval-sheet__rows">
         <!-- A proposal that pays nobody (staking, a vote, a revoke): what leaves is its fee and deposits. -->
         <div v-if="outgoing.length === 0" class="approval-sheet__row approval-sheet__row--lead">
           <dt class="t-body">{{ $t('gerovault.spend.sheet.leaves') }}</dt>
@@ -75,9 +86,11 @@
                 ? $t('gerovault.spend.sheet.toVaultScriptOtherStake')
                 : handleChecks.get(output.index)
                   ? $t('gerovault.spend.sheet.toContact', { name: handleChecks.get(output.index)!.handle })
-                  : contactName(output)
-                    ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
-                    : $t('gerovault.spend.sheet.to') }}
+                  : bookEntry(output)
+                    ? $t('gerovault.spend.sheet.toContact', { name: displayLabel(bookEntry(output)!.label) })
+                    : contactName(output)
+                      ? $t('gerovault.spend.sheet.toContact', { name: contactName(output) })
+                      : $t('gerovault.spend.sheet.to') }}
             <!-- A label never replaces the address, and says where it came from (GV-62). -->
             <span v-if="output.kind === 'other_vault'" class="t-caption approval-sheet__label-source" data-test="sheet-label-source">
               {{ $t('gerovault.spend.sheet.labelSource') }}
@@ -86,8 +99,16 @@
             <StateChip v-if="handleChecks.get(output.index)" :tone="checkTone(handleChecks.get(output.index)!.check)" class="approval-sheet__handle-chip" data-test="sheet-handle-check">
               {{ $t(checkKey(handleChecks.get(output.index)!.check)) }}
             </StateChip>
+            <!-- The vault's shared address book (GV-33): an owner's name for the address, never proof, never a rule. -->
+            <span v-if="output.kind === 'external' && bookEntry(output)" class="t-caption approval-sheet__label-source" data-test="sheet-book-source">
+              {{ bookEntry(output)!.byYou ? $t('gerovault.spend.sheet.bookSourceYou') : $t('gerovault.spend.sheet.bookSource', { name: bookAuthor(bookEntry(output)!) }) }}
+            </span>
+            <!-- This device's own contact is never hidden by a co-owner's name: shown beside it when they differ. -->
+            <span v-if="output.kind === 'external' && bookEntry(output) && contactName(output) && contactName(output) !== displayLabel(bookEntry(output)!.label)" class="t-caption approval-sheet__label-source" data-test="sheet-also-contact">
+              {{ $t('gerovault.spend.sheet.alsoContact', { name: contactName(output) }) }}
+            </span>
             <!-- A contact name is this device's label, never proof of who holds the address. -->
-            <span v-if="output.kind === 'external'" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
+            <span v-else-if="output.kind === 'external' && !bookEntry(output)" class="t-caption approval-sheet__label-source" data-test="sheet-contact-source">
               {{ contactName(output) ? $t('gerovault.spend.sheet.contactSource') : $t('gerovault.spend.sheet.notContact') }}
             </span>
           </dt>
@@ -112,6 +133,17 @@
               compact
               class="approval-sheet__assets"
             />
+            <!-- A destination no owner named in the vault's book: a warning to check it, nothing it blocks. -->
+            <GNote v-if="output.kind === 'external' && addressBook && !bookEntry(output)" icon="mdi-alert-outline" data-test="sheet-book-new">
+              {{ $t('gerovault.spend.sheet.bookNew') }}
+            </GNote>
+            <!-- A name from the proposer, or a new one, is the one a takeover of one owner's device would add. -->
+            <GNote v-else-if="bookEntry(output)?.caution" icon="mdi-alert-outline" data-test="sheet-book-caution">
+              {{ $t('gerovault.spend.sheet.bookCaution', { name: bookAuthor(bookEntry(output)!), date: bookDate(bookEntry(output)!) }) }}
+            </GNote>
+            <GNote v-if="bookEntry(output) && bookNameTwice(bookEntry(output)!)" icon="mdi-alert-outline" data-test="sheet-book-twice">
+              {{ $t('gerovault.spend.sheet.bookTwice') }}
+            </GNote>
             <GNote v-for="warning in warningsFor(output.index)" :key="warning.code" icon="mdi-alert-outline">
               {{ $t(warningKey(warning.code)) }}
             </GNote>
@@ -217,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessage from '@/shared/components/PublicMessage.vue';
 import { computed, ref, useId, watch } from 'vue';
 import type { CertificateView } from '@/shared/gerovault/decode';
 import GNote from '@/shared/components/GNote.vue';
@@ -224,6 +257,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel, type VaultNetwork } from '@/shared/gerovault';
 import type { ReviewOutput, SpendReview, SpendWarning } from '../review';
 import { adaText, refusalKey, slotTimeMs, warningKey } from '../display';
+import OperationSheetRows from '@/modules/gerovault/dust/components/OperationSheetRows.vue';
 import ChunkedAddress from './ChunkedAddress.vue';
 import VaultValue from './VaultValue.vue';
 import VaultAssetLines from '@/modules/gerovault/assets/VaultAssetLines.vue';
@@ -233,11 +267,16 @@ import StateChip from '@/modules/gerovault/proposals/StateChip.vue';
 import type { RecipientHint } from '@/shared/gerovault/proposals/payloads';
 import { resolveHandle } from '@/modules/gerovault/spend/recipient/recipientModel';
 import { useHandleChecks, type HandleCheck } from '@/modules/gerovault/spend/recipient/useHandleChecks';
+import type { SheetBookEntry } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 
 const props = withDefaults(defineProps<{
   review: SpendReview;
   network: VaultNetwork;
   paymentScriptHash: string;
+  /** This wallet's own first address, raw hex: a DUST operation's collateral there is this wallet's own. */
+  ownCollateralAddressHex?: string | null;
+  /** The owner whose wallet gives a DUST operation's collateral, when a signature file has shown it. */
+  collateralProvider?: string | null;
   /** The Details layer is on. */
   details?: boolean;
   /**
@@ -252,13 +291,18 @@ const props = withDefaults(defineProps<{
   hints?: readonly RecipientHint[];
   /** Test seam: the handle service. */
   resolver?: typeof resolveHandle;
-}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined });
+  /**
+   * The vault's shared address book (GV-33), or null where the vault has none here: then the sheet
+   * says nothing about it. Names only: a native script never checks where funds go.
+   */
+  addressBook?: readonly SheetBookEntry[] | null;
+}>(), { details: false, nested: false, backupOpenSinceMs: undefined, hints: undefined, resolver: undefined, addressBook: null, ownCollateralAddressHex: null, collateralProvider: null });
 
 /** Signing waits while a handle points elsewhere now and its owner has not said they checked the address. */
 const emit = defineEmits<{ (e: 'handles-blocked', blocked: boolean): void }>();
 
 const txId = computed(() => props.review.txId);
-const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' ? props.review.outputs.filter(o => o.kind !== 'change') : []));
+const outgoing = computed<ReviewOutput[]>(() => (props.review.status === 'ready' && !props.review.operation ? props.review.outputs.filter(o => o.kind !== 'change') : []));
 const hasChange = computed(() => props.review.status === 'ready' && (props.review.change.lovelace > 0n || props.review.change.tokens.length > 0));
 const warnings = computed<readonly SpendWarning[]>(() => (props.review.status === 'ready' ? props.review.warnings : []));
 const generalWarnings = computed(() => warnings.value.filter(w => w.output === undefined));
@@ -271,8 +315,20 @@ function payeeName(output: ReviewOutput): string {
   if (output.kind === 'other_vault') return vaultName(output);
   const handle = handleChecks.value.get(output.index)?.handle;
   if (handle) return handle;
+  const booked = bookEntry(output);
+  if (booked) return displayLabel(booked.label);
   return contactName(output) || t('gerovault.sheet.anAddress', { tail: output.address.slice(-6) });
 }
+
+/** The vault's address book entry for an external address, from this device's copy of the book. */
+const bookEntry = (output: ReviewOutput): SheetBookEntry | undefined => (output.kind === 'external' ? props.addressBook?.find(e => e.address === output.address) : undefined);
+const bookAuthor = (entry: SheetBookEntry): string => (entry.by ? displayLabel(entry.by) : t('gerovault.addressBook.aCoOwner'));
+const bookDate = (entry: SheetBookEntry): string => new Date(entry.at).toLocaleDateString(undefined, { dateStyle: 'medium' });
+/** Another address in the book has the same name (case and spacing aside): a lookalike entry. */
+const bookNameTwice = (entry: SheetBookEntry): boolean => {
+  const name = entry.label.trim().toLowerCase();
+  return !!props.addressBook?.some(e => e.address !== entry.address && e.label.trim().toLowerCase() === name);
+};
 
 /** This device's own contact name for an external address, never one the proposer sent. */
 const contactName = (output: ReviewOutput): string => {
@@ -330,6 +386,13 @@ const stakeKey = (certificate: CertificateView): string => STAKE_KEYS[certificat
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
+  /* The sheet's own cards have the card radius, so what it nests (the public message) does too:
+     the concentric default is the smallest corner, which sat boxed between two rounder cards. */
+  --g-r-in: var(--g-r-card);
+}
+/* The message card's text starts where the text of the cards around it starts. */
+.approval-sheet :deep(.public-message) {
+  padding-inline: var(--g-s-4);
 }
 .approval-sheet--nested {
   border-radius: var(--g-r-card);

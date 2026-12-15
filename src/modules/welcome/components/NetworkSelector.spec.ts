@@ -6,9 +6,13 @@ import NetworkSelector from './NetworkSelector.vue';
 import networks from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
 
-const flags = vi.hoisted(() => ({ solana: false }));
+const flags = vi.hoisted(() => ({ solana: false, bitcoin: false, bitcoinMainnet: false }));
 vi.mock('@/stores/featureFlagsStore', () => ({
-  featureFlagsStore: { isBitcoinEnabled: () => false, isSolanaEnabled: () => flags.solana },
+  featureFlagsStore: {
+    isBitcoinEnabled: () => flags.bitcoin,
+    isBitcoinMainnetEnabled: () => flags.bitcoinMainnet,
+    isSolanaEnabled: () => flags.solana,
+  },
 }));
 
 const mountSelector = (devMode = false, chain: string = Blockchain.CARDANO, network: string = Network.MAINNET) => mount(NetworkSelector, {
@@ -19,8 +23,13 @@ const mountSelector = (devMode = false, chain: string = Blockchain.CARDANO, netw
 const tileFor = (wrapper: ReturnType<typeof mountSelector>, chain: string) =>
   wrapper.findAll('button.chain-tile').find((tile) => tile.text().startsWith(chain));
 
+const pillFor = (wrapper: ReturnType<typeof mountSelector>, label: string) =>
+  wrapper.findAll('button.net-pill').find((pill) => pill.text() === label);
+
 afterEach(() => {
   flags.solana = false;
+  flags.bitcoin = false;
+  flags.bitcoinMainnet = false;
 });
 
 describe('NetworkSelector', () => {
@@ -44,6 +53,45 @@ describe('NetworkSelector', () => {
     flags.solana = true;
     expect(tileFor(mountSelector(), Blockchain.SOLANA)?.attributes('disabled')).toBeDefined();
     expect(tileFor(mountSelector(true), Blockchain.SOLANA)?.attributes('disabled')).toBeUndefined();
+  });
+
+  it('with isBitcoinEnabled on and isBitcoinMainnetEnabled off, Bitcoin is Testnet only', () => {
+    flags.bitcoin = true;
+    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
+
+    const dev = mountSelector(true, Blockchain.BITCOIN, Network.TESTNET);
+    expect(tileFor(dev, Blockchain.BITCOIN)?.attributes('disabled')).toBeUndefined();
+    expect(pillFor(dev, 'Mainnet')?.attributes('disabled')).toBeDefined();
+    expect(pillFor(dev, 'Testnet')?.attributes('disabled')).toBeUndefined();
+  });
+
+  it('isBitcoinMainnetEnabled makes Bitcoin Mainnet pickable, and the tile opens on Mainnet', async () => {
+    flags.bitcoin = true;
+    flags.bitcoinMainnet = true;
+    const wrapper = mountSelector();
+    const bitcoin = tileFor(wrapper, Blockchain.BITCOIN)!;
+    expect(bitcoin.attributes('disabled')).toBeUndefined();
+    expect(bitcoin.find('.chain-tile__ribbon').exists()).toBe(false);
+
+    await bitcoin.trigger('click');
+    const picked = wrapper.emitted('change')?.[0]?.[0] as { blockchain: string; network: string };
+    expect(picked).toMatchObject({ blockchain: Blockchain.BITCOIN, network: Network.MAINNET });
+
+    const dev = mountSelector(true, Blockchain.BITCOIN, Network.TESTNET);
+    expect(pillFor(dev, 'Mainnet')?.attributes('disabled')).toBeUndefined();
+  });
+
+  it('isBitcoinMainnetEnabled alone does not open Bitcoin: isBitcoinEnabled is still the master gate', () => {
+    flags.bitcoinMainnet = true;
+    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
+    expect(tileFor(mountSelector(true), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
+  });
+
+  it('isBitcoinMainnetEnabled lifts only Bitcoin Mainnet, never another coming-soon network', () => {
+    flags.solana = true;
+    flags.bitcoin = true;
+    flags.bitcoinMainnet = true;
+    expect(tileFor(mountSelector(), Blockchain.SOLANA)?.attributes('disabled')).toBeDefined();
   });
 
   it('labels Midnight Preview read-only in GeroWallet for now, and no other network', () => {

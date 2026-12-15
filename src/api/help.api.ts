@@ -34,7 +34,8 @@ export interface HelpResult extends HelpArticleSummary {
 export interface HelpPage { items?: HelpResult[]; results?: HelpResult[]; total: number; nextCursor: string | null; sources: HelpSource[] }
 export interface HelpArticleResponse { article: PublishedHelpArticle; resolvedLocale: string; isLocaleFallback: boolean; sources: HelpSource[] }
 const client = axios.create({ baseURL: import.meta.env['VITE_BACKEND_URL'], timeout: 12000, withCredentials: false });
-export const helpLocale = (locale: string): string => locale === 'de' ? 'de-DE' : locale === 'es' ? 'es-ES' : 'en-US';
+/** The backend's name for a locale key. Defined in `helpLocale.ts`, which has no HTTP client. */
+export { helpLocale } from './helpLocale';
 export async function getHelpHome(locale: string, signal: AbortSignal): Promise<HelpHome> {
   return (await client.get<HelpHome>('/api/help/home', { params: { locale }, signal })).data;
 }

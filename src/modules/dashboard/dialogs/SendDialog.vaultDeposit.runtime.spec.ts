@@ -7,6 +7,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import type { Cardano } from '@cardano-sdk/core';
 import type { TransactionSigningOptions } from '@/shared/composables/useTransactionSigning';
 import { GEROVAULT_FUNDING_VERIFIER, GEROVAULT_STORE } from '@/modules/gerovault/detail/context';
+import { GEROVAULT_DRILL_INPUTS } from '@/modules/gerovault/detail/contextKeys';
 import { memoryStore, vaultFixture, withManifest, type VaultFixture } from '@/modules/gerovault/detail/__fixtures__/vaultFixtures';
 
 const mocks = vi.hoisted(() => ({
@@ -104,7 +105,8 @@ async function withRecipient(address: string, verifier?: () => Promise<boolean>)
   const store = memoryStore([withManifest(f.record, f.manifest)]);
   const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
     plugins: [createTestVuetify()], mocks: { $t: (key: string) => key },
-    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: verifier ?? (async () => false) },
+    // The vault has spent once already: its first-spend drill (GV-21) is over, so only the funding gate is under test.
+    provide: { [GEROVAULT_STORE as symbol]: store, [GEROVAULT_FUNDING_VERIFIER as symbol]: verifier ?? (async () => false), [GEROVAULT_DRILL_INPUTS as symbol]: { state: async () => ({ kind: 'done' as const, txId: 'cd'.repeat(32) }), held: async () => ({ lovelace: 0n, assets: 0 }) } },
   } });
   await flushPromises();
   await dialog().get('[data-recipient]').trigger('click');
@@ -129,7 +131,28 @@ describe('Quick Send to a vault whose deposits are off', () => {
   it('refuses, right before signing, a transaction that pays the vault', async () => {
     await withRecipient(KEY_ADDRESS);
     expect(await mocks.signingOptions?.beforeSign?.(paying(KEY_ADDRESS))).toBeNull();
-    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.blocked');
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.warn.NOT_VERIFIED');
+  });
+
+  it('lets the vault be paid once the user confirms the warning (anyone can deposit)', async () => {
+    const { wrapper } = await withRecipient(f.address);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
+    wrapper.getComponent(VaultDepositNote).vm.$emit('confirm', f.id);
+    await flushPromises();
+    expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(false);
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBeNull();
+  });
+
+  it('asks again in a new payment: a confirmation does not survive closing Send', async () => {
+    const { wrapper } = await withRecipient(f.address);
+    await vi.waitFor(() => expect(wrapper.findComponent(VaultDepositNote).exists()).toBe(true));
+    wrapper.getComponent(VaultDepositNote).vm.$emit('confirm', f.id);
+    await flushPromises();
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBeNull();
+    await wrapper.setProps({ isOpen: false });
+    await wrapper.setProps({ isOpen: true });
+    await flushPromises();
+    expect(await mocks.signingOptions?.beforeSign?.(paying(f.address))).toBe('gerovault.sendGuard.warn.NOT_VERIFIED');
   });
 
   it('lets the vault be paid once its funding gate is open', async () => {

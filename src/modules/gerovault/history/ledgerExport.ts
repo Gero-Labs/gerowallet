@@ -4,13 +4,20 @@
  * ledger" draws it. Pure.
  *
  * - Gero CSV is one row per event and per asset leg, under the design's header (`GERO_CSV_HEADER`).
- *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, on-chain
- *   signers, the executor) are left empty: a value is never invented, and unpriced is never zero.
+ *   Columns this device cannot fill yet (the fiat value at the time, its rate, the slot, the
+ *   executor) are left empty: a value is never invented, and unpriced is never zero.
+ * - `signers` are the vault's participants whose witness in the transaction itself verifies over its
+ *   id (`verifiedSigners`): chain data, so always filled, by their payment key hash; by the names
+ *   this device gives them only when the options ask for who approved. `approvers` and `proposer`
+ *   are this device's record of the request (GV-112), kept after the request's working data is gone.
  * - A transaction this device could not read is a provider-only row: its id and time, no amounts,
  *   marked. Koinly gets no row for it.
  * - Settled at 15 blocks, final at 2,160 (DECISION 13): every row carries its depth and status, and
  *   a row not yet settled is marked, never left out.
- * - Memos and who approved come from this device only (DECISION 12): exported only when asked.
+ * - Memos and who approved come from this device only (DECISION 12): exported only when asked. So do
+ *   a request's reference (`order_id`) and the owners' notes on a transaction (`notes`, GV-114):
+ *   the owners' own text, with the memos.
+ * - CIP-20 messages come from the transaction. They are included independently of the owners' notes.
  * - The wallet exports classified events and never computes tax (DECISION 11).
  * - A cell that a spreadsheet would read as a formula (`=`, `+`, `-`, `@`, a tab or a return first)
  *   is written with a leading `'`: memos are the owners' own text.
@@ -19,6 +26,9 @@ import type { VaultHistoryEntry } from '@/modules/gerovault/contracts';
 import type { TokenAmount } from '@/shared/gerovault/decode';
 import type { HistoryProposal } from './historyDisplay';
 import type { LedgerEntry } from './ledger';
+import { metadataDescription, metadataOf, notesText, type MetadataNote, type TransactionMetadata } from './transactionMetadata';
+import { publicMessageText } from '@/shared/utils/cip20';
+import { csvCell } from '@/shared/utils/csvCell';
 
 /** Received (DECISION 13): 15 blocks deep. */
 export const SETTLED_DEPTH = 15;
@@ -30,13 +40,14 @@ export type ExportStatus = 'pending' | 'settled' | 'final';
 export type ExportKind = 'received' | 'sent' | 'moved' | 'provider_only';
 
 export interface ExportOptions {
-  /** The owners' memos, as this device holds them. */
+  /** The owners' memos, references and notes, as this device holds them. */
   readonly memos: boolean;
   /** Who approved: the owners whose signatures this device holds (device-side). */
   readonly approvers: boolean;
 }
 
-export interface ExportRow {
+export interface ExportRow extends TransactionMetadata {
+  readonly dustEvent?: LedgerEntry['dustEvent'];
   readonly txHash: string;
   /** Unix seconds, or null when the provider did not say. */
   readonly blockTime: number | null;
@@ -55,9 +66,10 @@ export interface ExportRow {
   readonly feeLovelace: bigint;
   /** Who sent it, or the first address paid. */
   readonly counterparty: string;
-  readonly memo?: string;
   readonly proposer?: string;
   readonly approvers?: readonly string[];
+  /** The vault's participants who signed the transaction on chain: named, or by key hash without approvers. Absent: none known. */
+  readonly signers?: readonly string[];
 }
 
 export interface ExportSummary {
@@ -79,6 +91,15 @@ export function statusOf(blockHeight: number | null, tipHeight: number | null): 
   return depth >= FINAL_DEPTH ? 'final' : depth >= SETTLED_DEPTH ? 'settled' : 'pending';
 }
 
+/**
+ * Who proposed a request, as the export writes it: the owner's name, or a proposer device's label
+ * with its role (GV-111), so a reader sees it was prepared by a device that cannot sign.
+ */
+function proposerOf(proposal: HistoryProposal, ownerName: (credential: string) => string): string | undefined {
+  if (proposal.preparedBy) return `${proposal.preparedBy.label} (proposer)`;
+  return proposal.proposer ? ownerName(proposal.proposer) : undefined;
+}
+
 /** The rows, newest first as History lists them. */
 export function exportRows(
   history: readonly VaultHistoryEntry[],
@@ -87,14 +108,23 @@ export function exportRows(
   tipHeight: number | null,
   options: ExportOptions,
   ownerName: (credential: string) => string,
+  /** The participant a signing key belongs to (by its payment or stake key hash); undefined for any other key. */
+  participantOf: (keyHash: string) => string | undefined = () => undefined,
+  /** The owners' notes by transaction id (GV-114). */
+  notes: ReadonlyMap<string, readonly MetadataNote[]> = new Map(),
 ): ExportRow[] {
   return history.map(item => {
     const hash = item.txHash.toLowerCase();
     const entry = entries.get(hash);
     const proposal = proposals.get(hash);
+    // Names are this device's: written only when asked for, as for the approvers; the key hashes are the chain's.
+    const signers = [...new Set((entry?.signers ?? []).map(participantOf).filter((c): c is string => c !== undefined))].map(c => (options.approvers ? ownerName(c) : c));
     const extra = {
-      ...(options.memos && proposal?.memo ? { memo: proposal.memo } : {}),
-      ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposal.proposer ? { proposer: ownerName(proposal.proposer) } : {}) } : {}),
+      ...(entry?.dustEvent && { dustEvent: entry.dustEvent }),
+      ...(entry?.publicMessage && { publicMessage: entry.publicMessage }),
+      ...(options.memos ? metadataOf(proposal, notes.get(hash), ownerName) : {}),
+      ...(options.approvers && proposal ? { approvers: proposal.signed.map(ownerName), ...(proposerOf(proposal, ownerName) ? { proposer: proposerOf(proposal, ownerName) } : {}) } : {}),
+      ...(signers.length > 0 ? { signers } : {}),
     };
     const base = {
       txHash: hash,
@@ -161,18 +191,13 @@ const isoText = (blockTime: number | null): string => (blockTime === null ? '' :
 /** A token as a file names it: the policy id, a dot, the asset name in hex. */
 export const tokenUnit = (token: TokenAmount): string => `${token.policyId}.${token.assetNameHex}`;
 
-/** One CSV cell: quoted when needed, and never read as a formula. A plain number (a negative amount) is left as it is. */
-export function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) && !/^-?\d+(\.\d+)?$/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
 const csvLine = (cells: readonly string[]): string => cells.map(csvCell).join(',');
 
 /** Gero CSV's header, as the design's Details layer shows it. */
 export const GERO_CSV_HEADER = [
   'id', 'vault_id', 'time', 'block', 'slot', 'depth', 'status', 'supersedes', 'type', 'category', 'counterparty', 'label',
   'asset', 'amount', 'fee_ada', 'fiat_at_tx', 'fiat_ccy', 'rate_source', 'rate_time', 'proposer', 'approvers', 'signers',
-  'executor', 'delegate_key', 'order_id', 'memo',
+  'executor', 'delegate_key', 'order_id', 'memo', 'notes',
 ] as const;
 
 /** Koinly's universal CSV header. */
@@ -193,17 +218,36 @@ function legsOf(r: ExportRow): { asset: string; amount: string }[] {
   return legs;
 }
 
+/** Keep the original columns in place, appending extra fields only when present. */
+export function geroCsvHeader(rows: readonly ExportRow[], options: ExportOptions): readonly string[] {
+  return [
+    ...GERO_CSV_HEADER,
+    ...(options.memos && rows.some(r => r.tags?.length) ? ['tags'] : []),
+    ...(rows.some(r => r.publicMessage?.length) ? ['public_message'] : []),
+    ...(rows.some(r => r.dustEvent) ? ['policy_event', 'dust_address', 'mapping_ada'] : []),
+  ];
+}
+
 export function geroCsv(rows: readonly ExportRow[], vaultId: string, options: ExportOptions): string {
-  const lines: string[] = [csvLine(GERO_CSV_HEADER)];
+  const header = geroCsvHeader(rows, options);
+  const withTags = header.includes('tags');
+  const withMessages = header.includes('public_message');
+  const lines: string[] = [csvLine(header)];
   for (const r of rows) {
     // A fee-only move and a provider-only row still get one row, with no asset leg.
     const legs = legsOf(r);
     (legs.length > 0 ? legs : [{ asset: '', amount: '' }]).forEach((leg, i) => lines.push(csvLine([
       `${r.txHash}#${i}`, vaultId, isoText(r.blockTime), r.blockHeight === null ? '' : String(r.blockHeight), '',
-      r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, categoryOf(r.kind), r.counterparty, '',
+      r.depth === null ? '' : String(r.depth), r.reconciled ? r.status : 'provider_only', '', r.kind, r.dustEvent ? 'policy' : categoryOf(r.kind), r.counterparty, '',
       leg.asset, leg.amount, i === 0 && r.feeLovelace > 0n ? adaText(r.feeLovelace) : '', '', '', '', '',
-      options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', '',
-      '', '', '', options.memos ? r.memo ?? '' : '',
+      options.approvers ? r.proposer ?? '' : '', options.approvers ? (r.approvers ?? []).join('; ') : '', (r.signers ?? []).join('; '),
+      '', '', options.memos ? r.reference ?? '' : '', options.memos ? r.memo ?? '' : '',
+      options.memos ? notesText(r) : '',
+      ...(withTags ? [r.tags?.join('; ') ?? ''] : []),
+      ...(withMessages ? [publicMessageText(r.publicMessage)] : []),
+      ...(header.includes('policy_event') ? (i === 0 && r.dustEvent
+        ? [r.dustEvent.kind, r.dustEvent.dustAddress, adaText(r.dustEvent.mappingLovelace)]
+        : ['', '', '']) : []),
     ])));
   }
   return `${lines.join('\r\n')}\r\n`;
@@ -236,7 +280,8 @@ export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: 
       status: r.reconciled ? r.status : 'provider_only',
       reconciled: r.reconciled,
       kind: r.kind,
-      category: categoryOf(r.kind) || null,
+      category: r.dustEvent ? 'policy' : categoryOf(r.kind) || null,
+      ...(r.dustEvent && { policyEvent: r.dustEvent.kind, dustAddress: r.dustEvent.dustAddress, mappingLovelace: r.dustEvent.mappingLovelace.toString() }),
       lovelaceIn: r.lovelaceIn.toString(),
       lovelaceOut: r.lovelaceOut.toString(),
       tokensIn: tokens(r.tokensIn),
@@ -244,9 +289,11 @@ export function geroJson(rows: readonly ExportRow[], meta: ExportMeta, options: 
       feeLovelace: r.feeLovelace.toString(),
       counterparty: r.counterparty || null,
       fiat: null,
-      ...(r.memo !== undefined ? { memo: r.memo } : {}),
+      publicMessage: r.publicMessage,
+      ...(options.memos ? { memo: r.memo, reference: r.reference, notes: r.notes, tags: r.tags } : {}),
       ...(r.proposer !== undefined ? { proposer: r.proposer } : {}),
       ...(r.approvers !== undefined ? { approvers: r.approvers } : {}),
+      ...(r.signers !== undefined ? { signers: r.signers } : {}),
     })),
   }, null, 2)}\n`;
 }
@@ -264,7 +311,11 @@ export function koinlyCsv(rows: readonly ExportRow[], options: Pick<ExportOption
   for (const r of [...rows].reverse()) {
     if (!r.reconciled) continue;
     const date = utcText(r.blockTime);
-    const description = options.memos ? r.memo ?? '' : '';
+    // Like the Koinly header and cost label, the event wording is stable across UI locales.
+    const description = [
+      r.dustEvent ? [r.dustEvent.kind === 'dust_registered' ? 'DUST registered' : 'DUST deregistered', r.dustEvent.dustAddress].join(' ') : '',
+      metadataDescription(options.memos ? r : { publicMessage: r.publicMessage }),
+    ].filter(Boolean).join(' | ');
     const fee = r.feeLovelace > 0n ? adaText(r.feeLovelace) : '';
     const legs: { sent?: [string, string]; received?: [string, string] }[] = [];
     if (r.lovelaceOut > 0n) legs.push({ sent: [adaText(r.lovelaceOut), 'ADA'] });

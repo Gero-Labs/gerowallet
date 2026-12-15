@@ -146,6 +146,7 @@
       :vault-id="record.vaultId"
       :mode="windDownMode"
       :prefer-vault-id="preferVaultId"
+      :successor-elsewhere="successorElsewhere ?? undefined"
       @close="closeOutOpen = false"
       @changed="emit('saved', record)"
       @remove="closeOutOpen = false; removeOpen = true"
@@ -169,7 +170,7 @@
  * as information. Everything here is local to this device: nothing changes on chain or for the
  * co-owners. The phase 2 parts of the issue (the viewer setting, Retire) are out of scope.
  */
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -233,6 +234,29 @@ const MAX_NAME = 64;
 
 const { t } = useTranslation();
 const store = props.store ?? defaultVaultStore;
+
+/**
+ * A change of owners (GV-110) whose new vault another wallet on this device created ("Replace my
+ * key"): read from that wallet, accepted and on this network, so the migration can move there.
+ */
+const successorElsewhere = shallowRef<VaultRecord | null>(null);
+/** Read from the store, not the page's record: the change's new vault is written there from Create. */
+async function readSuccessorElsewhere(): Promise<void> {
+  // A store that cannot be read offers no such vault: only this wallet's own are destinations then.
+  try {
+    const current = await store.get(props.walletId, props.record.vaultId);
+    const change = current?.ownerChange;
+    if (!change?.successorVaultId || change.walletId === props.walletId) {
+      successorElsewhere.value = null;
+      return;
+    }
+    const found = await store.get(change.walletId, change.successorVaultId);
+    successorElsewhere.value = found && found.status === 'accepted' && found.network === props.record.network ? found : null;
+  } catch {
+    successorElsewhere.value = null;
+  }
+}
+watch(() => [props.record, route?.query?.['migrate']] as const, () => { void readSuccessorElsewhere(); }, { immediate: true });
 
 // The vault's look (picture, banner, description): edited in its own dialog, shown here in small.
 const lookOpen = ref(false);

@@ -38,7 +38,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      NODE_OPTIONS: "--max-old-space-size=4096 --max-semi-space-size=128"
+      # The build heap: one value wherever a production build runs (dev-bundle-gate.yml says why).
+      NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=128"
       # A throwaway public key (its private half was never kept), so the manifest key takes the
       # same path as a release's: MANIFEST_KEY → manifest.json → read back by the rebuild.
       MANIFEST_KEY: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlkoKBP6I2hWTXpQ/+kSv6Xw/oE4zDzq6nzt/tmxqyehqgTQCPpNoV88T1w2o1CcDAUSF8hl/vdTRWG7jyFYDX7lzb4hOYHJFUviScPzcpyyfCPBXwQbRLc3ER8kuFT5CjJAobzaY7w13GpPVkuUKrj20ixMtSIMJRDMPFwQp6RPTFI0mO/OeDPeF3RWfFpKIRWav3fZopO6RtrfEflDafGpwPBD/i9LDlgA6oTaAqhT1EZhnHtBm2vm+t/A77UVHIH5IQzHMYqhjLGL8cr/NlFfC3NoAcMeAOUe7CZhQKrTo71RIi7ZQT6QoTFp1BFU0G2uQIeXQodND0NR3CxNm4wIDAQAB
@@ -49,7 +50,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           package-manager-cache: false
@@ -109,7 +110,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.19.0'
           package-manager-cache: false

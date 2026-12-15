@@ -16,6 +16,7 @@
 // Dependencies are injected for the unit tests; notifyBackground.ts binds them.
 
 import { pushStrings } from '@/plugins/i18n/push';
+import { localeLanguage } from '@/plugins/i18n.config';
 import { displayLabel } from '@/shared/gerovault/labels';
 import type { PushLookup, StoredAnnouncement } from '@/services/announcements/announcementStore';
 import { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, announcementTag, parsePushPayload, vaultReminderTag, type PushPayload } from './notifyPayload';
@@ -42,10 +43,14 @@ export type VaultPushLookup =
  * (`proposalService.forPush`): who did what to which proposal of which vault.
  */
 export interface VaultProposalPushLookup {
-  /** `drepKey`: a co-owner shared their DRep key (GV-93); it names no proposal. */
-  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey';
+  /** `drepKey`: a co-owner shared their DRep key (GV-93); `addressBook`: a co-owner changed the vault's address book (GV-33); `note`: a co-owner commented on a transaction (GV-114). None names a proposal. */
+  readonly kind: 'proposed' | 'signed' | 'ready' | 'submitted' | 'rejected' | 'cancelled' | 'drepKey' | 'addressBook' | 'note';
+  /** `addressBook` only: nothing changed (an entry shared again). */
+  readonly quiet?: boolean;
   /** This owner switched this kind of event off for the vault (GV-35). */
   readonly muted?: boolean;
+  /** `who` is a proposer device's label (GV-111): the line names its role. */
+  readonly byProposer?: true;
   readonly vaultId: string;
   readonly proposalId: string;
   /** The vault's local name, or empty. */
@@ -69,8 +74,10 @@ export interface VaultReminderLookup {
   readonly proposalId: string;
   /** The vault's local name, or empty. */
   readonly vault: string;
-  /** The label of the owner who proposed (a claim), or empty. */
+  /** The label of the owner who proposed, or of the proposer device that prepared it (a claim), or empty. */
   readonly who: string;
+  /** A proposer device prepared it (GV-111): named as one, never as a co-owner. */
+  readonly byProposer?: true;
 }
 
 export { VAULT_PROPOSAL_PUSH_TYPE, VAULT_REMINDER_TYPE, vaultReminderTag };
@@ -117,6 +124,8 @@ export interface NotifyPushDeps {
    * failing or null: the generic line ("A vault has a new signing request").
    */
   vaultProposal?: (roomId: string, seq: number) => Promise<VaultProposalPushLookup | null>;
+  /** The vault a proposal room belongs to on this device: where a push that opened nothing leads. */
+  vaultOfRoom?: (roomId: string) => Promise<string | null>;
   /**
    * Holds the bell's vault request rows to what each request still asks of this owner (GV-30),
    * after a vault push added its row: a cancel, a send or a signature it pulled may close a request
@@ -180,7 +189,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
         quiet = found.item === null && found.quiet;
       } catch (e) { log(`announcement lookup failed: ${String(e)}`); }
     }
-    const text = item ? (item.document.content[locale === 'us' ? 'en' : locale] ?? item.document.content['en']) : undefined;
+    const text = item ? (item.document.content[localeLanguage(locale)] ?? item.document.content['en']) : undefined;
     // A headline (feed tier) is signed by the key the server holds, so the least of it is shown: its
     // title and a fixed line that says where it is from. Its summary never reaches a notification.
     const shown = item && text && aid ? { aid, title: text.title, body: item.tier === 'feed' ? pushStrings[locale].PUSH_ANNOUNCEMENT_BLOG : text.summary } : null;
@@ -297,6 +306,23 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
       log('vault proposal push shown: switched off for this vault, quiet');
       return { title, body, tag, requireInteraction: false, timestamp, data, route: routeFor('vault', {}, true), unknownWalletTag: null };
     }
+    if (found?.kind === 'addressBook') {
+      // A push must show something (userVisibleOnly): an address book change is told silently, with a
+      // row in Activity (who changed whom the vault pays is worth seeing); a mere re-share has no row.
+      const bookTitle = strings.PUSH_VAULT_BOOK_TITLE;
+      const bookBody = (found.quiet ? strings.PUSH_VAULT_BOOK_SHARED : strings.PUSH_VAULT_BOOK_CHANGED)
+        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
+      const bx = { vaultId: found.vaultId, vaultTab: 'policy' };
+      const tag = p.e;
+      const timestamp = p.ts || now();
+      const data: NotificationData = { v: p.v, t: p.t, c: p.c || VAULT_PROPOSAL_PUSH_TYPE, w: '', e: tag, d: 'vault', x: bx, walletId: null, degraded: 'none' };
+      await deps.store.markSeen(tag, now());
+      if (!found.quiet) await deps.store.addInbox({ e: tag, t: p.t, c: data.c, d: 'vault', x: bx, walletId: null, walletName: null, title: bookTitle, body: bookBody, ts: timestamp, readAt: null, needsYou: false });
+      await deps.showNotification(bookTitle, { body: bookBody, icon: deps.iconUrl, tag, silent: true, renotify: false, requireInteraction: false, timestamp, data });
+      log(`vault address book push shown: quiet=${found.quiet === true}`);
+      return { title: bookTitle, body: bookBody, tag, requireInteraction: false, timestamp, data, route: routeFor('vault', bx, true), unknownWalletTag: null };
+    }
     if (found) {
       const template = found.kind === 'proposed' ? strings.PUSH_VAULT_PROPOSAL_NEW
         : found.kind === 'signed' ? (found.completes ? strings.PUSH_VAULT_PROPOSAL_COMPLETES : strings.PUSH_VAULT_PROPOSAL_SIGNED)
@@ -304,15 +330,24 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
             : found.kind === 'submitted' ? strings.PUSH_VAULT_PROPOSAL_SENT
               : found.kind === 'rejected' ? strings.PUSH_VAULT_PROPOSAL_REJECTED
                 : found.kind === 'drepKey' ? strings.PUSH_VAULT_DREP_KEY
+                  : found.kind === 'note' ? strings.PUSH_VAULT_NOTE
                   : strings.PUSH_VAULT_PROPOSAL_CANCELLED;
       // Both names are claims (a participant label, a local vault name): shown through displayLabel.
       body = template
-        .replace('{name}', found.who ? displayLabel(found.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+        // A proposer device (GV-111) is named with its role: it is no co-owner and signs nothing.
+        .replace('{name}', found.who ? (found.byProposer ? strings.PUSH_VAULT_PROPOSER.replace('{name}', displayLabel(found.who)) : displayLabel(found.who)) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
         .replace('{vault}', found.vault ? displayLabel(found.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     }
     // A DRep key opens the vault's Governance tab, where the keys are listed; anything else its proposal.
-    const x = !found ? {} : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
-      : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
+    // A push that opened nothing still names its room: it leads to that vault's requests, not the list.
+    let roomVault: string | null = null;
+    if (!found && roomId && deps.vaultOfRoom) {
+      try { roomVault = await deps.vaultOfRoom(roomId); } catch (e) { log(`vault room lookup failed: ${String(e)}`); }
+    }
+    const x = !found ? (roomVault ? { vaultId: roomVault } : {})
+      : found.kind === 'drepKey' ? { vaultId: found.vaultId, vaultTab: 'governance' }
+      : found.kind === 'note' ? { vaultId: found.vaultId, vaultTab: 'history' }
+        : { vaultId: found.vaultId, proposalId: found.proposalId, ...(found.needsMe && found.need ? { need: found.need } : {}) };
     const route = routeFor('vault', x, true);
     const tag = p.e;
     const timestamp = p.ts || now();
@@ -337,7 +372,7 @@ export function createNotifyPushHandlers(deps: NotifyPushDeps): NotifyPushHandle
     const strings = pushStrings[pushLocale(await deps.locale())];
     const title = strings.PUSH_VAULT_REMINDER_TITLE;
     const body = (reminder.kind === 'expiring' ? strings.PUSH_VAULT_REMINDER_EXPIRING : strings.PUSH_VAULT_REMINDER)
-      .replace('{name}', reminder.who ? displayLabel(reminder.who) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
+      .replace('{name}', reminder.who ? (reminder.byProposer ? strings.PUSH_VAULT_PROPOSER.replace('{name}', displayLabel(reminder.who)) : displayLabel(reminder.who)) : strings.PUSH_VAULT_PROPOSAL_COOWNER)
       .replace('{vault}', reminder.vault ? displayLabel(reminder.vault) : strings.PUSH_VAULT_PROPOSAL_VAULT);
     const x = { vaultId: reminder.vaultId, proposalId: reminder.proposalId, need: 'sign' };
     const route = routeFor('vault', x, true);

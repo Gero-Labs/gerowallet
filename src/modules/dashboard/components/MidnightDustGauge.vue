@@ -3,7 +3,7 @@
     <!-- Header: label + live balance -->
     <div class="dust-gauge__head">
       <div class="dust-gauge__title">
-        <v-icon size="x-small" class="mr-1" :color="isCharging || isFull ? '#ecc985' : undefined">
+        <v-icon size="x-small" class="mr-1" :color="isCharging || isFull ? 'var(--g-dust-gold)' : undefined">
           {{ isCharging ? 'mdi-battery-charging-medium' : 'mdi-battery-50' }}
         </v-icon>
         {{ $t('midnight.dustBattery') }}
@@ -317,7 +317,7 @@ function onSponsorSaved(): void {
 
 .is-charging .dust-gauge__balance-num,
 .is-full .dust-gauge__balance-num {
-  color: #f3ddae;
+  color: var(--g-dust-gold-hi);
   text-shadow: 0 0 14px rgba(236, 201, 133, 0.35);
 }
 
@@ -371,8 +371,8 @@ function onSponsorSaved(): void {
   white-space: nowrap;
 }
 
-.dust-gauge__stat .v--charging { color: #ecc985; }
-.dust-gauge__stat .v--full { color: #ffe9b2; }
+.dust-gauge__stat .v--charging { color: var(--g-dust-gold); }
+.dust-gauge__stat .v--full { color: var(--g-dust-pale); }
 
 .dust-gauge__cta {
   display: inline-flex;

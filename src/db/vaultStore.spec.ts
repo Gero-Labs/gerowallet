@@ -7,7 +7,9 @@ import {
   newManifest,
   numberVerification,
   parseVaultPublicKeys,
+  ROLE,
   vaultId,
+  vaultScript,
   type VaultManifest,
   type VaultScripts,
 } from '@/shared/gerovault';
@@ -148,6 +150,23 @@ describe('vault store', () => {
       expect(await refusal(vaultStore.addCandidate(wallet, candidate({ participants })))).toBe('INVALID_INPUT');
     }
     expect(await vaultStore.list(wallet)).toEqual([]);
+  });
+
+  it('takes an imported vault whose stake credential is its payment script, and only an imported one', async () => {
+    const wallet = walletId();
+    const shared = { payment: vault.payment, stake: vaultScript(ROLE.STAKE, vault.payment.script) };
+    const input = candidate({ origin: 'imported', stakeScriptCbor: shared.stake.cbor, vaultId: vaultId(shared, 'preprod') });
+    expect(await refusal(vaultStore.addCandidate(wallet, { ...input, origin: 'created' }))).toBe('INVALID_INPUT');
+    const record = await vaultStore.addCandidate(wallet, input);
+    expect(record.stakeScriptHash).toBe(record.paymentScriptHash);
+    // The participants still have to be exactly the script's keys.
+    const outsider = candidate({
+      origin: 'imported',
+      stakeScriptCbor: shared.stake.cbor,
+      vaultId: vaultId(shared, 'preprod'),
+      participants: [...people.slice(0, 2), people[3]].map((p, i) => ({ role: 'owner' as const, vaultKeys: p.vaultKeys, self: i === 0 })),
+    });
+    expect(await refusal(vaultStore.addCandidate(walletId(), outsider))).toBe('INVALID_INPUT');
   });
 
   it('refuses a bad index, network, origin, label or wallet id', async () => {
@@ -352,6 +371,31 @@ describe('vault store', () => {
     }
     updated = await vaultStore.update(wallet, id, { closeOut: null });
     expect(updated.closeOut).toBeUndefined();
+  });
+
+  it('remembers a change of owners of an accepted vault on this device, and forgets it (GV-110)', async () => {
+    const wallet = walletId();
+    await vaultStore.addCandidate(wallet, candidate());
+    const change = { startedAt: 1_800_000_000_000, change: 'krk.0.2', walletId: 4 };
+    // A candidate is not the user's yet: nothing to change.
+    expect(await refusal(vaultStore.update(wallet, id, { ownerChange: change }))).toBe('INVALID_INPUT');
+    await vaultStore.accept(wallet, id);
+    let updated = await vaultStore.update(wallet, id, { ownerChange: change });
+    expect(updated.ownerChange).toEqual(change);
+    updated = await vaultStore.update(wallet, id, { ownerChange: { ...change, setupId: 'a'.repeat(32), successorVaultId: 'b'.repeat(64) } });
+    expect(updated.ownerChange).toEqual({ ...change, setupId: 'a'.repeat(32), successorVaultId: 'b'.repeat(64) });
+    for (const ownerChange of [
+      { ...change, change: 'not a change' },
+      { ...change, startedAt: 0 },
+      { ...change, walletId: 0 },
+      { ...change, setupId: 'A'.repeat(32) },
+      { ...change, successorVaultId: 'b'.repeat(63) },
+      { ...change, extra: 1 },
+    ]) {
+      expect(await refusal(vaultStore.update(wallet, id, { ownerChange } as never))).toBe('INVALID_INPUT');
+    }
+    updated = await vaultStore.update(wallet, id, { ownerChange: null });
+    expect(updated.ownerChange).toBeUndefined();
   });
 
   describe('a vault\u2019s look on this device', () => {

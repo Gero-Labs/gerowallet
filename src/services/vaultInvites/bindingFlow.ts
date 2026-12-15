@@ -90,12 +90,17 @@ export async function setupManifest(input: {
   readonly owners: readonly SetupOwner[];
   /** Unix seconds. */
   readonly revisedAt: number;
+  /** Keyless entries of the final manifest (GV-153): each a complete, admitted binding. */
+  readonly viewers?: readonly OwnerDeviceBinding[];
+  readonly proposers?: readonly OwnerDeviceBinding[];
 }): Promise<{ manifest: VaultManifest; cbor: string; vaultId: string }> {
   const vault = await inviteVault(wire(input.network), input.threshold, input.owners.map(o => rawKeys(o.payment, o.stake)));
   const manifest = newManifest({
     vault: vault.scripts,
     network: input.network,
     owners: input.owners.map(o => ({ vaultKeys: vaultPublicKeysFromHex(o.payment, o.stake), devices: o.binding ? [o.binding] : [] })),
+    ...(input.viewers?.length ? { viewers: input.viewers.map(b => ({ devices: [b] })) } : {}),
+    ...(input.proposers?.length ? { proposers: input.proposers.map(b => ({ devices: [b] })) } : {}),
     revisedAt: input.revisedAt,
   });
   return { manifest, cbor: encodeManifest(manifest), vaultId: vault.vaultId };

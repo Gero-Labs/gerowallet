@@ -28,13 +28,17 @@
           <div class="card-hub__primary">
             <GButton tier="primary" @click="showRegistrationModal = true">{{ t('card.orderYourGeroCard') }}</GButton>
             <p class="t-body-sm">
-              {{ t('card.newToKaiserex') }}
-              <v-tooltip location="top"  :open-delay="300" max-width="320">
-                <template #activator="{ props: activatorProps }">
-                  <button type="button" class="card-hub__term" v-bind="activatorProps" >{{ t('card.kaiserex') }}</button>
+              <!-- One message, so each language places the provider's name and its question mark. -->
+              <i18n-t keypath="card.newToProvider">
+                <template #provider>
+                  <v-tooltip location="top"  :open-delay="300" max-width="320">
+                    <template #activator="{ props: activatorProps }">
+                      <button type="button" class="card-hub__term" v-bind="activatorProps" >{{ t('card.kaiserex') }}</button>
+                    </template>
+                    <span class="t-caption">{{ t('card.kaiserexTooltip') }}</span>
+                  </v-tooltip>
                 </template>
-                <span class="t-caption">{{ t('card.kaiserexTooltip') }}</span>
-              </v-tooltip>?
+              </i18n-t>
             </p>
           </div>
           <div class="card-hub__row">
@@ -72,8 +76,9 @@
         </div>
         <div class="card-hub__pricing-col">
           <p class="t-body-sm">
-            {{ t('card.startingMayFirst') }} <strong>{{ t('card.geroHolders') }}</strong>
-            {{ t('card.willEnjoyTokenIncentives') }}
+            <i18n-t keypath="card.geroHoldersIncentives">
+              <template #holders><strong>{{ t('card.geroHolders') }}</strong></template>
+            </i18n-t>
           </p>
           <GButton tier="secondary" @click="showPromotionModal = true">{{ t('card.viewFees') }}</GButton>
         </div>

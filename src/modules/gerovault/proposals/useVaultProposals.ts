@@ -28,6 +28,9 @@ const MAX_SUMMARIES = 40;
 
 const isProposalRow = (i: NotifyInboxItem): boolean => i.t === 'vault_proposal';
 
+/** The proposals this device holds, then the records of those it let go (GV-112): the inbox lists both. */
+const viewsOf = (listing: Pick<ProposalListing, 'proposals' | 'records'>): ProposalView[] => [...listing.proposals, ...(listing.records ?? [])];
+
 /** Calls `onPush` for every `vault_proposal` push that arrives from now on (a new or repeated bell row). */
 export function useProposalPush(onPush: () => void, source: { items(): readonly NotifyInboxItem[]; loaded(): boolean } = inboxSource()): void {
   const marks = (items: readonly NotifyInboxItem[]) => new Map(items.filter(isProposalRow).map(i => [i.e, i.ts]));
@@ -81,7 +84,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   watch([() => options.utxos.value, () => options.utxosKnown.value, () => listing.value], () => {
     if (!options.utxosKnown.value || !listing.value) return;
     const refs = new Set(options.utxos.value.map(([input]) => `${String(input.txId)}#${input.index}`));
-    const next = trackSpentInputs(listing.value.proposals, refs, seenUnspent, spentSince.value, now());
+    const next = trackSpentInputs(viewsOf(listing.value), refs, seenUnspent, spentSince.value, now());
     if (next) spentSince.value = next;
   });
   const chain = computed<VaultChainFacts>(() => ({
@@ -92,12 +95,18 @@ export function useVaultProposals(options: VaultProposalsOptions) {
   const rows = computed<ProposalRow[]>(() => {
     const ctx = context.value;
     if (!ctx || !listing.value) return [];
-    return listing.value.proposals.map(view => proposalRow(view, ctx, nowMs.value, chain.value));
+    return viewsOf(listing.value).map(view => proposalRow(view, ctx, nowMs.value, chain.value));
   });
 
   let generation = 0;
   /** Transactions this page found on chain for the current vault: never asked about again. */
   let found = new Set<string>();
+  /**
+   * Records (GV-112) past their validity whose transaction the chain did not hold when asked: it can
+   * never get there now, so it is not asked about again on this page (review finding: the batch grew
+   * with every record).
+   */
+  let absent = new Set<string>();
   /** One lookup at a time: a block, a push and the timer asking together make one request. */
   let lookingUp = false;
 
@@ -119,9 +128,10 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     // confirmed only while the chain still serves it.
     const recheck = rollbackRechecks(views, found, refs);
     const ids = [...new Set([
-      ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id)),
+      ...views.filter(mayBeOnChain).map(v => v.txId).filter((id): id is string => typeof id === 'string' && !found.has(id) && !absent.has(id)),
       ...recheck,
     ])];
+    const pastValidity = new Set(views.filter(v => v.archived && v.expiresAt !== undefined && now() >= v.expiresAt * 1000).map(v => v.txId));
     if (ids.length === 0) {
       if (!confirmed.value) confirmed.value = new Set(found);
       return;
@@ -136,6 +146,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
         const cbor = served.get(id);
         if (typeof cbor === 'string' && transactionIdOf(cbor.toLowerCase()) === id) found.add(id);
         else if (recheck.has(id)) found.delete(id);
+        else if (pastValidity.has(id)) absent.add(id);
       }
       confirmed.value = new Set(found);
     } catch {
@@ -149,7 +160,8 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     const ctx = context.value;
     const walletId = options.walletId.value;
     if (!ctx || walletId === undefined) return;
-    for (const view of views.filter(v => v.status === 'open' && !summaries.value.has(v.proposalId)).slice(0, MAX_SUMMARIES)) {
+    // A record (GV-112) has no bundle: its row is named by its note, or by its state.
+    for (const view of views.filter(v => v.status === 'open' && !v.archived && !summaries.value.has(v.proposalId)).slice(0, MAX_SUMMARIES)) {
       try {
         const detail = await client.get(walletId, view.vaultId, view.proposalId);
         if (mine !== generation || !detail.bundleText) continue;
@@ -167,7 +179,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     if (mine !== generation) return;
     listing.value = next;
     state.value = 'ready';
-    void lookUpConfirmed(next.proposals, mine);
+    void lookUpConfirmed(viewsOf(next), mine);
     void summarize(next.proposals, mine);
   }
 
@@ -195,6 +207,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     context.value = undefined;
     confirmed.value = undefined;
     found = new Set();
+    absent = new Set();
     summaries.value = new Map();
     state.value = 'loading';
     if (walletId === undefined || !record) return;
@@ -227,7 +240,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
       hidden = false;
       nowMs.value = now();
       void refresh();
-      if (listing.value) void lookUpConfirmed(listing.value.proposals, generation);
+      if (listing.value) void lookUpConfirmed(viewsOf(listing.value), generation);
     });
   }
 
@@ -239,9 +252,10 @@ export function useVaultProposals(options: VaultProposalsOptions) {
       if (hidden) return;
       nowMs.value = now();
       // Sent and not seen on chain yet: ask the chain again every 15 seconds, apart from the room's pace.
-      if (listing.value && rows.value.some(r => r.state === 'submitted') && now() - lastChainCheck >= SUBMITTED_CHAIN_POLL_MS) {
+      // A record's transaction is asked about on a block and on load only: one never seen would be asked forever.
+      if (listing.value && rows.value.some(r => r.state === 'submitted' && !r.view.archived) && now() - lastChainCheck >= SUBMITTED_CHAIN_POLL_MS) {
         lastChainCheck = now();
-        void lookUpConfirmed(listing.value.proposals, generation);
+        void lookUpConfirmed(viewsOf(listing.value), generation);
       }
       const due = uploading.value ? PROPOSAL_UPLOAD_POLL_MS : PROPOSAL_POLL_MS;
       if (now() - last >= due && room.value?.available) {
@@ -260,7 +274,7 @@ export function useVaultProposals(options: VaultProposalsOptions) {
     clearTimeout(settle);
     settle = setTimeout(() => {
       settle = undefined;
-      if (listing.value) void lookUpConfirmed(listing.value.proposals, generation);
+      if (listing.value) void lookUpConfirmed(viewsOf(listing.value), generation);
     }, TIP_SETTLE_MS);
   });
   if (getCurrentScope()) onScopeDispose(() => clearTimeout(settle));

@@ -11,7 +11,7 @@
         <div class="text-h6 white--text mt-3">{{ $t('miniGero.txSubmitted') }}</div>
         <div v-if="sponsorWallet" class="success-sponsor">
           <span class="success-sponsor__av">{{ sponsorInitials }}</span>
-          {{ $t('midnight.sponsor.feePaidByLabel') }}: {{ sponsorWallet.name }}
+          {{ $t('midnight.sponsor.feePaidByName', { name: sponsorWallet.name }) }}
         </div>
         <div class="text-caption grey--text mt-1 text-center">{{ $t('miniGero.txSubmittedDesc') }}</div>
         <button v-if="txId" type="button" class="tx-id-box mt-4" @click="copyTxId">
@@ -29,7 +29,7 @@
         <div class="stepper-step" :class="{ active: step === 1, done: step > 1 }">
           <button type="button" class="step-header" @click="editStep(1)">
             <div class="step-circle" :class="step > 1 ? 'done' : step === 1 ? 'active' : ''">
-              <v-icon v-if="step > 1" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 1" size="x-small">mdi-check</v-icon>
               <span v-else>1</span>
             </div>
             <div class="step-info">
@@ -59,7 +59,6 @@
                 :placeholder="$t('common.recipientAddress')"
                 variant="outlined"
                 density="compact"
-                theme="dark"
                 hide-details="auto"
                 class="mt-2"
                 :error-messages="recipientError"
@@ -91,7 +90,7 @@
         <div class="stepper-step" :class="{ active: step === 2, done: step > 2, locked: step < 2 }">
           <button type="button" class="step-header" @click="editStep(2)">
             <div class="step-circle" :class="step > 2 ? 'done' : step === 2 ? 'active' : ''">
-              <v-icon v-if="step > 2" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 2" size="x-small">mdi-check</v-icon>
               <span v-else>2</span>
             </div>
             <div class="step-info">
@@ -117,7 +116,6 @@
                     item-title="ticker"
                     density="compact"
                     variant="outlined"
-                    theme="dark"
                     hide-details
                     attach
                     class="asset-select"
@@ -131,7 +129,7 @@
                     <span class="white--text text-body-2 font-weight-bold">{{ selectedTicker }}</span>
                   </template>
                   <v-spacer />
-                  <span class="grey--text text-caption">{{ $t('miniGero.available') }}: {{ formattedAvailable }}</span>
+                  <span class="grey--text text-caption">{{ $t('common.labelValue', { label: $t('miniGero.available'), value: formattedAvailable }) }}</span>
                 </div>
                 <div v-if="rawUnits" class="grey--text text-caption mb-2">
                   {{ $t('midnight.send.rawUnitsNote') }}
@@ -144,7 +142,6 @@
                     :step="amountStep"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     placeholder="0"
                     class="flex-grow-1"
@@ -183,7 +180,6 @@
                       autocomplete="off"
                       density="compact"
                       variant="outlined"
-                      theme="dark"
                       hide-details="auto"
                       :label="$t('midnight.sponsor.passwordLabel', { name: sponsorWallet.name })"
                     />
@@ -228,7 +224,7 @@
         <div class="stepper-step" :class="{ active: step === 3, done: step > 3, locked: step < 3 }">
           <button type="button" class="step-header" @click="editStep(3)">
             <div class="step-circle" :class="step > 3 ? 'done' : step === 3 ? 'active' : ''">
-              <v-icon v-if="step > 3" size="x-small" color="var(--g-on-grad)">mdi-check</v-icon>
+              <v-icon v-if="step > 3" size="x-small">mdi-check</v-icon>
               <span v-else>3</span>
             </div>
             <div class="step-info">
@@ -325,7 +321,6 @@
                     :type="showPassword ? 'text' : 'password'"
                     variant="outlined"
                     density="compact"
-                    theme="dark"
                     hide-details="auto"
                     :placeholder="$t('miniGero.enterPassword')"
                     :append-inner-icon="showPassword ? 'mdi-eye' : 'mdi-eye-off'"
@@ -382,7 +377,7 @@
               <div v-if="submitting" class="mini-tl mt-3">
                 <div v-if="sponsorWallet" class="mini-tl__who">
                   <span class="success-sponsor__av">{{ sponsorInitials }}</span>
-                  {{ $t('midnight.sponsor.feePaidByLabel') }}: {{ sponsorWallet.name }}
+                  {{ $t('midnight.sponsor.feePaidByName', { name: sponsorWallet.name }) }}
                 </div>
                 <MidnightSendTimeline compact :nodes="timelineNodes" />
                 <!-- Gero Cloud stayed busy after the automatic resubmits: the transaction is
@@ -436,6 +431,8 @@
 <script setup lang="ts">
 import { MIDNIGHT_DUST_FEE_ESTIMATE_DISPLAY, dustShortForFee } from '@/chains/midnight/midnightFeeEstimate';
 import { ref, computed, watch, nextTick, toRefs, onBeforeUnmount } from 'vue';
+import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { geroStore } from '@/stores/geroStore';
 import { useMidnightSendTimeline } from '@/shared/composables/useMidnightSendTimeline';
 import { provingDetail } from '@/shared/composables/useProvingElapsed';
@@ -1017,6 +1014,8 @@ async function submitSend(credentials: { password?: string; prfSecret?: Uint8Arr
         current,
         busyHandlers(current),
       );
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
     debugLog('🌙 mini-Gero Midnight unshielded tx submitted:', result.txHash, 'ledger:', result.ledgerTxHash ?? 'n/a',
       'status:', result.status, 'sponsor:', paying?.id ?? 'none');
     // The hash history will know this tx by — the ledger hash, not the
@@ -1183,6 +1182,8 @@ function resetAll() {
   txId.value = '';
 }
 
+// Counted apart from the reset below, so a sheet mounted already open counts too.
+watch(() => props.modelValue, open => { if (open) trackUsage({ type: 'feature_open', subject: 'send' }); }, { immediate: true });
 watch(() => props.modelValue, (val) => {
   if (!val) return;
   resetAll();
@@ -1327,11 +1328,11 @@ const timelineNodes = useMidnightSendTimeline(
 }
 .step-circle.active {
   background: var(--g-accent);
-  color: var(--g-on-grad);
+  color: var(--g-on-accent);
 }
 .step-circle.done {
   background: var(--g-success);
-  color: var(--g-on-grad);
+  color: var(--g-canvas);
 }
 
 .step-info {

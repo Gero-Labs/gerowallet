@@ -2,8 +2,8 @@
  * The release gate of vaults, as the pages read it: which networks are open to NEW value right now.
  *
  * - Preprod is open, as before.
- * - Mainnet is open only while the flag service says `isVaultsMainnetEnabled` is true (Stage 0, the
- *   team canary; turning it off is the kill switch). Until the flags have loaded, and whenever the
+ * - Mainnet is open only while the flag service says `isVaultsMainnetEnabled` is true (for every
+ *   user, at the stage in `releaseCaps.ts`; turning it off is the kill switch). Until the flags have loaded, and whenever the
  *   service cannot be reached on a device that never had them, it is closed.
  * - Preview is closed.
  *
@@ -18,6 +18,7 @@
  */
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { isVaultNetworkOpen, type VaultReleaseFlags } from '@/modules/gerovault/contracts';
+import { mayAddVaultKey, type VaultHardwareFlags } from '@/modules/gerovault/vaultHardware';
 
 /** The release flags as this page has them now. Reactive: a computed that calls it follows a flip. */
 export function vaultReleaseFlags(): VaultReleaseFlags {
@@ -31,3 +32,19 @@ export function vaultNetworkOpenNow(network: unknown): boolean {
 
 /** The gate as a dependency, so a test hands in its own. */
 export type VaultNetworkGate = (network: unknown) => boolean;
+
+/** The vault hardware flags as this page has them now (`vaultHardware.ts`). Reactive, as above. */
+export function vaultHardwareFlagsNow(): VaultHardwareFlags {
+  return featureFlagsStore.vaultHardwareFlags();
+}
+
+/**
+ * Whether a wallet of this type may put a NEW key into a vault now: Create, Join, Link this device.
+ * A software wallet always; a hardware wallet only while its flag is on. Never read on the way out.
+ */
+export function newVaultKeyOpenNow(walletType: string | null | undefined): boolean {
+  return mayAddVaultKey(walletType, vaultHardwareFlagsNow());
+}
+
+/** The device gate as a dependency, so a test hands in its own. */
+export type VaultKeyDeviceGate = (walletType: string | null | undefined) => boolean;

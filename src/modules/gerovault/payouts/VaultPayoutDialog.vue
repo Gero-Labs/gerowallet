@@ -34,10 +34,15 @@
         <span class="t-caption">{{ $t('gerovault.payout.format') }}</span>
       </div>
 
+      <PublicMessageField v-model="publicMessage" vault :disabled="signing" />
+      <p v-if="publicMessage.trim()" class="t-caption payout__text">{{ $t('publicMessage.batch') }}</p>
+
       <!-- What blocks the list, before anything is built. -->
       <GNote v-if="firstProblem" role="alert" data-test="payout-problem">
-        <strong>{{ $t('gerovault.payout.rowCant', { line: firstProblem.line }) }}</strong>
-        {{ problemText(firstProblem) }}
+        <i18n-t keypath="gerovault.payout.rowProblem">
+          <template #row><strong>{{ $t('gerovault.payout.rowCant', { line: firstProblem.line }) }}</strong></template>
+          <template #problem>{{ problemText(firstProblem) }}</template>
+        </i18n-t>
         <template v-if="list && list.problems.length > 1"> {{ $t('gerovault.payout.moreProblems', { n: list.problems.length - 1 }) }}</template>
         {{ $t('gerovault.payout.fixFirst') }}
       </GNote>
@@ -100,7 +105,7 @@
         </div>
         <div v-for="(part, k) in parts" :key="part.bundle.txId" class="payout__sheet">
           <span v-if="parts.length > 1" class="t-caption">{{ $t('gerovault.payout.partHeading', { k: k + 1, n: parts.length, range: `${part.rows[0].line}–${part.rows[part.rows.length - 1].line}` }) }}</span>
-          <SpendApprovalSheet nested :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
+          <SpendApprovalSheet nested :address-book="addressBook" :details="detailsVisible" :review="reviews[k]" :network="ready.context.network" :payment-script-hash="ready.context.paymentScriptHash" />
         </div>
       </section>
 
@@ -136,6 +141,7 @@
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
 /**
  * A batch payout from the vault (GV-94): a pasted or imported list, every row checked
  * (`payoutList.ts`), split into as few proposals as fit (`payoutSplit.ts`, each spending its own
@@ -144,6 +150,7 @@
  * owner signs. The note goes to the co-owners with each proposal; it is not put on chain.
  */
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import debounce from 'lodash/debounce';
 import { useRouter } from 'vue-router';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -166,6 +173,7 @@ import type { Cardano } from '@cardano-sdk/core';
 import { MAX_PAYOUT_ROWS, parsePayoutList, type PayoutList, type PayoutRowProblem } from './payoutList';
 import { splitPayout, type PayoutPart } from './payoutSplit';
 import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard';
+import { ownLedgerCanSign, unsignableBuildKey } from '@/modules/gerovault/ledger/proposerCheck';
 import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 
 defineOptions({ name: 'VaultPayoutDialog' });
@@ -182,11 +190,14 @@ const { t } = useTranslation();
 const proposals = useProposalClient();
 const gov = useVaultGovProposal(props.spend);
 const ready = computed(() => (props.spend.load.value.status === 'ready' ? props.spend.load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(props.spend.walletId, computed(() => ready.value?.context ?? null));
 const threshold = computed(() => ready.value?.context.threshold ?? 0);
 const ownerCount = computed(() => ready.value?.context.owners.length ?? 0);
 
 const text = ref('');
 const memo = ref('');
+const publicMessage = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
 const utxos = ref<Cardano.Utxo[]>([]);
 const list = ref<PayoutList | null>(null);
@@ -260,6 +271,7 @@ async function check(): Promise<void> {
   splitting.value = true;
   try {
     const split = await splitPayout(parsed.rows, {
+      publicMessage: publicMessage.value,
       context: current.context,
       utxos: utxos.value,
       protocolParameters: params as Parameters<typeof splitPayout>[1]['protocolParameters'],
@@ -269,6 +281,10 @@ async function check(): Promise<void> {
     if (stale() || text.value.trim() === '' || list.value !== parsed) return;
     if (split.ok === false) {
       splitError.value = t(`gerovault.payout.splitFailed.${split.reason}`);
+      return;
+    }
+    if (!(await ownLedgerCanSign(props.spend.wallet.value as Parameters<typeof ownLedgerCanSign>[0], current.context, split.parts.map(part => part.bundle)))) {
+      if (!stale()) splitError.value = t(unsignableBuildKey(props.spend.wallet.value as Parameters<typeof unsignableBuildKey>[0]));
       return;
     }
     const reviewed = await Promise.all(split.parts.map(part => reviewBundle(part.bundle, current.context, { currentSlot: slot, knownVaults: current.knownVaults })));
@@ -289,7 +305,7 @@ async function check(): Promise<void> {
   }
 }
 const checkSoon = debounce(() => { void check(); }, 400);
-watch(text, () => {
+watch([text, publicMessage], () => {
   progress.value = '';
   signError.value = null;
   // The list on screen is no longer the one built: nothing stays signable until it is built again,
@@ -436,6 +452,7 @@ async function proposeAll(password: string, rootKeyBytes?: Uint8Array): Promise<
 function reset(): void {
   text.value = '';
   memo.value = '';
+  publicMessage.value = '';
   list.value = null;
   parts.value = [];
   reviews.value = [];

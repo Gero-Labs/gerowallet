@@ -23,13 +23,15 @@ import {
 } from '@cardano-sdk/input-selection';
 import { computeMinimumCoinQuantity, computeSelectionLimit, minFee, tokenBundleSizeExceedsLimit } from '@cardano-sdk/tx-construction';
 import { HexBlob } from '@cardano-sdk/util';
+import { messageLines } from '@/shared/utils/cip20';
+import { messageData } from '@/shared/utils/cip20Cbor';
 import { hexToBytes } from '@/shared/gerovault/cbor';
 import { decodeAddressBytes } from '@/shared/gerovault/decode/address';
 import { FieldRefusal } from '@/shared/gerovault/decode/refusals';
 import type { BundleInputRef } from '@/modules/gerovault/contracts';
 import { DEFAULT_VALIDITY_SLOTS, MAX_VALIDITY_SLOTS, NATIVE_FEE_MAX_LOVELACE } from './constants';
 import { spendError, VaultSpendError } from './errors';
-import type { VaultSpendContext } from './vaultSpendContext';
+import type { VaultReadContext, VaultSpendContext } from './vaultSpendContext';
 
 /** One payment the proposer asked for. */
 export interface SpendRecipient {
@@ -44,7 +46,9 @@ export interface SpendRecipient {
 export type SpendProtocolParameters = ProtocolParametersForInputSelection;
 
 export interface BuildSpendInput {
-  readonly context: VaultSpendContext;
+  readonly publicMessage?: string;
+  /** The vault as anyone who may build for it knows it: an owner's spend context, or a keyless proposer's read context (GV-153). */
+  readonly context: VaultReadContext;
   /** UTxOs a chain reader returned for the vault's address. Others are ignored. */
   readonly utxos: readonly Cardano.Utxo[];
   readonly recipients: readonly SpendRecipient[];
@@ -58,6 +62,7 @@ export interface BuildSpendInput {
 }
 
 export interface BuiltSpend {
+  readonly auxiliaryDataCbor?: string;
   /** The transaction body, lowercase hex: what every owner signs. */
   readonly bodyCbor: string;
   /** blake2b-256 of the body. */
@@ -157,7 +162,7 @@ export function utxoTotal(utxos: readonly Cardano.Utxo[]): { lovelace: bigint; a
  * `stake`, each signing owner's stake witness and the stake script are counted too; with `drep`, their
  * DRep witness and the vault's DRep script (GV-93).
  */
-export function estimatedWitness(context: VaultSpendContext, options: { readonly stake?: boolean; readonly drep?: boolean } = {}): Cardano.Witness {
+export function estimatedWitness(context: VaultReadContext, options: { readonly stake?: boolean; readonly drep?: boolean } = {}): Cardano.Witness {
   const signatures = new Map<Ed25519PublicKeyHex, Ed25519SignatureHex>();
   const count = context.threshold * (1 + (options.stake ? 1 : 0) + (options.drep ? 1 : 0));
   for (let i = 0; i < count; i++) {
@@ -175,7 +180,7 @@ export function normalizedUtxo([input, output]: Cardano.Utxo): Cardano.Utxo {
   return [input, { ...output, value: { coins: BigInt(output.value.coins), assets } }];
 }
 
-function recipientOutputs(recipients: readonly SpendRecipient[], context: VaultSpendContext, coinsPerUtxoByte: number): Cardano.TxOut[] {
+function recipientOutputs(recipients: readonly SpendRecipient[], context: VaultReadContext, coinsPerUtxoByte: number): Cardano.TxOut[] {
   if (!Array.isArray(recipients) || recipients.length === 0) spendError('NO_RECIPIENT', 'A spend pays at least one address');
   const minimum = computeMinimumCoinQuantity(coinsPerUtxoByte);
   return recipients.map((recipient, i) => {
@@ -208,6 +213,9 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltVaul
     spendError('PARAMS_UNAVAILABLE', 'A proposal is valid for at most seven days');
   }
   const invalidHereafter = input.currentSlot + validitySlots;
+  const lines = messageLines(input.publicMessage ?? '');
+  const auxiliaryData = lines.length ? messageData(lines) : undefined;
+  const auxiliaryDataHash = auxiliaryData && Cardano.computeAuxiliaryDataHash(auxiliaryData);
   const outputs = recipientOutputs(input.recipients, context, params.coinsPerUtxoByte);
   const utxos = vaultUtxos(input.utxos, context).map(normalizedUtxo);
   if (utxos.length === 0) spendError('INSUFFICIENT_FUNDS', 'The vault has no UTxOs at its address');
@@ -221,6 +229,7 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltVaul
     })),
   };
   const body = (selection: SelectionSkeleton, change: Cardano.TxOut[]): Cardano.TxBody => ({
+    ...(auxiliaryDataHash && { auxiliaryDataHash }),
     inputs: [...selection.inputs].map(([txIn]) => ({ txId: txIn.txId, index: txIn.index })),
     outputs: [...selection.outputs, ...change],
     fee: selection.fee,
@@ -229,6 +238,7 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltVaul
   const estimated = async (selection: SelectionSkeleton): Promise<Cardano.Tx> => ({
     id: Cardano.TransactionId('0'.repeat(64)),
     body: body(selection, await changeAddressResolver.resolve(selection)),
+    auxiliaryData,
     witness: estimatedWitness(context),
   });
 
@@ -258,12 +268,13 @@ export async function buildVaultSpend(input: BuildSpendInput): Promise<BuiltVaul
   const finalBody = body(selection, selection.change);
   const bodyCbor = Serialization.TransactionBody.fromCore(finalBody).toCbor();
   // Measured as it will be submitted: every owner's witness and the change, as #1846 sizes sweeps.
-  const txSize = Serialization.Transaction.fromCore({ id: Cardano.TransactionId('0'.repeat(64)), body: finalBody, witness: estimatedWitness(context) }).toCbor().length / 2;
+  const txSize = Serialization.Transaction.fromCore({ id: Cardano.TransactionId('0'.repeat(64)), body: finalBody, auxiliaryData, witness: estimatedWitness(context) }).toCbor().length / 2;
   const valueSize = Math.max(0, ...finalBody.outputs.map(output => Serialization.Value.fromCore(output.value).toCbor().length / 2));
   // Read back what was written: the inputs in the serialized order, and the id of these exact bytes.
   const written = Serialization.TransactionBody.fromCbor(HexBlob(bodyCbor));
   return Object.freeze({
     bodyCbor,
+    ...(auxiliaryData && { auxiliaryDataCbor: Serialization.AuxiliaryData.fromCore(auxiliaryData).toCbor() }),
     txId: written.hash(),
     inputs: Object.freeze(written.inputs().toCore().map(({ txId, index }) => Object.freeze({ txId: String(txId), index }))),
     fee: selection.fee,

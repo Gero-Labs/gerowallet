@@ -68,6 +68,7 @@ import InviteBusyNote from './InviteBusyNote.vue';
 import { countdown, timeLeft } from './inviteTime';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { inviteProblemKey } from './messages';
+import { useCopyLink } from './useCopyLink';
 
 /**
  * Invite in person (canvas "Invite in person"): a one-time QR the cosigner scans with Gero. Each
@@ -98,26 +99,13 @@ const { t } = useTranslation();
 
 // "Can't scan?": a separate one-time link (kind `link`), never this QR's URL. A join through it is
 // Unverified until the number is read together, whatever the vault's size.
-const copying = ref(false);
-const copied = ref<number | null>(null);
+// Copying again gives the same link while it is open (issue 1995).
+const { copying, copied, copy: copyLink } = useCopyLink(props.flow);
 const copiedLeft = computed(() => {
   if (copied.value === null) return '';
   const left = timeLeft(copied.value, now.value);
   return t(left.key, { n: left.n });
 });
-async function copyLink(): Promise<void> {
-  if (copying.value) return;
-  copying.value = true;
-  try {
-    const link = await props.flow.makeLink('link');
-    if (!link) return;
-    await navigator.clipboard?.writeText(link.url);
-    copied.value = link.expiresAt;
-  } finally {
-    copying.value = false;
-  }
-}
-
 async function draw(): Promise<void> {
   await nextTick();
   if (!canvas.value || !current.value) return;

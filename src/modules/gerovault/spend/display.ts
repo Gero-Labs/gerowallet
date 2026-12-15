@@ -7,6 +7,12 @@ import { backupPathOpensAtMs, decodeManifest, displayLabel, type VaultNetwork } 
 import type { VaultRecord } from '@/modules/gerovault/contracts';
 import type { TokenAmount } from '@/shared/gerovault/decode';
 import { VaultSpendError, type VaultSpendErrorCode } from './errors';
+import { LEDGER_VAULT_ERROR_KEYS } from '@/modules/gerovault/ledger/messages';
+import { isLedgerVaultErrorCode } from '@/modules/gerovault/ledger/ledgerVaultRules';
+import { KEYSTONE_VAULT_ERROR_KEYS } from '@/modules/gerovault/keystone/messages';
+import { isKeystoneVaultErrorCode } from '@/modules/gerovault/keystone/keystoneVaultRules';
+import { TREZOR_VAULT_ERROR_KEYS } from '@/modules/gerovault/trezor/messages';
+import { isTrezorVaultErrorCode } from '@/modules/gerovault/trezor/trezorVaultRules';
 import type { SpendRefusalCode, SpendWarningCode } from './review';
 import type { WitnessRefusalReason } from './witnesses';
 import type { VaultSpendParticipant } from './vaultSpendContext';
@@ -78,6 +84,19 @@ const ERROR_KEYS: Readonly<Record<VaultSpendErrorCode, string>> = {
   UNSUPPORTED_WALLET: 'gerovault.spend.error.unsupportedWallet',
   WRONG_PASSWORD: 'gerovault.spend.error.wrongPassword',
   KEY_MISMATCH: 'gerovault.spend.error.keyMismatch',
+  LEDGER: 'gerovault.ledger.error.unreachable',
+  KEYSTONE: 'gerovault.keystone.error.unreachable',
+  TREZOR: 'gerovault.trezor.error.unreachable',
+  SCRIPT_DATA_MISMATCH: 'gerovault.dust.error.scriptDataMismatch',
+  OPERATION_UNAVAILABLE: 'gerovault.dust.error.unavailable',
+  STAKE_ALREADY_REGISTERED: 'gerovault.dust.error.stakeAlreadyRegistered',
+  STAKE_NOT_REGISTERED: 'gerovault.dust.error.stakeNotRegistered',
+  DUST_ALREADY_REGISTERED: 'gerovault.dust.error.dustAlreadyRegistered',
+  DUST_NOT_REGISTERED: 'gerovault.dust.error.dustNotRegistered',
+  INVALID_DUST_ADDRESS: 'gerovault.dust.error.invalidDustAddress',
+  NO_COLLATERAL: 'gerovault.dust.error.noCollateral',
+  SCRIPT_EVALUATION_FAILED: 'gerovault.dust.error.evaluationFailed',
+  CHAIN_STATE_UNAVAILABLE: 'gerovault.dust.error.chainStateUnavailable',
 };
 
 /** The text key of a spend error code. */
@@ -104,6 +123,23 @@ const REFUSAL_KEYS: Partial<Record<SpendRefusalCode, string>> = {
   network_mismatch: 'gerovault.spend.refusal.networkMismatch',
   bundle_other_vault: 'gerovault.spend.refusal.otherVault',
   value_not_balanced: 'gerovault.spend.refusal.notBalanced',
+  operation_registration_withdrawal: 'gerovault.dust.refusal.registrationWithdrawal',
+  operation_unknown: 'gerovault.dust.refusal.unknown',
+  operation_other_credential: 'gerovault.dust.refusal.otherCredential',
+  operation_output: 'gerovault.dust.refusal.output',
+  registration_output_invalid: 'gerovault.dust.refusal.registrationOutput',
+  registration_input_invalid: 'gerovault.dust.refusal.registrationInput',
+  collateral_shape: 'gerovault.dust.refusal.collateral',
+  collateral_at_vault: 'gerovault.dust.refusal.collateralAtVault',
+  collateral_input_script_locked: 'gerovault.dust.refusal.collateralAtVault',
+  collateral_not_ada: 'gerovault.dust.refusal.collateralNotAda',
+  collateral_total_missing: 'gerovault.dust.refusal.collateralTotalMissing',
+  collateral_total_too_high: 'gerovault.dust.refusal.collateralTotalTooHigh',
+  collateral_return_elsewhere: 'gerovault.dust.refusal.collateralReturnElsewhere',
+  operation_other_script: 'gerovault.dust.refusal.otherScript',
+  collateral_not_built_here: 'gerovault.dust.refusal.collateralNotBuiltHere',
+  script_data_hash_shape: 'gerovault.dust.refusal.scriptDataHash',
+  operation_unavailable: 'gerovault.dust.refusal.unavailable',
 };
 
 /**
@@ -155,6 +191,9 @@ export function errorText(error: unknown, t: Translate): string {
     return t(errorKey(error.code), { amount: adaText(BigInt(error.detail)) });
   }
   if (error.code === 'WITNESS_INVALID') return t(witnessReasonKey(error.detail));
+  if (error.code === 'LEDGER') return t(isLedgerVaultErrorCode(error.detail) ? LEDGER_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
+  if (error.code === 'KEYSTONE') return t(isKeystoneVaultErrorCode(error.detail) ? KEYSTONE_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
+  if (error.code === 'TREZOR') return t(isTrezorVaultErrorCode(error.detail) ? TREZOR_VAULT_ERROR_KEYS[error.detail] : errorKey(error.code));
   return t(errorKey(error.code));
 }
 

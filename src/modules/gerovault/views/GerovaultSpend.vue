@@ -127,6 +127,7 @@
               <v-icon size="small" start aria-hidden="true">mdi-plus</v-icon>{{ $t('gerovault.spend.addRecipient') }}
             </GButton>
 
+            <PublicMessageField v-model="publicMessage" vault :disabled="building" />
             <p class="t-caption gerovault-spend__hint">{{ $t('gerovault.spend.validity') }}</p>
             <GNote v-if="buildError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="build-error">{{ buildError }}</GNote>
             <GButton tier="primary" type="submit" :loading="building" :disabled="!utxos" data-test="build-button">
@@ -196,9 +197,12 @@
           {{ $t('gerovault.spend.revoke.note', { name: revokeName }) }}
         </GNote>
         <SpendApprovalSheet
+          :address-book="addressBook"
           :review="review"
           :network="ready.context.network"
           :payment-script-hash="ready.context.paymentScriptHash"
+          :own-collateral-address-hex="ownCollateralAddressHex"
+          :collateral-provider="collateralProvider"
           :details="detailsVisible"
           :hints="ownHints"
         />
@@ -207,6 +211,8 @@
         <section class="glass-panel gerovault-spend__panel">
           <VaultSignPanel
             :support="support"
+            :vault-id="vaultId"
+            :body-cbor="session?.bundle.bodyCbor"
             :signed="ownSigned"
             :disabled="review.status !== 'ready'"
             :busy="signing"
@@ -237,6 +243,20 @@
               :disabled="proposing"
               data-test="proposal-memo-input"
             />
+            <!-- A reference (GV-114): an invoice or order number, shown to the co-owners as the proposer's text. -->
+            <v-text-field
+              v-model="reference"
+              :label="$t('gerovault.proposals.send.referenceLabel')"
+              :hint="$t('gerovault.proposals.send.referenceHint')"
+              persistent-hint
+              :maxlength="MAX_REFERENCE_CHARS"
+              :error-messages="referenceError"
+              variant="outlined"
+              density="compact"
+              autocomplete="off"
+              :disabled="proposing"
+              data-test="proposal-reference-input"
+            />
             <GNote v-if="proposeError" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="propose-error">{{ proposeError }}</GNote>
           </template>
           <p v-else class="t-body gerovault-spend__hint">{{ $t('gerovault.spend.share.text') }}</p>
@@ -247,18 +267,23 @@
             <GButton :tier="roomAvailable ? 'secondary' : 'primary'" :disabled="proposing" :to="{ name: GEROVAULT_IMPORT_SIGNATURES_ROUTE, params: { vaultId } }" data-test="collect">
               {{ $t('gerovault.spend.share.collect') }}
             </GButton>
-            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" data-test="send-to-cosigners" @click="sendToCosigners()">
+            <GButton v-if="roomAvailable" tier="primary" :loading="proposing" :disabled="!!referenceError" data-test="send-to-cosigners" @click="sendToCosigners()">
               <v-icon size="small" start aria-hidden="true">mdi-send-outline</v-icon>{{ $t('gerovault.proposals.send.action') }}
             </GButton>
           </div>
         </section>
       </div>
     </template>
+    <LedgerPromptSheet v-if="support === 'ledger'" />
+    <KeystonePromptSheet v-if="support === 'keystone'" />
+    <TrezorPromptSheet v-if="support === 'trezor'" />
   </div>
 </template>
 
 <script setup lang="ts">
+import PublicMessageField from '@/shared/components/PublicMessageField.vue';
 import { computed, onActivated, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue';
+import { useVaultAddressBook } from '@/modules/gerovault/addressBook/useVaultAddressBook';
 import { useRouteVaultId } from '@/modules/gerovault/detail/useRouteVaultId';
 import { useRoute, useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
@@ -275,7 +300,8 @@ import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useDetailsLayer } from '@/shared/composables/useDetailsLayer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
-import { MAX_MEMO_CHARS } from '@/shared/gerovault/proposals/constants';
+import { MAX_MEMO_CHARS, MAX_REFERENCE_CHARS } from '@/shared/gerovault/proposals/constants';
+import { isReference } from '@/shared/gerovault/proposals/payloads';
 import { HINT_HANDLE, type RecipientHint } from '@/shared/gerovault/proposals/payloads';
 import { GEROVAULT_IMPORT_SIGNATURES_ROUTE, GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_VAULT_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient, type ProposalView } from '@/modules/gerovault/proposals/proposalClient';
@@ -297,11 +323,14 @@ import VaultNftImage from '@/modules/gerovault/assets/VaultNftImage.vue';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { isUntouchedForm, rebuildRecipients, type RebuildRecipient } from '@/modules/gerovault/proposals/proposalDisplay';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
-import { adaText, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { adaText, participantName, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
-import { signerSupport } from '@/modules/gerovault/spend/signer';
+import { witnessPlanOf, PLAIN_SPEND_PLAN } from '@/modules/gerovault/dust/operations';
+import { deviceSheetOptions } from '@/modules/gerovault/dust/sheetOptions';
+import { accountFirstAddress, signerSupport } from '@/modules/gerovault/spend/signer';
+import { assertOwnLedgerCanSign } from '@/modules/gerovault/ledger/proposerCheck';
 import { requestVaultWitnessFile } from '@/modules/gerovault/spend/signClient';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession, updateSpendSession } from '@/modules/gerovault/spend/spendSession';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
@@ -310,10 +339,16 @@ import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { addSignature, createWitnessFile, signingProgress, verifyWitnessFile, witnessesOf } from '@/modules/gerovault/spend/witnesses';
 import SpendApprovalSheet from '@/modules/gerovault/spend/components/SpendApprovalSheet.vue';
 import SpendSignersCard from '@/modules/gerovault/spend/components/SpendSignersCard.vue';
+import LedgerPromptSheet from '@/modules/gerovault/ledger/LedgerPromptSheet.vue';
+import KeystonePromptSheet from '@/modules/gerovault/keystone/KeystonePromptSheet.vue';
+import TrezorPromptSheet from '@/modules/gerovault/trezor/TrezorPromptSheet.vue';
 import VaultSignPanel from '@/modules/gerovault/spend/components/VaultSignPanel.vue';
 import VaultValue from '@/modules/gerovault/spend/components/VaultValue.vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 defineOptions({ name: 'GerovaultSpend' });
+// A route page in the router's <keep-alive>: every visit is an activation, the first one included.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'vault_sign' }));
 
 /**
  * One token or NFT line. `quantity` is typed in display units with `decimals` (fixed when the line
@@ -333,6 +368,8 @@ const { load, wallet, walletId, currentSlot, protocolParameters } = useVaultSpen
 const { enabled: detailsOn, peeking, visible: detailsVisible } = useDetailsLayer('gerovault.spend');
 
 const ready = computed(() => (load.value.status === 'ready' ? load.value : null));
+/** The vault's shared address book (GV-33): names on the sheet, and a warning for a new destination. */
+const addressBook = useVaultAddressBook(walletId, computed(() => ready.value?.context ?? null));
 const support = computed(() => signerSupport(wallet.value));
 const describe = (error: unknown) => errorText(error, t);
 
@@ -340,6 +377,7 @@ const describe = (error: unknown) => errorText(error, t);
 let nextId = 1;
 const newRecipient = (): RecipientDraft => ({ id: nextId++, recipient: { entry: '', choice: null }, address: '', ada: '', tokens: [] });
 const recipients = reactive<RecipientDraft[]>([newRecipient()]);
+const publicMessage = ref('');
 const fieldErrors = ref<Record<string, string>>({});
 const buildError = ref<string | null>(null);
 // The release cap (GV-37) of any other vault of this wallet the send pays.
@@ -589,7 +627,7 @@ async function measure(): Promise<void> {
   }
   const mine = ++trialRun;
   try {
-    const built = await buildVaultSpend({ context: current.context, utxos: utxos.value, recipients: read, protocolParameters: params, currentSlot: slot });
+    const built = await buildVaultSpend({ context: current.context, utxos: utxos.value, recipients: read, publicMessage: publicMessage.value, protocolParameters: params, currentSlot: slot });
     if (mine === trialRun) trial.value = { status: 'ok', share: spendSizeShare(built, params), fee: built.fee };
   } catch (error) {
     if (mine !== trialRun) return;
@@ -604,6 +642,7 @@ async function measure(): Promise<void> {
 watch(
   () => [
     recipients.map(r => [r.address, r.ada, r.tokens.map(token => [token.unit, token.quantity, token.decimals, token.base])]),
+    publicMessage.value,
     utxos.value,
     protocolParameters.value,
     currentSlot.value,
@@ -690,8 +729,24 @@ const ownHints = computed<RecipientHint[]>(() => {
     .filter(hint => HINT_HANDLE.test(hint.handle))
     .sort((a, b) => a.output - b.output);
 });
+/** What the witness set needs beyond payment signatures: read from this device's own sheet. */
+const plan = computed(() => (ready.value && review.value?.status === 'ready' ? witnessPlanOf(review.value.operation, ready.value.context) : PLAIN_SPEND_PLAN));
+/** The owner whose signature file carried the collateral witness: the proposer, by their label. */
+const collateralProvider = computed(() => {
+  const current = ready.value;
+  const provider = session.value?.collection.signatures.find(s => s.collateralWitness);
+  if (!current || !provider) return null;
+  const index = current.context.owners.indexOf(provider.signer.credential);
+  return participantName(provider.signer, t('gerovault.spend.signers.owner', { n: index + 1 }));
+});
+/** This wallet's first address, raw hex, so the sheet can say a DUST operation's collateral is its own. */
+const ownCollateralAddressHex = ref<string | null>(null);
+watch([() => wallet.value?.publicKey, () => ready.value?.context.network], ([key, network]) => {
+  if (!network) return;
+  void accountFirstAddress(key, network).then(address => { ownCollateralAddressHex.value = address?.hex ?? null; });
+}, { immediate: true });
 const phase = computed<'form' | 'review'>(() => (session.value && review.value ? 'review' : 'form'));
-const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context) : null));
+const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context, plan.value) : null));
 const ownSigned = computed(() => !!progress.value?.owners.some(o => o.participant.self && o.signed));
 const signing = ref(false);
 const signError = ref<string | null>(null);
@@ -706,7 +761,11 @@ async function refreshReview(): Promise<void> {
     review.value = null;
     return;
   }
-  const next = await reviewBundle(active.bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults });
+  const next = await reviewBundle(active.bundle, current.context, {
+    currentSlot: currentSlot.value,
+    knownVaults: current.knownVaults,
+    ...(await deviceSheetOptions({ network: current.context.network, walletId: walletId.value, accountPublicKey: wallet.value?.publicKey, txId: active.bundle.txId, bodyCbor: active.bundle.bodyCbor })),
+  });
   // Kept only while the session still holds the transaction it describes.
   if (session.value?.bundle.txId === active.bundle.txId) review.value = next;
 }
@@ -733,10 +792,12 @@ async function build(): Promise<void> {
       context: current.context,
       utxos: utxos.value,
       recipients: read,
+      publicMessage: publicMessage.value,
       protocolParameters: protocolParameters.value,
       currentSlot: currentSlot.value,
     });
     const bundle = await createUnsignedBundle(current.context, built, current.reader.txCbor);
+    await assertOwnLedgerCanSign(wallet.value, current.context, [bundle]);
     // Held to the cap before the review opens: a send that would take another vault of this wallet
     // past its release cap is not proposed.
     const capped = await spendCap.check(current.record, [await reviewBundle(bundle, current.context, { currentSlot: currentSlot.value, knownVaults: current.knownVaults })]);
@@ -775,7 +836,7 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
         ...(password ? { password } : {}),
         ...(keyBytes ? { privateKeyBytes: keyBytes } : {}),
       });
-      const verified = await verifyWitnessFile(file, active.bundle, current.context);
+      const verified = await verifyWitnessFile(file, active.bundle, current.context, plan.value);
       updateSpendSession(key, { collection: addSignature(active.collection, verified).collection });
     } catch (error) {
       passwordToo.value = passwordToo.value || needsPasswordToo(error);
@@ -796,6 +857,9 @@ function saveBundle(): void {
 // The vault's room on gero-sync, when every owner has a linked device: the proposal goes to their devices.
 const roomAvailable = ref(false);
 const memo = ref('');
+/** The request's reference (GV-114), sent only when it reads as one. */
+const reference = ref('');
+const referenceError = computed(() => (reference.value.trim() === '' || isReference(reference.value.trim()) ? '' : t('gerovault.proposals.send.referenceInvalid')));
 const proposing = ref(false);
 const proposeError = ref<string | null>(null);
 
@@ -820,9 +884,9 @@ const rebuilt = ref(false);
 /** The proposal the form was filled from: named when the new one is sent, so the old row stops offering Rebuild. */
 const rebuiltFrom = ref<string | null>(null);
 /** What an earlier proposal would fill in, held back because the form was already typed into. */
-const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string } | null>(null);
+const rebuildOffer = shallowRef<{ from: string; drafts: RebuildRecipient[]; memo: string; reference: string; publicMessage: string } | null>(null);
 
-function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string): void {
+function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], note: string, ref: string, message: string): void {
   recipients.splice(0, recipients.length, ...drafts.map(draft => ({
     id: nextId++,
     recipient: rebuiltRecipient(draft.address),
@@ -832,6 +896,9 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
     tokens: draft.tokens.map(token => ({ id: nextId++, unit: token.unit, quantity: token.quantity, decimals: 0, base: true })),
   })));
   memo.value = note;
+  publicMessage.value = message;
+  // The reference goes with the rebuilt request too (review finding).
+  reference.value = ref;
   fieldErrors.value = {};
   rebuilt.value = true;
   rebuiltFrom.value = from;
@@ -839,7 +906,7 @@ function fillFromProposal(from: string, drafts: readonly RebuildRecipient[], not
 }
 function useRebuildOffer(): void {
   const offer = rebuildOffer.value;
-  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo);
+  if (offer) fillFromProposal(offer.from, offer.drafts, offer.memo, offer.reference, offer.publicMessage);
 }
 function dismissRebuildOffer(): void {
   rebuildOffer.value = null;
@@ -860,8 +927,9 @@ async function prefillFromProposal(): Promise<void> {
     if (!drafts) return;
     // Only a form nobody typed into is filled by itself (the read above takes a moment, and the
     // form is usable meanwhile); otherwise the earlier proposal is offered and the owner decides.
-    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo);
-    else rebuildOffer.value = { from, drafts, memo: old.memo };
+    const message = before.status === 'ready' ? before.summary.publicMessage?.join('\n') ?? '' : '';
+    if (isUntouchedForm(recipients.map(r => ({ ...r, address: r.recipient.entry }))) && !publicMessage.value && memo.value.trim() === '') fillFromProposal(from, drafts, old.memo, old.reference ?? '', message);
+    else rebuildOffer.value = { from, drafts, memo: old.memo, reference: old.reference ?? '', publicMessage: message };
   } catch {
     // The form stays empty: the proposal is not on this device, or no longer reads.
   }
@@ -879,9 +947,12 @@ async function sendToCosigners(): Promise<void> {
     // This wallet's signature goes with the proposal, as the witness file a co-owner would import.
     const own = active.collection.signatures.find(s => s.signer.credential === current.context.self.credential);
     const witnessFile = own ? signingFileText(createWitnessFile(active.bundle, own.signer, witnessesOf(own))) : undefined;
-    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
+    if (referenceError.value) return;
+    const proposed = await proposals.propose(id, current.context.vaultId, { bundle: active.bundle, memo: memo.value.trim(), ...(reference.value.trim() ? { reference: reference.value.trim() } : {}), hints: ownHints.value, ...(witnessFile ? { witnessFile } : {}), ...(rebuiltFrom.value ? { rebuiltFrom: rebuiltFrom.value } : {}) });
     clearSpendSession(key);
     memo.value = '';
+    publicMessage.value = '';
+    reference.value = '';
     await router.push({ name: GEROVAULT_PROPOSAL_ROUTE, params: { vaultId: current.context.vaultId, proposalId: proposed.proposalId } });
   } catch (error) {
     proposeError.value = proposalErrorText(error, t);
@@ -946,6 +1017,7 @@ function discard(): void {
   signError.value = null;
 }
 
+watch(() => ready.value?.context.vaultId, () => { publicMessage.value = ''; });
 watch(ready, current => {
   if (!current) return;
   void loadUtxos();

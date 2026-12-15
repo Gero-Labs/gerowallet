@@ -69,6 +69,24 @@ export function gerovaultSignVaultBundleHandler(deps: () => Promise<SignVaultBun
   };
 }
 
+/**
+ * The three steps of a Ledger signature on a vault transaction (GV-106, `ledgerSignFlow.ts`):
+ * PREPARE answers the checked plan, BEGIN uses the allowance up, FINISH answers the witness file.
+ * Each answers once: `{ success: true, result }` or `{ success: false, error, detail? }`.
+ */
+export function gerovaultLedgerSignHandler(step: (data: Record<string, unknown>) => Promise<unknown>) {
+  return async (request: Request, sendResponse: SendResponse): Promise<true> => {
+    try {
+      const result = await step((request.data ?? {}) as Record<string, unknown>);
+      reply(request, sendResponse, { success: true, result });
+    } catch (error) {
+      const detail = (error as { detail?: unknown } | null)?.detail;
+      reply(request, sendResponse, { success: false, error: codeOf(error), ...(typeof detail === 'string' ? { detail } : {}) });
+    }
+    return true;
+  };
+}
+
 export function gerovaultAnnounceDRepKeyHandler(deps: () => Promise<AnnounceDRepKeyDeps>) {
   return async (request: Request, sendResponse: SendResponse): Promise<true> => {
     try {

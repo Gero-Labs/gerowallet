@@ -33,6 +33,8 @@ vi.mock('@/shared/utils/autoWithdraw', () => ({ currentRewardWithdrawals: () => 
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyTicker: () => 'ADA' } }));
 vi.mock('@/utils/assets', () => ({ default: { sendSvg: '' } }));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
+vi.mock('@/services/usageCounters/trackFunnel', () => ({ trackFunnel: vi.fn() }));
+vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage: vi.fn() }));
 vi.mock('@/utils/rules', () => ({ default: { recipientRules: () => () => true } }));
 vi.mock('@/shared/utils/filters', () => ({ default: { toCurrency: (value: number) => String(value / 1_000_000) } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));
@@ -75,8 +77,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   mocks.scan.mockImplementation(() => new Promise(() => {}));
-  mocks.build.mockImplementation(async (request: { outputs: { address: string; lovelace: string }[] }) => ({
-    tx_cbor: JSON.stringify({ body: { outputs: request.outputs.map(output => ({ address: output.address, value: { coins: output.lovelace } })), fee: '310525' } }),
+  mocks.build.mockImplementation(async (request: { outputs: { address: string; lovelace: string }[]; metadata?: unknown }) => ({
+    tx_cbor: JSON.stringify({ auxiliaryData: { blob: request.metadata }, body: { outputs: request.outputs.map(output => ({ address: output.address, value: { coins: output.lovelace } })), fee: '310525' } }),
   }));
 });
 afterEach(() => { vi.useRealTimers(); document.body.innerHTML = ''; });
@@ -94,6 +96,27 @@ async function readySend() {
 }
 
 describe('Quick Send review integration', () => {
+  it('rebuilds for message changes, reviews the exact lines and clears on reopening', async () => {
+    const wrapper = await readySend();
+    expect(mocks.build.mock.calls.at(-1)?.[0].metadata).toBeUndefined();
+    await dialog().get('[data-test="add-public-message"]').trigger('click');
+    await dialog().get('[data-test="public-message-input"] textarea').setValue('Treasury\nDecember');
+    expect(dialog().get('.continue-button').attributes('disabled')).toBeDefined();
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPromises();
+    expect(mocks.build.mock.calls.at(-1)?.[0].metadata).toEqual({ 674: { msg: ['Treasury', 'December'] } });
+    await dialog().get('.continue-button').trigger('click');
+    await flushPromises();
+    const preview = dialog().get('[data-test="public-message"]');
+    expect(preview.text()).toContain('Treasury');
+    expect(preview.text()).toContain('December');
+    expect(mocks.signingOptions?.active?.()).toBe(true);
+    await wrapper.setProps({ isOpen: false });
+    await wrapper.setProps({ isOpen: true });
+    await flushPromises();
+    expect(dialog().text()).not.toContain('Treasury');
+  });
+
   it('renders the first summary before allowing authentication and disables approval on Back/close', async () => {
     const wrapper = await readySend();
     expect(wrapper.findComponent(SummaryStep).exists()).toBe(false);

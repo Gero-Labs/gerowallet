@@ -176,7 +176,7 @@ export function signRefusalText(message: string, options: FriendlyTxErrorOptions
 
 /**
  * Map a raw tx build/submit error to a friendly, localized message. Returns the
- * original message unchanged when it isn't a collateral / insufficient-ADA error.
+ * original message unchanged when it is none of the errors mapped here.
  */
 export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = {}): string {
   // Raised by the wallet before any request goes out: the assets to send sit on
@@ -213,6 +213,12 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   // same as it being rejected -- the localized copy has to keep that uncertainty.
   // Same fixed-English-string contract as the signing refusals above.
   if (message.startsWith(TX_SUBMIT_UNCONFIRMED_MESSAGE)) return i18n.t('errors.submitUnconfirmed') as string;
+
+  // The node that took the transaction does not know one of its inputs: spent already, or never
+  // on chain (reachable on purpose since "Spend anyway" on unconfirmed funds, issue 1515). Ahead
+  // of the insufficient-ADA mapping: the node names the value imbalance beside it, which is the
+  // consequence, not the cause.
+  if (isMissingInputError(message)) return i18n.t('errors.inputsUnavailable') as string;
 
   // Nexus's shared collateral pool is exhausted — transient infra, retryable.
   if (l.includes('collateral pool')) return i18n.t('errors.collateralPoolEmpty') as string;

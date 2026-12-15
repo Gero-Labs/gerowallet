@@ -23,8 +23,11 @@
         <h2 :id="ids.value" class="t-label">{{ $t('gerovault.assets.value') }}</h2>
         <p class="vault-assets__big g-num" data-test="vault-assets-total">{{ hide ? HIDDEN : totals.priced ? moneyText(totals.usd, fiat) : '—' }}</p>
         <p v-if="totals.priced && !hide" class="t-body-sm vault-assets__muted">
-          <span v-if="totals.change24hPercent !== null" :class="changeClass(totals.change24hPercent)" data-test="vault-assets-change">{{ formatSignedChange(totals.change24hPercent) }}</span>
-          {{ $t('gerovault.assets.change24h') }}
+          <!-- One message, with the coloured change as its {change} slot; without a change only the period is named. -->
+          <i18n-t v-if="totals.change24hPercent !== null" keypath="gerovault.assets.change24hValue">
+            <template #change><span :class="changeClass(totals.change24hPercent)" data-test="vault-assets-change">{{ formatSignedChange(totals.change24hPercent) }}</span></template>
+          </i18n-t>
+          <template v-else>{{ $t('gerovault.assets.change24h') }}</template>
           <template v-if="totals.ada !== null"> · {{ $t('gerovault.assets.aboutAda', { amount: formatTokenQuantity(totals.ada, 0) }) }}</template>
         </p>
         <GNote v-if="!totals.priced" role="status" data-test="vault-assets-prices-down">{{ $t('gerovault.assets.pricesDown') }}</GNote>

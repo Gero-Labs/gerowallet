@@ -4,13 +4,13 @@
  * (the manifest specs' participants).
  */
 import { HexBlob } from '@cardano-sdk/util';
-import type { UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
+import type { KeylessRole, KeylessVaultRecord, UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
 import { createUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { createWitnessFile } from '@/modules/gerovault/spend/witnesses';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, seededRandom, testReader, type FundingTx } from '@/modules/gerovault/spend/__fixtures__/testVault';
-import { backupPathOpensAtMs, encodeManifest, encodeVaultPublicKeys, manifestHash, vaultKeyHashes, type VaultManifest } from '@/shared/gerovault';
+import { backupPathOpensAtMs, encodeManifest, encodeVaultPublicKeys, manifestHash, vaultKeyHashes, verificationDigest, type VaultManifest } from '@/shared/gerovault';
 import { verifyDRepKeyAnnouncement } from '@/shared/gerovault/drepKeys';
 import { fixedRandom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { memoryInviteKv } from '@/services/vaultInvites/inviteRecords';
@@ -129,6 +129,88 @@ export async function makeDevice(rooms: FakeRooms, now: () => number, room: Test
           if (input.password !== RIGHT && !keyBytes) throw Object.assign(new Error('wrong password'), { code: 'wrong-password' });
           d.signs++;
           return witnessBy(room, owner, input.bundle, now());
+        },
+        random: fixedRandom(`${name} random`),
+        now,
+        log: message => { logs.push(message); },
+        ...options.deps,
+      });
+    },
+  };
+  d.restart();
+  return d;
+}
+
+/**
+ * The keyless record (GV-153) a viewer's or proposer's wallet holds for the room's vault, as
+ * `keylessVaultStore` writes it; verified (the number compared) unless `verified` is false.
+ */
+export function keylessRecordFor(room: TestRoom, role: KeylessRole, device: RoomDevice, options: { verified?: boolean; manifest?: VaultManifest } = {}): KeylessVaultRecord {
+  const manifest = options.manifest ?? room.manifest;
+  return {
+    recordVersion: 1,
+    kind: 'keyless',
+    vaultId: room.id,
+    network: 'preprod',
+    role,
+    deviceId: device.binding.deviceId,
+    name: 'Ops treasury',
+    paymentScriptCbor: room.vault.payment.cbor,
+    stakeScriptCbor: room.vault.stake.cbor,
+    paymentScriptHash: room.vault.payment.hash,
+    stakeScriptHash: room.vault.stake.hash,
+    manifest: { cbor: encodeManifest(manifest), hash: manifestHash(manifest), version: manifest.version },
+    ...(options.verified === false ? {} : { verified: { at: 1, digest: verificationDigest(manifest) } }),
+    createdAt: 1,
+    updatedAt: 1,
+  };
+}
+
+export interface KeylessHarnessDevice extends HarnessDevice {
+  /** The wallet's keyless records: what `keylessVaultStore` holds for it. */
+  readonly keyless: Map<string, KeylessVaultRecord>;
+}
+
+/**
+ * A device that holds no key of the vault (GV-153): its wallet holds the vault only as a keyless
+ * record in `role`, and `device` is bound in the manifest in that role. Its wallet signs nothing.
+ */
+export async function makeKeylessDevice(rooms: FakeRooms, now: () => number, room: TestRoom, role: KeylessRole, device: RoomDevice, options: { verified?: boolean; record?: KeylessVaultRecord; deps?: Partial<ProposalServiceDeps> } = {}): Promise<KeylessHarnessDevice> {
+  const name = `${role}-${device.n}`;
+  const kv = memoryInviteKv();
+  const walletId = 100 + device.n;
+  const keyless = new Map<string, KeylessVaultRecord>([[room.id, options.record ?? keylessRecordFor(room, role, device, options)]]);
+  const logs: string[] = [];
+  const d: KeylessHarnessDevice = {
+    name, owner: -1, walletId, device, kv, records: new Map(), keyless, logs,
+    service: undefined as unknown as ProposalService,
+    signs: 0,
+    restart() {
+      d.service = createProposalService({
+        api: createProposalApi(rooms.transport(name), { now }),
+        kv,
+        device: {
+          vaultKey: async () => ({ secret: new Uint8Array(32), publicKey: Uint8Array.from(Buffer.from(device.ed25519Pub, 'hex')) }),
+          inviteKey: async () => ({ secret: device.x25519Secret, publicKey: device.x25519Pub }),
+          sign: (_key, digest) => device.sign(digest),
+        },
+        vaults: {
+          walletIds: async () => [walletId],
+          list: async () => [],
+          get: async () => undefined,
+          update: async () => { throw Object.assign(new Error('no vault'), { code: 'NOT_FOUND' }); },
+          remove: async () => { throw Object.assign(new Error('no vault'), { code: 'NOT_FOUND' }); },
+          keyless: {
+            list: async id => (id === walletId ? [...keyless.values()] : []),
+            get: async (id, vaultId) => (id === walletId ? keyless.get(vaultId) : undefined),
+            remove: async (id, vaultId) => id === walletId && keyless.delete(vaultId),
+          },
+        },
+        // The owners' funding gate is never asked of a keyless device.
+        manifestVerified: async () => { throw new Error('A keyless device never asks the funding gate'); },
+        signBundle: async () => {
+          d.signs++;
+          throw new Error('a keyless device has no key to sign with');
         },
         random: fixedRandom(`${name} random`),
         now,

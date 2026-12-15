@@ -1,6 +1,8 @@
 export enum MessageTypes {
   SIGN_DATA = 'SIGN_DATA',
   SIGN_TX = 'SIGN_TX',
+  // CIP-103: the transactions of one dApp batch, signed together in the worker (issue 1108)
+  SIGN_TXS = 'SIGN_TXS',
   /** Register a Nexus-pool collateral ref the SERVER lent (first-party dust flows),
    *  so SIGN_TX's cosign loop treats a co-sign failure on it as fatal. */
   MARK_NEXUS_LENT = 'MARK_NEXUS_LENT',
@@ -55,6 +57,18 @@ export enum MessageTypes {
   GEROVAULT_DERIVE_ACCOUNT_KEY = 'GEROVAULT_DERIVE_ACCOUNT_KEY',
   /** GeroVault: the wallet's own witness file for a vault spend, signed in the background. */
   GEROVAULT_SIGN_VAULT_BUNDLE = 'GEROVAULT_SIGN_VAULT_BUNDLE',
+  // GV-106: a vault owner's Ledger signs one checked transaction (ledgerSignFlow.ts)
+  GEROVAULT_LEDGER_SIGN_PREPARE = 'GEROVAULT_LEDGER_SIGN_PREPARE',
+  GEROVAULT_LEDGER_SIGN_BEGIN = 'GEROVAULT_LEDGER_SIGN_BEGIN',
+  GEROVAULT_LEDGER_SIGN_FINISH = 'GEROVAULT_LEDGER_SIGN_FINISH',
+  // GV-108: the same three steps for a vault owner's Keystone (ledgerSignFlow.ts, walletType Keystone)
+  GEROVAULT_KEYSTONE_SIGN_PREPARE = 'GEROVAULT_KEYSTONE_SIGN_PREPARE',
+  GEROVAULT_KEYSTONE_SIGN_BEGIN = 'GEROVAULT_KEYSTONE_SIGN_BEGIN',
+  GEROVAULT_KEYSTONE_SIGN_FINISH = 'GEROVAULT_KEYSTONE_SIGN_FINISH',
+  // GV-107: the same three steps for a vault owner's Trezor (ledgerSignFlow.ts, walletType Trezor)
+  GEROVAULT_TREZOR_SIGN_PREPARE = 'GEROVAULT_TREZOR_SIGN_PREPARE',
+  GEROVAULT_TREZOR_SIGN_BEGIN = 'GEROVAULT_TREZOR_SIGN_BEGIN',
+  GEROVAULT_TREZOR_SIGN_FINISH = 'GEROVAULT_TREZOR_SIGN_FINISH',
   /** GeroVault: this wallet's DRep key announcement for a vault (GV-93), signed in the background. */
   GEROVAULT_ANNOUNCE_DREP_KEY = 'GEROVAULT_ANNOUNCE_DREP_KEY',
   // Live support chat: one-time-per-wallet identity handshake. BG asks Nexus for a
@@ -241,6 +255,7 @@ export enum MessageTypes {
   NOTIFY_PRESENT = 'NOTIFY_PRESENT', // worker -> page (B-M2)
   NOTIFY_INBOX_READ = 'NOTIFY_INBOX_READ', // page -> worker: one e, or all (B-M3 bell)
   NOTIFY_INBOX_CLEAR = 'NOTIFY_INBOX_CLEAR',
+  NOTIFY_INBOX_SETTLE = 'NOTIFY_INBOX_SETTLE', // page -> worker: the bell opened; answered vault rows leave "Needs you"
   NOTIFY_WATCH_ORDERS = 'NOTIFY_WATCH_ORDERS', // swap widget -> worker: register a submitted swap for fill/cancel alerts
   // Market dialog -> worker, after a list, reprice or move went through: have gero-sync watch the new Gero
   // listing for a sale (`nft_sold`). `{ walletId?, ownerPkh?, listingRefs }`; the worker uses the LOGGED wallet and
@@ -254,6 +269,16 @@ export enum MessageTypes {
   ANNOUNCEMENT_READ = 'ANNOUNCEMENT_READ', // { id } or {} for all
   ANNOUNCEMENT_DISMISS_BANNER = 'ANNOUNCEMENT_DISMISS_BANNER', // { id }
   ANNOUNCEMENTS_SET_PREFS = 'ANNOUNCEMENTS_SET_PREFS', // { off: ('product' | 'news')[] }
+  // Anonymous usage counters (services/usageCounters/usageWorker.ts). Extension pages only.
+  // A wallet page opened: { surface, chain, network, locale, privacySignal }, every field from the
+  // catalogue's closed lists and checked again by the worker. Answers { success: true } always.
+  USAGE_PAGE_OPENED = 'USAGE_PAGE_OPENED',
+  // An onboarding funnel step: { event: { type, subject? }, report } with report as USAGE_PAGE_OPENED's.
+  // The worker decides whether it counts. Answers { success: true } always.
+  USAGE_FUNNEL = 'USAGE_FUNNEL',
+  // The rating prompt (services/ratingPrompt): { action: 'success' | 'check' | 'rated' | 'dismissed' }.
+  // Answers { success: true, result: { due } }. Extension pages only.
+  RATING_PROMPT = 'RATING_PROMPT',
   // The CIP-113 signing refusal for a signer outside the worker (Trezor over WebUSB,
   // trezorDispatch.ts): the refusal index lives in the worker, so it asks before signing.
   // Answers { success, refused }. Extension-page-only (senderTrust).
@@ -284,6 +309,12 @@ export enum MessageTypes {
   NFT_MARKET_PREPARE_CANCEL = 'NFT_MARKET_PREPARE_CANCEL',
   NFT_MARKET_PREPARE_BUY = 'NFT_MARKET_PREPARE_BUY',
   NFT_MARKET_PREPARE_MIGRATE = 'NFT_MARKET_PREPARE_MIGRATE',
+  // Issue 1515 override ("Spend anyway"): the user's choice to spend the funds still waiting for
+  // proof, or to leave them out again. Extension pages only (senderTrust). The page sends
+  // { action: 'spend', seen } with the summary it showed (walletStore.unconfirmedFunds.acceptable)
+  // or { action: 'leaveOut' }; the worker picks the outputs itself (WalletBg.spendUnconfirmed).
+  // Answers { success: true } or { success: false, error: 'CHANGED' | 'LOCKED' | 'FAILED' }.
+  SPEND_UNCONFIRMED_FUNDS = 'SPEND_UNCONFIRMED_FUNDS',
   // Submit API (Settings → Advanced): the per-wallet custom Cardano submit endpoint.
   // Extension-page-only (addToOptions, default-deny for content scripts); each acts on
   // the logged-in wallet and refuses a request naming another wallet id.

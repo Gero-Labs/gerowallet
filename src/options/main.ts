@@ -1,5 +1,7 @@
 // Keep first: wraps fetch before anything can call it (signed-response check).
 import '@/api/signedFetchInstall';
+// Before Vue mounts (idempotent: the blocking head script src/boot/theme-boot.js already set the first frame's theme).
+import '../shared/appearance/appearanceBoot';
 import '../shared/styles/tokens.css';
 import '@fontsource-variable/inter';            // family: 'Inter Variable', wght axis 100-900
 import '@fontsource/jetbrains-mono/400.css';    // family: 'JetBrains Mono'
@@ -20,14 +22,17 @@ import vuetify from '../plugins/vuetify';
 import router from '../modules/navigation/router';
 import { ClickOutside } from 'vuetify/directives';
 import App from './App.vue';
-import { hydrateGeroStore, type GeroStore } from '@/stores/geroStore';
+import { hydrateGeroStore } from '@/stores/geroStore';
+import { startupLocaleFor, type SavedStartupState } from '@/chrome/installLocale';
 import Notifications from '@/shared/components/ToastNotifications.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { walletStore as walletStoreState, hydrateWalletStore } from '@/stores/walletStore';
 import { activityTracker } from '@/services/activityTracker.service';
 import { waitForOptionsStartup } from './startup';
+import { installImeEnterGuard } from '@/shared/utils/imeEnterGuard';
 
-type SavedStartupState = { geroStore?: Partial<GeroStore>; walletStore?: { config?: { locale?: string } } };
+// Before any component: no Enter handler may see the Enter that confirms an input-method conversion.
+installImeEnterGuard();
 
 async function loadSavedLocale(): Promise<void> {
   const initialLocale = i18n.locale;
@@ -37,12 +42,16 @@ async function loadSavedLocale(): Promise<void> {
         reject(new Error('Locale storage read failed'));
         return;
       }
-      resolve(saved.geroStore?.config?.locale || saved.walletStore?.config?.locale || 'us');
+      resolve(startupLocaleFor(saved, chrome.i18n?.getUILanguage?.()));
     });
   });
   if (locale !== 'us') await loadLanguage(locale);
   // A late startup read must not reverse a language change made after mount.
   if (i18n.locale === initialLocale) i18n.locale = locale;
+  const defaultTitle = document.title;
+  watch(() => i18n.locale, (lang) => {
+    document.title = lang === 'jp' ? i18n.t('navigation.geroDashboard') : defaultTitle;
+  }, { immediate: true });
 }
 
 async function initializeFeatureFlags(): Promise<void> {

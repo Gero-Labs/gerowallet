@@ -1,6 +1,6 @@
 <template>
   <v-dialog v-model="dialogVisible" fullscreen transition="dialog-bottom-transition">
-    <v-card theme="dark" class="perps-terminal">
+    <v-card class="perps-terminal">
 
       <!-- ═══════════════════════════════════════════════════════════════════
            ROW 1 — Symbol Tabs (scrollable)
@@ -104,7 +104,7 @@
             <span class="price-info-value">{{ formatPrice(currentTicker.lowPrice) }}</span>
           </div>
           <div class="price-info-item">
-            <span class="price-info-label">{{ $t('perpetuals.24hVolBase') }} ({{ baseCurrency }})</span>
+            <span class="price-info-label">{{ $t('common.labelParens', { label: $t('perpetuals.24hVolBase'), value: baseCurrency }) }}</span>
             <span class="price-info-value">{{ formatFullNumber(currentTicker.volume) }} {{ baseCurrency }}</span>
           </div>
           <div class="price-info-item">
@@ -160,7 +160,7 @@
                     <v-icon size="14" class="ml-1">mdi-chevron-down</v-icon>
                   </span>
                 </template>
-                <v-list density="compact" theme="dark" class="chart-price-list">
+                <v-list density="compact" class="chart-price-list">
                   <v-list-item
                     v-for="opt in priceTypeOptions"
                     :key="opt.value"
@@ -180,7 +180,6 @@
               :candle-interval="candleIntervalSeconds"
               width="100%"
               height="100%"
-              theme="dark"
               :price-precision="symbolPrecision"
               :price-min-move="symbolMinMove"
 

@@ -16,6 +16,8 @@ import { localeMessagesPlugin } from './scripts/i18n-compiler.mjs';
 import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
 import { envDefaults } from './scripts/env-defaults.mjs';
 import { assetFileName, assetNameGuard } from './scripts/asset-names.mjs';
+import { ownershipAssets } from './scripts/ownership-assets.mjs';
+import { devOwnershipAssets } from './scripts/dev-ownership.mjs';
 
 // Absolute POSIX path: sass `@import` does not reliably resolve vite's `@/`
 // alias on Windows (r() yields backslashes), so we hand it a literal path.
@@ -169,6 +171,12 @@ export const sharedConfig: UserConfig = {
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
           const url = (req.url ?? '').split('?')[0];
+          // The blocking head theme script (src/boot/theme-boot.js), at its built path.
+          if (url === '/boot/theme-boot.js') {
+            res.setHeader('Content-Type', 'application/javascript');
+            createReadStream(r('src/boot/theme-boot.js')).pipe(res);
+            return;
+          }
           if (!url.startsWith('/vendor/gero-swap/')) return next();
           const rel = url.slice('/vendor/gero-swap/'.length);
           if (!rel || rel.includes('..')) return next();
@@ -303,6 +311,11 @@ export const sharedConfig: UserConfig = {
 export default defineConfig(({ command }) => {
   return {
     ...sharedConfig,
+    plugins: [
+      ...(sharedConfig.plugins ?? []),
+      ownershipAssets(r('.')),
+      devOwnershipAssets(r('.'), sharedConfig.worker),
+    ],
     // Only VITE_* is exposed to client bundles. (Previously also exposed AGENT_*
     // so the Copilot dock could read a Fluxpoint dev key, but that risked baking a
     // secret into the shipped bundle. The dev-only direct-Fluxpoint path is now
@@ -474,6 +487,10 @@ export default defineConfig(({ command }) => {
                 dest: 'extension/vendor/gero-swap',
                 flatten: true,
               },
+              // The blocking head script that sets <html data-theme> before the first
+              // frame (/boot/theme-boot.js in options and side panel index.html). A plain
+              // classic script, so it is copied, not bundled.
+              { src: 'src/boot/theme-boot.js', dest: 'extension/boot', flatten: true },
             ],
             hook: 'writeBundle',
             copySync: false, // Async copying

@@ -179,6 +179,7 @@ describe('words', () => {
     expect(proposalErrorText(new ProposalClientError('key-mismatch'), t)).toBe('gerovault.spend.error.keyMismatch');
     expect(proposalErrorText(new ProposalClientError('EXPIRED'), t)).toBe('gerovault.proposals.error.expired');
     expect(proposalErrorText(new ProposalClientError('CLOSED', { reason: 'cancelled' }), t)).toBe('gerovault.proposals.error.closed');
+    expect(proposalErrorText(new ProposalClientError('VIEWER_DEVICE'), t)).toBe('gerovault.proposals.error.viewerDevice');
     expect(proposalErrorText(new ProposalClientError('NOT_AT_THRESHOLD'), t)).toBe('gerovault.spend.error.notAtThreshold');
     expect(proposalErrorText(new ProposalClientError('WITNESS_INVALID', { reason: 'witness:other_body' }), t)).toBe(proposalErrorText(new VaultSpendError('WITNESS_INVALID', 'x', 'other_body'), t));
     expect(proposalErrorText(new ProposalClientError('SERVER'), t)).toBe('gerovault.spend.error.generic');

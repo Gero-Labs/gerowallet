@@ -151,6 +151,10 @@ describe('background registration', () => {
   it('registers both GeroVault requests for extension pages only, through these handlers', () => {
     expect(source).toContain(`app.addToOptions(MessageTypes.${MessageTypes.GEROVAULT_DERIVE_ACCOUNT_KEY}, gerovaultDeriveAccountKeyHandler(`);
     expect(source).toContain(`app.addToOptions(MessageTypes.${MessageTypes.GEROVAULT_SIGN_VAULT_BUNDLE}, gerovaultSignVaultBundleHandler(`);
+    // The Ledger signing steps (GV-106), each through its own handler and nothing else.
+    for (const [method, step] of [['GEROVAULT_LEDGER_SIGN_PREPARE', 'prepareLedgerVaultSign'], ['GEROVAULT_LEDGER_SIGN_BEGIN', 'beginLedgerVaultSign'], ['GEROVAULT_LEDGER_SIGN_FINISH', 'finishLedgerVaultSign']]) {
+      expect(source).toContain(`app.addToOptions(MessageTypes.${method}, gerovaultLedgerSignHandler(async (data) => ${step}(data, `);
+    }
     expect(source).toContain('verifyPassword: (password) => walletBg.verifySpendingPassword(password)');
     // The stored tip carries no network: it is read on the vault's network clock.
     expect(source).toMatch(/currentSlot: \(network\) => \{[^}]*slotOnNetwork\(network, /);

@@ -37,7 +37,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import { createSpring, projectMomentum, rubberBand } from '../composables/sheetPhysics';
-import { useSheetVisibility } from '../composables/useSheetVisibility';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 const props = withDefaults(defineProps<{
   modelValue: boolean;
@@ -126,7 +126,10 @@ const overlayStyle = computed(() => {
   const progress = sheetHeight.value > 0
     ? 1 - Math.max(0, translateY.value) / sheetHeight.value
     : phase.value === 'entering' || phase.value === 'open' ? 1 : 0;
-  return { background: `rgba(0, 0, 0, ${0.4 * Math.max(0, Math.min(1, progress))})` };
+  // The theme scrim at up to 40%: black in dark (the alpha black it drew before),
+  // the ink scrim in light, so the dimmed panel never turns into a black pane.
+  const pct = 40 * Math.max(0, Math.min(1, progress));
+  return { background: `color-mix(in srgb, var(--g-scrim) ${pct}%, transparent)` };
 });
 
 const sheetStyle = computed(() => ({
@@ -438,13 +441,13 @@ onBeforeUnmount(() => {
 .handle-bar {
   width: 36px;
   height: 4px;
-  background: rgba(255, 255, 255, 0.3);
+  background: var(--g-tint-30);
   border-radius: var(--g-r-pill);
   transition: background 0.15s ease;
 }
 
 .bottom-sheet-handle:hover .handle-bar {
-  background: rgba(255, 255, 255, 0.5);
+  background: var(--g-tint-50);
 }
 
 .bottom-sheet-header {

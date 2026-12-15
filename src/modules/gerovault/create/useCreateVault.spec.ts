@@ -522,3 +522,56 @@ describe('renewing a vault with a dated backup path (GV-70)', () => {
     expect(flow.backup.enabled).toBe(false);
   });
 });
+
+describe('the new vault of a change of owners (GV-110)', () => {
+  const terms = {
+    fromVaultId: 'cd'.repeat(32),
+    fromName: 'Family',
+    owners: 4,
+    threshold: 3,
+    cosigners: [{ label: 'Dana', from: 'kept' as const }, { label: 'Yuval', from: 'replaced' as const }, { label: '', from: 'added' as const }],
+    replacesSelf: false,
+  };
+
+  it('starts from the changed people and threshold, each owner invited again, no backup path', () => {
+    const { flow } = start();
+    flow.prefillSuccessor(terms, 'Family, new owners');
+    expect(flow.successorOf.value).toEqual({ vaultId: terms.fromVaultId, name: 'Family', cosigners: terms.cosigners, replacesSelf: false });
+    expect(flow.template).toMatchObject({ name: 'Family, new owners', owners: 4, threshold: 3, acknowledged: false });
+    expect(flow.backup.enabled).toBe(false);
+    expect(flow.drafts.value.map(d => [d.label, d.keys, d.mode])).toEqual([['Dana', '', 'invite'], ['Yuval', '', 'invite'], ['', '', 'invite']]);
+  });
+
+  it('keeps a dated backup path’s holders and threshold, and its date while it still passes the rules', () => {
+    const { flow } = start();
+    // Two years after the flow's clock: far enough away.
+    const opensAtMs = 1_790_000_000_000 + 2 * 365 * 86_400_000;
+    flow.prefillSuccessor({ ...terms, backup: { holderLabels: ['Erin'], threshold: 1, opensAtMs } }, 'Family, new owners');
+    expect(flow.backup.enabled).toBe(true);
+    expect(flow.drafts.value.every(d => d.mode === 'paste')).toBe(true);
+    expect(flow.holderDrafts.value.map(d => d.label)).toEqual(['Erin']);
+    expect(flow.backupCheck.value.ok).toBe(true);
+    const at = new Date(opensAtMs);
+    expect(flow.backup.date).toBe(`${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`);
+  });
+
+  it('falls back to the default date when the old one is too close now', () => {
+    const { flow } = start();
+    const before = { ...flow.backup };
+    flow.prefillSuccessor({ ...terms, backup: { holderLabels: ['Erin'], threshold: 1, opensAtMs: 1_790_000_000_000 + 86_400_000 } }, 'Family, new owners');
+    expect([flow.backup.date, flow.backup.time]).toEqual([before.date, before.time]);
+  });
+
+  it('only names the old vault for a resumed setup, and changes nothing once this wallet’s keys exist', async () => {
+    const resumed = start();
+    resumed.flow.template.name = 'From the setup';
+    resumed.flow.markSuccessor(terms);
+    expect(resumed.flow.successorOf.value?.vaultId).toBe(terms.fromVaultId);
+    expect(resumed.flow.template.name).toBe('From the setup');
+    const { flow } = start();
+    await flow.unlock('right');
+    flow.prefillSuccessor(terms, 'Family, new owners');
+    expect(flow.successorOf.value).toBeNull();
+    expect(flow.template.owners).toBe(3);
+  });
+});

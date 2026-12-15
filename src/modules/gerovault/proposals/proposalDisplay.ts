@@ -22,6 +22,8 @@ export type Translate = (key: string, values?: Record<string, unknown>) => strin
 export type RowAction = 'sign' | 'submit' | 'rebuild' | 'view';
 
 export function rowAction(row: Pick<ProposalRow, 'state' | 'canSign' | 'canSubmit' | 'ownRejected' | 'view'>, canSignHere = true): RowAction {
+  // A record (GV-112) has no bundle left to rebuild from.
+  if (row.view.archived) return 'view';
   if ((row.state === 'stale' || row.state === 'expired') && row.view.status === 'open' && !row.view.rebuilt) return 'rebuild';
   if (row.canSubmit) return 'submit';
   if (row.canSign && !row.ownRejected && canSignHere) return 'sign';

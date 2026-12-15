@@ -60,6 +60,7 @@ import {
   scriptsHaveCanonicalKeyOrder,
   verifyDeviceSignature,
   viewerAdmissionDigest,
+  proposerAdmissionDigest,
 } from './manifest';
 import { RoleKeys, VaultNetwork, VaultPublicKeys, VaultTemplate } from './types';
 import { verificationDigest } from './verificationNumber';
@@ -75,7 +76,9 @@ export interface OwnDevice {
  * - a participant with script keys: its own CIP-1854 role keys and its own index for this vault
  *   (from its own vault record), the role it agreed to, and its device keys when it expects its
  *   binding to be in this revision;
- * - a viewer: its device keys only.
+ * - a viewer: its device keys only; its binding is found, lapsed or not (the result lists lapses);
+ * - a keyless device (GV-153), a viewer or a proposer: its device keys only. Its binding must be in
+ *   the manifest under that role and stand (not lapsed): what a keyless record and its room rely on.
  */
 export type OwnParticipant =
   | {
@@ -85,10 +88,11 @@ export type OwnParticipant =
       readonly role?: 'owner' | 'backupHolder';
       readonly device?: OwnDevice;
     }
-  | { readonly kind: 'viewer'; readonly device: OwnDevice };
+  | { readonly kind: 'viewer'; readonly device: OwnDevice }
+  | { readonly kind: 'keyless'; readonly role: 'viewer' | 'proposer'; readonly device: OwnDevice };
 
 /** Revision changes that need the owners' threshold attestations (GV-22), not verified here. */
-export type UnverifiedChange = 'VIEWER_REMOVED' | 'EXTERNAL_CHANGE';
+export type UnverifiedChange = 'VIEWER_REMOVED' | 'PROPOSER_REMOVED' | 'EXTERNAL_CHANGE';
 
 /** One accepted revision of a vault, as the history index keeps it. */
 export interface AcceptedRevision {
@@ -153,8 +157,8 @@ export interface ManifestAck {
   /** The digest the ceremony compares (`verificationNumber.ts`). */
   readonly verificationDigest: string;
   readonly template: VaultTemplate;
-  readonly ownRole: 'owner' | 'backupHolder' | 'viewer';
-  /** This device's payment key hash, derived from its own keys; absent for a viewer. */
+  readonly ownRole: 'owner' | 'backupHolder' | 'viewer' | 'proposer';
+  /** This device's payment key hash, derived from its own keys; absent for a viewer or a proposer. */
   readonly ownCredential?: Ed25519KeyHashHex;
   /** A revision this device accepted already. */
   readonly redelivery: boolean;
@@ -207,7 +211,7 @@ function hasDevice(devices: readonly OwnerDeviceBinding[], own: OwnDevice): bool
 }
 
 function allBindings(m: VaultManifest): OwnerDeviceBinding[] {
-  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers].flatMap(e => e.devices);
+  return [...m.roles.owners, ...m.roles.backupHolders, ...m.roles.viewers, ...(m.roles.proposers ?? [])].flatMap(e => e.devices);
 }
 
 const tombstonesOf = (m: VaultManifest) => [...m.roles.owners, ...m.roles.backupHolders].flatMap(e => e.removedDevices);
@@ -217,6 +221,9 @@ function unverifiedChanges(prev: VaultManifest, next: VaultManifest): Unverified
   const out: UnverifiedChange[] = [];
   const viewersNow = new Set(next.roles.viewers.flatMap(e => e.devices.map(d => d.deviceId)));
   if (prev.roles.viewers.flatMap(e => e.devices).some(d => !viewersNow.has(d.deviceId))) out.push('VIEWER_REMOVED');
+  // Removing a proposer (GV-111) is the owners' decision, as removing a viewer is.
+  const proposersNow = new Set((next.roles.proposers ?? []).flatMap(e => e.devices.map(d => d.deviceId)));
+  if ((prev.roles.proposers ?? []).flatMap(e => e.devices).some(d => !proposersNow.has(d.deviceId))) out.push('PROPOSER_REMOVED');
   const labels = (m: VaultManifest) => JSON.stringify(m.roles.external.map(e => [e.credential, e.label]));
   if (labels(prev) !== labels(next)) out.push('EXTERNAL_CHANGE');
   return out;
@@ -331,11 +338,20 @@ export async function checkManifestBeforeAck(input: ManifestAckInput): Promise<M
 
     // The device's own entry.
     const { owners, backupHolders, viewers, external } = manifest.roles;
-    let ownRole: 'owner' | 'backupHolder' | 'viewer';
+    let ownRole: 'owner' | 'backupHolder' | 'viewer' | 'proposer';
     let ownCredential: Ed25519KeyHashHex | undefined;
     if (own.kind === 'viewer') {
       if (!viewers.some(v => hasDevice(v.devices, own.device))) return refuse('OWN_DEVICE_MISMATCH');
       ownRole = 'viewer';
+    } else if (own.kind === 'keyless') {
+      // A keyless device (GV-153) is in the manifest under the role it joined in, and stands there:
+      // a viewer or proposer whose admission lapsed is acknowledged by nobody's device.
+      const entries = own.role === 'viewer' ? viewers : own.role === 'proposer' ? manifest.roles.proposers ?? [] : undefined;
+      if (!entries) return refuse('INVALID_INPUT');
+      if (!entries.some(e => hasDevice(e.devices, own.device))) return refuse('OWN_DEVICE_MISMATCH');
+      const binding = entries.flatMap(e => e.devices).find(d => d.ed25519Pub === own.device.ed25519Pub);
+      if (!binding || lapsedAdmissions(manifest).includes(binding.deviceId)) return refuse('OWN_DEVICE_MISMATCH');
+      ownRole = own.role;
     } else if (own.kind === 'participant') {
       let keys: VaultPublicKeys;
       try {
@@ -388,6 +404,18 @@ export async function checkManifestBeforeAck(input: ManifestAckInput): Promise<M
           hexToBytes(admitter), hexToBytes(binding.admittedBy.signature), hexToBytes(viewerAdmissionDigest(binding)),
         );
         if (!admitted) return refuse('ADMISSION_INVALID');
+      }
+    }
+    // A proposer (GV-111): its own device signature, and every admission by the owner device it names.
+    // That they come from `threshold` distinct owners is a rule of the manifest itself (`normalize`).
+    for (const proposer of manifest.roles.proposers ?? []) {
+      for (const binding of proposer.devices) {
+        if (!(await verifyDeviceSignature(binding))) return refuse('DEVICE_SIGNATURE_INVALID');
+        const digest = hexToBytes(proposerAdmissionDigest(binding));
+        for (const admission of binding.admissions ?? []) {
+          const admitter = ownerKey.get(admission.deviceId);
+          if (admitter === undefined || !(await verifyEd25519(hexToBytes(admitter), hexToBytes(admission.signature), digest))) return refuse('ADMISSION_INVALID');
+        }
       }
     }
     for (const entry of external) {

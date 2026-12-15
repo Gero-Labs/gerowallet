@@ -46,7 +46,7 @@ export interface VaultReleaseFlags {
 /**
  * The networks open to NEW value under `flags`: creating or joining a vault, importing one never
  * used on chain, and this wallet's own Send into a vault. Preprod always; mainnet only while
- * `isVaultsMainnetEnabled` is exactly true (Stage 0, and the kill switch); preview never.
+ * `isVaultsMainnetEnabled` is exactly true (the release, and its kill switch); preview never.
  * Unknown flags are closed. This is not the gate of the way out: see `isVaultNetwork`.
  */
 export function openVaultNetworks(flags: VaultReleaseFlags | null | undefined): readonly VaultNetwork[] {
@@ -155,6 +155,29 @@ export interface VaultRecord {
    * never proof of which vault this is. Absent: the default look. Accepted vaults only.
    */
   readonly look?: VaultLook;
+  /**
+   * A change of owners this device started (GV-110): the new vault it is building, until everything
+   * moved there. Device-local like the close-out: never in the manifest, the recovery package or a
+   * message. Accepted vaults only.
+   */
+  readonly ownerChange?: VaultOwnerChange;
+}
+
+/**
+ * A change of owners as this device remembers it (GV-110). A native vault's keys and threshold
+ * cannot change, so the change is a new vault (the successor) and a migration into it.
+ */
+export interface VaultOwnerChange {
+  /** When the change started (ms). */
+  readonly startedAt: number;
+  /** The change itself, as `encodeOwnerChange` writes it: what each owner does, owners added, the new threshold. */
+  readonly change: string;
+  /** The wallet on this device that creates the successor: this one, or the one taking this wallet's key. */
+  readonly walletId: number;
+  /** Its invitation setup, once one exists (32 lowercase hex). */
+  readonly setupId?: string;
+  /** The successor, once saved (64 lowercase hex). */
+  readonly successorVaultId?: string;
 }
 
 /**
@@ -212,6 +235,13 @@ export interface VaultIndexRow {
 export const VAULT_NOTIFY_GROUPS = ['proposed', 'signed', 'ready', 'sent', 'governance', 'reminders'] as const;
 export type VaultNotifyGroup = (typeof VAULT_NOTIFY_GROUPS)[number];
 export type VaultNotifyPrefs = Readonly<Partial<Record<VaultNotifyGroup, boolean>>>;
+
+/**
+ * The shape of `VaultOwnerChange.change` (GV-110): one letter per current owner in script order
+ * (`k` keeps, `r` replaces the key, `x` removes), the owners added, the new threshold. Its meaning
+ * is checked against the vault by `decodeOwnerChange` (`changeOwners/changeOwnersModel.ts`).
+ */
+export const OWNER_CHANGE_TEXT = /^[krx]{2,20}\.\d{1,2}\.\d{1,2}$/;
 
 export interface StoredVaultDRep {
   readonly keys: Readonly<Record<string, string>>;
@@ -278,6 +308,8 @@ export interface VaultRecordPatch {
   readonly closeOut?: VaultCloseOut | null;
   /** The whole look of an accepted vault on this device; null goes back to the default look. */
   readonly look?: VaultLook | null;
+  /** This device's change of owners (GV-110), accepted vaults only; null forgets it. */
+  readonly ownerChange?: VaultOwnerChange | null;
 }
 
 export interface VaultListFilter {
@@ -336,6 +368,84 @@ export interface VaultStore {
   /** Moves a candidate to accepted. Funding and signing gates stay the caller's (`fundingVerified`). */
   accept(walletId: number, vaultId: string, input?: VaultAcceptInput): Promise<VaultRecord>;
   update(walletId: number, vaultId: string, patch: VaultRecordPatch): Promise<VaultRecord>;
+}
+
+/**
+ * A keyless participation (GV-153 #1928): this device is bound in a vault's manifest as a viewer or
+ * a proposer and holds no vault key, so nothing here signs for the vault. A row of the wallet's
+ * `keyless_vaults` table (`src/db/keylessVaultStore.ts`), kept apart from `VaultRecord`, whose
+ * readers (signing, spending, index allocation) all assume this wallet's own keyed entry.
+ *
+ * Everything but the name and `verified` comes from the manifest and is checked against it on
+ * every write: the scripts are the manifest's, and the manifest binds `deviceId` in `role`.
+ */
+export interface KeylessVaultRecord {
+  readonly recordVersion: 1;
+  readonly kind: 'keyless';
+  readonly vaultId: string;
+  readonly network: VaultNetwork;
+  readonly role: KeylessRole;
+  /** This device's id in the manifest (16 bytes of lowercase hex): its binding in `role`. */
+  readonly deviceId: string;
+  /** A local name for the vault, read rule of `labels.ts`. Show it only through `displayLabel`. */
+  readonly name?: string;
+  readonly paymentScriptCbor: string;
+  readonly stakeScriptCbor: string;
+  readonly paymentScriptHash: string;
+  readonly stakeScriptHash: string;
+  /**
+   * The vault's first manifest (version 1): a keyless device knows the vault only through it. Later
+   * revisions wait for the revision channel (#1936).
+   */
+  readonly manifest: StoredManifest;
+  /**
+   * The user compared this vault's verification number with the person who invited them: when
+   * (milliseconds) and the verification digest they compared. Until it matches the stored
+   * manifest's digest the device does not join the vault's room (`keylessManifestVerified`).
+   */
+  readonly verified?: KeylessVerification;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export type KeylessRole = 'viewer' | 'proposer';
+
+export interface KeylessVerification {
+  /** Milliseconds since the epoch. */
+  readonly at: number;
+  /** `verificationDigest(manifest)` of the manifest whose number was compared, lowercase hex. */
+  readonly digest: string;
+}
+
+export interface KeylessVaultInput {
+  readonly vaultId: string;
+  readonly network: VaultNetwork;
+  readonly role: KeylessRole;
+  readonly deviceId: string;
+  /** The manifest that binds this device, canonical CBOR in lowercase hex. */
+  readonly manifest: string;
+  readonly name?: string;
+  readonly verified?: KeylessVerification;
+}
+
+export interface KeylessVaultPatch {
+  /** Null removes the name. */
+  readonly name?: string | null;
+  /** Must name the stored manifest's verification digest. */
+  readonly verified?: KeylessVerification;
+}
+
+/**
+ * The keyless participations of one wallet. Every call throws a `VaultStoreError`; reads never
+ * answer empty when the database cannot be read. A wallet holds a vault keyed or keyless, never both.
+ */
+export interface KeylessVaultStore {
+  list(walletId: number): Promise<readonly KeylessVaultRecord[]>;
+  get(walletId: number, vaultId: string): Promise<KeylessVaultRecord | undefined>;
+  add(walletId: number, input: KeylessVaultInput): Promise<KeylessVaultRecord>;
+  update(walletId: number, vaultId: string, patch: KeylessVaultPatch): Promise<KeylessVaultRecord>;
+  /** Deletes the row: a keyless device holds no index or key the signing guard must keep refusing. True when there was one. */
+  remove(walletId: number, vaultId: string): Promise<boolean>;
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -436,6 +546,8 @@ export interface UnsignedTxBundle {
   readonly txId: string;
   /** The transaction body exactly as built and signed, lowercase hex. */
   readonly bodyCbor: string;
+  /** Optional CIP-20 data committed by body key 7, exactly as submitted. */
+  readonly auxiliaryDataCbor?: string;
   /** Every input the body names (spent, collateral and reference), in body order. */
   readonly inputs: readonly BundleInputRef[];
   /** The creating transaction of each input, by transaction id, lowercase hex CBOR. */
@@ -451,14 +563,19 @@ export interface VaultVkeyWitness {
 }
 
 /**
- * What a cosigner hands back. It may hold two witnesses: the payment key (spending) and the stake
- * key (withdrawals and certificates).
+ * What a cosigner hands back. It may hold three witnesses: the payment key (spending), the stake
+ * key (the stake and DUST operations: certificates and withdrawals) and, for a DUST operation, the
+ * collateral key of the signer's own wallet when the body's collateral is that wallet's first
+ * address (a Plutus script runs, and a script address cannot give collateral).
  *
  * The importer accepts it only when `bundleHash` is its own bundle's, every `vkey` is a key of
- * this vault's scripts belonging to the participant `signerKeyHash` names, and every signature
- * verifies over `txId`. The final transaction is the body, the collected vkey witnesses and the
- * native scripts the body needs, from the vault record: a plain spend carries the payment script
- * only, since the ledger refuses a script witness the transaction does not need.
+ * this vault's scripts belonging to the participant `signerKeyHash` names (or the collateral key
+ * the body names), the stake witness is there exactly when the operation needs it, and every
+ * signature verifies over `txId`. The final transaction is the body, the collected vkey witnesses
+ * and the scripts the body needs, from the vault record: a plain spend carries the payment script
+ * only, since the ledger refuses a script witness the transaction does not need; a stake operation
+ * adds the stake script; a DUST operation adds the mapping validator and its redeemers, rebuilt on
+ * the assembling device and checked against the body's script data hash.
  */
 export interface VaultWitnessFile {
   readonly type: typeof WITNESS_FILE_TYPE;

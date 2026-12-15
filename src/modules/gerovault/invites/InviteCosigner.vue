@@ -113,6 +113,7 @@ import type { CreateVaultFlow, DraftRow } from '@/modules/gerovault/create/useCr
 import { fingerprint } from '@/modules/gerovault/create/createVault';
 import type { InviteClient } from './inviteClient';
 import { timeAgo, timeLeft, type RelativeTime } from './inviteTime';
+import { useCopyLink } from './useCopyLink';
 import { RESOLVE_PROBLEM_KEYS, inviteProblemMessage } from './messages';
 
 export interface InviteContact {
@@ -226,19 +227,8 @@ async function send(): Promise<void> {
 }
 
 // Copy link: a one-time link for someone without Gero yet (their wallet opens it after install).
-const copying = ref(false);
-const copied = ref<number | null>(null);
-async function copyLink(): Promise<void> {
-  copying.value = true;
-  try {
-    const link = await props.flow.makeLink('link');
-    if (!link) return;
-    await navigator.clipboard?.writeText(link.url);
-    copied.value = link.expiresAt;
-  } finally {
-    copying.value = false;
-  }
-}
+// Copying again gives this card's same link while it is open (issue 1995).
+const { copying, copied, copy: copyLink } = useCopyLink(props.flow);
 
 function usePaste(source: 'gero' | 'external'): void {
   props.flow.updateDraft(props.draft.id, { mode: 'paste', source });

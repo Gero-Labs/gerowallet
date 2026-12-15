@@ -15,6 +15,8 @@ vi.mock('@/stores/notifyInboxStore', () => ({
     unread: () => hoisted.items.filter((i) => i.readAt === null).length,
     markRead: vi.fn(),
     clear: vi.fn(),
+    // Opening the bell asks the worker to settle answered vault rows (GV-105 bell fix).
+    settle: vi.fn(async () => undefined),
   },
 }));
 vi.mock('@/stores/notifySettingsStore', () => ({

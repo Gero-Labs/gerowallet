@@ -34,7 +34,7 @@
         </div>
         <h1 class="t-title action-detail__title">{{ title }}</h1>
         <div class="action-detail__meta t-caption">
-          <span v-if="action.deposit" class="g-num">{{ $t('governance.depositFee') }}: {{ depositAda }} ₳</span>
+          <span v-if="action.deposit" class="g-num">{{ $t('common.labelValue', { label: $t('governance.depositFee'), value: `${depositAda} ₳` }) }}</span>
           <span v-if="action.submittedEpoch !== null" class="g-num">
             {{ $t('governance.submittedEpochLabel', { n: action.submittedEpoch }) }}
           </span>

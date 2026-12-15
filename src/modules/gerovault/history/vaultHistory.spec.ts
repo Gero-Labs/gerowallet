@@ -5,11 +5,13 @@
 // vault header whose controls stay where they are when Details turns on.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { defineComponent, h, nextTick } from 'vue';
+import { defineComponent, h, nextTick, ref } from 'vue';
 import { createMemoryHistory, createRouter, RouterView, type RouteLocationNormalized } from 'vue-router';
 import { Cardano, Serialization } from '@cardano-sdk/core';
+import { messageData } from '@/shared/utils/cip20Cbor';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
+import { I18nTStub } from '@test/helpers/i18nT';
 import { formatLovelaceAsAda2 } from '@/shared/utils/format';
 import { outputRef, type OutputRef } from '@/shared/utils/provenInputs';
 import { displayLabel } from '@/shared/gerovault';
@@ -40,7 +42,7 @@ vi.mock('@/modules/gerovault/assets/vaultAssetMeta', async () => {
 
 /** Keys, with their parameters, so a test can see what a string was given. */
 const $t = (key: string, params?: Record<string, unknown>): string => (params ? `${key} ${JSON.stringify(params)}` : key);
-const global = () => ({ plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t }) } });
+const global = () => ({ plugins: [createTestVuetify()], components: { 'i18n-t': I18nTStub }, config: { globalProperties: mockGlobalProperties({ $t }) } });
 
 const OWN_STAKE = 'c3'.repeat(28);
 const POLICY = 'ab'.repeat(28);
@@ -141,6 +143,19 @@ beforeEach(() => {
 });
 
 describe('what a transaction did to the vault', () => {
+  it('shows a deposit message only when its bytes match the hash in the transaction', () => {
+    const tx = Serialization.Transaction.fromCbor(Serialization.TxCBOR(deposit.cbor)).toCore();
+    tx.auxiliaryData = messageData(['Funding', 'December']);
+    tx.body.auxiliaryDataHash = Cardano.computeAuxiliaryDataHash(tx.auxiliaryData);
+    const original = Serialization.Transaction.fromCore(tx);
+    const read = (cbor: string) => ledgerEntry(cbor, original.getId(), provenFrom(funding), context());
+    expect(read(original.toCbor())).toMatchObject({ kind: 'received', publicMessage: ['Funding', 'December'] });
+    tx.auxiliaryData = messageData(['Different']);
+    const altered = read(Serialization.Transaction.fromCore(tx).toCbor());
+    expect(altered?.kind).toBe('received');
+    expect(altered?.publicMessage).toBeUndefined();
+  });
+
   it('reads a deposit: the vault spent nothing, and what arrived is the amount', () => {
     const e = entries.deposit;
     expect(e.kind).toBe('received');
@@ -386,7 +401,7 @@ describe('the History list', () => {
   it('counts nothing for a row this device could not read, and says how many it left out (GV-34)', async () => {
     const wrapper = await mountList(null, { ledger: new Map([[payment.id, entries.payment]]) });
     expect(row(wrapper, deposit).get('[data-test="vault-history-icon"]').attributes('data-kind')).toBe('neutral');
-    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 reconciled on this device');
+    expect(wrapper.get('[data-test="vault-history-reconciled"]').text()).toBe('1 of 3 checked on this device');
     expect(tile(wrapper, 'in')).toContain('0.00 ADA');
     expect(tile(wrapper, 'in')).toContain('0 deposits');
     expect(tile(wrapper, 'fees')).toContain('1 request');
@@ -435,7 +450,7 @@ describe('the History list', () => {
     expect(sent.get('[data-test="vault-history-party"]').text()).toContain(shortAddress(payeeAddress('a1')));
     // Who signed: their initials, their names on hover, and how many of the owners.
     const quorum = sent.get('[data-test="vault-history-quorum"]');
-    expect(quorum.attributes('title')).toContain('Adam (you), Dana');
+    expect(quorum.attributes('title')).toBe('signed by Adam (you), Dana');
     expect(quorum.findAll('.vault-history__avatar').map(a => a.text())).toEqual(['AD', 'DA']);
     expect(quorum.text()).toContain('2 of 3 signed');
 
@@ -523,6 +538,15 @@ describe('the History list', () => {
     // By how much the vault's balance moved, and why.
     expect(details.findAll('[data-test="vault-history-change-pill"]').map(p => p.text())).toEqual(['−230.681 ADA']);
     expect(details.get('[data-test="vault-history-change-breakdown"]').text()).toBe('230.5 sent + 0.181 fee');
+  });
+
+  it('names a proposer device that prepared the payment, with its role, beside who signed (GV-111)', async () => {
+    const wrapper = await mountList(payment.id, {
+      proposals: new Map<string, HistoryProposal>([[payment.id, { proposalId: PROPOSAL, memo: 'Invoice 42', signed: ['k1', 'k2'], preparedBy: { label: 'Bookkeeper', standing: 'bound' } }]]),
+    });
+    const details = row(wrapper, payment).get('[data-test="vault-history-details"]');
+    expect(details.get('[data-test="vault-history-prepared-by"]').text()).toBe(`gerovault.proposals.preparedBy ${JSON.stringify({ name: displayLabel('Bookkeeper') })}`);
+    expect(details.get('[data-test="vault-history-signers"]').text()).toBe('Adam (you), Dana');
   });
 
   it('shows the facts of a payment: the id with copy and the explorer, when, the fee, the proposal and who signed; every output whole on request', async () => {
@@ -628,12 +652,12 @@ describe('"Your sync" as an icon', () => {
     const wrapper = mount(VaultSyncIcon, { props: { state: 'loading', readMark: [], now: () => clock }, global: global() });
     const icon = () => wrapper.get('[data-test="vault-sync"]');
     expect(icon().attributes('data-state')).toBe('reading');
-    expect(icon().attributes('aria-label')).toBe('Your sync: Reading, not read yet');
+    expect(icon().attributes('aria-label')).toBe('Sync: Updating, not updated yet');
     expect(icon().find('.mdi-lan-pending').exists()).toBe(true);
 
     await wrapper.setProps({ state: 'ready', readMark: [1] });
     expect(icon().attributes('data-state')).toBe('fresh');
-    expect(icon().attributes('aria-label')).toBe('Your sync: Fresh, read 0s ago');
+    expect(icon().attributes('aria-label')).toBe('Sync: Up to date, updated 0s ago');
     expect(icon().find('.mdi-lan-connect').exists()).toBe(true);
 
     // The next read fails: stale, and since when.
@@ -681,15 +705,24 @@ describe('the vault screen', () => {
     });
     await router.push(path);
     await router.isReady();
-    const client = { list: async () => ({ room: { available: true }, proposals }) };
+    const walletId = ref(7);
+    const notes: unknown[] = [];
+    const client = {
+      list: vi.fn(async () => ({ room: { available: true, canPost: true }, proposals })),
+      notes: vi.fn(async () => ({ notes })),
+      addNote: vi.fn(async (_wallet: number, _vault: string, input: { txId: string; text: string; reference?: string }) => {
+        notes.push({ ...input, noteId: String(notes.length), at: NOW, proof: 'signed', credential: f.record.participants[0].credential });
+      }),
+    };
     const wrapper = mount(defineComponent({ render: () => h(RouterView) }), {
       attachTo: document.body,
       global: {
         plugins: [createTestVuetify(), router],
+        components: { 'i18n-t': I18nTStub },
         config: { globalProperties: mockGlobalProperties({ $t }) },
         provide: {
           [GEROVAULT_STORE as symbol]: memoryStore([f.record]),
-          [GEROVAULT_WALLET as symbol]: () => ({ walletId: 7, network: 'preprod' }),
+          [GEROVAULT_WALLET as symbol]: () => ({ walletId: walletId.value, network: 'preprod' }),
           [GEROVAULT_CHAIN_READER as symbol]: () => chain,
           [GEROVAULT_CHAIN_TICK as symbol]: () => undefined,
           [GEROVAULT_PROPOSAL_CLIENT as symbol]: client,
@@ -697,8 +730,57 @@ describe('the vault screen', () => {
       },
     });
     for (let i = 0; i < 6; i++) await flushPromises();
-    return { wrapper, router };
+    return { wrapper, router, client, walletId };
   }
+
+  it('adds tags and an invoice to a deposit, then shows the reloaded metadata only on that row', async () => {
+    const chain = reader(historyOf(payment, deposit), [payment, deposit, funding]);
+    const { wrapper, client } = await mountVault(`/vaults/${f.id}/history?tx=${deposit.id}`, chain);
+    await wrapper.get('[data-test="vault-history-add-note"]').trigger('click');
+    const tags = wrapper.get('[data-test="vault-history-note-tags"] input');
+    const text = wrapper.get('[data-test="vault-history-note-text"] textarea');
+    const submit = () => wrapper.get('[data-test="vault-history-note-form"]').trigger('submit');
+    await tags.setValue('bad/tag');
+    await submit();
+    expect(client.addNote).not.toHaveBeenCalled();
+    await tags.setValue('grant, #Q1 grant');
+    await text.setValue('x'.repeat(280));
+    await submit();
+    expect(client.addNote).not.toHaveBeenCalled();
+    await text.setValue('  First payment ');
+    await wrapper.get('[data-test="vault-history-note-reference"] input').setValue(' INV-8 ');
+    await submit();
+    await flushPromises();
+    expect(client.addNote).toHaveBeenCalledWith(7, f.id, { txId: deposit.id, text: 'First payment #grant #Q1', reference: 'INV-8' });
+    expect(wrapper.get('[data-test="vault-history-note"]').text()).toContain('Alice');
+    expect(wrapper.get('[data-test="vault-history-note"]').text()).toContain('First payment');
+    const [paid, received] = wrapper.findAll('[data-test="vault-history-row"]');
+    expect(paid.find('[data-test="vault-history-metadata"]').exists()).toBe(false);
+    expect(received.get('[data-test="vault-history-metadata"]').text()).toContain('INV-8');
+    expect(received.get('[data-test="vault-history-metadata"]').text()).toContain('#grant #Q1');
+    expect(received.get('[data-test="vault-history-amount"]').text()).toBe('+1,000.00 ADA');
+  });
+
+  it('clears private metadata, drafts and posting rights when a different wallet cannot load its records', async () => {
+    const chain = reader(historyOf(payment, deposit), [payment, deposit, funding]);
+    const proposal = { proposalId: 'cd'.repeat(16), txId: payment.id, status: 'open', memo: 'Rent #office', signed: [] };
+    const { wrapper, client, walletId } = await mountVault(`/vaults/${f.id}/history?tx=${deposit.id}`, chain, [proposal]);
+    await wrapper.get('[data-test="vault-history-add-note"]').trigger('click');
+    await wrapper.get('[data-test="vault-history-note-tags"] input').setValue('donation');
+    await wrapper.get('[data-test="vault-history-note-form"]').trigger('submit');
+    await flushPromises();
+    expect(wrapper.text()).toContain('#donation');
+    expect(wrapper.text()).toContain('#office');
+    await wrapper.get('[data-test="vault-history-add-note"]').trigger('click');
+    await wrapper.get('[data-test="vault-history-note-text"] textarea').setValue('draft');
+    client.list.mockRejectedValue(new Error('unavailable'));
+    client.notes.mockRejectedValue(new Error('unavailable'));
+    walletId.value = 8;
+    await flushPromises();
+    expect(wrapper.get('[data-test="vault-history-list"]').text()).not.toMatch(/#donation|#office/);
+    expect(wrapper.find('[data-test="vault-history-note-form"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="vault-history-add-note"]').exists()).toBe(false);
+  });
 
   it('reads the history into a ledger on this device, links a row to its proposal, and opens the row the route names', async () => {
     const chain = reader(historyOf(payment, deposit), [payment, deposit, funding]);

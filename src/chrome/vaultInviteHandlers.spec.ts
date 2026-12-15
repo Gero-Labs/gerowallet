@@ -35,6 +35,18 @@ describe('vault invite handlers', () => {
     expect(authOf({ privateKeyBytes: [1, 2, 3] }).privateKeyBytes).toEqual(Uint8Array.from([1, 2, 3]));
     expect(authOf({ privateKeyBytes: [1, 300] })).toEqual({});
     expect(authOf({ password: 7 })).toEqual({});
+    // GV-105: a Ledger's public account keys and attester id, passed on for the service to check.
+    const ledger = { cardanoAccountKey: 'a'.repeat(128), multisigAccountKey: 'b'.repeat(128), attesterId: 'c'.repeat(32) };
+    expect(authOf({ ledger })).toEqual({ ledger });
+    expect(authOf({ ledger: { ...ledger, attesterId: 4 } })).toEqual({});
+    expect(authOf({ ledger: 'nope' })).toEqual({});
+    // GV-108: a Keystone's credential has the same shape and rides under its own name, never as a Ledger's.
+    expect(authOf({ keystone: ledger })).toEqual({ keystone: ledger });
+    expect(authOf({ keystone: { ...ledger, multisigAccountKey: null } })).toEqual({});
+    expect(authOf({ keystone: 7 })).toEqual({});
+    // GV-107: a Trezor's, in the same shape under its own name.
+    expect(authOf({ trezor: ledger })).toEqual({ trezor: ledger });
+    expect(authOf({ trezor: { ...ledger, multisigAccountKey: null } })).toEqual({});
   });
 
   it('has a route for every message, all extension-page-only and registered in the worker', () => {

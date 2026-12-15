@@ -1,9 +1,10 @@
 // The release cap (GV-37) over what a vault pays into another vault of this wallet: a vault Send,
 // a payout list, a close-out and a migration. Real transactions, built by the same builders the
-// screens use, read by the same review; the cap is mainnet's Stage 0 ($1,000 per vault).
+// screens use, read by the same review. No network has a dollar cap (decided 8 Dec 2026): what binds
+// is the destination check of the wallet's Send.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cardano } from '@cardano-sdk/core';
-import type { VaultRecord } from '@/modules/gerovault/contracts';
+import type { VaultRecord, VaultStore } from '@/modules/gerovault/contracts';
 import type { GerovaultCapInputs } from '@/modules/gerovault/detail/contextKeys';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, testOwner, testReader, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
@@ -12,7 +13,9 @@ import { knownVaultsOf, reviewBundle, type SpendReview } from '@/modules/gerovau
 import { spendContextOf, vaultBaseAddress, type VaultSpendContext } from '@/modules/gerovault/spend/vaultSpendContext';
 import { planSweep } from '@/modules/gerovault/closeout/sweep';
 import { splitPayout } from '@/modules/gerovault/payouts/payoutSplit';
-import { outputsLeavingVault, vaultSpendCapBlock } from './vaultSpendCap';
+import { createApp } from 'vue';
+import { GEROVAULT_CAP_INPUTS, GEROVAULT_STORE, GEROVAULT_WALLET } from '@/modules/gerovault/detail/contextKeys';
+import { outputsLeavingVault, useVaultSpendCap, vaultSpendCapBlock } from './vaultSpendCap';
 
 const SLOT = 70_000_000;
 const ADA = 1_000_000n;
@@ -23,7 +26,7 @@ const payeeAddress = (byte: number) => Cardano.EnterpriseAddress.fromCredentials
   hash: byte.toString(16).padStart(2, '0').repeat(28) as unknown as Cardano.Credential['hash'],
 }).toAddress().toBech32();
 
-/** ADA at $0.50: the $1,000 cap is 2,000 ADA. The destination vault holds `heldAda`. */
+/** ADA at $0.50. The destination vault holds `heldAda`. */
 const inputs = (heldAda: bigint | null, adaUsd: number | null = 0.5): GerovaultCapInputs & { held: ReturnType<typeof vi.fn> } => ({
   held: vi.fn(async () => {
     if (heldAda === null) throw new Error('unreadable');
@@ -48,6 +51,7 @@ interface Network {
 async function vaultsOn(network: 'mainnet' | 'preprod'): Promise<Network> {
   const [a, b, c, d] = [await testOwner(1), await testOwner(2), await testOwner(3), await testOwner(4)];
   const from = await testVaultRecord([a, b, c], 2, 0, { network, name: 'Ops treasury' });
+  // Built from pasted keys, as a renewal or a change of owners' successor is: no manifest, never verified here.
   const to = await testVaultRecord([a, b, d], 2, 0, { network, name: 'Ops treasury 2027' });
   const context = await spendContextOf(from);
   const review = (bundle: Awaited<ReturnType<typeof createUnsignedBundle>>) =>
@@ -89,30 +93,18 @@ beforeAll(async () => {
   preprod = await vaultsOn('preprod');
 });
 
-const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs) => vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, n.records, capInputs);
+const check = (n: Network, reviews: SpendReview[], capInputs: GerovaultCapInputs, records = n.records) =>
+  vaultSpendCapBlock(n.from.vaultId, n.from.network, reviews, records, capInputs);
 
 describe('a vault Send into another vault of this wallet', () => {
-  it('is refused past the destination\'s cap, and says how much more fits', async () => {
-    // The other vault holds 1,480 ADA ($740); 1,000 ADA more would take it to $1,240.
-    const reviews = await mainnet.send(addressOf(mainnet.to), 1_000n);
-    expect(reviews[0].status).toBe('ready');
-    expect(await check(mainnet, reviews, inputs(1_480n))).toMatchObject({
-      blocked: true, reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, vaultName: 'Ops treasury 2027', capUsd: 1_000, afterUsd: 1_240, roomUsd: 260,
-    });
-  });
-
-  it('passes within the cap', async () => {
-    expect(await check(mainnet, await mainnet.send(addressOf(mainnet.to), 500n), inputs(1_480n))).toBeNull();
-  });
-
-  it('refuses while the destination\'s value is unknown: no ADA price, or its holdings unreadable', async () => {
-    const reviews = await mainnet.send(addressOf(mainnet.to), 10n);
-    expect(await check(mainnet, reviews, inputs(0n, null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
-    expect(await check(mainnet, reviews, inputs(null))).toMatchObject({ reason: 'VALUE_UNKNOWN', capUsd: 1_000 });
+  it('is never capped: any amount into another vault, with no holding or price read', async () => {
+    const capInputs = inputs(1_480n, null);
+    expect(await check(mainnet, await mainnet.send(addressOf(mainnet.to), 50_000n), capInputs)).toBeNull();
+    expect(capInputs.held).not.toHaveBeenCalled();
   });
 
   it('never counts what returns to the spending vault, and never caps a payment to a key address', async () => {
-    // 5,000 ADA of change goes back to the spending vault: far past $1,000, and not a deposit.
+    // 5,000 ADA of change goes back to the spending vault: far past the cap, and not a deposit.
     const capInputs = inputs(0n);
     const reviews = await mainnet.send(payeeAddress(9), 5n);
     const ready = reviews[0];
@@ -129,35 +121,71 @@ describe('a vault Send into another vault of this wallet', () => {
     expect(await vaultSpendCapBlock(mainnet.from.vaultId, 'mainnet', reviews, unreadable, inputs(0n))).toEqual({ blocked: true, reason: 'STORE_UNAVAILABLE' });
   });
 
-  it('is uncapped on preprod, with nothing read', async () => {
+  it('is uncapped on preprod: no holding is read for a cap', async () => {
     const capInputs = inputs(1_000_000n);
-    const records = vi.fn(preprod.records);
     const reviews = await preprod.send(addressOf(preprod.to), 1_000n);
-    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, records, capInputs)).toBeNull();
-    expect(records).not.toHaveBeenCalled();
+    expect(await vaultSpendCapBlock(preprod.from.vaultId, 'preprod', reviews, preprod.records, capInputs)).toBeNull();
     expect(capInputs.held).not.toHaveBeenCalled();
   });
 });
 
-describe('a close-out and a migration into another vault', () => {
-  it('are refused when everything the vault holds would take the new vault past its cap', async () => {
-    // Migrating 2,500 ADA ($1,250) into an empty vault.
+describe('a vault paying into another vault that has not spent yet (GV-21, a suggestion only)', () => {
+  it('is allowed on every network', async () => {
+    for (const n of [preprod, mainnet]) {
+      expect(await check(n, await n.send(addressOf(n.to), 10n), inputs(0n))).toBeNull();
+    }
+  });
+});
+
+describe('a vault paying another vault: what is refused, and what is not', () => {
+  it('is refused into a vault not accepted here, on every network', async () => {
+    for (const n of [preprod, mainnet]) {
+      const reviews = await n.send(addressOf(n.to), 10n);
+      const candidate = async () => [n.from, { ...n.to, status: 'candidate' } as VaultRecord];
+      expect(await check(n, reviews, inputs(0n), candidate)).toMatchObject({ blocked: true, reason: 'CANDIDATE', vaultId: n.to.vaultId });
+    }
+  });
+
+  it('is refused into the vault\'s script under another stake part, which no vault screen reads', async () => {
+    const enterprise = Cardano.EnterpriseAddress.fromCredentials(Cardano.NetworkId.Testnet, {
+      type: Cardano.CredentialType.ScriptHash,
+      hash: preprod.to.paymentScriptHash as unknown as Cardano.Credential['hash'],
+    }).toAddress().toBech32();
+    const reviews = await preprod.send(enterprise, 10n);
+    expect(await check(preprod, reviews, inputs(0n))).toMatchObject({ blocked: true, reason: 'OTHER_ADDRESS', vaultId: preprod.to.vaultId });
+  });
+
+  it('lets a backup-path renewal or a change of owners\' successor in: verification is never asked here', async () => {
+    // The destination has no manifest and this device never verified it (pasted keys).
+    expect(mainnet.to.manifest).toBeFalsy();
+    expect(await check(mainnet, await mainnet.sweep(addressOf(mainnet.to), 2_500n), inputs(0n))).toBeNull();
+  });
+});
+
+describe('a migration into the new vault of a change of owners, held by another wallet on this device (GV-110)', () => {
+  it('is checked as one of this wallet\'s vaults would be', async () => {
+    const app = createApp({});
+    // This wallet holds only the vault that moves; the new vault is the other wallet's.
+    app.provide(GEROVAULT_STORE, { list: async () => [mainnet.from] } as unknown as VaultStore);
+    app.provide(GEROVAULT_WALLET, () => ({ walletId: 1, network: 'mainnet' }));
+    app.provide(GEROVAULT_CAP_INPUTS, inputs(0n));
+    const cap = app.runWithContext(() => useVaultSpendCap());
     const reviews = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
-    expect(reviews.every(r => r.status === 'ready')).toBe(true);
-    const block = await check(mainnet, reviews, inputs(0n));
-    expect(block).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId, capUsd: 1_000, roomUsd: 1_000 });
+    expect(await cap.check(mainnet.from, reviews, [mainnet.to])).toBeNull();
+    expect(await cap.check(mainnet.from, reviews, [{ ...mainnet.to, status: 'candidate' } as VaultRecord])).toMatchObject({ reason: 'CANDIDATE', vaultId: mainnet.to.vaultId });
+    // A vault of another network is never added.
+    expect(await cap.check(mainnet.from, reviews, [preprod.to])).toBeNull();
   });
+});
 
-  it('pass when the new vault has room for it', async () => {
-    expect(await check(mainnet, await mainnet.sweep(addressOf(mainnet.to), 1_500n), inputs(0n))).toBeNull();
-  });
-
-  it('count every batch of the sweep together against the one destination', async () => {
-    // Two transactions of 1,200 ADA each fit alone ($600) and not together ($1,200).
-    const first = await mainnet.sweep(addressOf(mainnet.to), 1_200n);
-    const second = await mainnet.sweep(addressOf(mainnet.to), 1_200n);
-    expect(await check(mainnet, first, inputs(0n))).toBeNull();
-    expect(await check(mainnet, [...first, ...second], inputs(0n))).toMatchObject({ reason: 'OVER_CAP' });
+describe('a close-out and a migration into another vault', () => {
+  it('are never capped into another vault: everything the vault holds, in every batch', async () => {
+    const capInputs = inputs(0n);
+    const first = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
+    const second = await mainnet.sweep(addressOf(mainnet.to), 2_500n);
+    expect([...first, ...second].every(r => r.status === 'ready')).toBe(true);
+    expect(await check(mainnet, [...first, ...second], capInputs)).toBeNull();
+    expect(capInputs.held).not.toHaveBeenCalled();
   });
 
   it('are never capped to a wallet address: the way out of a vault has no limit', async () => {
@@ -168,17 +196,10 @@ describe('a close-out and a migration into another vault', () => {
 });
 
 describe('a payout list that pays another vault of this wallet', () => {
-  it('is refused past that vault\'s cap, whoever else is on the list', async () => {
-    const rows = [[payeeAddress(8), 10n * ADA], [addressOf(mainnet.to), 2_100n * ADA]] as const;
+  it('is never capped, whatever its rows to the vault add up to', async () => {
+    const rows = [[payeeAddress(8), 10n * ADA], [addressOf(mainnet.to), 2_100n * ADA], [addressOf(mainnet.to), 500n * ADA]] as const;
     const reviews = await mainnet.payout(rows, 3_000n);
     expect(reviews.every(r => r.status === 'ready')).toBe(true);
-    expect(await check(mainnet, reviews, inputs(0n))).toMatchObject({ reason: 'OVER_CAP', vaultId: mainnet.to.vaultId });
-  });
-
-  it('passes when its rows to the vault fit, summed', async () => {
-    const rows = [[addressOf(mainnet.to), 400n * ADA], [payeeAddress(8), 10n * ADA], [addressOf(mainnet.to), 500n * ADA]] as const;
-    const reviews = await mainnet.payout(rows, 3_000n);
-    expect(await check(mainnet, reviews, inputs(1_000n))).toBeNull();
-    expect(await check(mainnet, reviews, inputs(1_200n))).toMatchObject({ reason: 'OVER_CAP' });
+    expect(await check(mainnet, reviews, inputs(1_200n))).toBeNull();
   });
 });

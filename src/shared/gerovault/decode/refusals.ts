@@ -8,7 +8,7 @@ export const REFUSAL_CODES = [
   'tx_undecodable',
   /** `isValid` is false: submitting it forfeits the collateral and does nothing else. */
   'tx_marked_invalid',
-  /** Auxiliary data (metadata) or its hash: no rule renders it yet. */
+  /** The auxiliary data is not a supported public message bound to this body. */
   'auxiliary_data_unsupported',
   /**
    * A witness set entry other than vkey witnesses (key 0) and native scripts (key 1): bootstrap

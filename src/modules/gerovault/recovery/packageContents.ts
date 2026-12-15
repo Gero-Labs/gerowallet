@@ -27,10 +27,11 @@ const BECH32_LIMIT = 1023;
  * The package contents for one stored vault, exported by this wallet's own participant.
  *
  * The store keeps the accepted manifest revision, not the history before it, so the package carries
- * that one revision. Proposals, the address book and reference scripts are not kept by the slice.
+ * that one revision. The vault's shared address book (GV-33) goes in as names and addresses, oldest
+ * first (`addressBook`, as this device holds it); proposals and reference scripts are not kept.
  * Throws a `TypeError` for a record whose scripts do not read as a vault (the store never writes one).
  */
-export function recoveryContentsFromRecord(record: VaultRecord, exportedAtMs: number): RecoveryPackageContents {
+export function recoveryContentsFromRecord(record: VaultRecord, exportedAtMs: number, addressBook: readonly { readonly address: string; readonly label: string; readonly at: number }[] = []): RecoveryPackageContents {
   const facts = vaultFacts(record);
   if (!facts) throw new TypeError('The vault\'s scripts do not read as a vault template');
   const position = facts.participants.findIndex(p => p.self);
@@ -60,7 +61,7 @@ export function recoveryContentsFromRecord(record: VaultRecord, exportedAtMs: nu
     participants,
     manifests,
     proposals: [],
-    addressBook: [],
+    addressBook: [...addressBook].sort((a, b) => a.at - b.at).map(e => ({ address: e.address, label: e.label })),
     referenceScripts: [],
   };
 }

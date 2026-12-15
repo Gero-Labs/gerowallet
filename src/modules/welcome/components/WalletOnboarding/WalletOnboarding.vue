@@ -75,6 +75,7 @@
           :network="network"
           :wallet-type="walletType"
           :account-indices="multiAccount ? accountIndices : undefined"
+          :trezor-derivation-type="fixedTrezorDerivation"
           @connected="onConnected"
           @back="step--"
         />
@@ -166,7 +167,8 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { restoreChainAccent } from '@/shared/composables/restoreChainAccent';
 import { generateWalletName } from '@/shared/utils/walletNameGenerator';
-import { Blockchain, type Wallet, type WalletTypeValue } from '@/models/types';
+import { Blockchain, WalletType, type Wallet, type WalletTypeValue } from '@/models/types';
+import { trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -197,6 +199,8 @@ interface ConnectionPayload {
   xfp?: string;
   firmwareVersion?: string;
   accounts?: AccountXpub[];
+  /** Trezor Cardano: the derivation type the device was read with (trezorDerivation.ts). */
+  trezorDerivationType?: number;
 }
 
 interface StepDef {
@@ -259,7 +263,19 @@ const selectedAccountIndices = ref<number[]>([]);
 const offeredAccountIndices = ref<number[]>([]);
 /** A restored recovery phrase whose account #0 Gero already has: the chosen accounts join it. */
 const joinWallet = ref<Wallet | null>(null);
+/** A further scan of a Trezor asks for the type the first scan chose (issue 1495). */
+const scanTrezorDerivation = ref<number | undefined>(undefined);
+/**
+ * The derivation a Trezor is read with without probing: a paired wallet's own when adding
+ * accounts to it, else the first scan's on a further scan. Undefined: pairing probes all three.
+ */
+const fixedTrezorDerivation = computed<number | undefined>(() => {
+  const wallet = props.addAccountTo;
+  if (wallet && wallet.type === WalletType.Trezor && wallet.chain === Blockchain.CARDANO) return trezorDerivationOf(wallet);
+  return scanTrezorDerivation.value;
+});
 const resetAccounts = (): void => {
+  scanTrezorDerivation.value = undefined;
   accountIndices.value = FIRST_SCAN;
   scannedAccounts.value = [];
   chosenAccounts.value = [];
@@ -476,6 +492,7 @@ const onScanMore = async (): Promise<void> => {
     return;
   }
   accountIndices.value = next;
+  scanTrezorDerivation.value = connection.value?.trezorDerivationType;
   step.value--;
 };
 const onAccountsBack = (): void => {
