@@ -1,7 +1,11 @@
 import type { InjectionKey, Ref } from 'vue';
 
-/** Width of a drawer beside a dialog, and the gap between them, in pixels (mirrored in BaseDialog's styles). */
-export const DIALOG_DRAWER_WIDTH = 320;
+/**
+ * Widths of a drawer beside a dialog, and the gap between them, in pixels (mirrored in
+ * BaseDialog's styles). `md` holds text; `lg` is for a drawer whose content is a picture.
+ */
+export const DIALOG_DRAWER_WIDTHS = { md: 320, lg: 440 } as const;
+export type DialogDrawerSize = keyof typeof DIALOG_DRAWER_WIDTHS;
 export const DIALOG_DRAWER_GAP = 12;
 
 /**

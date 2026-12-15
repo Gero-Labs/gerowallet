@@ -25,7 +25,8 @@ background mutates store
      `gero-store-cache`. Most other stores: WHOLE store snapshot to chrome.storage.local
 
 UI page
-  -> one-shot hydrate on cold start (chrome.storage.local, plus the IndexedDB cache for StorePersister stores)
+  -> one-shot hydrate on cold start (chrome.storage.local, plus the IndexedDB cache for StorePersister stores;
+     wallet records come from the private store, because chrome.storage.local holds them without account keys)
   -> storeMessaging.subscribe(STORE_NAME, handler) for live updates
   -> handler applies key-by-key:  if (key in store) store[key] = updates[key]
 ```

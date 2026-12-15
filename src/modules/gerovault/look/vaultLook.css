@@ -1,0 +1,79 @@
+/*
+ * A vault's banner and avatar tint, shared by the Vaults screen's cards, the vault header and the
+ * Customize dialog (swatches and preview).
+ *
+ * Gradients are allowed here as the vault's own identity slot: the banner is the vault's picture,
+ * chosen by its owner, not a chain accent and not decoration. Every stop is an existing token (the
+ * iso palette and the gradient slot), so no preset adds a colour.
+ */
+.vault-banner {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.vault-banner--lagoon {
+  background:
+    radial-gradient(70% 90% at 0% 0%, var(--g-iso-cyan-s1) 0%, transparent 60%),
+    radial-gradient(80% 90% at 100% 20%, var(--g-grad-2) 0%, transparent 55%),
+    linear-gradient(160deg, var(--g-iso-cyan-l), var(--g-iso-navy-r) 75%);
+}
+.vault-banner--deepsea {
+  background:
+    radial-gradient(70% 90% at 0% 0%, var(--g-iso-navy-s1) 0%, transparent 60%),
+    radial-gradient(60% 80% at 100% 0%, var(--g-iso-cyan-r) 0%, transparent 60%),
+    linear-gradient(160deg, var(--g-iso-navy-l), var(--g-iso-navy-r) 75%);
+}
+.vault-banner--aurora {
+  background:
+    radial-gradient(70% 90% at 10% 0%, var(--g-iso-green-s1) 0%, transparent 60%),
+    radial-gradient(70% 80% at 100% 10%, var(--g-iso-cyan-s2) 0%, transparent 60%),
+    linear-gradient(160deg, var(--g-iso-green-r), var(--g-iso-navy-r) 75%);
+}
+.vault-banner--ember {
+  background:
+    radial-gradient(70% 90% at 100% 0%, var(--g-iso-amber-s1) 0%, transparent 60%),
+    radial-gradient(80% 80% at 0% 30%, var(--g-iso-amber-l) 0%, transparent 60%),
+    linear-gradient(160deg, var(--g-iso-amber-r), var(--g-iso-navy-r) 75%);
+}
+.vault-banner--slate {
+  background:
+    radial-gradient(70% 90% at 100% 0%, var(--g-iso-slate-s1) 0%, transparent 60%),
+    linear-gradient(160deg, var(--g-iso-slate-s2), var(--g-iso-slate-r) 75%);
+}
+.vault-banner--graphite {
+  background:
+    radial-gradient(70% 90% at 0% 0%, var(--g-iso-slate-s1) 0%, transparent 60%),
+    linear-gradient(160deg, var(--g-iso-graphite-l), var(--g-iso-graphite-r) 75%);
+}
+
+/* The owner's own image (or the dialog's framing canvas) fills the banner. */
+.vault-banner__media,
+.vault-banner > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* Dimmed towards the bottom, where the glass panel and its text sit; more over a photo. */
+.vault-banner__wash {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 30%, color-mix(in srgb, var(--g-canvas) 40%, transparent));
+}
+.vault-banner__wash--image {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--g-canvas) 15%, transparent) 0%, color-mix(in srgb, var(--g-canvas) 60%, transparent));
+}
+
+/* The avatar's tint follows the banner. The darker side of each colour, so initials stay readable. */
+.vault-avatar--lagoon { background: linear-gradient(135deg, var(--g-iso-cyan-r), color-mix(in srgb, var(--g-iso-cyan-r) 55%, var(--g-iso-navy-r))); }
+.vault-avatar--deepsea { background: linear-gradient(135deg, var(--g-iso-navy-s2), var(--g-iso-navy-r)); }
+.vault-avatar--aurora { background: linear-gradient(135deg, var(--g-iso-green-r), color-mix(in srgb, var(--g-iso-green-r) 55%, var(--g-iso-navy-r))); }
+.vault-avatar--ember { background: linear-gradient(135deg, var(--g-iso-amber-r), color-mix(in srgb, var(--g-iso-amber-r) 55%, var(--g-iso-navy-r))); }
+.vault-avatar--slate { background: linear-gradient(135deg, var(--g-iso-slate-s2), var(--g-iso-slate-r)); }
+.vault-avatar--graphite { background: var(--g-iso-graphite-s2); }

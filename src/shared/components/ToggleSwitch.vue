@@ -2,11 +2,11 @@
   <div class="switch">
     <p class="left‐text my-auto "
        :style="{
-      color: !props.modelValue ? '#ffffff' : '',
+      color: !props.modelValue ? 'var(--g-text-0)' : '',
       fontSize: props.fontSize,
     }">
       {{ props.textLeft }}
-      <v-icon :color="props.modelValue ? '#ffffff' : 'primary'" size="small" v-if="props.iconLeft">
+      <v-icon :color="props.modelValue ? 'var(--g-text-0)' : 'primary'" size="small" v-if="props.iconLeft">
         {{ props.iconLeft }}
       </v-icon>
     </p>
@@ -27,10 +27,10 @@
     ></v-switch>
     <p class="right‐text my-auto"
        :style="{
-      color: props.modelValue ? '#ffffff' : '',
+      color: props.modelValue ? 'var(--g-text-0)' : '',
       fontSize: props.fontSize,
     }">
-      <v-icon :color="props.modelValue ? 'primary' : '#ffffff'" size="small" v-if="props.iconRight">
+      <v-icon :color="props.modelValue ? 'primary' : 'var(--g-text-0)'" size="small" v-if="props.iconRight">
         {{ props.iconRight }}
       </v-icon>
       {{ props.textRight }}
@@ -119,9 +119,9 @@ const model = computed<boolean>({
 }
 
 .toggleSwitch .v-switch__track {
-  background-color: #ffffff2b !important;
+  background-color: var(--g-tint-17) !important;
   opacity: 1;
-  border: 1px solid #ffffff12;
+  border: 1px solid var(--g-tint-07);
 }
 
 .toggleSwitch .v-switch__thumb {

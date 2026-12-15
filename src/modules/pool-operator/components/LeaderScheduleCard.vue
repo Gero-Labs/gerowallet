@@ -230,11 +230,11 @@ function formatSlotTime(timestamp: number): string {
   gap: 6px;
   padding: 4px 6px;
   border-radius: var(--g-r-control);
-  background: rgba(255,255,255,0.02);
+  background: var(--g-tint-02);
   transition: background 0.15s;
 }
 
-.ls-slot:hover { background: rgba(255,255,255,0.05); }
+.ls-slot:hover { background: var(--g-tint-05); }
 
 .ls-slot--produced { border-left: 2px solid var(--g-success); }
 .ls-slot--missed { border-left: 2px solid var(--g-error); }

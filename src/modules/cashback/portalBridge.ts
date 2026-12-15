@@ -19,7 +19,12 @@ export const MAX_SIGN_MESSAGE_LENGTH = 2048;
  * signature. A backend that could choose that origin could choose who asks.
  * Add a host here (in a reviewed change) if Bring moves or adds a portal.
  */
-export const BRING_PORTAL_ORIGINS: readonly string[] = ['https://portal.bringweb3.io'];
+export const BRING_PORTAL_ORIGINS: readonly string[] = [
+  'https://portal.bringweb3.io',
+  // Bring's new domain (bringweb3.io -> bring.network, December 2026). Its
+  // `/domains` response lists both in `originAllowlist`.
+  'https://portal.bring.network',
+];
 
 /**
  * The bootstrap's portal URL when it points at a pinned portal origin over

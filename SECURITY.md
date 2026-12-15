@@ -79,6 +79,10 @@ Security fixes are provided for the latest released version. Please reproduce is
 - **Context isolation:** private keys and signing are confined to the background service worker and never exposed to page or UI contexts.
 - **Hardware & PassKey support:** Ledger, Trezor, Keystone, and hardware-backed WebAuthn PRF passkeys.
 
+## Verifying a release
+
+Every release after 2.8.1 can be rebuilt from its source by anyone, and the rebuild must give the same package: [REPRODUCIBLE_BUILD.md](REPRODUCIBLE_BUILD.md) has the one command, which needs only the package, a clone of this repository, git, Docker and Node. The release workflow runs that same rebuild on every candidate and uploads nothing unless it matches. The same page shows how to check that the Chrome Web Store serves those files (`scripts/compare-release.mjs`), apart from the two changes the store makes to every package (its signature metadata and the manifest's `update_url`).
+
 ## Recognition
 
 With your permission, we're happy to publicly credit researchers who responsibly disclose valid vulnerabilities. If we run a bug bounty at the time of your report, we'll share the scope and reward details with you directly.

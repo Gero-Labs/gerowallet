@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import BottomSheet from './BottomSheet.vue';
-import { useSheetVisibility } from '../composables/useSheetVisibility';
+import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {

@@ -3,8 +3,7 @@
     :title="t('settings.spendingSecuritySettings')"
     :subtitle="t('settings.modifySpendingSecuritySettings')"
     icon="mdi-shield-key-outline"
-    style="opacity: 0.9"
-    content-class="rounded-xxl dialogStyle darken"
+    solid
     :is-open="props.isOpen"
     @close="approval.invalidate(); emit('close')"
     scrollable

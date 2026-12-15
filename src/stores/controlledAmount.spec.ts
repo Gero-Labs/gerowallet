@@ -26,9 +26,13 @@ import WalletStore, {
   hasLockedLovelace,
   totalProgrammableLockedLovelace,
   totalListedLockedLovelace,
+  totalDappStakedLovelace,
+  totalAfterRewardsOnlyUpdate,
+  withdrawableRewards,
   type Account,
 } from './walletStore';
 import type { OwnListing } from '@/chrome/nftMarket/ownListings';
+import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 
 const account = (controlled: string) => ({ controlled_amount: controlled } as Account);
 
@@ -249,5 +253,214 @@ describe('spendable controlled_amount with own listings', () => {
     WalletStore.logout();
     expect(walletStore.listedListings).toEqual([]);
     expect(totalListedLockedLovelace()).toBe(0n);
+  });
+});
+
+describe('dApp-staked holdings', () => {
+  const held = (lovelace: string) => ({ fx: { dappName: 'Fixture', lovelace, units: {} } });
+
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({});
+    WalletStore.setAccount(null);
+  });
+
+  it('nets the staked lovelace from the provider total', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setAccount(account('12706195971'));
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+    expect(walletStore.account?.controlled_amount_total).toBe('12706195971');
+  });
+
+  it('is idempotent when applied twice', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    WalletStore.setAccount(account('12706195971'));
+    WalletStore.setAccount(walletStore.account);
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+  });
+
+  it('re-derives an account that landed before the holdings', () => {
+    WalletStore.setAccount(account('12706195971'));
+    WalletStore.setDappStaked(held('2611860'));
+
+    expect(walletStore.account?.controlled_amount).toBe('12703584111');
+  });
+
+  it('counts a malformed lovelace as zero without throwing', () => {
+    WalletStore.setDappStaked(held('x'));
+    expect(totalDappStakedLovelace()).toBe(0n);
+    WalletStore.setAccount(account('5000000'));
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+
+  it('is locked lovelace on its own', () => {
+    WalletStore.setDappStaked(held('2611860'));
+    expect(hasLockedLovelace()).toBe(true);
+  });
+
+  it('clears on logout and on a wallet switch', () => {
+    WalletStore.setDappStaked(held('2611860'), '4000000');
+    WalletStore.clearForWalletSwitch();
+    expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
+
+    WalletStore.setDappStaked(held('2611860'), '4000000');
+    WalletStore.logout();
+    expect(walletStore.dappStaked).toEqual({});
+    expect(walletStore.dappStakedLockedLovelace).toBe('0');
+    expect(totalDappStakedLovelace()).toBe(0n);
+  });
+
+  // A position not shown (no verified pool yet, a receipt elsewhere, a stray UTxO at the script)
+  // is still at the script under this wallet's stake key: unspendable, and inside the total.
+  it('nets the lovelace of every dApp-staked UTxO, shown or not', () => {
+    WalletStore.setDappStaked({}, '3000000');
+    WalletStore.setAccount(account('10000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('7000000');
+    expect(totalDappStakedLovelace()).toBe(0n);
+  });
+
+  it('nets the locked total, not the shown sum, when both are given', () => {
+    WalletStore.setDappStaked(held('2000000'), '3500000');
+    WalletStore.setAccount(account('10000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('6500000');
+    expect(totalDappStakedLovelace()).toBe(2_000_000n);
+  });
+
+  it('re-derives the account when only the unshown share changes', () => {
+    WalletStore.setAccount(account('10000000'));
+    WalletStore.setDappStaked({}, '1000000');
+
+    expect(walletStore.account?.controlled_amount).toBe('9000000');
+  });
+
+  it('counts a malformed locked total as zero without throwing', () => {
+    WalletStore.setDappStaked({}, 'x');
+    WalletStore.setAccount(account('5000000'));
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+});
+
+// The provider's total counts the withdrawable rewards, which are in no UTxO: only a withdrawal
+// spends them. They come off like the locked shares, and stay the account's own field.
+describe('spendable controlled_amount with withdrawable rewards', () => {
+  const withRewards = (controlled: string, rewards: unknown) =>
+    ({ controlled_amount: controlled, withdrawable_amount: rewards } as Account);
+
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({}, '0');
+    WalletStore.setAccount(null);
+  });
+
+  it('takes the rewards off the total and keeps them as their own field', () => {
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('8000000');
+    expect(walletStore.account?.controlled_amount_total).toBe('10000000');
+    expect(walletStore.account?.withdrawable_amount).toBe('2000000');
+  });
+
+  it('takes them off once, however often the account is applied', () => {
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+    WalletStore.setAccount(walletStore.account);
+    WalletStore.setProgrammableTokens({}, '0');
+
+    expect(walletStore.account?.controlled_amount).toBe('8000000');
+  });
+
+  it('takes them off together with a locked share', () => {
+    WalletStore.setProgrammableTokens({}, '3000000');
+    WalletStore.setAccount(withRewards('10000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+  });
+
+  it('reads a wallet whose total is all rewards as holding nothing spendable', () => {
+    WalletStore.setAccount(withRewards('2000000', '2000000'));
+
+    expect(walletStore.account?.controlled_amount).toBe('0');
+  });
+
+  it.each([undefined, null, '', 'x', '-5', '1.5'])('counts rewards of %j as none', (rewards) => {
+    WalletStore.setAccount(withRewards('10000000', rewards));
+
+    expect(walletStore.account?.controlled_amount).toBe('10000000');
+  });
+
+  it('reads rewards given as a number', () => {
+    expect(withdrawableRewards(2_000_000)).toBe(2_000_000n);
+    expect(spendableControlledAmount('10000000', 2_000_000)).toBe('8000000');
+  });
+});
+
+// The `account` row's total is UTxOs plus rewards. An update naming the rewards alone moves it.
+describe('account row total on a rewards-only update', () => {
+  it('moves the total by what the rewards moved', () => {
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '10000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '0' },
+    )).toBe('8000000');
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '10000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '2500000' },
+    )).toBe('10500000');
+  });
+
+  it('leaves an update that carries a total, or no rewards, alone', () => {
+    const stored = { controlled_amount: '10000000', withdrawable_amount: '2000000' };
+
+    expect(totalAfterRewardsOnlyUpdate(stored, { controlled_amount: '9000000', withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, { controlled_amount: null as unknown as string, withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, {})).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate(stored, null)).toBeUndefined();
+  });
+
+  it('has nothing to move without a stored total', () => {
+    expect(totalAfterRewardsOnlyUpdate(undefined, { withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate({ withdrawable_amount: '2000000' }, { withdrawable_amount: '0' })).toBeUndefined();
+    expect(totalAfterRewardsOnlyUpdate({ controlled_amount: 'x', withdrawable_amount: '1' }, { withdrawable_amount: '0' })).toBeUndefined();
+  });
+
+  it('never goes below zero', () => {
+    expect(totalAfterRewardsOnlyUpdate(
+      { controlled_amount: '1000000', withdrawable_amount: '2000000' },
+      { withdrawable_amount: '0' },
+    )).toBe('0');
+  });
+});
+
+// A pool counts the whole stake-level total as the stake, and a DRep as the voting power: the
+// locked UTxOs and the rewards too. The staking and governance screens show that figure.
+describe('delegated stake', () => {
+  beforeEach(() => {
+    WalletStore.setProgrammableTokens({}, '0');
+    WalletStore.setListedListings([]);
+    WalletStore.setDappStaked({}, '0');
+    WalletStore.setAccount(null);
+  });
+
+  it('is the provider total, not the spendable part', () => {
+    WalletStore.setProgrammableTokens({}, '3000000');
+    WalletStore.setAccount({ controlled_amount: '10000000', withdrawable_amount: '2000000' } as Account);
+
+    expect(walletStore.account?.controlled_amount).toBe('5000000');
+    expect(delegatedStakeLovelace(walletStore.account)).toBe('10000000');
+  });
+
+  it('reads an account that carries no total as its spendable figure', () => {
+    expect(delegatedStakeLovelace({ controlled_amount: '7000000' })).toBe('7000000');
+  });
+
+  it('is unknown without an account or an amount', () => {
+    expect(delegatedStakeLovelace(null)).toBeUndefined();
+    expect(delegatedStakeLovelace(undefined)).toBeUndefined();
+    expect(delegatedStakeLovelace({})).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@
         <v-container class="dashboard-container pa-0" style="position: relative">
           <!-- Background - Confined to dashboard working area -->
           <div
-            :class="dashboardBackground.className"
+            :class="[dashboardBackground.className, { 'is-light': resolvedTheme === 'light' }]"
             :style="{ backgroundImage: `url(${dashboardBackground.image})` }"
           ></div>
 
@@ -15,15 +15,19 @@
               <v-sheet data-help-scroll ref="scrollContainer" style="height: 100vh; width: 100%; overflow-y: scroll; background-color: transparent" @scroll="onSheetScroll">
                 <v-row no-gutters v-if="isBeta">
                   <v-col cols="12">
-                    <v-alert color="warning" style="color: black" class="pa-2 px-3 text-center">
-                      {{ $t('navigation.betaVersionNoticePrefix') }} <strong>{{ $t('navigation.betaVersionNoticeBold') }}</strong>{{ $t('navigation.betaVersionNoticeSuffix') }}
-                      <a
-                        style="color: black; font-weight: 700"
-                        :href="CHROME_WEB_STORE_URL_SIDEBAR"
-                        target="_blank"
-                        >{{ $t('navigation.geroDashboard') }}</a
-                      >
-                      {{ $t('navigation.inChromeStore') }}
+                    <v-alert color="warning" style="color: rgb(var(--v-theme-on-warning))" class="pa-2 px-3 text-center">
+                      <!-- One message: the bold words and the link are its {beta} and {link} slots. -->
+                      <i18n-t keypath="navigation.betaVersionNotice">
+                        <template #beta><strong>{{ $t('navigation.betaVersionNoticeBold') }}</strong></template>
+                        <template #link>
+                          <a
+                            style="color: rgb(var(--v-theme-on-warning)); font-weight: 700"
+                            :href="CHROME_WEB_STORE_URL_SIDEBAR"
+                            target="_blank"
+                            >{{ $t('navigation.geroDashboard') }}</a
+                          >
+                        </template>
+                      </i18n-t>
                     </v-alert>
                   </v-col>
                 </v-row>
@@ -47,7 +51,7 @@
                           </template>
                         </div>
                       </template>
-                      <span>{{ t('search.globalPlaceholder') }} (Ctrl+K)</span>
+                      <span>{{ t('common.labelParens', { label: t('search.globalPlaceholder'), value: 'Ctrl+K' }) }}</span>
                     </v-tooltip>
 
                     <v-spacer />
@@ -76,7 +80,7 @@
                           v-bind="activatorProps"
                           tabindex="0"
                           role="button"
-                          :aria-label="`${t('navigation.status')}: ${networkStatusText}`"
+                          :aria-label="t('common.labelValue', { label: t('navigation.status'), value: networkStatusText })"
                         >
                           <!-- Midnight: a connected socket whose blocks are old is "Paused", never
                                "Online": a chip on the muted warning pair, with no streaming animation. -->
@@ -116,9 +120,9 @@
                       </template>
 
                       <div class="network-tooltip-content">
-                        <div><strong>{{ t('navigation.network') }}:</strong> {{ networkDisplay }}</div>
+                        <div><strong>{{ t('common.labelColon', { label: t('navigation.network') }) }}</strong> {{ networkDisplay }}</div>
                         <!-- A local clock time looks fresh while the data is not: hidden while paused. -->
-                        <div v-if="!isMidnightPaused"><strong>{{ t('navigation.lastSync') }}:</strong> {{ lastSyncTimestamp }}</div>
+                        <div v-if="!isMidnightPaused"><strong>{{ t('common.labelColon', { label: t('navigation.lastSync') }) }}</strong> {{ lastSyncTimestamp }}</div>
                         <template v-if="isMidnight">
                           <div>
                             <strong>Block:</strong>
@@ -132,14 +136,14 @@
                         </template>
                         <template v-else-if="isSolana">
                           <!-- Solana: the confirmed slot Gero Sync last reported, not Cardano's epoch. -->
-                          <div><strong>{{ t('poolOperator.slot') }}:</strong> <span class="g-num">{{ solanaTipSlot != null ? formatInt(solanaTipSlot) : 'N/A' }}</span></div>
+                          <div><strong>{{ t('common.labelColon', { label: t('poolOperator.slot') }) }}</strong> <span class="g-num">{{ solanaTipSlot != null ? formatInt(solanaTipSlot) : 'N/A' }}</span></div>
                         </template>
                         <template v-else>
-                          <div><strong>{{ t('navigation.epoch') }}:</strong> {{ tip && 'epoch' in tip ? tip.epoch : 'N/A' }}</div>
-                          <div><strong>{{ t('navigation.progress') }}:</strong> {{ epochSlotPercentage.toFixed(1) }}%</div>
+                          <div><strong>{{ t('common.labelColon', { label: t('navigation.epoch') }) }}</strong> {{ tip && 'epoch' in tip ? tip.epoch : 'N/A' }}</div>
+                          <div><strong>{{ t('common.labelColon', { label: t('navigation.progress') }) }}</strong> {{ epochSlotPercentage.toFixed(1) }}%</div>
                         </template>
                         <div>
-                          <strong class="mr-1">{{ t('navigation.status') }}:</strong>
+                          <strong class="mr-1">{{ t('common.labelColon', { label: t('navigation.status') }) }}</strong>
                           <span
                             :style="
                               isMidnightPaused ? { color: 'var(--g-warning)' } : (isMidnight ? isMidnightConnected : connected) ? { color: 'inherit' } : (isMidnight ? isMidnightConnecting : connecting) ? { color: 'var(--g-warning)' } : { color: 'var(--g-error)' }
@@ -164,7 +168,7 @@
                     >
                       <template v-slot:activator="{ props: activatorProps }">
                         <v-btn class="ml-4 toolbar-icon-btn" icon variant="text" v-bind="activatorProps" :aria-label="t('navigation.notifications')">
-                          <v-badge :model-value="bellState.visible" :content="bellState.content" :dot="bellState.dot" :color="bellState.color" text-color="var(--g-on-grad)">
+                          <v-badge :model-value="bellState.visible" :content="bellState.content" :dot="bellState.dot" :color="bellState.color" text-color="var(--g-on-accent)">
                             <v-icon size="20">mdi-bell-outline</v-icon>
                           </v-badge>
                         </v-btn>
@@ -174,8 +178,12 @@
                         :kes-visible="kesWarningVisible"
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
+                        :vault-deposit-count="vaultDepositCount"
+                        :vault-backups="vaultBackupRows"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
+                        @vault-deposit="openClosedVaultDeposit()"
+                        @vault-backup="openVaultBackup($event)"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -192,14 +200,15 @@
 
                     <v-tooltip location="bottom" content-class="custom-tooltip">
                       <template v-slot:activator="{ props: activatorProps }">
-                        <v-btn icon variant="text" class="ml-3 toolbar-icon-btn" v-bind="activatorProps" @click="openMiniMode">
-                          <v-avatar size="23">
-                            <img :src="assets.miniModeSvg" :alt="t('miniGero.miniMode')" />
-                          </v-avatar>
+                        <v-btn icon variant="text" class="ml-3 toolbar-icon-btn" v-bind="activatorProps" :aria-label="t('miniGero.miniMode')" @click="openMiniMode">
+                          <!-- An MDI glyph, as the bell and eye beside it, so the stroke matches. -->
+                          <v-icon size="20" aria-hidden="true">mdi-dock-right</v-icon>
                         </v-btn>
                       </template>
                       <span>{{ t('miniGero.miniMode') }}</span>
                     </v-tooltip>
+
+                    <ThemeToggleButton class="ml-3 toolbar-icon-btn" />
 
                     <v-btn @click="currentDialog = dialogs.SETTINGS" class="ml-3 toolbar-icon-btn" icon variant="text">
                       <v-badge bordered color="error" dot floating v-if="shouldBackup || hasNewSettingsFeatures">
@@ -283,6 +292,12 @@
       <NotifyIntroPrompt
         :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen"
         @turn-on="openNotifySettingsFromIntro"
+        @open-change="notifyIntroOpen = $event"
+      />
+
+      <!-- "Enjoying Gero?" once the wallet has worked a few times (services/ratingPrompt): last in line. -->
+      <RatingPrompt
+        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen || notifyIntroOpen"
       />
 
       <GlobalSearch />
@@ -305,6 +320,7 @@ import RouteContent from '../RouteContent.vue';
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
+import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
@@ -312,7 +328,8 @@ import ChangeLogDialog from '@/options/modules/navigation/dialogs/ChangeLogDialo
 import BackupWalletDialog from '@/modules/navigation/dialogs/BackupWalletDialog.vue';
 import { Blockchain } from '@/models/types';
 import assets from '@/utils/assets';
-import { chainAccents, chainKeyFor } from '@/config/themes';
+import { accentFor } from '@/config/themes';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { CHROME_WEB_STORE_URL_SIDEBAR } from '@/config/storeLinks';
 import { loadingState } from '@/stores/loading';
 import changeLogPlugin from '@/plugins/changeLog';
@@ -322,12 +339,16 @@ import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
+import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
 import { announcementsStore } from '@/stores/announcementsStore';
 import AnnouncementBanner from '@/shared/components/announcements/AnnouncementBanner.vue';
 import AnnouncementDialog from '@/shared/components/announcements/AnnouncementDialog.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVaultDeposits';
+import { useBackupReminders } from '@/modules/gerovault/backup/useBackupReminders';
+import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
@@ -409,6 +430,7 @@ const drawer = ref<boolean>(false);
 const currentDialog = ref<string | null>(null);
 /** The proof server restart notice is up: the push-notification offer waits behind it. */
 const proofServerNoticeOpen = ref(false);
+const notifyIntroOpen = ref(false);
 
 // Compact nav mode — collapse labels to icons when toolbar is narrow
 const compactNav = ref(false);
@@ -433,7 +455,7 @@ const backgroundImageLoaded = ref(false);
 
 // Chain-correct for every chain, Midnight included (the old branching had no
 // Midnight case and fell through to Cardano cyan).
-const primaryColor = computed(() => chainAccents[chainKeyFor(loggedWallet.value?.chain)].accent);
+const primaryColor = computed(() => accentFor(loggedWallet.value?.chain, resolvedTheme.value).accent);
 
 const changeLog = changeLogPlugin;
 const shouldBackup = computed(() => {
@@ -594,8 +616,30 @@ function navigateToPoolOperator() {
 // off (count 0) unless the isNftMarketEnabled flag is on and the wallet is Cardano mainnet.
 const { count: legacyCount, refresh: refreshLegacyListings } = useLegacyListings();
 watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshLegacyListings(); });
+// Funds that arrived at a closed-out vault (GV-91): read when the layout starts, on a wallet switch
+// and when the menu opens; never polled.
+const { deposits: vaultDeposits, count: vaultDepositCount, refresh: refreshVaultDeposits } = useClosedVaultDeposits();
+watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultDeposits(); }, { immediate: true });
+watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultDeposits(); });
+function openClosedVaultDeposit() {
+  notificationsMenu.value = false;
+  const first = vaultDeposits.value[0];
+  if (first) vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.settings, params: { vaultId: first.vaultId }, query: { closeOut: '1' } });
+}
+// A vault's dated backup path near or open (GV-70): worked out from the stored vaults on start, on a
+// wallet switch and when the menu opens; no push needed.
+const { reminders: vaultBackups, count: vaultBackupCount, refresh: refreshVaultBackups } = useBackupReminders();
+watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultBackups(); }, { immediate: true });
+watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultBackups(); });
+const vaultBackupRows = computed(() => vaultBackups.value.map(b => ({
+  vaultId: b.vaultId, ...(b.name ? { name: b.name } : {}), daysLeft: b.countdown.daysLeft, opensAtMs: b.countdown.opensAtMs, passed: b.countdown.phase === 'passed',
+})));
+function openVaultBackup(vaultId: string) {
+  notificationsMenu.value = false;
+  vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } });
+}
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });
@@ -799,8 +843,8 @@ onBeforeUnmount(() => {
   transform: translate(-50%, -25%); /* centre on the viewport, lift by a quarter of its own height; the mask below still fades at the bottom */
   filter: brightness(0.6);
   /* Asset is pre-flipped (both axes); fade into the canvas */
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
 
   /* Half the previous 0.85: the backdrop sits behind the portfolio, it shouldn't compete with it. */
   &[style*='url('] {
@@ -816,8 +860,8 @@ onBeforeUnmount(() => {
   @extend .cardano-background-dashboard;
   aspect-ratio: 3840 / 2153; /* solanaBg.webp native ratio */
   transform: translate(-50%, -25%) rotate(180deg);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 50%, rgba(0, 0, 0, 0) 100%); /* theme-invariant: mask alpha, not a color */
 }
 
 /* Midnight background — wide cinematic shot with a fade-to-black mask so the
@@ -842,19 +886,19 @@ onBeforeUnmount(() => {
   /* Fade to black at the bottom so the holdings table doesn't fight the bg. */
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 50%,
-    rgba(0, 0, 0, 0.8) 70%,
-    rgba(0, 0, 0, 0.4) 85%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 1) 50%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.8) 70%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.4) 85%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0) 100% /* theme-invariant: mask alpha */
   );
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, 1) 0%,
-    rgba(0, 0, 0, 1) 50%,
-    rgba(0, 0, 0, 0.8) 70%,
-    rgba(0, 0, 0, 0.4) 85%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(0, 0, 0, 1) 0%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 1) 50%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.8) 70%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0.4) 85%, /* theme-invariant: mask alpha */
+    rgba(0, 0, 0, 0) 100% /* theme-invariant: mask alpha */
   );
 
   &[style*='url('] {
@@ -885,15 +929,39 @@ onBeforeUnmount(() => {
   }
 }
 
+/* Light (Frost): the same artwork, inverted with the hues turned back, so the black
+   sky becomes white and the chain colours stay. Replaces each dark brightness filter;
+   `is-light` is bound only in the light theme, so dark is untouched. */
+.cardano-background-dashboard.is-light,
+.solana-background-dashboard.is-light,
+.midnight-background-dashboard.is-light,
+.bitcoin-background-dashboard.is-light {
+  filter: invert(1) hue-rotate(180deg) saturate(0.55);
+}
+
+/* Inverted, the artwork's light strokes turn into strong colour on white and
+   compete with the cards (and show through the glass drawer), so light keeps it
+   a faint wash. */
+.cardano-background-dashboard.is-light[style*='url('],
+.solana-background-dashboard.is-light[style*='url('] {
+  opacity: 0.2;
+}
+.midnight-background-dashboard.is-light[style*='url('] {
+  opacity: 0.28;
+}
+.bitcoin-background-dashboard.is-light[style*='url('] {
+  opacity: 0.45;
+}
+
 /* Force progress bar colors to use CSS variables with higher specificity */
 .v-progress-linear .v-progress-linear__determinate,
 .v-progress-linear__determinate {
-  background: linear-gradient(90deg, var(--g-grad-1), var(--g-grad-2)) !important;
-  border-color: var(--g-grad-1) !important;
+  background: var(--g-progress-fill, var(--g-grad-ui)) !important;
+  border-color: var(--g-grad-ui-1) !important;
 }
 
 .epoch-progress-liquid-glass .v-progress-linear__determinate {
-  background: var(--g-grad-1) !important;
+  background: var(--g-grad-ui-1) !important;
 }
 
 /* Ensure v-app has pure black background outside working area */
@@ -961,9 +1029,9 @@ div.v-toolbar__content {
 .epoch-progress-liquid-glass {
   border-radius: 8px;
   margin: 2px 0;
-  background: rgba(255, 255, 255, 0.1) !important;
+  background: var(--g-tint-10) !important;
   backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid var(--g-tint-20);
   overflow: hidden;
 }
 
@@ -979,7 +1047,7 @@ div.v-toolbar__content {
     rgba(0, 199, 243, 0.8) 100%
   ) !important;
   backdrop-filter: blur(10px);
-  box-shadow: 0 0 20px rgba(0, 199, 243, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  box-shadow: 0 0 20px rgba(0, 199, 243, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3); /* theme-invariant: sheen on the cyan progress fill */
 }
 
 .network-tooltip {
@@ -1104,11 +1172,11 @@ div.v-toolbar__content {
 .v-card.liquid-glass-card {
   left: 0;
   margin-top: 10px;
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: var(--g-glass-card-fill) !important;
   background-image: none !important;
   backdrop-filter: blur(10px) !important;
   -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid var(--g-hairline-2) !important;
   border-radius: 12px !important;
   transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
   cursor: pointer !important;
@@ -1117,12 +1185,12 @@ div.v-toolbar__content {
 
 .liquid-glass-card:hover,
 .v-card.liquid-glass-card:hover {
-  background-color: rgba(255, 255, 255, 0.18) !important;
+  background-color: var(--g-glass-card-fill) !important;
   backdrop-filter: blur(15px) !important;
   -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  border: 1px solid var(--g-tint-20) !important;
   transform: translateY(-2px) !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: var(--g-shadow-lift) !important;
 }
 .notifications-card {
   @include g-glass-overlay(true);

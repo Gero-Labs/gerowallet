@@ -1,10 +1,13 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import type * as ledger from '@midnight-ntwrk/ledger-v8';
 import { Network } from '@/models/types';
 import { MidnightErrorCode } from '@/chrome/config';
+import { getMidnightEndpoints } from '@/chains/midnight/midnightConfig';
 import { DappProvingUnavailableError } from '@/chains/midnight/midnightProvingTarget';
 import type { ProofServerPreference } from '@/chains/midnight/midnightProvingTarget';
 import type { ProverRequestOptions } from '@/chains/midnight/midnightLocalProver';
+import { DappBrowserProvingError } from '@/chains/midnight/midnightDeviceProver';
+import type { DappBrowserProvingProvider, DappKeyMaterial } from '@/chains/midnight/midnightDeviceProver';
 import { decodeBase64, encodeBase64 } from '@/chrome/midnightProvingWire';
 import {
   DAPP_PROVING_TIMEOUT_MS,
@@ -15,8 +18,14 @@ import {
   ProvingUploadError,
   ProvingUploadStore,
   assertDappProvingAvailable,
+  DAPP_PROVING_HEALTH_CACHE_MS,
+  DAPP_PROVING_NOT_CONNECTED,
   dappProvingErrorCode,
+  dappProvingFailure,
+  dappProvingFailureReason,
+  isParkableDappProvingError,
   preflightDappProving,
+  resetDappProvingHealthCacheForTests,
   runDappProvingCheck,
   runDappProvingProve,
 } from './midnightDappProving';
@@ -119,9 +128,12 @@ describe('ProvingUploadStore', () => {
     uploadPart(store, ORIGIN, 'b', 'preimage', bytes('p'));
     uploadPart(store, OTHER_ORIGIN, 'c', 'preimage', bytes('q'));
 
+    expect(store.origins().sort()).toEqual([ORIGIN, OTHER_ORIGIN].sort());
+
     store.dropOrigin(ORIGIN);
 
     expect(store.size).toBe(1);
+    expect(store.origins()).toEqual([OTHER_ORIGIN]);
     expect(() => store.take(ORIGIN, 'b')).toThrow(/not found or expired/);
     expect(text(store.take(OTHER_ORIGIN, 'c').preimage)).toBe('q');
     // Idempotent on an origin with nothing in flight.
@@ -390,7 +402,7 @@ describe('runDappProvingProve with a proving park', () => {
       },
     });
     const prompts: number[] = [];
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       prompt: async (_c, payload) => { prompts.push(payload.attempt); return 'retry'; },
       isUnreachable: (e) => e instanceof Error && e.message === 'down',
@@ -411,7 +423,7 @@ describe('runDappProvingProve with a proving park', () => {
     const { deps } = fakeDeps({
       prove: async (preimage) => { seen.push(preimage); throw new Error('network error contacting proof server /prove'); },
     });
-    deps.park = new ProvingPark({
+    deps.park = new ProvingPark({ allowed: () => true,
       preflight: async () => true,
       prompt: async () => 'cancel',
       isUnreachable: () => true,
@@ -433,7 +445,7 @@ describe('runDappProvingProve with a proving park', () => {
     uploadPart(store, ORIGIN, 'u1', 'preimage', bytes('pre'));
     const { deps } = fakeDeps({ prove: async () => { throw new Error('down'); } });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
 
     await expect(runDappProvingProve(store, deps, ctx, { uploadId: 'u1', keyLocation: 'midnight/x' })).rejects.toBeInstanceOf(DappProvingFailedError);
     expect(prompt).not.toHaveBeenCalled();
@@ -482,6 +494,35 @@ describe('preflightDappProving', () => {
   });
 });
 
+describe('runDappProvingProve consent on a parked retry', () => {
+  it('a consent revoked while parked stops the retry from reaching zkPaaS', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u1', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps({ prove: async () => { throw new Error('network error contacting proof server /prove'); } });
+    // The request starts on the local server with a zkPaaS grant on record.
+    const live = { ...ctx, provingConsent: ZKPAAS_CONSENT as unknown, tabId: 5 };
+    deps.park = new ProvingPark({ allowed: () => true,
+      preflight: async () => true,
+      // While the prompt is up the user revokes the grant and switches to zkPaaS.
+      prompt: async () => {
+        live.provingConsent = null;
+        live.proofServer = { ...localPref, mode: 'zkpaas', zkpaasApiKey: 'KEY' };
+        return 'retry';
+      },
+      isUnreachable: () => true,
+      now: Date.now,
+    });
+
+    const err = await runDappProvingProve(store, deps, live, { uploadId: 'u1', keyLocation: 'midnight/x' }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DappProvingUnavailableError);
+    expect((err as Error).message).toMatch(/Arkhia/);
+    // Only the first (local) attempt built a prover: nothing was sent to Arkhia.
+    expect(built.map((b) => b.url)).toEqual(['http://localhost:6300']);
+  });
+});
+
 describe('runDappProvingProve park gating (canPrompt)', () => {
   it('fails at once without prompting when the tab has no visible side panel', async () => {
     const { ProvingPark } = await import('./midnightProvingPark');
@@ -490,7 +531,7 @@ describe('runDappProvingProve park gating (canPrompt)', () => {
     const { deps } = fakeDeps({ prove: async () => { throw new Error('network error contacting proof server /prove'); } });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
     const preflight = vi.fn(async () => false);
-    deps.park = new ProvingPark({ preflight, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight, prompt, isUnreachable: () => true, now: Date.now });
     const canPrompt = vi.fn(() => false);
     deps.canPrompt = canPrompt;
 
@@ -516,12 +557,461 @@ describe('runDappProvingProve park gating (canPrompt)', () => {
       },
     });
     const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
-    deps.park = new ProvingPark({ preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: () => true, now: Date.now });
     deps.canPrompt = () => true;
 
     const reply = await runDappProvingProve(store, deps, { ...ctx, tabId: 5 }, { uploadId: 'u1', keyLocation: 'midnight/x' });
 
     expect(decodeBase64(reply.proof)).toEqual(new Uint8Array([7]));
     expect(prompt).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── The browser prover (isMidnightDappBrowserProvingEnabled) ────────────────
+
+type BrowserOffer = { offered: boolean; threadedOffered: boolean; shieldedHosted: boolean };
+type ProveImpl = (preimage: Uint8Array, keyLocation: string, binding?: bigint) => Promise<Uint8Array>;
+
+/** A fake browser prover: records each provider made and the key material it was given. */
+function fakeBrowser(opts: { offer?: Partial<BrowserOffer>; prove?: ProveImpl; check?: ledger.ProvingProvider['check'] } = {}) {
+  const made: Array<{ origin: string; threaded: boolean; materials: Array<[string, Record<string, string | undefined> | undefined]> }> = [];
+  const browser = {
+    offered: vi.fn(async (): Promise<BrowserOffer> => ({ offered: true, threadedOffered: false, shieldedHosted: false, ...opts.offer })),
+    makeProvider: vi.fn((origin: string, threaded: boolean): DappBrowserProvingProvider => {
+      const record: (typeof made)[number] = { origin, threaded, materials: [] };
+      made.push(record);
+      return {
+        setKeyMaterial: (keyLocation: string, m: DappKeyMaterial | undefined) => {
+          record.materials.push([keyLocation, m && { ir: text(m.ir), proverKey: text(m.proverKey), verifierKey: text(m.verifierKey) }]);
+        },
+        check: opts.check ?? (async () => []),
+        prove: opts.prove ?? (async () => bytes('browser-proof')),
+      } as unknown as DappBrowserProvingProvider;
+    }),
+  };
+  return { browser, made };
+}
+
+// The browser prover proves ledger 9 chains only (canProveOnDevice): Preview here.
+const bLocalPref: ProofServerPreference = { ...localPref, localUrlLedger9: 'http://localhost:6301' };
+const remotePrefB: ProofServerPreference = { ...bLocalPref, mode: 'remote' };
+const bctx = { ...ctx, network: Network.PREVIEW, sdkNetworkId: 'preview', proofServer: bLocalPref };
+const DEFAULT_URL = getMidnightEndpoints(Network.PREVIEW)!.defaultProofServerUrl;
+
+function contractUpload(store: ProvingUploadStore, uploadId = 'u') {
+  uploadPart(store, ORIGIN, uploadId, 'preimage', bytes('pre'));
+  uploadPart(store, ORIGIN, uploadId, 'ir', bytes('IR'));
+  uploadPart(store, ORIGIN, uploadId, 'proverKey', bytes('PK'));
+  uploadPart(store, ORIGIN, uploadId, 'verifierKey', bytes('VK'));
+}
+
+describe('runDappProvingProve with the browser prover', () => {
+  beforeEach(() => resetDappProvingHealthCacheForTests());
+
+  it('flag off: proves on the server exactly as before and never checks health', async () => {
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ offer: { offered: false } });
+    const checkHealth = vi.fn(async () => false);
+    deps.browser = browser;
+    deps.checkHealth = checkHealth;
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(built.map((b) => b.url)).toEqual([DEFAULT_URL]);
+    expect(made).toEqual([]);
+    expect(checkHealth).not.toHaveBeenCalled();
+  });
+
+  it('Gero Cloud with a healthy default server proves on that server', async () => {
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser();
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => true);
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(built.map((b) => b.url)).toEqual([DEFAULT_URL]);
+    expect(made).toEqual([]);
+  });
+
+  it('Gero Cloud with no default server proves in the browser with the uploaded keys, then forgets them', async () => {
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const prove = vi.fn<ProveImpl>(async () => bytes('browser-proof'));
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ offer: { threadedOffered: true }, prove });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+
+    const reply = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'increment', overwriteBindingInput: '3' });
+
+    expect(text(decodeBase64(reply.proof))).toBe('browser-proof');
+    expect(built).toEqual([]);
+    expect(made).toHaveLength(1);
+    expect(made[0].origin).toBe(ORIGIN);
+    expect(made[0].threaded).toBe(true);
+    expect(made[0].materials).toEqual([
+      ['increment', { ir: 'IR', proverKey: 'PK', verifierKey: 'VK' }],
+      ['increment', undefined],
+    ]);
+    expect(text(prove.mock.calls[0][0])).toBe('pre');
+    expect(prove.mock.calls[0][2]).toBe(3n);
+  });
+
+  it('makes a new browser provider for every request, never one per site', async () => {
+    const store = new ProvingUploadStore();
+    contractUpload(store, 'a');
+    contractUpload(store, 'b');
+    const { deps } = fakeDeps();
+    const { browser, made } = fakeBrowser();
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'a', keyLocation: 'increment' });
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'b', keyLocation: 'increment' });
+
+    expect(made).toHaveLength(2);
+  });
+
+  it('checks the Gero Cloud default server once per network within the cache window', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new ProvingUploadStore();
+      const { deps } = fakeDeps();
+      const { browser } = fakeBrowser();
+      const checkHealth = vi.fn(async () => false);
+      deps.browser = browser;
+      deps.checkHealth = checkHealth;
+      const prove = (id: string) => runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: id, keyLocation: 'midnight/dust/spend' });
+
+      for (const id of ['a', 'b']) uploadPart(store, ORIGIN, id, 'preimage', bytes('pre'));
+      await prove('a');
+      await prove('b');
+      expect(checkHealth).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(DAPP_PROVING_HEALTH_CACHE_MS + 1);
+      uploadPart(store, ORIGIN, 'c', 'preimage', bytes('pre'));
+      await prove('c');
+      expect(checkHealth).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not reuse a cached answer after the user changes the proof-server mode', async () => {
+    const store = new ProvingUploadStore();
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser();
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    uploadPart(store, ORIGIN, 'a', 'preimage', bytes('pre'));
+    uploadPart(store, ORIGIN, 'b', 'preimage', bytes('pre'));
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'a', keyLocation: 'midnight/dust/spend' });
+    await runDappProvingProve(store, deps, bctx, { uploadId: 'b', keyLocation: 'midnight/dust/spend' });
+
+    expect(made).toHaveLength(1);
+    expect(built.map((b) => b.url)).toEqual(['http://localhost:6301']);
+  });
+
+  it('keeps a Zswap built-in on today\'s route when the shielded keys are not hosted', async () => {
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ offer: { shieldedHosted: false } });
+    const checkHealth = vi.fn(async () => false);
+    deps.browser = browser;
+    deps.checkHealth = checkHealth;
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'midnight/zswap/spend' });
+
+    expect(made).toEqual([]);
+    expect(built.map((b) => b.url)).toEqual([DEFAULT_URL]);
+    expect(checkHealth).not.toHaveBeenCalled();
+  });
+
+  it('proves a Zswap built-in in the browser when the shielded keys are hosted', async () => {
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ offer: { shieldedHosted: true } });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'midnight/zswap/spend' });
+
+    expect(built).toEqual([]);
+    expect(made).toHaveLength(1);
+    // A built-in has no DApp key material.
+    expect(made[0].materials).toEqual([]);
+  });
+
+  it('proves in the browser when the user chose it under This computer, with no health check', async () => {
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ offer: { threadedOffered: true } });
+    const checkHealth = vi.fn(async () => true);
+    deps.browser = browser;
+    deps.checkHealth = checkHealth;
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: { ...bLocalPref, localEngine: 'browser' } }, { uploadId: 'u', keyLocation: 'midnight/dust/spend' });
+
+    expect(built).toEqual([]);
+    expect(made).toHaveLength(1);
+    expect(checkHealth).not.toHaveBeenCalled();
+  });
+
+  it.each(['too-large', 'unsupported-format', 'missing-keys', 'failed'] as const)('a %s failure fails at once, with no prompt', async (kind) => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps } = fakeDeps();
+    const { browser } = fakeBrowser({ prove: async () => { throw new DappBrowserProvingError(kind, `In-browser proving failed: ${kind}`); } });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+
+    const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DappProvingFailedError);
+    expect((err as Error).message).toMatch(/could not make the proof in this browser/);
+    expect((err as Error).message).not.toContain('http');
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('a job dropped because its site disconnected fails at once, wipes the upload and is no proof-server failure', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const seen: Uint8Array[] = [];
+    const { deps } = fakeDeps();
+    const { browser, made } = fakeBrowser({
+      prove: async (preimage) => {
+        seen.push(preimage);
+        throw new DappBrowserProvingError('disconnected', 'In-browser proving stopped: the site disconnected');
+      },
+    });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+
+    const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(DappProvingFailedError);
+    expect(dappProvingErrorCode(err)).toBe(MidnightErrorCode.InternalError);
+    expect((err as Error).message).toMatch(/the site disconnected/);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(made).toHaveLength(1);
+    // The runner's own wipe ran on this rejection.
+    expect(Array.from(seen[0]).every((b) => b === 0)).toBe(true);
+    expect(dappProvingFailureReason(err)).toBe('other');
+  });
+
+  it('a crashed job of a site that lost access is not parked and fails as disconnected', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps } = fakeDeps();
+    const { browser } = fakeBrowser({ prove: async () => { throw new DappBrowserProvingError('crashed', 'In-browser proving stopped: missing job'); } });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({
+      allowed: () => false, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now,
+    });
+
+    const err = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' }).catch((e: unknown) => e);
+
+    expect(prompt).not.toHaveBeenCalled();
+    expect(err).toBeInstanceOf(DappProvingFailedError);
+    expect((err as DappProvingFailedError).siteDisconnected).toBe(true);
+    expect(dappProvingFailureReason(err)).toBe('other');
+  });
+
+  it.each(['timeout', 'crashed'] as const)('a %s parks, and the retry resolves the target again from the new preference', async (kind) => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps, built } = fakeDeps();
+    const { browser, made } = fakeBrowser({ prove: async () => { throw new DappBrowserProvingError(kind, 'In-browser proving took too long'); } });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const live = { ...bctx, proofServer: remotePrefB, tabId: 5 };
+    const prompts: Array<{ source: string; url: string }> = [];
+    deps.park = new ProvingPark({ allowed: () => true,
+      preflight: async () => true,
+      // The user switches to a local proof server while the prompt is up.
+      prompt: async (_c, payload) => { prompts.push({ source: payload.source, url: payload.url }); live.proofServer = bLocalPref; return 'retry'; },
+      isUnreachable: (e) => isParkableDappProvingError(e, () => false),
+      now: Date.now,
+    });
+
+    await runDappProvingProve(store, deps, live, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(prompts).toEqual([{ source: 'browser', url: '' }]);
+    expect(made).toHaveLength(1);
+    expect(made[0].materials.at(-1)).toEqual(['increment', undefined]);
+    expect(built.map((b) => b.url)).toEqual(['http://localhost:6301']);
+    const material = await built[0].options!.resolveKeyMaterial!('increment');
+    expect(text(material?.proverKey)).toBe('PK');
+  });
+
+  it('a retry in the browser makes a new provider with the keys again, so the proof is staged afresh', async () => {
+    // The DApp worker deletes a staged job when it takes it, so a retry must
+    // never reuse the first attempt's job: each attempt gets its own provider.
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    contractUpload(store);
+    const { deps, built } = fakeDeps();
+    let calls = 0;
+    const prove = vi.fn<ProveImpl>(async () => {
+      calls += 1;
+      if (calls === 1) throw new DappBrowserProvingError('timeout', 'In-browser proving took too long');
+      return bytes('second-proof');
+    });
+    const { browser, made } = fakeBrowser({ prove });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+    const prompt = vi.fn(async (): Promise<'retry'> => 'retry');
+    deps.park = new ProvingPark({ allowed: () => true, preflight: async () => true, prompt, isUnreachable: (e) => isParkableDappProvingError(e, () => false), now: Date.now });
+
+    const reply = await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(text(decodeBase64(reply.proof))).toBe('second-proof');
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(built).toEqual([]);
+    expect(made).toHaveLength(2);
+    for (const provider of made) {
+      expect(provider.materials).toEqual([
+        ['increment', { ir: 'IR', proverKey: 'PK', verifierKey: 'VK' }],
+        ['increment', undefined],
+      ]);
+    }
+  });
+
+  it('a retry on Gero Cloud asks the default server again instead of trusting the cached answer', async () => {
+    const { ProvingPark } = await import('./midnightProvingPark');
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    const { deps, built } = fakeDeps();
+    const { browser } = fakeBrowser({ prove: async () => { throw new DappBrowserProvingError('crashed', 'In-browser proving stopped: released'); } });
+    const answers = [false, true];
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => answers.shift() ?? true);
+    deps.park = new ProvingPark({ allowed: () => true,
+      preflight: async () => true,
+      prompt: async () => 'retry',
+      isUnreachable: (e) => isParkableDappProvingError(e, () => false),
+      now: Date.now,
+    });
+
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB, tabId: 5 }, { uploadId: 'u', keyLocation: 'midnight/dust/spend' });
+
+    expect(deps.checkHealth).toHaveBeenCalledTimes(2);
+    expect(built.map((b) => b.url)).toEqual([DEFAULT_URL]);
+  });
+});
+
+describe('runDappProvingCheck with the browser prover', () => {
+  beforeEach(() => resetDappProvingHealthCacheForTests());
+
+  it('hands the ZKIR alone to the browser provider', async () => {
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    uploadPart(store, ORIGIN, 'u', 'ir', bytes('IR'));
+    const { deps } = fakeDeps();
+    const { browser, made } = fakeBrowser({ check: async () => [1n, undefined] });
+    deps.browser = browser;
+    deps.checkHealth = vi.fn(async () => false);
+
+    const reply = await runDappProvingCheck(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'increment' });
+
+    expect(reply.result).toEqual(['1', null]);
+    expect(made[0].materials).toEqual([
+      ['increment', { ir: 'IR', proverKey: undefined, verifierKey: undefined }],
+      ['increment', undefined],
+    ]);
+  });
+});
+
+describe('isParkableDappProvingError', () => {
+  it('parks an unreachable server and a browser prover that timed out or stopped, nothing else', () => {
+    const server = new Error('network');
+    const isNetwork = (e: unknown) => e === server;
+    expect(isParkableDappProvingError(server, isNetwork)).toBe(true);
+    expect(isParkableDappProvingError(new DappBrowserProvingError('timeout', 'x'), isNetwork)).toBe(true);
+    expect(isParkableDappProvingError(new DappBrowserProvingError('crashed', 'x'), isNetwork)).toBe(true);
+    for (const kind of ['too-large', 'unsupported-format', 'missing-keys', 'missing-job', 'failed', 'disconnected'] as const) {
+      expect(isParkableDappProvingError(new DappBrowserProvingError(kind, 'x'), isNetwork)).toBe(false);
+    }
+    expect(isParkableDappProvingError(new Error('HTTP 400'), isNetwork)).toBe(false);
+  });
+});
+
+describe('preflightDappProving with the browser prover', () => {
+  beforeEach(() => resetDappProvingHealthCacheForTests());
+
+  it('on Gero Cloud, a default server that does not answer gives way to the browser when it is offered', async () => {
+    const { browser } = fakeBrowser();
+    await expect(preflightDappProving({ ...bctx, proofServer: remotePrefB }, { checkHealth: async () => false, browser })).resolves.toBe('browser');
+  });
+
+  it('still throws when the browser is not offered', async () => {
+    const { browser } = fakeBrowser({ offer: { offered: false } });
+    await expect(preflightDappProving({ ...bctx, proofServer: remotePrefB }, { checkHealth: async () => false, browser }))
+      .rejects.toBeInstanceOf(DappProvingUnavailableError);
+  });
+
+  it('keeps the default server when it answers', async () => {
+    const { browser } = fakeBrowser();
+    await expect(preflightDappProving({ ...bctx, proofServer: remotePrefB }, { checkHealth: async () => true, browser })).resolves.toBe('default');
+  });
+
+  it('shares its answer with the proofs that follow, so a transaction checks once', async () => {
+    const store = new ProvingUploadStore();
+    uploadPart(store, ORIGIN, 'u', 'preimage', bytes('pre'));
+    const { deps } = fakeDeps();
+    const { browser, made } = fakeBrowser();
+    const checkHealth = vi.fn(async () => false);
+    deps.browser = browser;
+    deps.checkHealth = checkHealth;
+
+    await preflightDappProving({ ...bctx, proofServer: remotePrefB }, { checkHealth, browser });
+    await runDappProvingProve(store, deps, { ...bctx, proofServer: remotePrefB }, { uploadId: 'u', keyLocation: 'midnight/dust/spend' });
+
+    expect(checkHealth).toHaveBeenCalledTimes(1);
+    expect(made).toHaveLength(1);
+  });
+});
+
+describe('dappProvingFailureReason', () => {
+  it('names a proving failure a proof-server failure, a dropped site\'s job and anything else other', () => {
+    expect(dappProvingFailureReason(new DappProvingFailedError('x'))).toBe('proof-server');
+    expect(dappProvingFailureReason(new DappProvingFailedError('x', { siteDisconnected: true }))).toBe('other');
+    expect(dappProvingFailureReason(new ProvingUploadError('x'))).toBe('other');
+    expect(dappProvingFailureReason(new Error('x'))).toBe('other');
+  });
+});
+
+describe('dappProvingFailure', () => {
+  it('a site that still has access gets the failure as before', () => {
+    expect(dappProvingFailure(new DappProvingFailedError('x'), true)).toEqual({ code: MidnightErrorCode.InternalError, activity: 'proof-server' });
+    expect(dappProvingFailure(new ProvingUploadError('x'), true)).toEqual({ code: MidnightErrorCode.InvalidRequest, activity: 'other' });
+  });
+
+  it('a site that lost access gets the gate\'s Disconnected answer, whatever failed, and no proof-server failure', () => {
+    for (const error of [new DappProvingFailedError('x'), new DappProvingFailedError('x', { siteDisconnected: true }), new Error('boom')]) {
+      expect(dappProvingFailure(error, false)).toEqual({
+        code: MidnightErrorCode.Disconnected, activity: 'other', message: DAPP_PROVING_NOT_CONNECTED,
+      });
+    }
+    expect(DAPP_PROVING_NOT_CONNECTED).toBe('Not connected. Call connect() first');
   });
 });

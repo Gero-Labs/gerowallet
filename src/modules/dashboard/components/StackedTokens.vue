@@ -12,7 +12,7 @@
     >
       <v-avatar
         :size="props.tokenSize"
-        :color="token.img ? '' : 'black'"
+        :color="token.img ? '' : 'var(--g-canvas)'"
       >
         <v-img v-if="token.img" :src="token.img" :alt="token.asset_name"></v-img>
         <v-img v-else :src="assts.questionMarkDark" />
@@ -27,7 +27,7 @@
     >
       <v-avatar
         :size="props.tokenSize"
-        color="black"
+        color="var(--g-canvas)"
       >
         <span class="white--text" :style="{ fontSize: `${Math.floor(props.tokenSize * 0.3)}px` }">{{'+' + residue}}</span>
       </v-avatar>

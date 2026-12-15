@@ -14,7 +14,7 @@
       <v-tabs
         align-tabs="center"
         v-model="tab"
-        color="white"
+        color="var(--g-text-0)"
         class="v-tabs-border-bottom mb-0"
         bg-color="transparent"
         show-arrows
@@ -44,13 +44,13 @@
 <!--        :disabled="true"-->
 <!--      />-->
 
-      <v-window v-model="tab" class="transparent" style="overflow: visible">
+      <v-window v-model="tab" class="transparent settings-tabs" style="overflow: visible">
         <ProfileTab @close="$emit('close')" />
 <!--        <PasswordTab />-->
         <CollateralTab />
         <ContactsTab />
         <ConnectedDappsTab />
-        <SecurityTab />
+        <SecurityTab :active="isOpen && tab === securityTabIndex" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
         <AdvancedSettingsTab @loading="loadingChange" />
       </v-window>
@@ -115,6 +115,7 @@ const tabs = computed(() => [
   { label: t('settings.advanced'), value: 'advanced', disabled: false, badge: hasNewAdvancedFeatures.value },
 ])
 
+const securityTabIndex = computed(() => tabs.value.findIndex(t => t.value === 'security'));
 const notificationsTabIndex = computed(() => tabs.value.findIndex(t => t.value === 'notifications'));
 
 // Track when user visits the Advanced tab
@@ -150,7 +151,7 @@ function loadingChange(val: boolean) {
 </script>
 <style>
 .v-tabs-border-bottom {
-  border-bottom: 2px #333333 solid;
+  border-bottom: 2px var(--g-line-333) solid;
   margin-bottom: 1rem;
 }
 

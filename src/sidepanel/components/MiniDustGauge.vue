@@ -5,7 +5,7 @@
   <v-card flat class="glass-liquid mini-dust" :class="{ 'is-charging': isCharging, 'is-full': isFull }">
     <div class="mini-dust__row">
       <span class="mini-dust__label">
-        <v-icon size="x-small" class="mr-1" :color="isCharging || isFull ? '#ecc985' : '#888'">
+        <v-icon size="x-small" class="mr-1" :color="isCharging || isFull ? 'var(--g-dust-gold)' : 'var(--g-icon-dim)'">
           {{ isCharging ? 'mdi-battery-charging-medium' : 'mdi-battery-50' }}
         </v-icon>
         {{ $t('midnight.dustBattery') }}
@@ -223,7 +223,7 @@ function onSponsorSaved(): void {
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--g-text-a50);
   display: flex;
   align-items: center;
 }
@@ -238,7 +238,7 @@ function onSponsorSaved(): void {
 
 .is-charging .mini-dust__value,
 .is-full .mini-dust__value {
-  color: #f3ddae;
+  color: var(--g-dust-gold-hi);
 }
 
 /* Metadata, as on the dashboard: g-text-3 with the amber pause glyph in front. */
@@ -247,7 +247,7 @@ function onSponsorSaved(): void {
 }
 
 .mini-dust__pct {
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   font-weight: 500;
 }
 
@@ -255,7 +255,7 @@ function onSponsorSaved(): void {
   position: relative;
   height: 12px;
   border-radius: 5px;
-  background: rgba(2, 6, 18, 0.55);
+  background: var(--g-navy-well-55);
   border: 1px solid rgba(236, 201, 133, 0.12);
   overflow: hidden;
 }
@@ -284,12 +284,12 @@ function onSponsorSaved(): void {
 }
 
 .mini-dust__divider--covered {
-  background: rgba(0, 0, 0, 0.38);
+  background: rgba(0, 0, 0, 0.38); /* theme-invariant: a line drawn on the fixed DUST gradient fill */
 }
 
 .mini-dust__sub {
   font-size: 10px;
-  color: rgba(255, 255, 255, 0.45);
+  color: var(--g-text-a45);
   font-family: 'Roboto Mono', monospace;
 }
 

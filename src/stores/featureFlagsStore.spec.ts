@@ -164,6 +164,145 @@ test('exposes isNftMarketEnabled, defaulting to false, following the remote flag
   expect(featureFlagsStore.isNftMarketEnabled()).toBe(false);
 });
 
+test('exposes isTaxViewEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isTaxViewEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isTaxViewEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isTaxViewEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isTaxViewEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
+test('exposes isVaultsEnabled as a kill switch: on until the service says false, following a live flip', () => {
+  // On before the service answers (an outage, a fresh profile): a vault's exits and recovery never wait for it.
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+
+  // Anything but an explicit false keeps it on.
+  for (const value of [true, undefined, null, 'false', 0]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isVaultsEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isVaultsEnabled' ? false : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isVaultsEnabled')?.[1];
+  listener?.(true, false);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+  listener?.(false, true);
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(true);
+});
+
+test('isVaultsMainnetEnabled is closed until the service says true, follows a live flip, and is the kill switch', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+
+  // Anything but the boolean true stays closed.
+  for (const value of [false, undefined, null, 'true', 1]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isVaultsMainnetEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  }
+
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isVaultsMainnetEnabled' ? true : key === 'isVaultsEnabled' ? false : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(true);
+  // The mainnet flag does not turn the vault screens on, and the screens' flag does not open mainnet.
+  expect(featureFlagsStore.isVaultsEnabled()).toBe(false);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isVaultsMainnetEnabled')?.[1];
+  expect(listener).toBeDefined();
+  listener?.(false, true);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  listener?.('true', false);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isVaultsMainnetEnabled()).toBe(false);
+});
+
+test('the GeroVault test switch never opens mainnet', async () => {
+  vi.stubEnv('VITE_GEROVAULT_FORCE_ON', 'true');
+  vi.resetModules();
+  try {
+    const { featureFlagsStore: forced } = await import('@/stores/featureFlagsStore');
+    const service = (await import('@/services/featureFlag.service')).default;
+    expect(forced.isVaultsEnabled()).toBe(true);
+    expect(forced.isVaultsMainnetEnabled()).toBe(false);
+    vi.mocked(service.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+    forced.loadFlags();
+    expect(forced.isVaultsMainnetEnabled()).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
+test('a local test build with VITE_GEROVAULT_FORCE_ON keeps GeroVault on whatever the service says', async () => {
+  vi.stubEnv('VITE_GEROVAULT_FORCE_ON', 'true');
+  vi.resetModules();
+  try {
+    const { featureFlagsStore: forced } = await import('@/stores/featureFlagsStore');
+    const service = (await import('@/services/featureFlag.service')).default;
+    expect(forced.isVaultsEnabled()).toBe(true);
+    expect(forced.isVaultsTestSwitchOn()).toBe(true);
+    expect(featureFlagsStore.isVaultsTestSwitchOn()).toBe(false);
+
+    vi.mocked(service.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+    forced.loadFlags();
+    expect(forced.isVaultsEnabled()).toBe(true);
+
+    forced.subscribeToFlagChanges();
+    const listener = vi.mocked(service.onFlagChange).mock.calls.filter(([key]) => key === 'isVaultsEnabled').at(-1)?.[1];
+    expect(listener).toBeDefined();
+    listener?.(false, true);
+    expect(forced.isVaultsEnabled()).toBe(true);
+
+    forced.reset();
+    expect(forced.isVaultsEnabled()).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  }
+});
+
 // After a failed first fetch the service retries (issue 1195); the store must
 // pick the real values up then, and must not hand the background all-off
 // fallbacks in the meantime.

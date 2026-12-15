@@ -119,18 +119,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useNativeSwapSigner } from '@/modules/swap/composables/useNativeSwapSigner';
+import { createLedgerClickConnect } from '@/shared/composables/ledgerClickConnect';
+import { TxIntentMismatchError } from '@/shared/utils/txIntentGuard';
+import ledgerUtils from '@/shared/utils/ledger';
 import type { SpendBound } from '@/shared/utils/txIntentGuard';
 import { walletStore } from '@/stores/walletStore';
 import { WalletType } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
 import i18n from '@/plugins/i18n';
-import { SigningCancelled, useRealFiOrder } from '../composables/useRealFiOrder';
+import { BUSY, SigningCancelled, useRealFiOrder } from '../composables/useRealFiOrder';
 import type { RealFiBuildRequest, RealFiOrderKind } from '../services/realfiOrders';
 
 /**
@@ -256,11 +259,17 @@ function onTransportCancel(): void {
   transportReject = null;
 }
 
+// A USB-only Ledger is opened on the click that places the order: the order is built on
+// Nexus before it is signed, and by then Chrome would no longer show its device picker.
+const ledgerClick = createLedgerClickConnect();
+onBeforeUnmount(ledgerClick.release);
+
 const { signer: sharedSigner, keystone } = useNativeSwapSigner({
   getPassword,
   getPrfBytes,
   getIsBT: () => isBT.value,
   orderBuilder: 'realfi',
+  takeDeviceConnect: ledgerClick.take,
 });
 
 const signer = {
@@ -268,7 +277,13 @@ const signer = {
     const w = walletStore.loggedWallet;
     isBT.value = false;
     if (w?.type === WalletType.Ledger && w.btSupported) await chooseTransport();
-    return sharedSigner.signTx(unsignedTxCbor, bound);
+    try {
+      return await sharedSigner.signTx(unsignedTxCbor, bound);
+    } catch (e) {
+      // Refused before the device was asked to sign: free the Ledger the signature opened.
+      if (e instanceof TxIntentMismatchError && w?.type === WalletType.Ledger) void ledgerUtils.releaseTransport();
+      throw e;
+    }
   },
 };
 
@@ -308,7 +323,10 @@ const ERROR_KEYS: Record<string, string> = {
 };
 
 const errorBody = computed(() =>
-  t(ERROR_KEYS[error.value?.reason ?? 'build-failed'] ?? 'realfi.order.errors.buildFailed'),
+  // The Ledger could not be reached: its message already says what to do (DeviceConnectError).
+  error.value?.reason === 'device-unreachable'
+    ? error.value.message
+    : t(ERROR_KEYS[error.value?.reason ?? 'build-failed'] ?? 'realfi.order.errors.buildFailed'),
 );
 
 /** A refusal is RealFi's decision, so RealFi is who can explain or revisit it. */
@@ -324,7 +342,17 @@ const PLACED_KEYS: Record<RealFiOrderKind, string> = {
 };
 
 async function run(req: RealFiBuildRequest): Promise<void> {
+  // Called from the click that places the order: opens a USB-only Ledger while Chrome may
+  // still show its device picker. The signature takes the outcome; nothing else waits on it.
+  // Not while an order is in progress: that click places nothing, and its connect would be
+  // left for the timer to close under the order still signing.
+  const places = !BUSY.includes(stage.value);
+  if (places) ledgerClick.start();
   const txId = await runOrder(req);
+  // Whatever happened, this click's connect is done with: freed when no signature took it (a
+  // refused or failed build), a no-op once one did. A click that placed nothing leaves the
+  // order in progress its connection.
+  if (places) ledgerClick.release();
   if (!txId) return;
   const placedKind = kind.value ?? req.kind;
   snackbar.fireSuccess(t(PLACED_KEYS[placedKind]));

@@ -95,7 +95,7 @@
       <div class="flow-diagram">
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--cardano">
-            <v-icon size="small" color="white">mdi-link-variant</v-icon>
+            <v-icon size="small" color="white">mdi-link-variant</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">Cardano {{ nightTicker }}</div>
         </div>
@@ -105,7 +105,7 @@
         </div>
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--validator">
-            <v-icon size="small" color="white">mdi-shield-key</v-icon>
+            <v-icon size="small" color="white">mdi-shield-key</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">{{ t('midnight.flowValidator') }}</div>
         </div>
@@ -115,7 +115,7 @@
         </div>
         <div class="flow-stop">
           <div class="flow-stop-icon flow-stop-icon--midnight">
-            <v-icon size="small" color="white">mdi-star-four-points</v-icon>
+            <v-icon size="small" color="white">mdi-star-four-points</v-icon> <!-- theme-invariant: on the fixed coloured flow-stop disc -->
           </div>
           <div class="flow-stop-label">{{ t('midnight.flowDust') }}</div>
         </div>
@@ -377,7 +377,7 @@
 import { computed, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { walletStore } from '@/stores/walletStore';
-import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
+import { formatDustCapacity } from '@/shared/utils/dustCapacity';
 import { Network } from '@/models/types';
 import { DustRegistrationUtxoDto } from '@/api/midnight-api';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -454,20 +454,7 @@ const sourceWalletAddress = computed(() => walletStore.loggedWallet?.baseAddress
  * (base units, 15 decimals). Server-sourced rather than a local `night * 5` so it
  * tracks the protocol if the capacity ratio changes. Empty string hides the row.
  */
-const estimatedDustCapacity = computed(() => {
-  const raw = status.value?.maxCapacity;
-  if (!raw) return '';
-  try {
-    const divisor = 10n ** BigInt(MIDNIGHT_DECIMALS.DUST);
-    const units = BigInt(raw);
-    if (units <= 0n) return '';
-    const whole = units / divisor;
-    const frac = ((units % divisor) * 100n) / divisor; // 2dp
-    return `${whole.toLocaleString()}.${frac.toString().padStart(2, '0')}`;
-  } catch {
-    return '';
-  }
-});
+const estimatedDustCapacity = computed(() => formatDustCapacity(status.value?.maxCapacity, 2));
 
 /**
  * Cardano block height of the registration transaction, read from the wallet's own
@@ -484,7 +471,7 @@ const registrationBlock = computed(() => {
       t.hash === txHash || t.tx_hash === txHash,
   );
   const height = tx?.block_height;
-  return height ? height.toLocaleString() : '';
+  return height ? height.toLocaleString('en-US') : '';
 });
 
 const isPrfWallet = computed(() => walletStore.loggedWallet?.encryptionMethod === 'prf');

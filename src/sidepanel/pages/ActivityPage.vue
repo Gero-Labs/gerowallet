@@ -15,7 +15,7 @@
           class="tx-item"
         >
           <div class="tx-icon-wrapper" :class="tx.type === 'receive' ? 'icon-receive' : tx.type === 'send' ? 'icon-send' : 'icon-neutral'">
-            <v-icon size="18" color="white">
+            <v-icon size="18" color="var(--g-text-0)">
               {{ tx.type === 'receive' ? 'mdi-arrow-bottom-left' : tx.type === 'register_dust' ? 'mdi-shield-star' : tx.type === 'self' ? 'mdi-swap-horizontal' : 'mdi-arrow-top-right' }}
             </v-icon>
           </div>
@@ -55,7 +55,7 @@
           :title="tx.signature"
         >
           <div class="tx-icon-wrapper" :class="tx.success ? 'icon-neutral' : 'icon-send'">
-            <v-icon size="18" color="white">{{ tx.success ? 'mdi-swap-vertical' : 'mdi-alert-circle-outline' }}</v-icon>
+            <v-icon size="18" color="var(--g-text-0)">{{ tx.success ? 'mdi-swap-vertical' : 'mdi-alert-circle-outline' }}</v-icon>
           </div>
           <div class="tx-info">
             <div class="tx-title text-body-2 g-mono">{{ shortSignature(tx.signature) }}</div>
@@ -83,7 +83,7 @@
 
     <!-- Loading skeleton -->
     <div v-else-if="loading" class="pa-4">
-      <v-skeleton-loader v-for="i in 6" :key="i" type="list-item-two-line" theme="dark" class="mb-2" />
+      <v-skeleton-loader v-for="i in 6" :key="i" type="list-item-two-line" class="mb-2" />
     </div>
 
     <!-- Empty state -->
@@ -95,6 +95,16 @@
 
     <!-- Transaction list grouped by date -->
     <div v-else class="tx-list">
+      <!-- Gero Sync held back older Bitcoin history (`history_truncated`). -->
+      <GNote
+        v-if="bitcoinHistoryTruncated"
+        icon="mdi-information-outline"
+        role="status"
+        class="mx-4 mt-3"
+        data-test="btc-history-incomplete"
+      >
+        {{ $t('bitcoin.historyIncomplete') }}
+      </GNote>
       <div v-for="group in groupedTransactions" :key="group.label" class="tx-group">
         <div class="t-label px-4 pt-3 pb-1">{{ group.label }}</div>
         <div
@@ -104,7 +114,7 @@
           @click="openTxDetail(tx)"
         >
           <div class="tx-icon-wrapper" :class="getTxIconClass(tx)">
-            <v-icon size="18" color="white">{{ getTxIcon(tx) }}</v-icon>
+            <v-icon size="18" color="var(--g-text-0)">{{ getTxIcon(tx) }}</v-icon>
           </div>
           <div class="tx-info">
             <div class="tx-title white--text text-body-2">{{ getTxLabel(tx) }}</div>
@@ -145,6 +155,7 @@ import type { StoredTransaction, TxAsset } from '@/models/transaction.types';
 import { isCardanoTx } from '@/models/transaction.types';
 import filters from '@/shared/utils/filters';
 import TxDetailSheet from '../components/flows/TxDetailSheet.vue';
+import GNote from '@/shared/components/GNote.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 
@@ -178,6 +189,8 @@ function shortSignature(signature: string): string {
 
 // ── Midnight branch ───────────────────────────────────────────────────────────
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
+const bitcoinHistoryTruncated = computed(() =>
+  walletStore.loggedWallet?.chain === Blockchain.BITCOIN && !!walletStore.bitcoinHistoryTruncated);
 // While Midnight data is rebuilt the list is the last one the wallet knew, greyed.
 const { refreshing: midnightRefreshing } = useMidnightRefresh();
 const isMidnightMainnet = computed(() => isMidnight.value && walletStore.loggedWallet?.network === Network.MAINNET);

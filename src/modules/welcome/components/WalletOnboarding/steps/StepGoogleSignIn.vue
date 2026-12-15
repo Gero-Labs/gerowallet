@@ -3,7 +3,7 @@
     <div class="step-scroll">
     <div class="google-signin-panel glass-tier">
       <div class="google-signin-icon">
-        <v-avatar size="56" color="rgba(255,255,255,0.05)">
+        <v-avatar size="56" color="var(--g-tint-05)">
           <v-img :src="google"  width="28" />
         </v-avatar>
       </div>
@@ -265,17 +265,11 @@ const onContinue = (): void => {
   line-height: 1.5;
 }
 
-/* Solid, high-contrast info alert — the default outlined/info blue is unreadable
-   against the blue glass onboarding card. */
-:deep(.mpc-info-alert.v-alert--outlined) {
-  background: rgba(8, 12, 20, 0.82) !important;
-  border-color: rgba(125, 180, 255, 0.6) !important;
+/* Keep account instructions legible over the onboarding artwork. */
+.mpc-info-alert {
+  background: var(--g-glass-popover-fill);
 }
-:deep(.mpc-info-alert .v-alert__content),
-:deep(.mpc-info-alert .t-body) {
-  color: #eaf2ff !important;
-}
-:deep(.mpc-info-alert .v-icon) {
-  color: #7db4ff !important;
+.mpc-info-alert :deep(.v-alert__content) {
+  color: var(--g-text-1);
 }
 </style>

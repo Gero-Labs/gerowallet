@@ -65,9 +65,9 @@ updates:
       - dependency-name: "@midnightntwrk/ledger-v9"
       # Reviewed and patched at build time. The Bring cashback SDK runs in our
       # content script on every page, so scripts/bring-sdk-patch.mjs rewrites
-      # its trust decisions over the exact 1.8.0 build and FAILS the build on
+      # its trust decisions over the exact 1.11.0 build and FAILS the build on
       # any other one ("does not match the reviewed Bring SDK"). A bump here
-      # always breaks the whole grouped PR (1.9.0 did, PR 1529). Upgrade it by
+      # always breaks the whole grouped PR (1.9.0 did, PR 1529; 1.11.0 moved by hand in PR 2033). Upgrade it by
       # hand: diff the new build, re-review the patch and
       # src/chrome/bringAddressSharing.ts, then move the pin.
       - dependency-name: "@bringweb3/chrome-extension-kit"

@@ -192,3 +192,54 @@ describe('PRIV-01 proving boundaries', () => {
     expect(resolveDappProvingTarget(Network.MAINNET, ps, CONSENT).source).toBe('zkpaas');
   });
 });
+
+describe('resolveDappProvingTarget with the browser prover', () => {
+  const offer = { offered: true, threadedOffered: true, shieldedHosted: false };
+
+  it('is identical to today when the argument is absent or the flag is off, for every mode', () => {
+    for (const ps of [base, { ...base, mode: 'local' as const, localEngine: 'browser' as const }, { ...base, mode: 'zkpaas' as const, zkpaasApiKey: 'k' }]) {
+      const today = resolveDappProvingTarget(Network.PREPROD, ps, CONSENT);
+      expect(resolveDappProvingTarget(Network.PREPROD, ps, CONSENT, undefined)).toEqual(today);
+      expect(resolveDappProvingTarget(Network.PREPROD, ps, CONSENT, { ...offer, offered: false, localServerAnswers: false })).toEqual(today);
+    }
+  });
+
+  it('keeps today\'s thrown errors when the flag is off', () => {
+    const off = { ...offer, offered: false };
+    expect(() => resolveDappProvingTarget(Network.MAINNET, { ...base, mode: 'zkpaas', zkpaasApiKey: 'k' }, null, off)).toThrow(DappProvingUnavailableError);
+    expect(() => resolveDappProvingTarget(Network.PREPROD, { ...base, mode: 'local', localUrl: 'https://x.trycloudflare.com' }, CONSENT, off)).toThrow(/must run on this computer/);
+  });
+
+  it('routes local + localEngine browser to the browser when threaded proving is offered', () => {
+    const ps = { ...base, mode: 'local' as const, localEngine: 'browser' as const };
+    expect(resolveDappProvingTarget(Network.PREVIEW, ps, CONSENT, offer)).toEqual({ url: '', source: 'browser', shieldedHosted: false });
+    expect(resolveDappProvingTarget(Network.PREVIEW, ps, CONSENT, { ...offer, shieldedHosted: true })).toEqual({ url: '', source: 'browser', shieldedHosted: true });
+    expect(resolveDappProvingTarget(Network.PREVIEW, ps, CONSENT, { ...offer, threadedOffered: false })).toMatchObject({ source: 'local' });
+  });
+
+  it('routes remote mode to the browser only when no local server answers', () => {
+    expect(resolveDappProvingTarget(Network.PREVIEW, base, CONSENT, { ...offer, localServerAnswers: false })).toEqual({ url: '', source: 'browser', shieldedHosted: false });
+    expect(resolveDappProvingTarget(Network.PREVIEW, base, CONSENT, { ...offer, localServerAnswers: true })).toMatchObject({ source: 'default' });
+    expect(resolveDappProvingTarget(Network.PREVIEW, base, CONSENT, offer)).toMatchObject({ source: 'default' });
+  });
+
+  it('never routes zkPaaS to the browser', () => {
+    const ps = { ...base, mode: 'zkpaas' as const, zkpaasApiKey: 'k' };
+    expect(resolveDappProvingTarget(Network.MAINNET, ps, CONSENT, { ...offer, localServerAnswers: false })).toMatchObject({ source: 'zkpaas' });
+  });
+
+  it('falls back to today when the network cannot prove on the device', () => {
+    expect(() => resolveDappProvingTarget('not-a-midnight-network', base, CONSENT, { ...offer, localServerAnswers: false })).toThrow(DappProvingUnavailableError);
+  });
+
+  it('describes a browser target without an empty URL', () => {
+    const t = { url: '', source: 'browser' as const };
+    const failure = describeDappProvingFailure(t, 'out of memory');
+    expect(failure).toContain('out of memory');
+    expect(failure).toContain('in this browser');
+    expect(failure).not.toMatch(/at\s*\)|at  /);
+    const unreachable = describeDappProvingUnreachable(t);
+    expect(unreachable).toMatch(/browser/);
+    expect(unreachable).not.toContain('at  ');
+  });
+});

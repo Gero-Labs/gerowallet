@@ -62,7 +62,6 @@
               :placeholder="$t('miniGero.enterPassword')"
               variant="outlined"
               density="compact"
-              theme="dark"
               hide-details
               class="mb-3"
               :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
@@ -121,7 +120,6 @@
             :placeholder="$t('miniGero.enterPassword')"
             variant="outlined"
             density="compact"
-            theme="dark"
             hide-details
             class="mb-3"
             :append-inner-icon="showPassword ? 'mdi-eye-off' : 'mdi-eye'"
@@ -530,8 +528,8 @@ function openDashboard() {
 }
 
 .mpc-google-btn {
-  border-color: #333 !important;
-  color: #fff !important;
+  border-color: var(--g-line-333) !important;
+  color: var(--g-text-0) !important;
   text-transform: none !important;
   font-weight: 600 !important;
   font-size: 13px !important;

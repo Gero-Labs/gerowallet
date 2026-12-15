@@ -1,5 +1,5 @@
 <template>
-  <div class="player" :style="context.minimized ? { width: '232px', borderRight: '1px solid rgba(255, 255, 255, 0.15)', borderTopRightRadius: '30px' } : {  }">
+  <div class="player" :style="context.minimized ? { width: '232px', borderRight: '1px solid var(--g-tint-15)', borderTopRightRadius: '30px' } : {  }">
     <div v-if="currentTrack" class="player__inner">
       <CurrentTrack class="player__left" />
       <div class="player__center" v-show="!context.minimized">
@@ -8,15 +8,15 @@
       </div>
 
       <div style="flex: none; align-self: start;" v-show="!context.minimized">
-        <v-btn icon variant="text" size="x-small" color="white" @click="MusicStore.setMinimized">
+        <v-btn icon variant="text" size="x-small" color="var(--g-text-0)" @click="MusicStore.setMinimized">
           <v-icon size="x-small">mdi-window-minimize</v-icon>
         </v-btn>
-        <v-btn icon variant="text" size="x-small" color="white" class="mr-2" @click="MusicStore.setMediaPlayerShown(!context.shown)">
+        <v-btn icon variant="text" size="x-small" color="var(--g-text-0)" class="mr-2" @click="MusicStore.setMediaPlayerShown(!context.shown)">
           <v-icon size="x-small">mdi-window-close</v-icon>
         </v-btn>
       </div>
       <div v-show="context.minimized" class="ml-2">
-        <v-btn size="small" icon variant="text" plain large color="white" @click="MusicStore.setMaximized">
+        <v-btn size="small" icon variant="text" plain large color="var(--g-text-0)" @click="MusicStore.setMaximized">
           <v-icon size="small">
             mdi-chevron-double-right
           </v-icon>
@@ -45,12 +45,12 @@ const currentTrack = computed(() => {
   width: 100%
   height: 90px
   z-index: 2
-  background-color: rgba(0, 0, 0, 0.4) !important
+  background-color: var(--g-glass-fill) !important
   backdrop-filter: blur(20px) saturate(1.8) !important
   -webkit-backdrop-filter: blur(20px) saturate(1.8) !important
-  border-top: 1px solid rgba(255, 255, 255, 0.15) !important
+  border-top: 1px solid var(--g-tint-15) !important
   transition: width var(--g-dur-slow), border-color var(--g-dur-slow), border-width var(--g-dur-slow), border-radius var(--g-dur-slow)
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important
+  box-shadow: var(--g-shadow-dock) !important
   isolation: isolate !important
 
   &__inner

@@ -292,6 +292,22 @@ export function allowCredentialFor(
   return descriptor;
 }
 
+// Registration and unlock must feed the same exact 32 bytes into the KDF.
+// A provider can return a view into a larger buffer with unrelated data.
+function takePrfOutput(result: BufferSource): ArrayBuffer {
+  if (result instanceof ArrayBuffer) {
+    if (result.byteLength !== 32) throw new Error('Invalid PRF output length');
+    return result;
+  }
+  const bytes = new Uint8Array(result.buffer, result.byteOffset, result.byteLength);
+  try {
+    if (bytes.byteLength !== 32) throw new Error('Invalid PRF output length');
+    return bytes.slice().buffer;
+  } finally {
+    bytes.fill(0);
+  }
+}
+
 export async function evaluatePrfForWallet(
   credentialId: string,
   walletId: string,
@@ -302,7 +318,8 @@ export async function evaluatePrfForWallet(
    * its own answer from the one prompt it had to show a picker for, so the next
    * one goes straight to the right authenticator.
    */
-  onLearnedTransports?: (learned: AuthenticatorTransport[]) => void
+  onLearnedTransports?: (learned: AuthenticatorTransport[]) => void,
+  signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
   debugLog('[PRF] Evaluating PRF for wallet:', walletId);
 
@@ -320,6 +337,7 @@ export async function evaluatePrfForWallet(
     // see allowCredentialFor for why omitting them is what produced a phone /
     // security-key picker in front of a Windows Hello credential.
     const assertion = await navigator.credentials.get({
+      ...(signal && { signal }),
       publicKey: {
         challenge,
         allowCredentials: [allowCredentialFor(credentialId, transports)],
@@ -359,21 +377,7 @@ export async function evaluatePrfForWallet(
     }
 
     debugLog('[PRF] ✅ PRF evaluation successful (32 bytes)');
-    // Convert BufferSource to ArrayBuffer
-    const result = prfResults.results.first;
-    if (result instanceof ArrayBuffer) {
-      return result;
-    }
-    // If it's an ArrayBufferView, get the underlying buffer
-    const buffer = (result as ArrayBufferView).buffer;
-    // Ensure it's an ArrayBuffer, not SharedArrayBuffer
-    if (buffer instanceof SharedArrayBuffer) {
-      // Copy SharedArrayBuffer to regular ArrayBuffer
-      const arrayBuffer = new ArrayBuffer(buffer.byteLength);
-      new Uint8Array(arrayBuffer).set(new Uint8Array(buffer));
-      return arrayBuffer;
-    }
-    return buffer;
+    return takePrfOutput(prfResults.results.first);
   } catch (error) {
     // User cancelled
     if ((error as Error).name === 'NotAllowedError' || (error as Error).name === 'AbortError') {
@@ -497,21 +501,7 @@ export async function registerWebAuthnCredentialWithPrf(
     // Extract PRF output if available
     let prfOutput: ArrayBuffer | null = null;
     if (prfEnabled && prfResults?.results?.first) {
-      const result = prfResults.results.first;
-      if (result instanceof ArrayBuffer) {
-        prfOutput = result;
-      } else {
-        // If it's an ArrayBufferView, get the underlying buffer
-        const buffer = (result as ArrayBufferView).buffer;
-        if (buffer instanceof SharedArrayBuffer) {
-          // Copy SharedArrayBuffer to regular ArrayBuffer
-          const arrayBuffer = new ArrayBuffer(buffer.byteLength);
-          new Uint8Array(arrayBuffer).set(new Uint8Array(buffer));
-          prfOutput = arrayBuffer;
-        } else {
-          prfOutput = buffer;
-        }
-      }
+      prfOutput = takePrfOutput(prfResults.results.first);
       debugLog('[PRF] ✅ PRF evaluation successful during registration (32 bytes)');
     } else {
       debugWarn('[PRF] ⚠️ PRF enabled but no evaluation results returned');

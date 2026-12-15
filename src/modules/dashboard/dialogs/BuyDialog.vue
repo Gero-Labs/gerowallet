@@ -9,7 +9,7 @@
     :img="assets.dollarShieldSvg"
     imgStyle="filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);"
   >
-    <v-card class="transparent" flat>
+    <v-card class="transparent bs-card" flat>
       <v-card-text>
         <v-alert
           v-if="signingError"
@@ -38,39 +38,44 @@
             </v-stepper-item>
           </v-stepper-header>
           <v-stepper-window :model-value="step" class="ma-0">
-            <v-stepper-window-item :value="1" class="overflow-visible pa-0" style="height: 400px">
-              <v-card class="transparent fill-height" flat style="align-content: center;">
-                <v-row class="px-6" style="gap: 0;">
-                  <v-col cols="12" class="pa-2">
-                    <button type="button" class="bs-choice" @click="chooseBuy">
-                      <div class="bs-choice__text">
-                        <div class="bs-choice__title">{{ buyLabel }}</div>
-                        <div class="bs-choice__desc">{{ buyDescription }}</div>
-                      </div>
-                    </button>
-                  </v-col>
-                  <v-col cols="12" class="pa-2">
-                    <button type="button" class="bs-choice" @click="chooseSell">
-                      <div class="bs-choice__text">
-                        <div class="bs-choice__title">{{ sellLabel }}</div>
-                        <div class="bs-choice__desc">{{ sellDescription }}</div>
-                      </div>
-                    </button>
-                  </v-col>
-                </v-row>
+            <v-stepper-window-item :value="1" class="overflow-visible pa-0" style="height: 440px">
+              <v-card class="transparent bs-card fill-height bs-start" flat>
+                <div class="bs-start__choices">
+                  <button type="button" class="bs-choice" @click="chooseBuy">
+                    <span class="bs-choice__icon" aria-hidden="true">
+                      <v-icon size="24">mdi-arrow-down</v-icon>
+                    </span>
+                    <span class="bs-choice__text">
+                      <span class="bs-choice__title">{{ buyLabel }}</span>
+                      <span class="bs-choice__desc">{{ buyDescription }}</span>
+                    </span>
+                    <v-icon class="bs-choice__chevron" size="20" aria-hidden="true">mdi-chevron-right</v-icon>
+                  </button>
+                  <button type="button" class="bs-choice" @click="chooseSell">
+                    <span class="bs-choice__icon" aria-hidden="true">
+                      <v-icon size="24">mdi-arrow-up</v-icon>
+                    </span>
+                    <span class="bs-choice__text">
+                      <span class="bs-choice__title">{{ sellLabel }}</span>
+                      <span class="bs-choice__desc">{{ sellDescription }}</span>
+                    </span>
+                    <v-icon class="bs-choice__chevron" size="20" aria-hidden="true">mdi-chevron-right</v-icon>
+                  </button>
+                </div>
+                <div class="bs-start__provider t-caption">{{ $t('common.poweredBy') }} MoonPay</div>
               </v-card>
             </v-stepper-window-item>
-            <v-stepper-window-item class="overflow-visible pa-0" :value="2" style="height: 400px">
+            <v-stepper-window-item class="overflow-visible pa-0" :value="2" style="height: 440px">
               <v-card
-                class="transparent fill-height"
+                class="transparent bs-card fill-height"
                 flat
               >
                 <v-card-text
-                  class="text-center justify-center py-0" style="align-content: center; margin: auto; overflow-y: clip; width: 400px; height: 391px"
+                  class="text-center justify-center py-0" style="align-content: center; margin: auto; overflow-y: clip; width: 420px; max-width: 100%; height: 100%"
                 >
                   <v-progress-circular size="60" color="primary" indeterminate v-show="loading" />
                   <iframe v-if="url && method" v-show="!loading"
-                    style="border-radius: 24px; border: 1px solid #454545"
+                    style="border-radius: 24px; border: 1px solid var(--g-line-454)"
                     allow="accelerometer; autoplay; camera; gyroscope; payment"
                     height="100%"
                     :src="url"
@@ -104,6 +109,8 @@ import moonPayApi from '@/api/moonpay-api';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
+import { buildMoonPayUrl, moonPayAddress } from '@/shared/utils/moonpayUrl';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 
 //@ts-ignore
 const moonPayApiKey = import.meta.env.VITE_MOONPAY_API_KEY;
@@ -152,6 +159,12 @@ let signTicket = 0;
 
 const loadMoonPay = async (chosen: string) => {
   const ticket = ++signTicket;
+  // No address means nowhere to send bought coins or refund a sale: open no widget.
+  const address = moonPayAddress(loggedWallet.value?.baseAddress);
+  if (!address) {
+    signingError.value = t('wallet.moonpayNoAddress');
+    return;
+  }
   method.value = chosen;
   url.value = '';
   loading.value = true;
@@ -160,17 +173,13 @@ const loadMoonPay = async (chosen: string) => {
   // request while the first is still signing.
   step.value = 2;
 
-  const btc = isBitcoin.value;
-  const currencyCode = btc ? 'btc' : 'ada';
-  const moonpayColor = btc ? '%23F7931A' : '%232f9cac';
-  const walletAddress = btc
-    ? loggedWallet.value?.baseAddress
-    : loggedWallet.value?.baseAddress?.value ?? loggedWallet.value?.baseAddress;
-
-  const paymentMethodsParam = btc ? '' : '&enabledPaymentMethods=credit_debit_card';
-  const unsigned = chosen === methods.BUY
-    ? `https://buy.moonpay.com/?apiKey=${moonPayApiKey}${paymentMethodsParam}&theme=dark&currencyCode=${currencyCode}&walletAddress=${walletAddress}&colorCode=${moonpayColor}&baseCurrencyCode=usd`
-    : `https://sell.moonpay.com/?apiKey=${moonPayApiKey}&paymentMethod=credit_debit_card&theme=dark&currencyCode=${currencyCode}&refundWalletAddress=${walletAddress}&colorCode=${moonpayColor}&baseCurrencyCode=eur`;
+  const unsigned = buildMoonPayUrl({
+    side: chosen === methods.BUY ? 'buy' : 'sell',
+    chain: loggedWallet.value?.chain,
+    address,
+    theme: resolvedTheme.value,
+    apiKey: moonPayApiKey,
+  });
 
   try {
     const signed = await moonPayApi.moonPaySign(unsigned);
@@ -222,6 +231,61 @@ iframe html {
   background-color: transparent;
 }
 
+/* The dialog's own glass shows through: these cards are layout, not surfaces.
+   (`.transparent` alone is see-through only inside Settings in dark.) */
+.bs-card.v-card {
+  --v-cardBackground-base: transparent;
+  background: transparent;
+}
+
+/* Stepper: Vuetify paints the step numbers in surface-variant, which vanishes on the
+   glass dialog. Hairline ring for steps ahead, accent fill for the current and done ones. */
+.bs-card .v-stepper-item__avatar.v-avatar {
+  background: transparent;
+  border: 1px solid var(--g-hairline-3);
+  color: var(--g-text-2);
+  font-weight: 600;
+}
+
+.bs-card .v-stepper-item--selected .v-stepper-item__avatar.v-avatar,
+.bs-card .v-stepper-item--complete .v-stepper-item__avatar.v-avatar {
+  background: var(--g-accent);
+  border-color: var(--g-accent);
+  color: var(--g-canvas);
+}
+
+.bs-card .v-stepper-item--selected .v-stepper-item__title {
+  color: var(--g-text-1);
+  font-weight: 600;
+}
+
+.bs-card .v-stepper-header .v-divider {
+  border-color: var(--g-hairline-2);
+  opacity: 1;
+}
+
+/* Buy / Sell start step: two choices centred in the fixed-height step, provider at the foot. */
+.bs-start.v-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--g-s-5);
+}
+
+.bs-start__choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  margin-top: auto;
+}
+
+.bs-start__provider {
+  margin-top: auto;
+  padding-bottom: var(--g-s-2);
+  text-align: center;
+  color: var(--g-text-3);
+}
+
 /* Buy / Sell choice cards: clean raised tiles, accent lift on hover.
    Real <button> elements (keyboard-operable money path). */
 .bs-choice {
@@ -231,12 +295,11 @@ iframe html {
   width: 100%;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
+  gap: var(--g-s-4);
   font: inherit;
   cursor: pointer;
-  padding: 16px 18px;
-  text-align: center;
+  padding: var(--g-s-5);
+  text-align: left;
   transition: border-color var(--g-dur-fast) ease, transform var(--g-dur-fast) ease,
     box-shadow var(--g-dur-fast) ease;
 }
@@ -245,6 +308,30 @@ iframe html {
   border-color: var(--g-accent);
   transform: translateY(-2px);
   box-shadow: var(--g-shadow-menu);
+}
+
+.bs-choice__icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--g-r-pill);
+  color: var(--g-accent);
+  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
+}
+
+.bs-choice__text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bs-choice__chevron {
+  flex: none;
+  color: var(--g-text-3);
 }
 
 .bs-choice__title {

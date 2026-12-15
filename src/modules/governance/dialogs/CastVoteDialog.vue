@@ -5,7 +5,8 @@
     :title="t(isAnswer ? 'governance.holderTitle' : 'governance.castVote')"
     icon="mdi-vote-outline"
     :loading="loading || building"
-    :min-height="360"
+    :min-height="CAST_VOTE_HEIGHT"
+    :height="CAST_VOTE_HEIGHT"
     :width="560"
     :subtitle="t(isAnswer ? 'governance.holderSubtitle' : 'governance.castVoteSubtitle')"
     :persistent="false"
@@ -61,23 +62,6 @@
           <span class="t-caption cast-vote__meta-label">{{ t('governance.votingPower') }}</span>
           <span class="t-body-2 g-num cast-vote__meta-value">{{ votingPowerDisplay }}</span>
         </div>
-
-        <div v-if="buildError" role="alert" class="cast-vote__banner cast-vote__banner--blocked">
-          <v-icon size="small" class="mr-2" color="var(--g-error)">mdi-alert-circle-outline</v-icon>
-          <span class="t-caption">{{ buildError }}</span>
-        </div>
-
-        <div class="cast-vote__cta">
-          <GButton
-            tier="primary"
-            :disabled="!allChosen || !canSign || building"
-            :loading="building"
-            @click="proceed()"
-          >
-            {{ t(isAnswer ? 'governance.reviewAnswers' : 'governance.reviewVote') }}
-          </GButton>
-        </div>
-        <p v-if="building" class="t-caption cast-vote__hint cast-vote__hint--center">{{ t('governance.checkingActions') }}</p>
       </template>
 
       <!-- Phase 2: what you are about to sign, then the shared auth path. -->
@@ -105,61 +89,82 @@
           <span class="t-caption cast-vote__meta-label">{{ t('governance.txFee') }}</span>
           <span class="t-body-2 g-num cast-vote__meta-value">{{ feeDisplay }}</span>
         </div>
-
-        <v-form ref="form" v-model="valid" class="cast-vote__auth">
-          <p v-if="remoteRequired && !isSubmit" class="t-caption cast-vote__hint">
-            {{ t('crossDevice.settings.policyRequireHint') }}
-          </p>
-          <TransactionAuthSection
-            v-else
-            :wallet-type="loggedWallet.type"
-            :is-prf-wallet="isPrfWallet"
-            :is-signed="isSubmit"
-            :loading="loading"
-            :password="spendingPassword"
-            @update:password="spendingPassword = $event"
-            :password-label="t('wallet.spendingPassword')"
-            :password-rules="passwordRules"
-            :submit-text="t('governance.submitTransaction')"
-            submit-color="primary"
-            :submit-elevation="0"
-            :show-bt-toggle="loggedWallet.btSupported && !isSubmit"
-            :is-b-t="isBT"
-            @update:isBT="isBT = $event"
-            :usb-text="t('governance.usb')"
-            :bluetooth-text="t('governance.bluetooth')"
-            @passkey-success="handlePassKeyAuthSuccess"
-            @passkey-error="handlePassKeyAuthError"
-            @autofill-success="handlePassKeySuccess"
-            @autofill-error="handlePassKeyError"
-            @submit="signAndSubmitVoteTx"
-            @enter="signAndSubmitVoteTx"
-            @password-field-ref="setPasswordFieldRef"
-          />
-          <!-- PRF wallets sign through the auth section above; everything else
-               gets the explicit action button, mirroring DRepDelegateDialog. -->
-          <GButton
-            v-if="!isPrfWallet && (!remoteRequired || isSubmit)"
-            tier="primary"
-            @click="signAndSubmitVoteTx"
-            :disabled="loading || !canSign"
-            :loading="loading"
-            class="mx-2"
-          >
-            {{ t(isSubmit ? 'governance.submitTransaction' : isAnswer ? 'wallet.signTransaction' : 'governance.signAndVote') }}
-          </GButton>
-          <GButton
-            v-if="isAnswer && canSignOnAnotherDevice && !isSubmit"
-            :tier="remoteRequired ? 'primary' : 'secondary'"
-            :disabled="loading || !canSign"
-            :loading="loading"
-            @click="signOnAnotherDevice()"
-          >
-            {{ t('crossDevice.signOnAnotherDevice') }}
-          </GButton>
-        </v-form>
       </template>
     </v-card-text>
+    <!-- The foot: each phase's action, outside the content area, so it never scrolls away or moves.
+         A build error and the check's hint sit right above Review vote, which keeps its place. -->
+    <v-card-actions class="px-4 pt-0 pb-3 cast-vote__foot">
+      <template v-if="phase === 'choose'">
+        <!-- Here, not in the content area: a batch scrolls that, and the error must stay in view. -->
+        <div v-if="buildError" role="alert" class="cast-vote__banner cast-vote__banner--blocked">
+          <v-icon size="small" class="mr-2" color="var(--g-error)">mdi-alert-circle-outline</v-icon>
+          <span class="t-caption">{{ buildError }}</span>
+        </div>
+        <p v-if="building" class="t-caption cast-vote__hint cast-vote__hint--center">{{ t('governance.checkingActions') }}</p>
+        <div class="cast-vote__cta">
+          <GButton
+            tier="primary"
+            :disabled="!allChosen || !canSign || building"
+            :loading="building"
+            @click="proceed()"
+          >
+            {{ t(isAnswer ? 'governance.reviewAnswers' : 'governance.reviewVote') }}
+          </GButton>
+        </div>
+      </template>
+      <v-form v-else ref="form" v-model="valid" class="cast-vote__auth">
+        <p v-if="remoteRequired && !isSubmit" class="t-caption cast-vote__hint">
+          {{ t('crossDevice.settings.policyRequireHint') }}
+        </p>
+        <TransactionAuthSection
+          v-else
+          :wallet-type="loggedWallet.type"
+          :is-prf-wallet="isPrfWallet"
+          :is-signed="isSubmit"
+          :loading="loading"
+          :password="spendingPassword"
+          @update:password="spendingPassword = $event"
+          :password-label="t('wallet.spendingPassword')"
+          :password-rules="passwordRules"
+          :submit-text="t('governance.submitTransaction')"
+          submit-color="primary"
+          :submit-elevation="0"
+          :show-bt-toggle="loggedWallet.btSupported && !isSubmit"
+          :is-b-t="isBT"
+          @update:isBT="isBT = $event"
+          :usb-text="t('governance.usb')"
+          :bluetooth-text="t('governance.bluetooth')"
+          @passkey-success="handlePassKeyAuthSuccess"
+          @passkey-error="handlePassKeyAuthError"
+          @autofill-success="handlePassKeySuccess"
+          @autofill-error="handlePassKeyError"
+          @submit="signAndSubmitVoteTx"
+          @enter="signAndSubmitVoteTx"
+          @password-field-ref="setPasswordFieldRef"
+        />
+        <!-- PRF wallets sign through the auth section above; everything else
+             gets the explicit action button, mirroring DRepDelegateDialog. -->
+        <GButton
+          v-if="!isPrfWallet && (!remoteRequired || isSubmit)"
+          tier="primary"
+          @click="signAndSubmitVoteTx"
+          :disabled="loading || !canSign"
+          :loading="loading"
+          class="mx-2"
+        >
+          {{ t(isSubmit ? 'governance.submitTransaction' : isAnswer ? 'wallet.signTransaction' : 'governance.signAndVote') }}
+        </GButton>
+        <GButton
+          v-if="isAnswer && canSignOnAnotherDevice && !isSubmit"
+          :tier="remoteRequired ? 'primary' : 'secondary'"
+          :disabled="loading || !canSign"
+          :loading="loading"
+          @click="signOnAnotherDevice()"
+        >
+          {{ t('crossDevice.signOnAnotherDevice') }}
+        </GButton>
+      </v-form>
+    </v-card-actions>
     <KeystoneSignDialog
       v-if="isAnswer && overlay"
       :is-open="overlay"
@@ -177,12 +182,14 @@
 import { ref, shallowRef, computed, toRefs, watch, type PropType } from 'vue';
 import { Cardano } from '@cardano-sdk/core';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
 import { useVoting } from '@/shared/composables/useVoting';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { useHolderAnswers } from '@/modules/governance/composables/useHolderAnswers';
 import { checkActionsStillOpen } from '@/modules/governance/dialogs/voteLiveness';
 import type { VoteChoice, VoteIntent } from '@/shared/utils/voteBuilder';
@@ -214,6 +221,12 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['close', 'submitted']);
+
+/** Signing a single vote with two dropped-action notices is the tallest common state (520px in
+ *  English, German and Spanish): choosing takes its height, so the dialog keeps one size and
+ *  Review vote becomes Sign & Vote in the same place. A batch of several actions scrolls inside
+ *  the content area. */
+const CAST_VOTE_HEIGHT = stepDialogHeight(536);
 
 const { loggedWallet, transactions: txs, keys } = toRefs(walletStore);
 
@@ -355,7 +368,10 @@ const {
     (reviewExpiresAt.value === null || Date.now() < reviewExpiresAt.value),
   tx: txRef,
   get successMessageKey() { return isAnswer.value ? 'governance.holderSubmitted' : 'governance.voteTxSubmitted'; },
-  onSuccess: (txId: string) => emit('submitted', txId),
+  onSuccess: (txId: string) => {
+    trackUsage({ type: 'feature_done', subject: 'governance_vote' });
+    emit('submitted', txId);
+  },
   onClose: () => emit('close'),
 });
 const remoteRequired = computed(() => isAnswer.value && requiresRemoteForSend.value);
@@ -426,6 +442,9 @@ watch(reviewExpiresAt, (expiresAt, _, onCleanup) => {
   onCleanup(() => clearTimeout(timer));
 }, { flush: 'sync' });
 
+// Counted on its own watch: the reset below also runs for a new action or wallet while open.
+watch(() => props.isOpen, open => { if (open) trackUsage({ type: 'feature_open', subject: 'governance_vote' }); }, { immediate: true });
+
 const signAndSubmitVoteTx = async (): Promise<void> => {
   if (canSign.value) await handleSign(form.value || undefined);
 };
@@ -458,6 +477,13 @@ watch(
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
+}
+/* The foot under the content area: Review vote (with the check's hint above it), or the password
+   and Sign & Vote. A column, so the hint never pushes the button sideways. */
+.cast-vote__foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--g-s-2);
 }
 .cast-vote__banner {
   @include g-glass-tier(false);

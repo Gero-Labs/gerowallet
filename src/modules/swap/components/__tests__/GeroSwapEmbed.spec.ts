@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 
+const testTheme = await vi.hoisted(async () => (await import('vue')).ref<'light' | 'dark'>('light'));
+vi.mock('@/shared/appearance/useAppearance', () => ({ resolvedTheme: testTheme }));
+
 // useMarketData.ts uses module-level auto-imported `ref` (undefined under vitest);
 // the catalog builder needs getTokenByUnit/getTokenImage for token logos, and
 // GeroSwapEmbed.vue also watch()es `allTokens` directly (to rebuild the catalog once
@@ -41,6 +44,8 @@ const sendToBackgroundFromOptions = vi.hoisted(() => vi.fn());
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions } }));
 const setError = vi.hoisted(() => vi.fn());
 vi.mock('@/plugins/snackbar', () => ({ default: { setError } }));
+const ledgerClick = vi.hoisted(() => ({ onClick: vi.fn(), take: vi.fn(), release: vi.fn() }));
+vi.mock('../../composables/ledgerSigningClick', () => ({ createLedgerSigningClick: () => ledgerClick }));
 
 import GeroSwapEmbed from '../GeroSwapEmbed.vue';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
@@ -64,6 +69,23 @@ beforeEach(() => {
 });
 
 describe('GeroSwapEmbed', () => {
+  it.each(['dialog', 'sidepanel', 'page'] as const)('updates the %s theme without replacing the widget', async (context) => {
+    const wrapper = mount(GeroSwapEmbed, { props: { context, tokenOut: 'SNEK' } });
+    const el = wrapper.get('gero-swap').element;
+    const theme = () => JSON.parse(el.getAttribute('theme')!);
+    try {
+      expect(theme().mode).toBe('light');
+      testTheme.value = 'dark';
+      await wrapper.vm.$nextTick();
+      expect(wrapper.get('gero-swap').element).toBe(el);
+      expect(theme().mode).toBe('dark');
+      expect(el.getAttribute('token-out')).toBe('SNEK');
+    } finally {
+      testTheme.value = 'light';
+      wrapper.unmount();
+    }
+  });
+
   it('renders <gero-swap native> and sets signer + resolveToken as element properties', async () => {
     const wrapper = mount(GeroSwapEmbed, { props: { tokenOut: 'SNEK' } });
     const el = wrapper.find('gero-swap').element as HTMLElement & { signer?: unknown; resolveToken?: unknown };
@@ -138,6 +160,15 @@ describe('GeroSwapEmbed', () => {
     expect(wrapper.emitted('swap-error')?.[0]?.[0]).toEqual({ code: 'NO_ROUTE', message: 'raw' });
   });
 
+  it('frees a Ledger the Swap click opened once the swap fails, and when the swap goes away', async () => {
+    ledgerClick.release.mockClear();
+    const wrapper = mount(GeroSwapEmbed, {});
+    wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('swap-error', { code: 'UNKNOWN', message: 'build failed' }));
+    expect(ledgerClick.release).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+    expect(ledgerClick.release).toHaveBeenCalledTimes(2);
+  });
+
   it('dedupes ADA/lovelace to a single catalog entry even when the registry has its own ADA-ish row', async () => {
     // The swap-tradable registry represents native ADA with its own entry
     // (empty unit, ticker 'ADA') distinct from the 'lovelace' unit this app uses.
@@ -201,6 +232,8 @@ describe('GeroSwapEmbed', () => {
     await new Promise(resolve => setTimeout(resolve, 260));
     await wrapper.vm.$nextTick();
 
-    expect(el.getAttribute('token-out')).toBeFalsy(); // no forced re-binding by the host
+    // The host keeps echoing the user's pick, never the new GERO and never an empty value
+    // (an emptied binding reached the widget as '' and cleared the Buying side, 2026-11-29).
+    expect(el.getAttribute('token-out')).toBe('someOtherUnit');
   });
 });

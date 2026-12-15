@@ -177,15 +177,35 @@ export function backendSource(
   };
 }
 
-function assetsEqual(a: Cardano.TokenMap | undefined, b: Cardano.TokenMap | undefined): boolean {
-  const left = new Map([...(a ?? new Map())].filter(([, q]) => BigInt(q) !== 0n).map(([u, q]) => [String(u), BigInt(q)]));
-  const right = new Map([...(b ?? new Map())].filter(([, q]) => BigInt(q) !== 0n).map(([u, q]) => [String(u), BigInt(q)]));
+/**
+ * A value's tokens as the wallet's pages hold them: a TokenMap in the worker, but a plain
+ * `{ unit: quantity }` object (quantities as decimal strings) in every page, because the
+ * store broadcast (walletStore `serializeValue`) turns Maps into objects and bigints into
+ * strings and nothing turns them back.
+ */
+export type HeldTokens = Cardano.TokenMap | Readonly<Record<string, bigint | string | number>> | null | undefined;
+
+/** `[unit, quantity]` for each token of `assets`, whichever shape it arrived in. */
+export function tokenEntries(assets: HeldTokens): [string, bigint][] {
+  if (!assets) return [];
+  const entries: [unknown, unknown][] = assets instanceof Map ? [...assets] : Object.entries(assets);
+  return entries.map(([unit, qty]) => [String(unit), BigInt(qty as bigint | string | number)]);
+}
+
+function assetsEqual(a: HeldTokens, b: HeldTokens): boolean {
+  // Spreading the page's plain object threw, and the swap signer read that as an order it
+  // could not verify: every swap that spent a UTxO holding a token was refused (2026-11-29).
+  const left = new Map(tokenEntries(a).filter(([, q]) => q !== 0n));
+  const right = new Map(tokenEntries(b).filter(([, q]) => q !== 0n));
   if (left.size !== right.size) return false;
   for (const [unit, qty] of left) if (right.get(unit) !== qty) return false;
   return true;
 }
 
-/** Whether a claimed output says exactly what the proven one does (address and value). */
+/**
+ * Whether a claimed output says exactly what the proven one does (address and value).
+ * `claimed` may come from a page's store, with its tokens as a plain object (HeldTokens).
+ */
 export function sameOutput(claimed: Cardano.TxOut, proven: Cardano.TxOut): boolean {
   return canonicalAddress(String(claimed.address)) === canonicalAddress(String(proven.address))
     && BigInt(claimed.value?.coins ?? 0n) === BigInt(proven.value?.coins ?? 0n)

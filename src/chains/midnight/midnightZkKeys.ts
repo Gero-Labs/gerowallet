@@ -121,8 +121,26 @@ export const ZSWAP_SIGN_CIRCUIT: MidnightZkCircuit = {
   ir: file('zswap-9-sign.bzkir', 'zswap/10/sign.bzkir', 114, '37ea2094516e145a738126307cf92bd293f7cb524b1ccd49fa6f3225a9ec3a50', 'hosted'),
 };
 
-/** Public parameters (SRS) per circuit size. Sizes are `192 * 2^k + 388`. */
+/**
+ * Public parameters (SRS) per circuit size. Sizes are `192 * 2^k + 388`.
+ * k = 1..12 are bundled for a DApp's small contract circuits proved in the
+ * browser (midnightDappCircuitWorker.ts); the wallet's own circuits use only
+ * 13..15, and makePinnedKeyMaterial refuses every other k. Each file's
+ * powers of tau and its G2 tail are the first bytes of `bls_midnight_2p13`.
+ */
 export const MIDNIGHT_SRS_FILES: Readonly<Record<number, MidnightZkFile>> = {
+  1:  file('bls_midnight_2p1', 'bls_midnight_2p1', 772, 'bbe04fe3c70d0c138447cb086b4baddc30cb8bb2a004114bc02e6f739516280e', 'bundled'),
+  2:  file('bls_midnight_2p2', 'bls_midnight_2p2', 1_156, '80e15568fa1a0117db893239be7fa5e34a6bcc3a8c3bfa7709534b9cb88eb6c1', 'bundled'),
+  3:  file('bls_midnight_2p3', 'bls_midnight_2p3', 1_924, '4be827a6472193df80d8f08b4b25a85baef436fdd1965d89b6af89f4ec4e99e2', 'bundled'),
+  4:  file('bls_midnight_2p4', 'bls_midnight_2p4', 3_460, '232f401fad10c7ddf8828d2aa4c85c6506c5da09795998cecaeb9f75fc8f6ada', 'bundled'),
+  5:  file('bls_midnight_2p5', 'bls_midnight_2p5', 6_532, '0a1c9229f315fc1868ff25f668fb83aec4d09f4f23a706b5197c692c619d72c6', 'bundled'),
+  6:  file('bls_midnight_2p6', 'bls_midnight_2p6', 12_676, 'cf2ad6be7d0fedf5bec2aaa35f6be4aca33053d74268fdf5aa54fcb2891ea6df', 'bundled'),
+  7:  file('bls_midnight_2p7', 'bls_midnight_2p7', 24_964, 'e82ae890c080188355f37feaffe91372584cd810615082d9143d4dec0453fd9d', 'bundled'),
+  8:  file('bls_midnight_2p8', 'bls_midnight_2p8', 49_540, '909b707551eaaea79828e883cde6fc46ab15986c3b1d791bed462c9e2805c933', 'bundled'),
+  9:  file('bls_midnight_2p9', 'bls_midnight_2p9', 98_692, 'b9009f1098bcefffec3c461ab3a5e3a17f7e5599f0f08c70fcdc55a89227bcbd', 'bundled'),
+  10: file('bls_midnight_2p10', 'bls_midnight_2p10', 196_996, '46b2290933cbed4c378889e4ba971f1a92888331ffb09466acd4ff61a1e2cb42', 'bundled'),
+  11: file('bls_midnight_2p11', 'bls_midnight_2p11', 393_604, '9901589d7956ff58be0d85569b2f455b77b58c3758026ffb5bbe4807000b96d1', 'bundled'),
+  12: file('bls_midnight_2p12', 'bls_midnight_2p12', 786_820, 'ef08eb3fcf62df8f72c515cffa027e681808b530cb016eea104115545ef6d5c8', 'bundled'),
   13: file('bls_midnight_2p13', 'bls_midnight_2p13', 1_573_252, 'd3324910969c4cc54143b8045b649e5c3a4bd5fb7b8f85fe1b770f640ce1c803', 'bundled'),
   14: file('bls_midnight_2p14', 'bls_midnight_2p14', 3_146_116, 'fc253016885ec830e97808c9ec920bb5cab5c21af590380a6cb5eb0538e2b244', 'hosted'),
   15: file('bls_midnight_2p15', 'bls_midnight_2p15', 6_291_844, '724c7c3d779148bb113c7ee9c034b2f27db16e6bdf315fde90105a9bad00b1de', 'hosted'),

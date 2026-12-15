@@ -5,7 +5,6 @@
         <v-avatar class="my-0" style="align-self: self-start;">
           <v-icon
             start
-            theme="dark"
             class="mr-1"
           >
             mdi-key-chain
@@ -13,7 +12,7 @@
         </v-avatar>
         <div class="py-0 g-list-content" style="align-self: self-start;">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ inAccountGroup ? $t('accounts.accountPublicKey', { index: loggedWallet?.accountIndex ?? 0 }) : $t('settings.extendedPublicKey') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ inAccountGroup ? $t('accounts.accountPublicKey', { index: loggedWallet?.accountIndex ?? 0 }) : $t('settings.extendedPublicKey') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t(publicKeyKind) }}
@@ -36,7 +35,6 @@
             overlap
           >
             <v-icon
-              theme="dark"
               class="mr-1"
             >
               mdi-key
@@ -45,7 +43,6 @@
           <v-icon
             v-else
             start
-            theme="dark"
             class="mr-1"
           >
             mdi-key
@@ -53,7 +50,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.recoveryPhrase') }}
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.recoveryPhrase') }}
               <v-tooltip location="top"  v-if="backup" content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
                   <v-icon
@@ -87,7 +84,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('security.mpcRecoveryChangeTitle') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.mpcRecoveryChangeTitle') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('security.mpcRecoveryChangeRowSubtitle') }}
@@ -105,7 +102,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('security.mpcRevealTitle') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.mpcRevealTitle') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('security.mpcRevealRowSubtitle') }}
@@ -124,7 +121,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.spendingSecuritySettings') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.spendingSecuritySettings') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.modifySpendingSecuritySettings') }}
@@ -172,16 +169,16 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">
+            <h3 style="color: var(--g-text-0); font-size: 16px;">
               {{ isPrfWallet ? $t('security.lockSettingsOnly') : $t('security.lockSettings') }}
             </h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             <template v-if="isMpcWallet || isPrfWallet">
-              {{ $t('security.unlockMethod') }}: {{ unlockMethodText }} • {{ $t('security.autoLock') }}: {{ autoLockText }}
+              {{ $t('security.lockSummary', { method: unlockMethodText, autoLock: autoLockText }) }}
             </template>
             <template v-else>
-              {{ $t('security.unlockMethod') }}: {{ unlockMethodText }} • {{ $t('security.autoLock') }}: {{ autoLockText }} • PassKey: {{ passKeyText }}
+              {{ $t('security.lockSummaryWithPassKey', { method: unlockMethodText, autoLock: autoLockText, passKey: passKeyText }) }}
             </template>
           </v-list-item-subtitle>
         </div>
@@ -199,7 +196,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('crossDevice.settings.title') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('crossDevice.settings.title') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left" :class="{ 'warning--text': remoteSigningNeedsProof }">
             {{ remoteSigningSubtitle }}
@@ -223,7 +220,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.verifyAddress') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.verifyAddress') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.verifyAddressOnDevice') }}
@@ -246,7 +243,7 @@
           </v-avatar>
           <div class="py-0 g-list-content">
             <v-list-item-title class="text-left">
-              <h3 style="color: white; font-size: 16px;">{{ $t('security.twoFactorAuth') }}</h3>
+              <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('security.twoFactorAuth') }}</h3>
             </v-list-item-title>
             <v-list-item-subtitle class="text-left">
               {{ twoFactorEnabled ? $t('security.2FAEnabled') : $t('security.2FADisabled') }}
@@ -277,7 +274,7 @@
         </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 style="color: white; font-size: 16px;">{{ $t('settings.websiteProtection') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ $t('settings.websiteProtection') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left">
             {{ $t('settings.protectAgainstMalicious') }}
@@ -288,6 +285,16 @@
         </div>
       </v-list-item>
     </v-list>
+
+    <OwnershipProofSettingsRow
+      v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
+      :key="[loggedWallet.id, loggedWallet.publicKey, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
+      :wallet-id="loggedWallet.id"
+      :account-public-key="loggedWallet.publicKey"
+      :secrets-id="secretsWalletId(loggedWallet)"
+      :prf="(managedBy ?? loggedWallet).encryptionMethod === 'prf'"
+      :wallet-name="walletDisplayName(loggedWallet, geroStore.wallets)"
+    />
 
     <!-- Verification Overlay -->
     <v-overlay
@@ -452,7 +459,7 @@
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
-import { ref, computed, onMounted, nextTick, toRefs, watch } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, nextTick, toRefs, watch } from 'vue';
 import BackupWalletDialog from '@/modules/navigation/dialogs/BackupWalletDialog.vue';
 import ChangePasswordDialog from '@/modules/dashboard/dialogs/ChangePasswordDialog.vue';
 import RemoteSigningDialog from '@/modules/dashboard/dialogs/RemoteSigningDialog.vue';
@@ -482,8 +489,13 @@ import NotificationDot from '@/shared/components/NotificationDot.vue';
 import { isFeatureNew } from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
-import { accountGroup, parentWallet, secretsWalletId } from '@/shared/utils/walletAccount';
+import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
+
+// The settings window keeps inactive tabs mounted. End the session on exit.
+defineProps<{ active?: boolean }>();
 const { t } = useTranslation();
 const backupWalletDialog = ref<boolean>(false);
 const changePasswordDialog = ref<boolean>(false);
@@ -501,6 +513,8 @@ const twoFactorDialog = ref<boolean>(false);
 // Reload trigger for LockSettingsDialog
 const lockSettingsReloadTrigger = ref<number>(0);
 
+const OwnershipProofSettingsRow = OWNERSHIP_ENABLED
+  ? defineAsyncComponent(() => import('./OwnershipProofSettingsRow.vue')) : undefined;
 const { loggedWallet, config } = toRefs(walletStore);
 
 // Security config from wallet database
@@ -581,7 +595,10 @@ const canBackup = computed(() => {
 // The public key row: a Bitcoin wallet's key is a secp256k1 BIP32 account xpub, the
 // Cardano-family chains' an Ed25519 extended key. A Midnight wallet's publicKey is a
 // JSON of its addresses, not a key, so it gets no row.
-const showsPublicKey = computed(() => loggedWallet.value?.chain !== Blockchain.MIDNIGHT);
+// The account key reaches the page from the extension's private copy after the page
+// mounts, and a watch wallet has none: the row (and its QR) waits for a key.
+const publicKeyText = computed(() => (loggedWallet.value?.publicKey ? String(loggedWallet.value.publicKey) : ''));
+const showsPublicKey = computed(() => loggedWallet.value?.chain !== Blockchain.MIDNIGHT && !!publicKeyText.value);
 const publicKeyKind = computed(() =>
   loggedWallet.value?.chain === Blockchain.BITCOIN ? 'settings.bitcoinExtendedKey' : 'settings.ed25519ExtendedKey',
 );
@@ -998,7 +1015,7 @@ const options = computed((): Partial<Options> => ({
   width: 170,
   height: 170,
   type: 'svg',
-  data: loggedWallet.value?.publicKey.toString(),
+  data: publicKeyText.value,
   image: qrLogo.value,
   margin: 2,
   qrOptions: {
@@ -1013,7 +1030,7 @@ const options = computed((): Partial<Options> => ({
     crossOrigin: 'anonymous',
   },
   backgroundOptions: {
-    color: '#ffffff',
+    color: '#ffffff', // theme-invariant: scanners need the QR on white
   },
   cornersSquareOptions: {
     type: 'extra-rounded',
@@ -1022,14 +1039,22 @@ const options = computed((): Partial<Options> => ({
     type: 'dot',
   },
 }));
-let qrCode: QRCodeStyling;
+let qrCode: QRCodeStyling | null = null;
+let qrHost: HTMLElement | null = null;
+
+// Draw the QR once its box is on screen and a key is known, and redraw it when the
+// key changes (it arrives after mount, or the row was re-created).
+watch([qrCodeRef, options], ([el]) => {
+  if (!el || !publicKeyText.value) return;
+  if (!qrCode) qrCode = new QRCodeStyling(options.value);
+  else qrCode.update(options.value);
+  if (qrHost !== el) {
+    qrCode.append(el);
+    qrHost = el;
+  }
+}, { flush: 'post', immediate: true });
 
 onMounted(async () => {
-  qrCode = new QRCodeStyling(options.value);
-  await nextTick()
-  if (qrCodeRef.value) {
-    qrCode.append(qrCodeRef.value)
-  }
 
   // Load security config
   await loadSecurityConfig();

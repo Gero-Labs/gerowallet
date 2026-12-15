@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Gero Mini</title>
+  <!-- Blocking, same-origin: sets <html data-theme> before any stylesheet applies,
+       so the first frame paints in the stored theme (src/boot/theme-boot.js). -->
+  <script src="/boot/theme-boot.js"></script>
   <!-- Establish the native cascade before any bundled component stylesheet.
        The wallet must not depend on the swap widget to declare this order. -->
   <link rel="stylesheet" href="../shared/styles/vuetify-layers.css?no-inline" media="all" />

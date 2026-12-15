@@ -8,6 +8,9 @@ Thumbs.db
 # credential file types explicitly.
 *.p8
 *.mobileprovision
+# PEM keys, such as the Chrome Web Store signing key (scripts/sign-release-crx.mjs refuses to
+# write or read one inside the repository; this is the second guard).
+*.pem
 # Cloudflare token-policy artifacts (accidentally committed once; policy JSON,
 # not a secret, but infra config doesn't belong in the wallet repo).
 .cloudflare_api

@@ -3,11 +3,15 @@ import { isDev, log, r } from './utils';
 import type PkgType from '../package.json';
 import type { Manifest } from 'webextension-polyfill';
 import dotenv from 'dotenv';
+import { ownershipBuildEnv } from './ownership-build.mjs';
+import { DEFAULT_LOCALE, writeLocales } from './store-listing.mjs';
 import path from 'node:path'
 
 dotenv.config({
   path: path.resolve(process.cwd(), `.env.${process.env['NODE_ENV']}`)
 })
+
+const ownership = ownershipBuildEnv(process.env);
 
 interface ManifestWithOAuth2 extends Manifest.WebExtensionManifest {
   oauth2?: {
@@ -58,8 +62,12 @@ function buildCSP(dev: boolean): string {
     'https://analytics-snekfun.splash.trade',
     'https://www.googleapis.com',
     'https://api.handle.me/',
+    // Bring cashback: bringweb3.io is moving to bring.network; both are allowed
+    // until the old domain is retired.
     'https://media.bringweb3.io/',
     'https://api.bringweb3.io/',
+    'https://media.bring.network/',
+    'https://api.bring.network/',
     'https://api.cardanoshield.com/api/',
     // Strike Finance (perpetuals)
     'https://api.strikefinance.org',
@@ -160,6 +168,7 @@ function buildCSP(dev: boolean): string {
     'https://zione.com/',
     'https://forms.zohopublic.eu/',
     'https://*.bringweb3.io/',
+    'https://*.bring.network/',
   ];
 
   const mediaSrc = [
@@ -185,16 +194,23 @@ function buildCSP(dev: boolean): string {
   ].join('; ');
 }
 
-async function getManifest() {
-  const pkg = await fs.readJSON(r('package.json')) as typeof PkgType
-
+function getManifest(pkg: typeof PkgType) {
   // update this file to update this manifest.json
   // can also be conditional based on your need
   const manifest: ManifestWithOAuth2 = {
     manifest_version: 3,
-    name: (pkg.displayName || pkg.name) + (isBeta ? ' (Beta)' : '') ,
+    // Isolation affects every extension page. Opt in only for builds that
+    // have been tested with cross-origin embeds and sign-in popups.
+    ...(ownership.VITE_OWNERSHIP_ENABLED === 'true' && ownership.VITE_OWNERSHIP_PARALLEL === '1' ? {
+      cross_origin_embedder_policy: { value: 'require-corp' as const },
+      cross_origin_opener_policy: { value: 'same-origin' as const },
+    } : {}),
+    // Name and summary come from _locales (scripts/store-listing.mjs), so the
+    // store listing can be translated.
+    name: isBeta ? '__MSG_extNameBeta__' : '__MSG_extName__',
     version: pkg.version,
-    description: pkg.description,
+    description: '__MSG_extDescription__',
+    default_locale: DEFAULT_LOCALE,
     // Include key only when set — Chrome rejects an empty key.
     ...(key ? { key } : {}),
     // options_ui: {
@@ -212,7 +228,7 @@ async function getManifest() {
         48: "public/logo48.png",
         128: "public/logo128.png"
       },
-      default_title: "Gero Dashboard | A Multi-chain Light Wallet Merging Web2 and Web3"
+      default_title: isBeta ? '__MSG_extNameBeta__' : '__MSG_extName__'
     },
     // Omit oauth2 unless GOOGLE_CLIENT_ID is set — Chrome rejects an empty client_id.
     ...(client_id
@@ -255,14 +271,7 @@ async function getManifest() {
       // document (src/chains/midnight/midnightDeviceProver.ts).
       'offscreen',
     ],
-    // Gero Prover, the desktop helper that makes Midnight proofs natively on this
-    // computer (src/chains/midnight/midnightHelperProver.ts), is reached over Chrome
-    // native messaging. OPTIONAL on purpose: adding a required permission that has a
-    // warning disables the extension for every installed user until they accept it,
-    // while an optional one changes nothing until the user asks for it. It is
-    // requested from the Proof server page (a click), only with the default-off
-    // isGeroProverEnabled flag on. The helper's own host manifest names this
-    // extension's id as its only allowed caller.
+    // Only the separate Midnight proof server can request native messaging.
     optional_permissions: ['nativeMessaging'],
     // The MoonPay frame-header rule is a SESSION rule scoped to frames this
     // extension initiates (src/chrome/moonpayFrameRule.ts), not a static ruleset:
@@ -328,8 +337,9 @@ async function getManifest() {
 }
 
 export async function writeManifest() {
-  await fs.writeJSON(r('extension/manifest.json'), await getManifest(), { spaces: 2 })
-  log('PRE', 'write manifest.json')
+  await fs.writeJSON(r('extension/manifest.json'), getManifest(await fs.readJSON(r('package.json')) as typeof PkgType), { spaces: 2 })
+  await writeLocales(r('extension'))
+  log('PRE', 'write manifest.json and _locales')
 }
 
 writeManifest()

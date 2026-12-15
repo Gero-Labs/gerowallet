@@ -30,7 +30,39 @@ type StoreSubscribeMessage = {
   storeName: string;
 };
 
-type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage;
+/** The worker's answer to a subscription. */
+type StoreSubscribedMessage = {
+  type: 'STORE_SUBSCRIBED';
+  storeName: string;
+};
+
+/**
+ * Part of the worker's startup snapshot: bulk fields the page reads from the store cache (IndexedDB)
+ * instead of the port, each with the fingerprint of the cached copy the worker holds (storeMessagingBg.ts).
+ */
+type StoreRefsMessage = {
+  type: 'STORE_REFS';
+  storeName: string;
+  refs: Record<string, string>;
+};
+
+/** Ask the worker for fields the page could not read from the store cache. */
+type StoreFetchMessage = {
+  type: 'STORE_FETCH';
+  storeName: string;
+  fields: string[];
+};
+
+type Message = StoreUpdateMessage | StoreUpdateChunkMessage | StoreSubscribeMessage | StoreSubscribedMessage | StoreRefsMessage | StoreFetchMessage;
+
+/**
+ * How long a page waits, after subscribing, for anything at all on its port. The worker answers every
+ * subscription at once. Its port listeners are added after the worker bundle's first top-level await,
+ * so a page that connects while the worker is still starting can get a port that never reaches them:
+ * it is not closed, and nothing ever arrives on it. Without this the page then never received another
+ * store update until it was reloaded (seen on preprod: a vault screen that stopped following blocks).
+ */
+export const SUBSCRIBE_ACK_MS = 4000;
 
 type ChunkBuffer = {
   storeName: string;
@@ -40,10 +72,12 @@ type ChunkBuffer = {
 };
 
 type StoreSubscriber = (updates: Record<string, unknown>) => void;
+type StoreRefsHandler = (refs: Record<string, string>) => void;
 
-class StoreMessagingService {
+export class StoreMessagingService {
   private port: chrome.runtime.Port | null = null;
   private subscribers = new Map<string, Set<StoreSubscriber>>();
+  private refsHandlers = new Map<string, StoreRefsHandler>();
   private subscribedStores = new Set<string>(); // Track which stores we're subscribed to
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
@@ -51,6 +85,9 @@ class StoreMessagingService {
   private reconnectTimeouts = new Set<NodeJS.Timeout>(); // Track reconnect timeouts
   private chunkBuffers = new Map<string, ChunkBuffer>();
   private destroyed = false;
+  /** Ports something arrived on: the worker's handler has them. */
+  private heard = new WeakSet<chrome.runtime.Port>();
+  private ackTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     // Auto-initialize on construction - don't await to avoid blocking
@@ -101,6 +138,7 @@ class StoreMessagingService {
 
         // Handle incoming messages
         port.onMessage.addListener((message: Message) => {
+          this.heard.add(port);
           if (this.port === port && !this.destroyed) this.handleMessage(message);
         });
 
@@ -181,6 +219,13 @@ class StoreMessagingService {
       case 'STORE_UPDATE_CHUNK':
         this.handleChunk(message);
         break;
+      case 'STORE_REFS':
+        try {
+          this.refsHandlers.get(message.storeName)?.(message.refs);
+        } catch (error) {
+          console.error(`Error in store refs handler for ${message.storeName}:`, error);
+        }
+        break;
     }
   }
 
@@ -236,28 +281,42 @@ class StoreMessagingService {
   /**
    * Subscribe to store updates (browser context)
    */
-  public subscribe(storeName: string, callback: StoreSubscriber): () => void {
+  /**
+   * `onRefs` is for the store that owns the bulk fields: it is handed the fields a snapshot names
+   * instead of sending (STORE_REFS) and reads them from its own cache. One per store.
+   */
+  public subscribe(storeName: string, callback: StoreSubscriber, options: { onRefs?: StoreRefsHandler } = {}): () => void {
+    const { onRefs } = options;
+    if (onRefs) this.refsHandlers.set(storeName, onRefs);
     // Add to local subscribers
     if (!this.subscribers.has(storeName)) {
       this.subscribers.set(storeName, new Set());
     }
     this.subscribers.get(storeName)!.add(callback);
 
+    // Once per store and port. Each STORE_SUBSCRIBE makes the worker send its whole startup
+    // snapshot again, so a second subscriber in the same page (card.ts used to add one to
+    // walletStore) cost every page a second full copy of the store. A later subscriber hears
+    // the updates from here on; the current state is in the store it mirrors.
+    const alreadySubscribed = this.subscribedStores.has(storeName);
     // Track subscribed stores for reconnection
     this.subscribedStores.add(storeName);
 
-    // Notify background that we're interested in this store (non-blocking)
-    const subscribeTimeoutId = setTimeout(() => {
-      this.reconnectTimeouts.delete(subscribeTimeoutId);
-      this.sendMessage({
-        type: 'STORE_SUBSCRIBE',
-        storeName
-      });
-    }, 0);
-    this.reconnectTimeouts.add(subscribeTimeoutId);
+    if (!alreadySubscribed) {
+      // Notify background that we're interested in this store (non-blocking)
+      const subscribeTimeoutId = setTimeout(() => {
+        this.reconnectTimeouts.delete(subscribeTimeoutId);
+        this.sendMessage({
+          type: 'STORE_SUBSCRIBE',
+          storeName
+        });
+      }, 0);
+      this.reconnectTimeouts.add(subscribeTimeoutId);
+    }
 
     // Return unsubscribe function
     return () => {
+      if (onRefs && this.refsHandlers.get(storeName) === onRefs) this.refsHandlers.delete(storeName);
       const storeSubscribers = this.subscribers.get(storeName);
       if (storeSubscribers) {
         storeSubscribers.delete(callback);
@@ -269,6 +328,11 @@ class StoreMessagingService {
     };
   }
 
+  /** Ask the worker for the current value of `fields`; the answer arrives as an ordinary update. */
+  public fetchFields(storeName: string, fields: string[]): void {
+    if (fields.length > 0) this.sendMessage({ type: 'STORE_FETCH', storeName, fields });
+  }
+
   /**
    * Send message through port
    */
@@ -276,6 +340,7 @@ class StoreMessagingService {
     if (this.port) {
       try {
         this.port.postMessage(message);
+        if (message.type === 'STORE_SUBSCRIBE') this.expectAnswer(this.port);
       } catch (error) {
         console.error('Failed to send message through port:', error);
         // Attempt to reconnect
@@ -283,6 +348,27 @@ class StoreMessagingService {
         this.scheduleReconnect();
       }
     }
+  }
+
+  /**
+   * After a subscription: if nothing arrives on `port` within `SUBSCRIBE_ACK_MS`, the port never
+   * reached the worker's handler. It is dropped and the page connects again.
+   */
+  private expectAnswer(port: chrome.runtime.Port): void {
+    if (this.heard.has(port) || this.ackTimer) return;
+    this.ackTimer = setTimeout(() => {
+      this.ackTimer = null;
+      if (this.destroyed || this.port !== port || this.heard.has(port)) return;
+      debugLog('📡 Store messaging port never answered; connecting again');
+      this.port = null;
+      this.chunkBuffers.clear();
+      try {
+        port.disconnect();
+      } catch {
+        // Already gone.
+      }
+      this.scheduleReconnect();
+    }, SUBSCRIBE_ACK_MS);
   }
 
   /**
@@ -310,6 +396,8 @@ class StoreMessagingService {
     // Clear all reconnect timeouts
     this.reconnectTimeouts.forEach(timeoutId => clearTimeout(timeoutId));
     this.reconnectTimeouts.clear();
+    if (this.ackTimer) clearTimeout(this.ackTimer);
+    this.ackTimer = null;
 
     // Disconnect port if connected
     if (this.port) {
@@ -323,6 +411,7 @@ class StoreMessagingService {
 
     // Clear all subscribers
     this.subscribers.clear();
+    this.refsHandlers.clear();
     this.subscribedStores.clear();
     this.chunkBuffers.clear();
 

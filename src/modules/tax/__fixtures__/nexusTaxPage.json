@@ -1,0 +1,169 @@
+{
+  "events": [
+    {
+      "id": "reward:stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:556:member:0f292fcaa02b8b2f9b3c8f9fd8e0bb21abedb692a6d5058df3ef2735",
+      "wallet": "stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "network": "cardano-mainnet",
+      "txHash": null,
+      "blockTime": "2025-04-11T21:44:51Z",
+      "blockTimeUnix": 1744407891,
+      "slot": 152841600,
+      "epoch": 558,
+      "type": "REWARD",
+      "role": "main",
+      "legs": [
+        {
+          "direction": "in",
+          "unit": "lovelace",
+          "ticker": "ADA",
+          "decimals": 6,
+          "quantityRaw": "6410221",
+          "quantity": "6.410221",
+          "valueAda": "6.410221",
+          "valueFiat": "3.4294682350000000000000000000000000",
+          "priceQuality": "ADA",
+          "priceTime": "2025-04-11T21:00:00Z"
+        }
+      ],
+      "reward": {
+        "earnedEpoch": 556,
+        "spendableEpoch": 558,
+        "rewardType": "member",
+        "poolId": "0f292fcaa02b8b2f9b3c8f9fd8e0bb21abedb692a6d5058df3ef2735"
+      },
+      "flags": [],
+      "classifierVersion": 2
+    },
+    {
+      "id": "reward:stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:556:refund:-:558",
+      "wallet": "stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "network": "cardano-mainnet",
+      "txHash": null,
+      "blockTime": "2025-04-11T21:44:51Z",
+      "blockTimeUnix": 1744407891,
+      "slot": 152841600,
+      "epoch": 558,
+      "type": "DEPOSIT_REFUND",
+      "role": "main",
+      "legs": [
+        {
+          "direction": "in",
+          "unit": "lovelace",
+          "ticker": "ADA",
+          "decimals": 6,
+          "quantityRaw": "2000000",
+          "quantity": "2.000000",
+          "valueAda": "2.000000",
+          "valueFiat": null,
+          "priceQuality": "NO_PRICE",
+          "priceTime": null
+        }
+      ],
+      "reward": {
+        "earnedEpoch": 556,
+        "spendableEpoch": 558,
+        "rewardType": "refund",
+        "poolId": null
+      },
+      "flags": [],
+      "classifierVersion": 2
+    },
+    {
+      "id": "1111111111111111111111111111111111111111111111111111111111111111:stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:main",
+      "wallet": "stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "network": "cardano-mainnet",
+      "txHash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "blockTime": "2025-05-02T13:31:07Z",
+      "blockTimeUnix": 1746192667,
+      "slot": 154626376,
+      "epoch": 562,
+      "type": "TRADE",
+      "role": "main",
+      "legs": [
+        {
+          "direction": "out",
+          "unit": "lovelace",
+          "ticker": "ADA",
+          "decimals": 6,
+          "quantityRaw": "100000000",
+          "quantity": "100.000000",
+          "valueAda": "100.000000",
+          "valueFiat": "53.10",
+          "priceQuality": "ADA",
+          "priceTime": "2025-05-02T13:00:00Z"
+        },
+        {
+          "direction": "in",
+          "unit": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0425443",
+          "ticker": "BTC",
+          "decimals": 38,
+          "quantityRaw": "12345",
+          "quantity": "0.00000000000000000000000000000000012345",
+          "valueAda": null,
+          "valueFiat": null,
+          "priceQuality": "NO_PRICE",
+          "priceTime": null
+        }
+      ],
+      "trade": {
+        "tradeKind": "DIRECT_SWAP",
+        "venues": ["Minswap", "Splash (v2) + router", "Spectrum"],
+        "tradePriceAda": null
+      },
+      "flags": ["LIKELY_SWAP_UNCLASSIFIED"],
+      "classifierVersion": 2
+    },
+    {
+      "id": "2222222222222222222222222222222222222222222222222222222222222222:stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:main",
+      "wallet": "stake17xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "network": "cardano-mainnet",
+      "txHash": "2222222222222222222222222222222222222222222222222222222222222222",
+      "blockTime": "2025-06-18T10:20:00Z",
+      "blockTimeUnix": 1750242000,
+      "slot": 158675709,
+      "epoch": 571,
+      "type": "RECEIVE",
+      "role": "main",
+      "legs": [
+        {
+          "direction": "in",
+          "unit": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+          "ticker": null,
+          "decimals": null,
+          "quantityRaw": "1",
+          "quantity": "1",
+          "valueAda": null,
+          "valueFiat": null,
+          "priceQuality": "NO_PRICE",
+          "priceTime": null
+        }
+      ],
+      "flags": [],
+      "classifierVersion": 2
+    }
+  ],
+  "nextCursor": null,
+  "currency": "GBP",
+  "window": {
+    "from": "2025-04-05T23:00:00Z",
+    "toExclusive": "2026-04-05T23:00:00Z",
+    "timezone": "Europe/London"
+  },
+  "coverage": {
+    "counts": {
+      "NO_PRICE": 3,
+      "STALE_PRICE": 0,
+      "UNCLASSIFIED": 0,
+      "LIKELY_SWAP_UNCLASSIFIED": 1,
+      "UNLINKED_ORDER": 0,
+      "MULTI_TOKEN_TX": 0,
+      "SHARED_FEE_TX": 0
+    },
+    "excludes": [
+      { "code": "PRE_2025_TOKEN_TO_TOKEN", "note": "Before 2025-01-01, swaps of one token for another are not classified as trades." },
+      { "code": "LIQUIDITY_NFT_LENDING", "note": "Liquidity positions, NFT sales and lending are not classified." }
+    ]
+  },
+  "classifierVersion": 2,
+  "computedAt": "2026-12-03T15:58:12.480Z"
+}

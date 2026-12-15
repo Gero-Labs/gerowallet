@@ -15,15 +15,33 @@ import { ref, computed } from 'vue';
 // Share the version used by the UI footer and extension manifest.
 import { version as currentAppVersion } from '../../../package.json';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { walletStore } from '@/stores/walletStore';
+import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
+import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // Feature definitions - add new features here
 export interface FeatureDefinition {
   id: string;           // Unique feature ID (e.g., 'settings.security.passKey' or 'navigation.governance')
-  version: string;      // Version when feature was added
+  version: string;      // Version when feature was added, or NEXT_RELEASE until a release ships it
   path: string[];       // Path hierarchy (e.g., ['settings', 'security', 'passKey'] or ['navigation', 'governance'])
   // Optional gate: a feature hidden behind a flag only counts as new while the flag is on
   isEnabled?: () => boolean;
 }
+
+/**
+ * The version of a feature merged since the last release. Which release ships it is not
+ * known when it merges, and a marker shows only in the release whose version it names: the
+ * first run of any other version marks the feature seen for good. So a feature with this
+ * version is new in every build, until the release that ships it writes its own version in
+ * its place. useFeatureNotifications.unreleased.spec.ts fails at the version bump until
+ * that is done.
+ */
+export const NEXT_RELEASE = 'next';
+/**
+ * The release the NEXT_RELEASE features were merged after: package.json's version until the
+ * next one is cut. Set it to the current release when adding the first feature after one.
+ */
+export const LAST_RELEASE = '2.8.2';
 
 // Define all trackable features
 const FEATURE_DEFINITIONS: FeatureDefinition[] = [
@@ -44,6 +62,12 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     id: 'settings.profile.spanishLanguage',
     version: '2.7.2',
     path: ['settings', 'profile', 'spanishLanguage']
+  },
+  // Settings > Profile > Japanese Language (merged after 2.8.2, ships in 2.8.3)
+  {
+    id: 'settings.profile.japaneseLanguage',
+    version: '2.8.3',
+    path: ['settings', 'profile', 'japaneseLanguage']
   },
   // Navigation > Governance (the governance hub and its submenu)
   {
@@ -100,8 +124,26 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     path: ['settings', 'advanced', 'submitApi'],
     isEnabled: () => featureFlagsStore.isSubmitApiEnabled()
   },
+  // Settings > Security > Wallet ownership proof (beta). New only where the row is shown:
+  // a build that has the check, and a wallet that can run it.
+  {
+    id: 'settings.security.ownershipProof',
+    version: '2.8.2',
+    path: ['settings', 'security', 'ownershipProof'],
+    isEnabled: () => OWNERSHIP_ENABLED && isOwnershipWallet(walletStore.loggedWallet)
+  },
   // Add more features here as needed
 ];
+
+/** A feature this build introduces: the only kind that can carry a "new" marker. */
+function shipsInThisBuild(feature: FeatureDefinition): boolean {
+  return feature.version === currentAppVersion || feature.version === NEXT_RELEASE;
+}
+
+/** The features still waiting for a release to give them its version. */
+export function unreleasedFeatureIds(): string[] {
+  return FEATURE_DEFINITIONS.filter(feature => feature.version === NEXT_RELEASE).map(feature => feature.id);
+}
 
 // Storage key for persisting seen features
 const STORAGE_KEY = 'gero_feature_notifications';
@@ -130,7 +172,7 @@ function loadSeenFeatures(): Record<string, boolean> {
 
     // Auto-mark features from older versions as seen (only current-version features should show as new)
     for (const feature of FEATURE_DEFINITIONS) {
-      if (feature.version !== currentAppVersion && !seen[feature.id]) {
+      if (!shipsInThisBuild(feature) && !seen[feature.id]) {
         seen[feature.id] = true;
       }
     }
@@ -169,10 +211,10 @@ export function isFeatureNew(featureId: string): boolean {
   if (!feature) return false;
 
   // Feature is new only if:
-  // 1. It was added in the current version
+  // 1. It was added in the current version (or since the last release)
   // 2. It hasn't been marked as seen
   // 3. It is enabled (if isEnabled gate exists)
-  if (feature.version !== currentAppVersion) return false;
+  if (!shipsInThisBuild(feature)) return false;
   if (feature.isEnabled && !feature.isEnabled()) return false;
   return !seenFeatures.value[featureId];
 }
