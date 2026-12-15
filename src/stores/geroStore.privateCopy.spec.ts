@@ -228,27 +228,30 @@ describe('geroStore private copy of the wallet list', () => {
     worker.default.setWallets({ 2: { ...HARDWARE } } as never);
     await vi.advanceTimersByTimeAsync(0);
 
-    env.hangPrivateReads = true;
-    const { geroStore, hydrateGeroStore, OWN_WALLETS_READ_TIMEOUT_MS } = await load('browser');
-    vi.useRealTimers();
-    // The handler this page's store gave the port. The mock is shared by every page this file
-    // loads, so it is the newest subscription: the only one when this test runs alone, the last
-    // one after any others, in whatever order they ran.
+    // Only consider subscriptions made by this page.
     const { default: storeMessaging } = await import('@/services/storeMessaging.service');
-    const subscribed = vi.mocked(storeMessaging.subscribe).mock.calls.filter(([name]) => name === 'geroStore').at(-1);
-    const deliver = subscribed![1] as (updates: Record<string, unknown>) => void;
+    const subscribe = vi.mocked(storeMessaging.subscribe);
+    subscribe.mockClear();
+    env.hangPrivateReads = true;
+    const { geroStore, hydrateGeroStore } = await load('browser');
+    vi.useRealTimers();
+    const subscriptions = subscribe.mock.calls.filter(([name]) => name === 'geroStore');
+    expect(subscriptions).toHaveLength(1);
+    const deliver = subscriptions[0]![1] as (updates: Record<string, unknown>) => void;
 
-    await new Promise((resolve) => setTimeout(resolve, OWN_WALLETS_READ_TIMEOUT_MS + 50));
     await hydrateGeroStore();
+    expect(env.hungReads).toHaveLength(1);
+    expect(env.privateData.get(OWN_WALLETS_KEY)).toEqual({ 2: HARDWARE });
     expect(Object.keys(geroStore.wallets)).toEqual(['2']);
+    expect(geroStore.wallets[2]?.publicKey).toBeUndefined();
 
     // The worker's current list arrives: the hardware wallet was removed, a software one added.
     deliver({ wallets: { 1: { ...SOFTWARE } } });
     expect(Object.keys(geroStore.wallets)).toEqual(['1']);
 
-    // The stale private read lands after it and changes nothing.
-    env.hungReads.splice(0).forEach((answer) => answer());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Release the stale read and let its promise callbacks finish before checking the list.
+    env.hungReads.shift()!();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     expect(Object.keys(geroStore.wallets)).toEqual(['1']);
     expect(geroStore.wallets[1]?.publicKey).toBe('xpub-real');
   });
