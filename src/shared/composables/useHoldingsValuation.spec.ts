@@ -5,10 +5,8 @@
 // alongside spendable holdings. This is the layer between "the background has the
 // data" and "the user sees it", and it had no coverage.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Cardano } from '@cardano-sdk/core';
 
-vi.mock('@/chrome/serialization', () => ({
-  getBalance: () => ({ coin: () => '0' }),
-}));
 const market = vi.hoisted(() => ({ tokens: [] as Array<Record<string, unknown>> }));
 vi.mock('@/modules/market/composables/useMarketData', () => ({
   useMarketData: () => ({
@@ -31,6 +29,7 @@ vi.mock('@/stores/coinGeckoStore', () => ({ coinGeckoStore: { cache: {} } }));
 vi.mock('@/stores/tokenMetadataStore', () => ({ tokenMetadataStore: { tokens: {} } }));
 
 import { walletStore } from '@/stores/walletStore';
+import { priceStore } from '@/stores/priceStore';
 import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { useHoldingsValuation } from './useHoldingsValuation';
 import { REALFI_ASSETS } from '@/modules/realfi/assets';
@@ -52,6 +51,71 @@ function resetStore() {
   tokenMetadataStore.tokens = {};
   market.tokens = [];
 }
+
+describe('Mini Gero portfolio during a worker restart', () => {
+  beforeEach(() => {
+    resetStore();
+    market.tokens = [{ unit: 'lovelace', price: 0.5 }];
+    walletStore.tokens = { lovelace: {
+      unit: 'lovelace', quantity: '2916623695', metadata: { decimals: 6 },
+    } };
+  });
+
+  it('uses the market quote consistently even when the price store has a different tick', () => {
+    const { totals, nativePriceUsd, holdings } = useHoldingsValuation();
+    expect(nativePriceUsd.value).toBe(0.5);
+    expect(holdings.value[0].price).toBe(0.5);
+    expect(totals.value.ada).toBeCloseTo(2916.623695, 6);
+    expect(totals.value.usd).toBeCloseTo(2916.623695 * 0.5, 6);
+  });
+
+  it('keeps the available amount when the price store is reconnecting', () => {
+    const previous = priceStore.adaUsd;
+    try {
+      priceStore.adaUsd = null;
+      const { totals } = useHoldingsValuation();
+      expect(totals.value.ada).toBeCloseTo(2916.623695, 6);
+      expect(totals.value.usd).toBeCloseTo(2916.623695 * 0.5, 6);
+    } finally {
+      priceStore.adaUsd = previous;
+    }
+  });
+
+  it('matches the token row before and after the raw token cache arrives, excluding collateral once', () => {
+    const output = (index: number, coins: bigint) => [
+      { txId: 'a'.repeat(64), index }, { value: { coins } },
+    ] as Cardano.Utxo;
+    const reserve = output(0, 10_000_000n);
+    walletStore.utxos = [reserve, output(1, 2_916_623_695n)];
+    walletStore.collateral = reserve;
+    walletStore.tokens = {};
+    const { totals, holdings } = useHoldingsValuation();
+    expect(totals.value.ada).toBeCloseTo(2916.623695, 6);
+    const raw = { unit: 'lovelace', quantity: '2926623695', metadata: { decimals: 6 } };
+    walletStore.tokens = { lovelace: raw };
+    expect(holdings.value.filter(row => row.unit === 'lovelace')).toHaveLength(1);
+    expect(totals.value.ada).toBeCloseTo(2916.623695, 6);
+    expect(raw.quantity).toBe('2926623695');
+    walletStore.collateral = null;
+    expect(totals.value.ada).toBeCloseTo(2926.623695, 6);
+  });
+
+  it('retains ADA without quotes, including deposits once, and clears it on a wallet switch', () => {
+    const previous = priceStore.adaUsd;
+    try {
+      market.tokens = [];
+      priceStore.adaUsd = null;
+      walletStore.programmableLockedLovelace = '2000000';
+      const { totals } = useHoldingsValuation();
+      expect(totals.value.ada).toBeCloseTo(2918.623695, 6);
+      walletStore.tokens = {};
+      walletStore.programmableLockedLovelace = '0';
+      expect(totals.value.ada).toBe(0);
+    } finally {
+      priceStore.adaUsd = previous;
+    }
+  });
+});
 
 describe('useHoldingsValuation — CIP-113 holdings', () => {
   beforeEach(resetStore);
