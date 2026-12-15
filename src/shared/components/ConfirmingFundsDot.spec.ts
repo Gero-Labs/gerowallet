@@ -64,13 +64,14 @@ describe('ConfirmingFundsDot', () => {
     expect(dot.text()).toBe('');
   });
 
-  it('explains itself where there is no status tooltip beside it', () => {
+  it('explains itself in one short line where there is no status tooltip beside it', () => {
     walletStore.unconfirmedFunds = confirming();
     const wrapper = render({ explains: true });
     const target = wrapper.find('.confirming-funds__target');
     expect(target.attributes('tabindex')).toBe('0');
     expect(target.attributes('aria-label')).toMatch(/^wallet\.unconfirmedFunds\.confirmingHint\|\S*2\.5/);
-    expect(wrapper.find('[data-test="confirming-dot-hint"]').text()).toBe(target.attributes('aria-label'));
+    // The tooltip is the short line; the whole sentence is the accessible name.
+    expect(wrapper.find('[data-test="confirming-dot-label"]').text()).toMatch(/^wallet\.unconfirmedFunds\.confirming\|\S*2\.5/);
   });
 });
 
