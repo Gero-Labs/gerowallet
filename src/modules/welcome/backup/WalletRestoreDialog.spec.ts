@@ -61,6 +61,22 @@ beforeEach(() => {
   ui = render();
 });
 describe('Wallet restore dialog', () => {
+  it.each([
+    [['duplicate'], 'walletImport.singleDuplicate'],
+    [['duplicate', 'duplicate'], 'walletImport.allDuplicates'],
+    [['softwareOnly', 'softwareOnly'], 'walletImport.noHardware'],
+    [['duplicate', 'softwareOnly'], 'walletImport.none'],
+    [['repeated', 'watch'], 'walletImport.none'],
+  ] as const)('explains why %j cannot be added without mislabeling other wallets', async (issues, message) => {
+    open.mockResolvedValueOnce({
+      choices: issues.map((issue, index) => ({ index, name: 'Wallet ' + index, accounts: [], issue })),
+    });
+    await openFile();
+    expect(ui.get('aside').text()).toBe(message);
+    expect(ui.findAll('.restore-choice:disabled')).toHaveLength(issues.length);
+    if (issues.some(issue => issue === 'duplicate')) expect(ui.text()).toContain('walletImport.duplicate');
+    expect(ui.get('.restore-next').attributes('disabled')).toBeDefined();
+  });
   it('counts only eligible choices, displays account names and supports Back and Cancel', async () => {
     await openFile();
     expect(stage()).toBe('pick');

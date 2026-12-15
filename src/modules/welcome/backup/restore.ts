@@ -172,6 +172,7 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     const root = rows[0];
     const hardware = issue === 'hardware' && isHardwareWallet(root);
     if (hardware) issue = undefined;
+    if (issue === 'softwareOnly' && findDuplicateWallet(root, existing)) issue = 'duplicate';
     issue ??= conflict(rows, existing, databases);
     if (hardware && !issue) {
       if (rows.some(row => findDuplicateWallet(row, seenDevices))) issue = 'repeated';

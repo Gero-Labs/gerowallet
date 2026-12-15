@@ -387,6 +387,23 @@ describe('Hardware wallet restoration with simulated devices', () => {
   beforeEach(() => {
     vi.spyOn(flags, 'isMultiAccountEnabled').mockReturnValue(true);
   });
+  it('recognizes an existing Eternl software wallet by its validated account zero and network only', async () => {
+    const file = fromEternl('mnemonic');
+    const table = (await getDb()).table('wallets');
+    await table.add({ ...cardano[0], name: 'My device' }); // Same name and key, different network.
+    await table.add({ ...ledgerRows()[1], id: 301, name: 'My device' }); // Only a nonzero account matches.
+    const skipped = await open(file);
+    expect(skipped.choices[0].issue).toBe('softwareOnly');
+    await expect(skipped.verify(0, password)).rejects.toThrow();
+    await table.add({ ...cardano[0], id: 302, name: 'Renamed', network: Network.MAINNET });
+    const existing = await open(file);
+    expect(existing.choices.map(row => row.issue)).toEqual(['duplicate', 'softwareOnly', 'watch']);
+    expect(JSON.stringify(existing.choices)).not.toContain('xpub1');
+    expect(() => existing.later(0)).toThrow();
+    await expect(existing.save([0])).rejects.toThrow();
+    expect((await open(fromEternl('mnemonic', true))).choices[0].issue).toBe('softwareOnly');
+    expect(await table.count()).toBe(3);
+  });
   it('matches every Ledger account before saving, with no path, partial account or password fallback', async () => {
     const r = await open(pack(ledgerRows()));
     expect(r.choices[0]).toMatchObject({

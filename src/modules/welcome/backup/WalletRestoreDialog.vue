@@ -53,9 +53,9 @@
         <GNote v-if="pending && !choices.length && !busy && !error" tone="info" icon="mdi-clock-outline">{{
           t('reconnect.empty')
         }}</GNote>
-        <GNote v-else-if="!available.length && !busy && !error" icon="mdi-information-outline">{{
-          t('walletImport.none')
-        }}</GNote>
+        <GNote v-else-if="!available.length && !busy && !error" tone="info" role="status" icon="mdi-information-outline">
+          {{ t(emptyReason) }}
+        </GNote>
         <div class="rows">
           <div
             v-for="item of stage === 'pick' ? choices : selected"
@@ -271,6 +271,13 @@ const file = shallowRef<File>();
 const choices = shallowRef<RestoreChoice[]>([]);
 const ids = ref<number[]>([]);
 const available = computed(() => choices.value.filter(item => !item.issue));
+const emptyReason = computed(() => {
+  const rows = choices.value;
+  if (rows.length && rows.every(item => item.issue === 'duplicate'))
+    return rows.length === 1 ? 'walletImport.singleDuplicate' : 'walletImport.allDuplicates';
+  if (rows.length && rows.every(item => item.issue === 'softwareOnly')) return 'walletImport.noHardware';
+  return 'walletImport.none';
+});
 const selected = computed(() =>
   available.value
     .filter(item => ids.value.includes(item.index))

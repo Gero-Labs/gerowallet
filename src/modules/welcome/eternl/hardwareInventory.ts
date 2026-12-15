@@ -39,23 +39,29 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
     const type = devices.get(w?.signType ?? '');
     const chain = Blockchain.CARDANO;
     const name = importWalletName(source?.settings?.name) ?? (type ?? 'Eternl') + ' ' + (pos + 1);
-    const skip = (issue: Entry['issue']): Entry => ({ rows: [{ name, id: ++id, chain, network }], issue });
+    const skip = (issue: Entry['issue'], publicKey?: string): Entry => ({
+      rows: [{ name, id: ++id, chain, network, ...(publicKey ? { publicKey } : {}) }],
+      issue,
+    });
     if (!w || source?.settings?.temporaryWallet?.isTemporary) return skip('unsupported');
-    if (!type)
-      return skip(w.signType === 'mnemonic' ? 'softwareOnly' : w.signType === 'readonly' ? 'watch' : 'unsupported');
+    if (!type && w.signType !== 'mnemonic') return skip(w.signType === 'readonly' ? 'watch' : 'unsupported');
+    const invalid = type ? 'unsupported' : 'softwareOnly';
     try {
       const details = source?.accountList;
       if (
-        !details ||
+        !Array.isArray(details) ||
         !Array.isArray(w.accountList) ||
         w.accountList.length > 101 ||
         source.settings?.networkId !== doc.network
       )
-        return skip('unsupported');
+        return skip(invalid);
       const checked = previewInventory(
         { signType: w.signType, networkId: w.networkId, accounts: w.accountList, details },
         doc.network
       );
+      // Software wallets stay disabled. Only the validated public key of
+      // account zero is needed to identify an existing wallet in this profile.
+      if (!type) return skip('softwareOnly', checked.accounts.find(a => a.index === 0)?.publicKey);
       if (
         checked.route !== 'pair-device' ||
         checked.skipped.length ||
@@ -78,7 +84,7 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
         }));
       return { rows, issue: 'hardware' };
     } catch {
-      return skip('unsupported');
+      return skip(invalid);
     }
   });
 }
