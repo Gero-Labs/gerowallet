@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WalletBg } from '@/chrome/walletBg';
+import { trustingProofGate } from '@/chrome/utxoProofGate.testing';
 import { Blockchain, WalletType } from '@/models/types';
 import WalletStore from '@/stores/walletStore';
 import { decodeConfirmedTransaction } from '@/shared/utils/confirmedTransaction';
@@ -25,6 +26,8 @@ it('keeps a supplied nested payment under the child outpoint across withdrawal a
   const { parent, child, previousBlock, block } = fixture;
   const wallet = new WalletBg({ id: 959625, name: 'Musashi nested payment', chain: Blockchain.CARDANO,
     network: 'Preprod', type: WalletType.Watch, watchAddress: child.address });
+  // Isolate payment-credential filtering from proof availability on the archived network.
+  wallet.utxoProofGate = trustingProofGate();
   const db = await wallet.getDb();
   vi.spyOn(wallet.syncService, 'syncAssets').mockResolvedValue(undefined);
   vi.spyOn(wallet.api, 'getAccountInfo').mockResolvedValue({ active: false });

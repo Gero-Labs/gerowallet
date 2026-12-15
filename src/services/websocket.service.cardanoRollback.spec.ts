@@ -1,12 +1,11 @@
 import 'fake-indexeddb/auto';
 import { gzipSync } from 'node:zlib';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WalletBg } from '@/chrome/walletBg';
-import { walletDBSchema } from '@/db/schema';
-import { Blockchain, Network } from '@/models/types';
-import { SyncService } from './sync.service';
+import { UtxoProofGate } from '@/chrome/utxoProofGate';
+import { Blockchain, Network, WalletType } from '@/models/types';
+import WalletStore from '@/stores/walletStore';
 import socketService from './websocket.service';
 // Pallas 4b76c2e, test_data/dijkstra-indef-bytes2.tx. The w40a chain points and input value
 // were independently resolved in Gero-Labs/gero-sync#136 on the archived musashi-w40 explorer.
@@ -14,7 +13,7 @@ import signedHex from './__tests__/fixtures/musashi-w40a-stake.tx?raw';
 
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: { chainIdentity: null, lastMidnightTxId: null } }));
 vi.mock('@/services/crossDevice/proveProtocol', () => ({ PROVE_MESSAGE_TYPES: [] }));
-vi.mock('@/utils/debug', () => ({ debugLog: () => undefined }));
+vi.mock('@/utils/debug', () => ({ DEBUG_ENABLED: false, debugLog: () => undefined }));
 vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: vi.fn() } }));
 vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.fn() } }));
 vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
@@ -115,21 +114,22 @@ it('restores the w40a input and applies both certified outputs once on each adop
   expect(decoded.id).toBe(tx);
   const base = Cardano.Address.fromBech32(decoded.body.outputs[0].address).asBase()!;
   expect(Cardano.RewardAddress.fromCredentials(0, base.getStakeCredential()).toAddress().toBech32()).toBe(stake);
-  const db = new Dexie('test-w40a-stake-wallet');
-  db.version(1).stores(walletDBSchema);
-  const wallet = {
-    id: 1, chain: Blockchain.CARDANO, network: Network.PREPROD, stakeAddress: stake,
-    getDb: async () => db,
-    derivePaymentCredentials: () => [base.getPaymentCredential().hash],
-    programmableBaseScriptHashes: () => new Set(), listedScriptHashes: () => new Set(),
-    setListedUtxos: () => [], setProgrammableAssets: () => {}, setAssets: () => {},
-    expandCredentialsIfNeeded: () => undefined, isEnterpriseAddress: () => false,
-    getAccountInfo: WalletBg.prototype.getAccountInfo, setAccountInfo: WalletBg.prototype.setAccountInfo,
-    setAccountTransactions: WalletBg.prototype.setAccountTransactions, applyUtxos: WalletBg.prototype.applyUtxos,
-    getLastSyncInfo: WalletBg.prototype.getLastSyncInfo, setLastSyncInfo: WalletBg.prototype.setLastSyncInfo,
-  } as unknown as WalletBg;
-  const service = new SyncService(wallet);
-  wallet.syncService = service;
+  vi.stubGlobal('chrome', {
+    alarms: { getAll: (cb: (alarms: unknown[]) => void) => cb([]), clear: vi.fn(), create: vi.fn(),
+      onAlarm: { addListener: vi.fn(), removeListener: vi.fn() } },
+    storage: { local: { set: vi.fn(), get: vi.fn() } }, runtime: {},
+  });
+  WalletStore.clearForWalletSwitch();
+  const wallet = new WalletBg({
+    id: 954342, name: 'Musashi socket', chain: Blockchain.CARDANO, network: Network.PREPROD,
+    type: WalletType.Watch, watchAddress: decoded.body.outputs[0].address,
+  });
+  // With no independent proofs the reported outputs must stay pending across replays.
+  wallet.utxoProofGate = new UtxoProofGate({
+    sources: () => [], store: { load: async () => [], save: async () => {} },
+  });
+  const db = await wallet.getDb();
+  const service = wallet.syncService;
   vi.spyOn(service, 'syncAssets').mockResolvedValue(undefined);
   vi.spyOn(service, 'syncAccountRewards').mockResolvedValue(true);
   const input = { txHash: decoded.body.inputs[0].txId, txIndex: decoded.body.inputs[0].index,
@@ -154,6 +154,10 @@ it('restores the w40a input and applies both certified outputs once on each adop
       const rows = await db.table('utxos').toArray();
       expect(rows.map(row => [row.txId, row.index, row.coins, row.partition]))
         .toEqual(expected.map(row => [row.txHash, row.txIndex, row.value, 'spendable']));
+      expect(WalletStore.state.utxos).toEqual([]);
+      expect(WalletStore.state.unconfirmedFunds).toMatchObject({
+        count: expected.length, lovelace: confirmed ? adopted.toString() : input.value,
+      });
       expect(await wallet.getAccountInfo()).toMatchObject({ controlled_amount: confirmed ? adopted.toString() : input.value });
       const history = await db.table('transactions').toArray();
       expect(history).toHaveLength(confirmed ? 1 : 0);

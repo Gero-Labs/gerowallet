@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { Serialization } from '@cardano-sdk/core';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WalletBg } from '@/chrome/walletBg';
+import { trustingProofGate } from '@/chrome/utxoProofGate.testing';
 import { Blockchain, WalletType } from '@/models/types';
 import WalletStore from '@/stores/walletStore';
 import signedBytes from './__tests__/fixtures/musashi-w40a-stake.tx?raw';
@@ -25,6 +26,8 @@ it('restores the watched Musashi stake outpoints and balance after rollback, rep
   WalletStore.clearForWalletSwitch();
   const bg = new WalletBg({ id: 954341, name: 'Musashi stake', chain: Blockchain.CARDANO,
     network: 'Preprod', type: WalletType.Watch, watchAddress: fixture.address });
+  // These archived outputs are known. The live proof backend cannot resolve Musashi.
+  bg.utxoProofGate = trustingProofGate();
   const db = await bg.getDb();
   const now = vi.spyOn(Date, 'now');
   vi.spyOn(bg.syncService, 'syncAssets').mockResolvedValue(undefined);
