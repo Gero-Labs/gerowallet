@@ -36,7 +36,7 @@ describe('Mini Gero login across worker restarts', () => {
   it('closes the switcher on a fresh unlocked snapshot for the selected wallet without repeating LOGIN', async () => {
     const login = loginFromPanel(wallet);
     await Promise.resolve();
-    expect(subscribe).toHaveBeenCalledWith('walletStore', expect.any(Function));
+    expect(subscribe).toHaveBeenCalledWith('walletStore', expect.any(Function), { refresh: true });
     update({ loggedWallet: wallet });
     update({ isLocked: false });
     expect(unsubscribe).not.toHaveBeenCalled();

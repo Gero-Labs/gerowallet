@@ -4,7 +4,7 @@ import type { Wallet } from '@/models/types';
 import storeMessaging from '@/services/storeMessaging.service';
 
 // The worker may have published the switch before Chrome closed the LOGIN
-// channel. Its next subscription snapshot contains both fields together.
+// channel. Request both fields together even if the store port stayed open.
 // Partial broadcasts and the panel's pre-restart state cannot confirm a login.
 function restoredAfterRestart(walletId: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -12,7 +12,7 @@ function restoredAfterRestart(walletId: number): Promise<boolean> {
       if (!('loggedWallet' in updates && 'isLocked' in updates)) return;
       const active = updates['loggedWallet'] as { id?: number } | null;
       finish(active?.id === walletId && updates['isLocked'] === false);
-    });
+    }, { refresh: true });
     const timeout = setTimeout(() => finish(false), 5000);
 
     function finish(success: boolean) {
