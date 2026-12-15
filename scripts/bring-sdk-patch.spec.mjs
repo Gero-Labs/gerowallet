@@ -189,10 +189,13 @@ describe('patchBringSdk on the installed SDK', () => {
 });
 
 describe('helpers', () => {
-  it('accepts only https bringweb3.io origins', () => {
+  it('accepts only https bringweb3.io and bring.network origins', () => {
     expect(__geroIsBringOrigin('https://iframe.bringweb3.io')).toBe(true);
     expect(__geroIsBringOrigin('https://bringweb3.io')).toBe(true);
+    expect(__geroIsBringOrigin('https://iframe.bring.network')).toBe(true);
+    expect(__geroIsBringOrigin('https://bring.network')).toBe(true);
     for (const bad of ['http://iframe.bringweb3.io', 'https://evilbringweb3.io', 'https://bringweb3.io.evil.com',
+      'http://iframe.bring.network', 'https://evilbring.network', 'https://bring.network.evil.com', 'https://bring.networks',
       'https://iframe.bringweb3.io/path', 'null', '', undefined, 'chrome-extension://x']) {
       expect(__geroIsBringOrigin(bad)).toBe(false);
     }

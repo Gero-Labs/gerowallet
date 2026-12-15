@@ -15,8 +15,8 @@
  *      navigates the tab to any redirect URL (ACTIVATE).
  *
  * The patch posts the address only to Bring's own iframe, and only with that
- * iframe's https *.bringweb3.io origin as targetOrigin. It acts only on window
- * messages from an https *.bringweb3.io origin (Bring's iframe, or another
+ * iframe's https *.bringweb3.io or *.bring.network origin as targetOrigin. It acts
+ * only on window messages from an https *.bringweb3.io or *.bring.network origin (Bring's iframe, or another
  * wallet's Bring popup announcing an activation). OPEN_CASHBACK_PAGE opens only
  * Gero's own cashback page (deep links included) or one of Bring's own https
  * pages, and a redirect must be http(s).
@@ -43,7 +43,10 @@ export function __geroIsBringOrigin(origin) {
   try {
     const url = new URL(origin);
     if (url.protocol !== 'https:' || url.origin !== origin) return false;
-    return url.hostname === 'bringweb3.io' || url.hostname.endsWith('.bringweb3.io');
+    // Bring is moving from bringweb3.io to bring.network: both are Bring's own.
+    const host = url.hostname;
+    return host === 'bringweb3.io' || host.endsWith('.bringweb3.io')
+      || host === 'bring.network' || host.endsWith('.bring.network');
   } catch {
     return false;
   }
