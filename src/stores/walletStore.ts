@@ -161,12 +161,12 @@ export interface WalletStore {
    *  field (IndexedDB). In a context other than the worker the datum's bigints are decimal
    *  strings: read through reviveOwnListings(). */
   listedListings: OwnListing[];
-  /** Outputs reported at an own address that the worker has not yet proven exist on chain
-   *  (utxoProofGate.ts, issue 1515). Kept out of `utxos`, so out of coin selection and the
-   *  balance summed from them; their lovelace comes off the spendable `controlled_amount`.
-   *  `acceptable` is the part the user may choose to spend anyway, and `accepted` what they
-   *  did choose (those are in `utxos`, not in the counts).
-   *  Display only: the worker's partition, not this summary, is what keeps them unspent. */
+  /** What the worker's check of the reported UTxOs against the chain found (utxoProofGate.ts,
+   *  issue 1515). The counts are the outputs their own transaction contradicts: kept out of
+   *  `utxos`, so out of coin selection and the balance summed from them, and their lovelace
+   *  comes off the spendable `controlled_amount`. `confirming` names the outputs still being
+   *  checked: those ARE in `utxos`, shown and spendable, and are not in the counts.
+   *  Display only: the worker's partition, not this summary, decides what is spendable. */
   unconfirmedFunds: UnconfirmedFunds;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- config is a dynamic settings bag (~20 varied fields read/written across the app); see GeroStore.config
   config: any;
@@ -359,7 +359,7 @@ export function dappStakedLockedLovelace(): bigint {
   }
 }
 
-/** Lovelace in outputs still waiting for proof (`unconfirmedFunds`). A malformed value counts as zero. */
+/** Lovelace in the outputs left out because their own transaction contradicts the report (`unconfirmedFunds`). A malformed value counts as zero. */
 export function totalUnconfirmedLovelace(): bigint {
   try {
     return BigInt(walletStore.unconfirmedFunds?.lovelace || '0');
