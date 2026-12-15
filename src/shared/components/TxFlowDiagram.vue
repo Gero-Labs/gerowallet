@@ -71,7 +71,18 @@
         @pointerleave="pointerLeave"
         @click="box.node.kind === 'more' ? expand(box.side) : pinNode(box.node.key)"
       >
-        <div class="tx-flow__head">
+        <!-- The head is the box's keyboard route to pin it (a click anywhere on the box pins it);
+             the box itself holds the token chips, so it cannot be one button. -->
+        <div
+          class="tx-flow__head"
+          :role="box.node.kind === 'more' ? undefined : 'button'"
+          :tabindex="box.node.kind === 'more' ? undefined : 0"
+          :aria-pressed="box.node.kind === 'more' ? undefined : pinnedNode === box.node.key"
+          @focus="box.node.kind === 'more' ? undefined : focusHover($event, box.node.key)"
+          @blur="clearHover"
+          @keydown.enter.prevent="box.node.kind === 'more' ? undefined : pinNode(box.node.key)"
+          @keydown.space.prevent="box.node.kind === 'more' ? undefined : pinNode(box.node.key)"
+        >
           <span v-if="!compact" class="tx-flow__icon"><v-icon size="16">{{ KIND_ICON[box.node.kind] }}</v-icon></span>
           <span class="tx-flow__ids">
             <span class="tx-flow__label t-body-sm">
@@ -450,16 +461,24 @@ function pointerLeave(event: PointerEvent) {
   if (isMouse(event)) clearHover();
 }
 
-/** Keyboard focus traces a token; the focus a tap leaves behind does not (the tap pins it). */
-function focusTrace(event: FocusEvent, unit: string) {
+/** Whether focus came from the keyboard: the focus a tap leaves behind does not count (the tap pins). */
+function keyboardFocus(event: FocusEvent): boolean {
   const target = event.target as HTMLElement | null;
-  let visible = true;
   try {
-    visible = !target || target.matches(':focus-visible');
+    return !target || target.matches(':focus-visible');
   } catch {
-    visible = true;
+    return true;
   }
-  if (visible) traceToken(unit);
+}
+
+/** Keyboard focus traces a token. */
+function focusTrace(event: FocusEvent, unit: string) {
+  if (keyboardFocus(event)) traceToken(unit);
+}
+
+/** Keyboard focus on a box highlights it, as a mouse hover does. */
+function focusHover(event: FocusEvent, key: string) {
+  if (keyboardFocus(event)) hoverNode(key);
 }
 
 function pinNode(key: string) {
