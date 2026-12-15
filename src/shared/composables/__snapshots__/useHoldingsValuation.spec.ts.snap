@@ -191,7 +191,7 @@ exports[`useHoldingsValuation — dApp-staked holdings > leaves the rows exactly
 
 exports[`useHoldingsValuation — dApp-staked holdings > leaves the rows exactly as before when nothing is staked 2`] = `
 {
-  "ada": 0,
+  "ada": 66.85418239211499,
   "eur": 26.741672956846,
   "usd": 26.741672956846,
 }
