@@ -346,6 +346,22 @@ describe('WalletBg: spending unconfirmed funds anyway (issue 1515 override)', ()
     expect(walletStore.unconfirmedFunds).toEqual({ count: 1, lovelace: '5000000', units: [], acceptable: seen });
   });
 
+  it('keeps the choice when one report leaves the output out (a stale or partial push)', async () => {
+    const bg = bootWallet();
+    const report = utxo('8'.repeat(64), 5_000_000n);
+    const other = utxo('7'.repeat(64), 3_000_000n);
+    await bg.applyUtxos([report]);
+    await waiting();
+    await bg.spendUnconfirmed(walletStore.unconfirmedFunds.acceptable);
+    expect(refs()).toEqual(['8'.repeat(64)]);
+
+    await bg.applyUtxos([other]);
+    await vi.waitFor(() => expect(refs()).toEqual([]));
+    await bg.applyUtxos([report, other]);
+    await vi.waitFor(() => expect(refs()).toEqual(['8'.repeat(64)]));
+    expect(walletStore.unconfirmedFunds.accepted?.lovelace).toBe('5000000');
+  });
+
   it('changes nothing while the wallet is locked', async () => {
     const bg = bootWallet();
     await bg.applyUtxos([utxo('c'.repeat(64), 5_000_000n)]);

@@ -3,6 +3,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import type { TxCborSource } from '@/shared/utils/provenInputs';
 import {
   UtxoProofGate,
+  MAX_ABSENT_ACCEPTED,
   NO_UNCONFIRMED_FUNDS,
   outputDigest,
   proofRetryDelayMs,
@@ -258,7 +259,7 @@ describe('UtxoProofGate: outputs the user chose to spend before their proof', ()
     expect(gate.partition([changed])).toEqual({ proven: [], accepted: [], pending: [changed] });
   });
 
-  it('remembers the choice across a restart, and forgets outputs that left the set', async () => {
+  it('remembers the choice across a restart', async () => {
     const a = utxo('1'.repeat(64), 0, 5_000_000n);
     const b = utxo('2'.repeat(64), 0, 6_000_000n);
     const accepted = memoryStore();
@@ -268,8 +269,35 @@ describe('UtxoProofGate: outputs the user chose to spend before their proof', ()
     const second = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
     await second.ready();
     expect(refs(second.partition([a, b]).accepted)).toEqual(refs([a, b]));
-    await second.retainOnly([b]);
-    expect(accepted.entries).toEqual([`${'2'.repeat(64)}#0|${outputDigest(b[1])}`]);
+  });
+
+  // A proof lost to a stale or partial report comes back by itself; the user's choice would not.
+  it('keeps the choice for an output missing from a report, unlike a proof', async () => {
+    const a = utxo('1'.repeat(64), 0, 5_000_000n);
+    const b = utxo('2'.repeat(64), 0, 6_000_000n);
+    const accepted = memoryStore();
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await gate.accept([a, b]);
+
+    await gate.retainOnly([b]);
+    expect(accepted.entries).toHaveLength(2);
+    // The output is back in the next report: still the user's choice.
+    expect(refs(gate.partition([a, b]).accepted)).toEqual(refs([a, b]));
+  });
+
+  it('forgets the oldest choices for outputs no longer reported, past a bound', async () => {
+    const gone = Array.from({ length: MAX_ABSENT_ACCEPTED + 3 }, (_, i) =>
+      utxo(i.toString(16).padStart(64, '0'), 0, 1_000_000n));
+    const held = utxo('f'.repeat(64), 0, 2_000_000n);
+    const accepted = memoryStore();
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await gate.accept([held, ...gone]);
+
+    await gate.retainOnly([held]);
+    // The reported one is never dropped; of the others, the newest MAX_ABSENT_ACCEPTED stay.
+    expect(accepted.entries).toHaveLength(MAX_ABSENT_ACCEPTED + 1);
+    expect(gate.partition([held]).accepted).toEqual([held]);
+    expect(gate.partition(gone).accepted).toEqual(gone.slice(3));
   });
 
   it('accepts nothing it cannot read back: an unreadable store starts with no acceptances', async () => {

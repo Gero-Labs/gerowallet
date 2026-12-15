@@ -30,7 +30,9 @@ import { outputRef, proveOutputs, sameOutput, tokenEntries, type OutputRef, type
  * shows, and the chain already refuses a transaction that spends an output that does not exist.
  * An accepted output is spendable and is still proven in the background. The choice is the user's
  * alone and covers one exact report (`ref|digest`); a report its proof contradicted is never
- * accepted, and an accepted one is taken out again the moment its proof contradicts it.
+ * accepted, and an accepted one is taken out again the moment its proof contradicts it. It ends
+ * when the output is proven or contradicted, or when the user takes it back; it is not dropped
+ * because one report left the output out.
  */
 
 /** Persisted list of `ref|digest` for one wallet. */
@@ -63,6 +65,14 @@ export interface UnconfirmedFunds extends FundsSummary {
   /** Outputs the user chose to spend before their proof. They are in `utxos`, so not counted above. Absent: none. */
   accepted?: FundsSummary;
 }
+
+/**
+ * How many acceptances are kept for outputs the latest report no longer names. A proof dropped
+ * with its output comes back by itself if the output does; the user's choice would not, and one
+ * stale or partial report (a lagging server, a rollback) must not undo it. Past this bound the
+ * oldest go: the list stays small in a wallet that has spent what it accepted.
+ */
+export const MAX_ABSENT_ACCEPTED = 256;
 
 export const NO_UNCONFIRMED_FUNDS: UnconfirmedFunds = Object.freeze({ count: 0, lovelace: '0', units: [] }) as UnconfirmedFunds;
 
@@ -278,7 +288,10 @@ export class UtxoProofGate {
     return added || contradicted > 0;
   }
 
-  /** Forget proofs of outputs no longer in the wallet's set, so the store stays the set's size. */
+  /**
+   * Forget proofs of outputs no longer in the wallet's set, so the store stays the set's size.
+   * Acceptances of such outputs are kept, up to MAX_ABSENT_ACCEPTED (see there).
+   */
   async retainOnly(utxos: readonly Cardano.Utxo[]): Promise<void> {
     await this.ready();
     const keep = new Set(utxos.map((utxo) => outputRef(utxo[0])));
@@ -292,15 +305,12 @@ export class UtxoProofGate {
     for (const entry of [...this.contradicted]) {
       if (!keep.has(entry.slice(0, entry.indexOf('|')))) this.contradicted.delete(entry);
     }
-    let droppedAccepted = false;
-    for (const entry of [...this.accepted]) {
-      if (!keep.has(entry.slice(0, entry.indexOf('|')))) {
-        this.accepted.delete(entry);
-        droppedAccepted = true;
-      }
-    }
+    // Oldest first: a Set keeps insertion order, and the store is read back in saved order.
+    const absent = [...this.accepted].filter((entry) => !keep.has(entry.slice(0, entry.indexOf('|'))));
+    const surplus = absent.slice(0, Math.max(0, absent.length - MAX_ABSENT_ACCEPTED));
+    for (const entry of surplus) this.accepted.delete(entry);
     if (dropped) await this.persist();
-    if (droppedAccepted) await this.persistAccepted();
+    if (surplus.length > 0) await this.persistAccepted();
   }
 
   private async persist(): Promise<void> {
