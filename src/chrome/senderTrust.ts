@@ -84,6 +84,9 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'CIP113_PREPARE_TRANSFER',
   // Builds the one legacy-marketplace cancel the wallet will sign (NFT rescue).
   'LEGACY_LISTING_PREPARE_CANCEL',
+  // The user's choice to spend funds before the wallet has proven them (issue 1515 override). A
+  // web page must not be able to make that choice: it would put unproven outputs in the balance.
+  'SPEND_UNCONFIRMED_FUNDS',
   // Build the one Gero market transaction (list, reprice, cancel, buy, migrate) the wallet will
   // sign, and grant the one signing allowance for it.
   'NFT_MARKET_PREPARE_LIST',

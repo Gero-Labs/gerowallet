@@ -6,6 +6,6 @@ import { UtxoProofGate } from '@/chrome/utxoProofGate';
  */
 export function trustingProofGate(): UtxoProofGate {
   const gate = new UtxoProofGate({ sources: () => [], store: { load: async () => [], save: async () => {} } });
-  gate.partition = (utxos) => ({ proven: [...utxos], pending: [] });
+  gate.partition = (utxos) => ({ proven: [...utxos], accepted: [], pending: [] });
   return gate;
 }

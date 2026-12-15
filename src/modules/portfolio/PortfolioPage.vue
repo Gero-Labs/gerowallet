@@ -137,7 +137,7 @@
     <!-- Main unified portfolio + market view -->
     <template v-else>
       <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
-      <v-row v-if="walletStore.unconfirmedFunds?.count" no-gutters>
+      <v-row v-if="walletStore.unconfirmedFunds?.count || walletStore.unconfirmedFunds?.accepted?.count" no-gutters>
         <v-col cols="12" class="pa-2">
           <UnconfirmedFundsNote />
         </v-col>

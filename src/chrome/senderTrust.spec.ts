@@ -70,6 +70,11 @@ describe('isOwnExtensionPageSender', () => {
     expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('USAGE_FUNNEL')).toBe(false);
   });
 
+  it('gates the choice to spend unproven funds (a web page must not put them in the balance)', () => {
+    expect(EXTENSION_PAGE_ONLY_METHODS.has('SPEND_UNCONFIRMED_FUNDS')).toBe(true);
+    expect(CONTENT_SCRIPT_OPTIONS_METHODS.has('SPEND_UNCONFIRMED_FUNDS')).toBe(false);
+  });
+
   it('gates the support-chat handshake (it takes spending auth and signs with the stake key)', () => {
     expect(EXTENSION_PAGE_ONLY_METHODS.has('SUPPORT_CHAT_AUTH')).toBe(true);
   });
