@@ -89,7 +89,7 @@ import {
 import WalletStore, { spendableControlledAmount, totalAfterRewardsOnlyUpdate, type Account } from '@/stores/walletStore';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { backendSource, historySource } from '@/shared/utils/provenInputs';
-import { UtxoProofGate, proofRetryDelayMs, sameFunds, summarizeUnconfirmed, unconfirmedFundsOf } from '@/chrome/utxoProofGate';
+import { UtxoProofGate, proofRetryDelayMs, unconfirmedFundsOf } from '@/chrome/utxoProofGate';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
   analyzeTransactionForSignatures,
@@ -592,12 +592,12 @@ export class WalletBg {
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
-    // Only outputs proven to exist on chain become spendable (issue 1515); the rest wait,
-    // unconfirmed, while the proofs run in the background.
+    // Every reported output is shown and spendable while its proof runs in the background
+    // (issue 1515). Only one its own transaction contradicts is left out.
     this.reportedSpendable = utxos;
     await this.publishSpendable();
     void this.utxoProofGate.retainOnly(utxos);
-    // A push that brings new unconfirmed outputs proves them now and starts the backoff again.
+    // A push that brings new unproven outputs proves them now and starts the backoff again.
     // A push with the same ones (each new block while gero-backend's CBOR writer lags) leaves
     // a scheduled retry alone, so the backoff can reach its cap; it only checks the wallet's own
     // records, which cost nothing and may now hold the transaction (a send's change).
@@ -714,10 +714,7 @@ export class WalletBg {
   /** Number of the latest round started; only that round schedules the retry. */
   private proofRoundSeq = 0;
 
-  /**
-   * The reported outputs still waiting for a proof that could still come, as one key. The ones
-   * the user chose to spend meanwhile are in it too: accepting them does not restart the backoff.
-   */
+  /** The reported outputs still waiting for a proof that could still come, as one key. */
   private openProofKey(): string {
     return this.utxoProofGate.unproven(this.reportedSpendable)
       .map(([txIn]) => `${txIn.txId}#${txIn.index}`)
@@ -732,11 +729,11 @@ export class WalletBg {
       load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
       save: (entries) => setPrivate(this.utxoProofKey(), entries),
     },
-    // The user's choices to spend before a proof. Private store only: a content script that
-    // could write this list could switch the gate off for outputs of its choosing.
-    acceptedStore: {
-      load: async () => (await getPrivate<string[]>(this.utxoAcceptedKey())) ?? [],
-      save: (entries) => setPrivate(this.utxoAcceptedKey(), entries),
+    // When each unproven output was first reported, so the pages can say when a check has
+    // stayed unanswered for long. Kept across restarts: this worker rarely lives five minutes.
+    seenStore: {
+      load: async () => (await getPrivate<string[]>(this.utxoSeenKey())) ?? [],
+      save: (entries) => setPrivate(this.utxoSeenKey(), entries),
     },
   });
 
@@ -744,8 +741,8 @@ export class WalletBg {
     return `utxoProofs:${this.id}`;
   }
 
-  private utxoAcceptedKey(): string {
-    return `utxoAccepted:${this.id}`;
+  private utxoSeenKey(): string {
+    return `utxoUnprovenSince:${this.id}`;
   }
 
   /**
@@ -758,51 +755,25 @@ export class WalletBg {
   }
 
   /**
-   * Put the spendable part of the reported set in the store (the proven outputs, and the ones
-   * the user chose to spend before their proof), and summarize the rest.
+   * Put the reported set in the store: every output but the ones their own transaction
+   * contradicts. The ones still being confirmed are in it, shown and spendable, and the pages
+   * are told which they are (`unconfirmedFunds.confirming`). A user's funds never leave their
+   * balance or their token table for want of an answer from a server.
    */
   private async publishSpendable(): Promise<void> {
     const gate = this.utxoProofGate;
     await gate.ready();
-    const { proven, accepted, pending } = gate.partition(this.reportedSpendable);
-    // In reported order, as before.
-    const taken = new Set([...proven, ...accepted]);
-    const spendable = accepted.length === 0 ? proven : this.reportedSpendable.filter((utxo) => taken.has(utxo));
+    const reported = this.reportedSpendable;
+    const { confirming, refused } = gate.partition(reported);
+    const left = new Set(refused);
+    const spendable = refused.length === 0 ? reported : reported.filter((utxo) => !left.has(utxo));
+    // Resolves in the same turn once the gate is ready: nothing else runs before the store is set.
+    const since = await gate.noteConfirming(confirming);
     this.setAssets(spendable);
     WalletStore.setUtxos(spendable);
     // setUtxos keeps the old collateral for an empty set; an empty spendable set has none.
     if (spendable.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
-    WalletStore.setUnconfirmedFunds(
-      unconfirmedFundsOf(pending, pending.filter((utxo) => !gate.isContradicted(utxo)), accepted),
-    );
-  }
-
-  /**
-   * The user's choice to spend the funds still waiting for proof ("Spend anyway", issue 1515
-   * override), so that gero-backend being slow or down never keeps a user from their funds.
-   * `seen` is the summary the page showed (`unconfirmedFunds.acceptable`): nothing is accepted
-   * when what waits is no longer that. A report its proof contradicted is never among them.
-   * The accepted outputs are still proven in the background.
-   */
-  async spendUnconfirmed(seen: unknown): Promise<'ok' | 'CHANGED' | 'LOCKED'> {
-    if (!this.servesLoggedWallet()) return 'LOCKED';
-    const gate = this.utxoProofGate;
-    await gate.ready();
-    const acceptable = gate.acceptable(this.reportedSpendable);
-    if (acceptable.length === 0 || !sameFunds(seen, summarizeUnconfirmed(acceptable))) return 'CHANGED';
-    await gate.accept(acceptable);
-    if (!this.servesLoggedWallet()) return 'LOCKED';
-    await this.publishSpendable();
-    return 'ok';
-  }
-
-  /** Takes that choice back: the accepted outputs wait for their proof again. */
-  async leaveOutUnconfirmed(): Promise<'ok' | 'LOCKED'> {
-    if (!this.servesLoggedWallet()) return 'LOCKED';
-    await this.utxoProofGate.revokeAccepted();
-    if (!this.servesLoggedWallet()) return 'LOCKED';
-    await this.publishSpendable();
-    return 'ok';
+    WalletStore.setUnconfirmedFunds(unconfirmedFundsOf(refused, confirming, since));
   }
 
   /** The proof sources that read only what the wallet already holds. */
