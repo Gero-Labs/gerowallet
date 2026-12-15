@@ -60,6 +60,10 @@
 
                     <v-spacer />
 
+                    <!-- Funds in the balance whose check against the chain is still running (issue 1515).
+                         Here, in the header, it moves nothing on the page. -->
+                    <ConfirmingFundsChip :compact="compactNav" class="mr-3" />
+
                     <v-tooltip
                       location="bottom"
                       :content-class="
@@ -321,6 +325,7 @@ import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, 
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
 import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
+import ConfirmingFundsChip from '@/shared/components/ConfirmingFundsChip.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';

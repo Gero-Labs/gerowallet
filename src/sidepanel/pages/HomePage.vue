@@ -29,9 +29,14 @@
            (MidnightNoticeSlot.vue). Renders nothing otherwise. -->
       <MidnightNoticeSlot v-if="isMidnight" layout="panel" class="home-upgrade-banner" @send-again="showMidnightSend = true" />
 
-      <BalanceSection @buy-sell="handleBuySell" />
-      <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
-      <UnconfirmedFundsNote class="mb-3" />
+      <!-- Funds still being confirmed are in the balance (issue 1515). The chip says so from a
+           corner of the balance, where it moves nothing. -->
+      <div class="home-balance">
+        <BalanceSection @buy-sell="handleBuySell" />
+        <ConfirmingFundsChip compact class="home-balance__status" />
+      </div>
+      <!-- Funds left out because their own transaction contradicts what was reported: rare. -->
+      <RefusedFundsNote class="mb-3" />
 
       <QuickActions
         :disabled-ids="midnightSendPaused ? ['send'] : []"
@@ -208,7 +213,8 @@ import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
-import UnconfirmedFundsNote from '@/shared/components/UnconfirmedFundsNote.vue';
+import ConfirmingFundsChip from '@/shared/components/ConfirmingFundsChip.vue';
+import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
 const { adaLovelace } = useAdaLovelace();
@@ -396,6 +402,17 @@ function formatAdaPrice(price: number): string {
 </script>
 
 <style scoped>
+/* The confirming chip sits over the balance's top padding: out of the flow, so it moves nothing. */
+.home-balance {
+  position: relative;
+}
+
+.home-balance__status {
+  position: absolute;
+  top: var(--g-s-1);
+  right: var(--g-s-3);
+}
+
 /* The Midnight notice slot, on the panel's gutter. */
 .home-upgrade-banner {
   margin: var(--g-s-3) var(--g-s-3) 0;
