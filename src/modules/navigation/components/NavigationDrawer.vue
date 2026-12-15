@@ -451,9 +451,10 @@ const items = computed((): NavigationItemUnion[] => {
     { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled() },
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
     // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
-    // `new` is a NEW chip that never expires on its own: it is on the rows that are new in
-    // the release being prepared (2.8.2: Multisig) and comes off in the release after.
-    { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled(), new: true },
+    // A row's `new: true` is a NEW chip that never expires on its own: it goes on the rows
+    // that are new in the release being prepared and comes off in the release after
+    // (Multisig carried it in 2.8.2). No row carries it in 2.8.3.
+    { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled() },
     {
       title: t('navigation.geroCard'),
       icon: assts.cardIcon,
