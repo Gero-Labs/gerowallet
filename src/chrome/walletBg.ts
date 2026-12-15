@@ -186,6 +186,9 @@ import {
  */
 export type AccountInfoRow = Partial<Account>;
 
+/** Runs synchronously inside the account transaction. Return undefined to skip the write. */
+type AccountInfoUpdater = (stored: Readonly<AccountInfoRow> | undefined) => AccountInfoRow | undefined;
+
 /**
  * Most `programmableAddresses` one SUBSCRIBE sends. gero-sync keeps the first this many and
  * drops the rest, so the two caps match.
@@ -1334,10 +1337,9 @@ export class WalletBg {
       if (!acc || acc.controlled_amount == null) return;
       debugLog(`👤 Loading persisted account from DB (controlled=${acc.controlled_amount})`);
       WalletStore.setAccount(acc as Account);
-      // Synthesize the lovelace balance token when no UTxOs are cached yet
-      // (setAccountInfo skips the synth once UTxOs exist, so this is a no-op
-      // when loadCachedUtxos has already populated them).
-      await this.setAccountInfo(acc);
+      // Login only needs a display balance. Writing the cached row back here can
+      // undo a stake refresh that committed while the cache was loading.
+      this.synthesizeLovelace(acc);
     } catch (e) {
       debugLog('Failed to load cached account:', e);
     }
@@ -1574,8 +1576,72 @@ export class WalletBg {
       });
   }
 
-  async setAccountInfo(accountInfo): Promise<unknown> {
-    const resAccount = await this.getAccountInfo();
+  /**
+   * Merges `update` over the stored account row. `update` is either the fields to merge, or an
+   * updater that derives them from the row as stored at write time (see AccountInfoUpdater).
+   * The read, the merge and the `put` run in one read/write transaction on `account`, so a
+   * concurrent write of the row lands entirely before (and is what the merge reads) or after.
+   */
+  async setAccountInfo(update: AccountInfoRow | AccountInfoUpdater): Promise<unknown> {
+    let accountInfo: AccountInfoRow | undefined;
+    let acc: AccountInfoRow | undefined;
+    let accountInfoId: unknown;
+    try {
+      // Resolved before the transaction: inside it, only Dexie operations are awaited.
+      const db = await this.getDb();
+      const accountTable = db.table('account');
+      await db.transaction('rw', accountTable, async () => {
+        const resAccount: AccountInfoRow | undefined = await accountTable.where({ walletId: this.id }).first();
+        accountInfo = typeof update === 'function' ? update(resAccount) : update;
+        if (accountInfo === undefined) return; // the updater found nothing to change
+        acc = this.mergeAccountInfo(resAccount, accountInfo);
+        accountInfoId = await accountTable.put(acc);
+      });
+    } catch (err) {
+      console.error(`${(err as Error)?.stack || err}`);
+      // As before: an object update still synthesizes and returns its merge when the row could
+      // not be read or written. An updater that never ran has nothing to apply.
+      if (accountInfo === undefined && typeof update !== 'function') accountInfo = update;
+      if (accountInfo !== undefined && acc === undefined) acc = this.mergeAccountInfo(undefined, accountInfo);
+    }
+    if (accountInfo === undefined || acc === undefined) return undefined;
+
+    if (accountInfo.controlled_amount != null) this.synthesizeLovelace(acc);
+    return { id: accountInfoId, ...acc };
+  }
+
+  private synthesizeLovelace(acc: AccountInfoRow): void {
+    if (WalletStore.state.utxos.length > 0) return;
+    // The account total covers the whole stake address, CIP-113 UTxOs included, so the
+    // synthesized balance uses the spendable share — otherwise it would count the locked
+    // lovelace a second time alongside the locked row in useHoldingsValuation. The total
+    // counts the withdrawable rewards too, which are in no UTxO and come off the same way.
+    const spendable = spendableControlledAmount(acc.controlled_amount, acc.withdrawable_amount);
+    if (spendable !== '0') {
+      const network = networks.resolveNetwork(this.chain, this.network);
+      WalletStore.setTokens({
+        lovelace: {
+          unit: 'lovelace',
+          name: network?.currencyName,
+          policy_id: '',
+          img: network?.currencyImage,
+          quantity: spendable,
+          metadata: {
+            name: network?.currencyName,
+            ticker: network?.currencyTicker,
+            description: network?.currencyDescription,
+            logo: network?.currencyImage,
+            decimals: 6,
+          },
+          risk: 'AAA',
+          verified: true,
+          onchain_metadata: null,
+        },
+      });
+    }
+  }
+
+  private mergeAccountInfo(resAccount: AccountInfoRow | undefined, accountInfo: AccountInfoRow): AccountInfoRow {
     // MERGE over the stored row, never replace it. `put` writes a whole record,
     // and gero-sync's pushed account is a PARTIAL projection — the zero-filled
     // balance guard in sync.service is the same lesson learned once already. A
@@ -1600,55 +1666,8 @@ export class WalletBg {
     // names, and the balance would gain them until the next push.
     const movedTotal = totalAfterRewardsOnlyUpdate(resAccount, accountInfo);
     if (movedTotal !== undefined) acc.controlled_amount = movedTotal;
-    const accountInfoId = await this.getDb()
-      .then(db => {
-        const accountTable = db.table('account');
-        if (accountTable) {
-          if (resAccount) {
-            acc.id = resAccount.id;
-          }
-          return accountTable.put(acc);
-        }
-        return null;
-      })
-      .catch(err => {
-        console.error(`${err.stack || err}`);
-      });
-
-    // Synthesize lovelace token from account when UTxOs aren't available (e.g. preprod/testnet).
-    // The account total covers the whole stake address, CIP-113 UTxOs included, so the
-    // synthesized balance uses the spendable share — otherwise it would count the locked
-    // lovelace a second time alongside the locked row in useHoldingsValuation. The total
-    // counts the withdrawable rewards too, which are in no UTxO and come off the same way.
-    const spendable = spendableControlledAmount(accountInfo.controlled_amount, acc.withdrawable_amount);
-    const controlled = Number(spendable);
-    if (controlled > 0 && WalletStore.state.utxos.length === 0) {
-      const network = networks.resolveNetwork(this.chain, this.network);
-      WalletStore.setTokens({
-        lovelace: {
-          unit: 'lovelace',
-          name: network?.currencyName,
-          policy_id: '',
-          img: network?.currencyImage,
-          quantity: spendable,
-          metadata: {
-            name: network?.currencyName,
-            ticker: network?.currencyTicker,
-            description: network?.currencyDescription,
-            logo: network?.currencyImage,
-            decimals: 6,
-          },
-          risk: 'AAA',
-          verified: true,
-          onchain_metadata: null,
-        },
-      });
-    }
-
-    return {
-      id: accountInfoId,
-      ...acc,
-    };
+    if (resAccount) acc.id = resAccount.id;
+    return acc;
   }
 
   async setAssets2(assets): Promise<void> {

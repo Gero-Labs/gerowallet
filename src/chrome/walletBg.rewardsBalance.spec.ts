@@ -257,4 +257,24 @@ describe('controlled_amount and withdrawable rewards', () => {
     const tokens = walletStore.tokens as { lovelace?: { quantity?: string } };
     expect(tokens.lovelace?.quantity).toBe(SPENDABLE_COINS.toString());
   });
+
+  it('preserves a rewards reset committed while rebuilding the total', async () => {
+    const { bg, api } = boot();
+    await bg.applyUtxos([spendableUtxo(), programmableUtxo()], true);
+    await bg.setAccountInfo({ ...providerAccount(), active: true });
+    await bg.applyUtxos([spendableUtxo(SPENDABLE_COINS + 25_000_000n), programmableUtxo()], true);
+    const read = bg.getAccountInfo.bind(bg);
+    api.getAccountInfo.mockResolvedValue({ active: false, pool_id: null, drep_id: null, rewards_sum: '0', withdrawable_amount: '0' });
+    vi.spyOn(bg, 'getAccountInfo').mockImplementationOnce(async () => {
+      const old = await read();
+      await bg.syncService.refreshStakeAccountInfo();
+      expect((await read())?.withdrawable_amount).toBe('0');
+      return old;
+    });
+    await bg.syncService['reconcileControlledAmountFromUtxos']();
+    const row = await rowIntoStore(bg);
+    expect(walletStore.account?.controlled_amount).toBe((SPENDABLE_COINS + 25_000_000n).toString());
+    expect(row).toMatchObject({ active: false, pool_id: null, drep_id: null, rewards_sum: '0', withdrawable_amount: '0',
+      controlled_amount: (SPENDABLE_COINS + 25_000_000n + LOCKED_COINS).toString() });
+  });
 });

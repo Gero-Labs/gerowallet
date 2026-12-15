@@ -671,7 +671,7 @@ export class WalletManager {
         // Ordered, not parallel: `controlled_amount` is a stake-level total and the
         // CIP-113 locked share comes off it as the account enters the store, so the
         // partition has to be restored first. setAccount() re-derives when the order
-        // is the other way round, but setAccountInfo()'s synthesized lovelace token
+        // is the other way round, but the synthesized lovelace token
         // does not — it would keep the locked ADA in the spendable figure.
         walletBg.loadCachedUtxos().then(() => walletBg.loadCachedAccount()),
       ]);
