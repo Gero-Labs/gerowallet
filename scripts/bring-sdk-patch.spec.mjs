@@ -33,14 +33,13 @@ const BRING_FRAME = 'https://iframe.bringweb3.io';
 const GETTER = STORAGE_GETTER.exec(ESM)?.[1];
 
 /**
- * A fresh SDK instance (it keeps its iframe in module state). The ESM build only
- * imports uuid (stubbed) and has one export list, so it runs as a function body
- * that returns its exports, plus the storage getter under `__bringGet`.
+ * A fresh SDK instance (it keeps its iframe in module state). The ESM build has
+ * no imports and one export list, so it runs as a function body that returns its
+ * exports, plus the storage getter under `__bringGet`.
  */
 function loadSdk(code) {
   let exported = '';
   const body = code
-    .replace(/import\{v4 as ([\w$]+),validate as ([\w$]+)\}from"uuid";/g, 'const $1=()=>"00000000-0000-4000-8000-000000000000",$2=()=>!0;')
     .replace(/export\{([^}]*)\};?\s*$/, (_m, list) => {
       exported = list.split(',').map(pair => pair.trim().split(/\s+as\s+/)).map(([local, name]) => `${name}:${local}`).join(',');
       return '';
@@ -52,7 +51,8 @@ function loadSdk(code) {
 
 function installChrome(storage = {}) {
   const listeners = [];
-  const sendMessage = vi.fn((_msg, cb) => cb?.({}));
+  // Callback style, and promise style (no callback) as the SDK's newer calls use.
+  const sendMessage = vi.fn((_msg, cb) => (cb ? cb({}) : Promise.resolve({})));
   const event = () => ({ addListener: vi.fn() });
   globalThis.chrome = {
     runtime: {
@@ -81,8 +81,8 @@ function installChrome(storage = {}) {
   return { listeners, sendMessage, storage };
 }
 
-async function initContentScript(code, overrides = {}) {
-  const env = installChrome();
+async function initContentScript(code, overrides = {}, storage = {}) {
+  const env = installChrome(storage);
   const sdk = await loadSdk(code);
   const promptLogin = vi.fn(async () => {});
   let push = null;
@@ -169,9 +169,9 @@ describe('patchBringSdk on the installed SDK', () => {
   });
 
   it('fails the build, naming each pattern, when the SDK changes', () => {
-    const drifted = ESM.replace('"bring_"', '"bring2_"').replace('onClose:me}))', 'onClose:me}),!0)');
+    const drifted = ESM.replace('"bring_"', '"bring2_"').replace('onClose:he}))', 'onClose:he}),!0)');
     expect(() => patchBringSdk(drifted, 'sdk.mjs')).toThrow(/storage key prefix[\s\S]*content-script bridge/);
-    expect(() => patchBringSdk('export{}', 'sdk.mjs')).toThrow(/does not match the reviewed Bring SDK 1\.8\.0/);
+    expect(() => patchBringSdk('export{}', 'sdk.mjs')).toThrow(/does not match the reviewed Bring SDK 1\.11\.0/);
   });
 
   it('lists what it checks', () => {
@@ -289,11 +289,17 @@ describe('content-script bridge', () => {
     expect(sdk.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('(control) the unpatched SDK lets a page flip the opt-out and prompt a login', async () => {
+  it('(control) the unpatched SDK refuses the page itself but obeys a Bring page framed elsewhere', async () => {
     const sdk = await initContentScript(ESM);
+    await injectBringPopup(sdk.listeners);
     sdk.sendMessage.mockClear();
+    // Since 1.10 the SDK refuses messages the page posts to its own window.
     post({ action: 'OPT_OUT', time: Number.MAX_SAFE_INTEGER });
-    post({ action: 'PROMPT_LOGIN' });
+    expect(sdk.sendMessage).not.toHaveBeenCalled();
+    // It checks the origin, not the frame: any Bring page the page frames can drive it.
+    const other = plantFrame(`${BRING_FRAME}/elsewhere`, 'attacker-frame');
+    post({ action: 'OPT_OUT', time: Number.MAX_SAFE_INTEGER }, { origin: BRING_FRAME, source: other.contentWindow });
+    post({ action: 'PROMPT_LOGIN' }, { origin: BRING_FRAME, source: other.contentWindow });
     expect(sentActions(sdk.sendMessage)).toContain('OPT_OUT');
     expect(sdk.promptLogin).toHaveBeenCalled();
   });
@@ -333,6 +339,43 @@ describe('content-script bridge', () => {
     sdk.sendMessage.mockClear();
     post({ action: 'OPT_OUT', time: 1 }, { origin: 'https://evil.example', source: frame.contentWindow });
     expect(sdk.sendMessage).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The SDK runs its portal listener when the content script sits in a frame whose
+ * origin is in the server's `originAllowlist`. The page's origin is listed here,
+ * as a partner-hosted portal would be.
+ */
+describe('portal listener', () => {
+  let topDescriptor;
+  beforeEach(() => {
+    topDescriptor = Object.getOwnPropertyDescriptor(window, 'top');
+    Object.defineProperty(window, 'top', { value: {}, configurable: true });
+  });
+  afterEach(() => {
+    if (topDescriptor) Object.defineProperty(window, 'top', topDescriptor);
+    else delete window.top;
+  });
+
+  const inPortal = code => initContentScript(code, {}, { bring_originAllowlist: ['bringweb3.io', 'bring.network', location.origin] });
+
+  it('acts only on messages from a Bring origin', async () => {
+    const sdk = await inPortal(PATCHED);
+    sdk.sendMessage.mockClear();
+    post({ action: 'GET_USER_ID' });
+    post({ action: 'PORTAL_ACTIVATE', domain: 'shop.example', token: 'tok' }, { origin: 'https://evil.example' });
+    expect(sdk.sendMessage).not.toHaveBeenCalled();
+    post({ action: 'PORTAL_ACTIVATE', domain: 'shop.example', token: 'tok' }, { origin: 'https://portal.bring.network', source: null });
+    expect(sentActions(sdk.sendMessage)).toEqual(['PORTAL_ACTIVATE']);
+  });
+
+  it('(control) the unpatched SDK trusts any origin its server lists, and any sender for PORTAL_ACTIVATE', async () => {
+    const sdk = await inPortal(ESM);
+    sdk.sendMessage.mockClear();
+    post({ action: 'GET_USER_ID' });
+    post({ action: 'PORTAL_ACTIVATE', domain: 'shop.example', token: 'tok' }, { origin: 'https://evil.example' });
+    expect(sentActions(sdk.sendMessage)).toEqual(['GET_USER_ID', 'PORTAL_ACTIVATE']);
   });
 });
 
