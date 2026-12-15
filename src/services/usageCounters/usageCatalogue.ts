@@ -22,7 +22,7 @@ export type UsageLocale = (typeof USAGE_LOCALES)[number];
 export const FEATURE_KEYS = [
   'send', 'receive', 'swap', 'stake_delegate', 'governance_vote', 'nft_list', 'nft_buy', 'vault_create', 'vault_sign',
   'dapp_connect', 'dapp_sign', 'walletconnect_pair', 'card_open', 'cashback_open', 'help_open', 'sidepanel_open',
-  'account_add', 'hardware_sign', 'wallet_add',
+  'account_add', 'hardware_sign', 'wallet_add', 'realfi_open', 'realfi_stake',
 ] as const;
 export const ERROR_CODES = [
   'send_build_failed', 'send_submit_failed', 'hw_refused', 'hw_not_found', 'sync_stalled', 'login_failed',

@@ -488,7 +488,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { trackUsage } from '@/services/usageCounters/trackUsage';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { formatUsd, formatInt, formatSignedChange } from '@/shared/utils/format';
@@ -815,6 +816,7 @@ const amountMode = ref<'stake' | 'unstake' | null>(null);
 const flow = ref<{ run(req: RealFiBuildRequest): Promise<void> } | null>(null);
 
 function openAmount(mode: 'stake' | 'unstake'): void {
+  if (mode === 'stake') trackUsage({ type: 'feature_open', subject: 'realfi_stake' });
   amountMode.value = mode;
 }
 
@@ -939,6 +941,7 @@ function schedulePendingCheck(): void {
 }
 
 function onPlaced(txId: string, kind: RealFiOrderKind): void {
+  if (kind === 'stake') trackUsage({ type: 'feature_done', subject: 'realfi_stake' });
   now.value = Date.now();
   pendingOrders.value = [
     { txId, kind, at: now.value },
@@ -1213,6 +1216,8 @@ function camel(value: string): string {
 }
 
 onMounted(load);
+// Kept alive by RouteContent: each visit to the page is one open.
+onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 </script>
 
 <style lang="scss" scoped>
