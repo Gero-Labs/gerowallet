@@ -6060,6 +6060,7 @@ export default {
   'errors.trezorGovernanceRefused': 'Trezor no puede firmar votos de gobernanza, propuestas ni donaciones a la tesorería.',
   'errors.vaultSignRefused': 'Esta transacción involucra una bóveda, así que Gero no la firmará aquí. Apruébala desde la pantalla de la bóveda en Bóvedas.',
   'errors.insufficientAdaForTx': 'No hay suficiente ADA para completar esta transacción una vez cubiertas las comisiones de red y el mínimo por salida. Agrega un poco más de ADA e inténtalo de nuevo.',
+  'errors.inputsUnavailable': 'La red no aceptó esta transacción porque parte de los fondos que usa no está disponible: ya se gastaron o todavía no están confirmados en la blockchain. No se envió nada. Espera a que tu billetera se actualice e inténtalo de nuevo.',
   'errors.txRequestRejected': 'La solicitud de transacción fue rechazada: {reason}',
   'errors.submitUnconfirmed': 'No pudimos confirmar si tu transacción llegó a la red. Aún podría completarse, así que revisa tu historial de transacciones antes de enviarla de nuevo.',
   'errors.collateralPoolEmpty': 'El servicio de colateral compartido no está disponible temporalmente. Inténtalo de nuevo en un momento.',

@@ -1713,6 +1713,7 @@ export default {
   'errors.trezorGovernanceRefused': 'Trezor kann keine Governance-Abstimmungen, -Anträge oder Treasury-Spenden signieren.',
   'errors.vaultSignRefused': 'Diese Transaktion betrifft einen Tresor, deshalb signiert Gero sie hier nicht. Tresor-Transaktionen werden in der Ansicht des Tresors unter Tresore genehmigt.',
   'errors.insufficientAdaForTx': 'Nicht genug ADA, um diese Transaktion nach Netzwerkgebühren und dem Minimum pro Ausgabe abzuschließen. Füge etwas mehr ADA hinzu und versuche es erneut.',
+  'errors.inputsUnavailable': 'Das Netzwerk hat diese Transaktion nicht angenommen, weil ein Teil des verwendeten Guthabens nicht verfügbar ist: Es wurde bereits ausgegeben oder ist noch nicht auf der Blockchain bestätigt. Es wurde nichts gesendet. Warte, bis deine Wallet aktualisiert ist, und versuche es dann erneut.',
   'errors.txRequestRejected': 'Die Transaktionsanfrage wurde abgelehnt: {reason}',
   'errors.submitUnconfirmed': 'Wir konnten nicht bestätigen, ob deine Transaktion das Netzwerk erreicht hat. Sie kann trotzdem noch durchgehen. Prüfe deinen Transaktionsverlauf, bevor du sie erneut sendest.',
   'errors.collateralPoolEmpty': 'Der gemeinsame Collateral-Dienst ist vorübergehend nicht verfügbar. Bitte versuche es gleich noch einmal.',
