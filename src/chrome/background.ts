@@ -3817,6 +3817,29 @@ app.addToOptions(MessageTypes.ANNOUNCEMENTS_REFRESH, async (request, sendRespons
   }
 });
 
+// "Spend anyway" on funds the wallet has not proven yet (issue 1515 override), and its undo.
+// Extension pages only. The page names only what it showed; the logged wallet's own instance
+// picks the outputs, and accepts none when what waits is no longer that.
+app.addToOptions(MessageTypes.SPEND_UNCONFIRMED_FUNDS, async (request, sendResponse) => {
+  const reply = (data: unknown) => sendResponse(optionsReply(request.id, data));
+  try {
+    await booted();
+    const wallet = walletManager.getWallet();
+    const action: unknown = request.data?.action;
+    if (!wallet || (action !== 'spend' && action !== 'leaveOut')) {
+      reply({ success: false, error: 'FAILED' });
+      return;
+    }
+    const outcome = action === 'spend'
+      ? await wallet.spendUnconfirmed(request.data?.seen)
+      : await wallet.leaveOutUnconfirmed();
+    reply(outcome === 'ok' ? { success: true } : { success: false, error: outcome });
+  } catch (error) {
+    debugLog('SPEND_UNCONFIRMED_FUNDS failed', error);
+    reply({ success: false, error: 'FAILED' });
+  }
+});
+
 app.addToOptions(MessageTypes.ANNOUNCEMENT_READ, async (request, sendResponse) => {
   try {
     await announcementActions.read(request.data?.id);

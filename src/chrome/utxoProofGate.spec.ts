@@ -3,10 +3,12 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import type { TxCborSource } from '@/shared/utils/provenInputs';
 import {
   UtxoProofGate,
+  MAX_ABSENT_ACCEPTED,
   NO_UNCONFIRMED_FUNDS,
   outputDigest,
   proofRetryDelayMs,
   summarizeUnconfirmed,
+  unconfirmedFundsOf,
   type ProofStore,
 } from './utxoProofGate';
 
@@ -71,7 +73,7 @@ describe('UtxoProofGate', () => {
 
     expect(gate.partition([real]).pending).toEqual([real]);
     expect(await gate.prove([real])).toBe(true);
-    expect(gate.partition([real])).toEqual({ proven: [real], pending: [] });
+    expect(gate.partition([real])).toEqual({ proven: [real], accepted: [], pending: [] });
     expect(store.entries).toEqual([`${tx.hash}#0|${outputDigest(real[1])}`]);
   });
 
@@ -87,7 +89,8 @@ describe('UtxoProofGate', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const gate = new UtxoProofGate({ sources: () => [sourceOf([tx])], store: memoryStore() });
     const inflated = utxo(tx.hash, 0, 900_000_000n, [[TOKEN, 7n]]);
-    expect(await gate.prove([inflated])).toBe(false);
+    // Nothing is proven; true because the pages have to be told it can no longer be accepted.
+    expect(await gate.prove([inflated])).toBe(true);
     expect(gate.partition([inflated]).pending).toEqual([inflated]);
     expect(gate.isContradicted(inflated)).toBe(true);
     expect(warn).toHaveBeenCalled();
@@ -99,7 +102,7 @@ describe('UtxoProofGate', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const gate = new UtxoProofGate({ sources: () => [sourceOf([tx])], store: memoryStore() });
     const extra = utxo(tx.hash, 0, 10_000_000n, [[TOKEN, 7n], [EXTRA, 1n]]);
-    expect(await gate.prove([extra])).toBe(false);
+    expect(await gate.prove([extra])).toBe(true);
     expect(gate.partition([extra]).pending).toEqual([extra]);
     warn.mockRestore();
   });
@@ -189,6 +192,151 @@ describe('UtxoProofGate', () => {
     const [first, second] = await Promise.all([gate.prove([real]), gate.prove([real])]);
     expect([first, second].sort()).toEqual([false, true]);
     expect(source).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The override: the user may spend an output before its proof ("Spend anyway"). No Gero server
+// can then keep a user from their funds, and what a proof contradicted stays refused.
+describe('UtxoProofGate: outputs the user chose to spend before their proof', () => {
+  const noSource = () => [vi.fn(async () => new Map<string, string>())];
+
+  it('makes an accepted output spendable, keeps proving it, and drops the acceptance once proven', async () => {
+    const tx = creatingTx();
+    const accepted = memoryStore();
+    let sources: TxCborSource[] = noSource();
+    const gate = new UtxoProofGate({ sources: () => sources, store: memoryStore(), acceptedStore: accepted });
+    const real = utxo(tx.hash, 0, 10_000_000n, [[TOKEN, 7n]]);
+
+    expect(gate.acceptable([real])).toEqual([real]);
+    expect(await gate.accept([real])).toBe(1);
+    expect(gate.partition([real])).toEqual({ proven: [], accepted: [real], pending: [] });
+    expect(accepted.entries).toEqual([`${tx.hash}#0|${outputDigest(real[1])}`]);
+    // Still on the list of outputs a proof could settle.
+    expect(gate.unproven([real])).toEqual([real]);
+
+    sources = [sourceOf([tx])];
+    expect(await gate.prove(gate.unproven([real]))).toBe(true);
+    expect(gate.partition([real])).toEqual({ proven: [real], accepted: [], pending: [] });
+    expect(accepted.entries).toEqual([]);
+  });
+
+  it('never accepts an output its proof contradicted', async () => {
+    const tx = creatingTx();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const gate = new UtxoProofGate({ sources: () => [sourceOf([tx])], store: memoryStore(), acceptedStore: memoryStore() });
+    const inflated = utxo(tx.hash, 0, 900_000_000n, [[TOKEN, 7n]]);
+    await gate.prove([inflated]);
+
+    expect(gate.acceptable([inflated])).toEqual([]);
+    expect(await gate.accept([inflated])).toBe(0);
+    expect(gate.partition([inflated])).toEqual({ proven: [], accepted: [], pending: [inflated] });
+    warn.mockRestore();
+  });
+
+  it('takes an accepted output out again when its proof contradicts it', async () => {
+    const tx = creatingTx();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const accepted = memoryStore();
+    let sources: TxCborSource[] = noSource();
+    const gate = new UtxoProofGate({ sources: () => sources, store: memoryStore(), acceptedStore: accepted });
+    const inflated = utxo(tx.hash, 0, 900_000_000n, [[TOKEN, 7n]]);
+    await gate.accept([inflated]);
+    expect(gate.partition([inflated]).accepted).toEqual([inflated]);
+
+    sources = [sourceOf([tx])];
+    expect(await gate.prove(gate.unproven([inflated]))).toBe(true);
+    expect(gate.partition([inflated])).toEqual({ proven: [], accepted: [], pending: [inflated] });
+    expect(accepted.entries).toEqual([]);
+    expect(gate.unproven([inflated])).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('covers the exact report: another value under the same output waits again', async () => {
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: memoryStore() });
+    const seen = utxo('1'.repeat(64), 0, 5_000_000n);
+    const changed = utxo('1'.repeat(64), 0, 500_000_000n);
+    await gate.accept([seen]);
+    expect(gate.partition([changed])).toEqual({ proven: [], accepted: [], pending: [changed] });
+  });
+
+  it('remembers the choice across a restart', async () => {
+    const a = utxo('1'.repeat(64), 0, 5_000_000n);
+    const b = utxo('2'.repeat(64), 0, 6_000_000n);
+    const accepted = memoryStore();
+    const first = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await first.accept([a, b]);
+
+    const second = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await second.ready();
+    expect(refs(second.partition([a, b]).accepted)).toEqual(refs([a, b]));
+  });
+
+  // A proof lost to a stale or partial report comes back by itself; the user's choice would not.
+  it('keeps the choice for an output missing from a report, unlike a proof', async () => {
+    const a = utxo('1'.repeat(64), 0, 5_000_000n);
+    const b = utxo('2'.repeat(64), 0, 6_000_000n);
+    const accepted = memoryStore();
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await gate.accept([a, b]);
+
+    await gate.retainOnly([b]);
+    expect(accepted.entries).toHaveLength(2);
+    // The output is back in the next report: still the user's choice.
+    expect(refs(gate.partition([a, b]).accepted)).toEqual(refs([a, b]));
+  });
+
+  it('forgets the oldest choices for outputs no longer reported, past a bound', async () => {
+    const gone = Array.from({ length: MAX_ABSENT_ACCEPTED + 3 }, (_, i) =>
+      utxo(i.toString(16).padStart(64, '0'), 0, 1_000_000n));
+    const held = utxo('f'.repeat(64), 0, 2_000_000n);
+    const accepted = memoryStore();
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    await gate.accept([held, ...gone]);
+
+    await gate.retainOnly([held]);
+    // The reported one is never dropped; of the others, the newest MAX_ABSENT_ACCEPTED stay.
+    expect(accepted.entries).toHaveLength(MAX_ABSENT_ACCEPTED + 1);
+    expect(gate.partition([held]).accepted).toEqual([held]);
+    expect(gate.partition(gone).accepted).toEqual(gone.slice(3));
+  });
+
+  it('accepts nothing it cannot read back: an unreadable store starts with no acceptances', async () => {
+    const gate = new UtxoProofGate({
+      sources: noSource,
+      store: memoryStore(),
+      acceptedStore: { load: async () => { throw new Error('IndexedDB closed'); }, save: async () => {} },
+    });
+    await gate.ready();
+    const real = utxo('1'.repeat(64), 0, 1n);
+    expect(gate.partition([real])).toEqual({ proven: [], accepted: [], pending: [real] });
+  });
+
+  it('leaves every accepted output out again on request', async () => {
+    const accepted = memoryStore();
+    const gate = new UtxoProofGate({ sources: noSource, store: memoryStore(), acceptedStore: accepted });
+    const real = utxo('1'.repeat(64), 0, 5_000_000n);
+    await gate.accept([real]);
+    expect(await gate.revokeAccepted()).toBe(true);
+    expect(gate.partition([real])).toEqual({ proven: [], accepted: [], pending: [real] });
+    expect(accepted.entries).toEqual([]);
+    expect(await gate.revokeAccepted()).toBe(false);
+  });
+});
+
+describe('unconfirmedFundsOf', () => {
+  it('names what waits, what of it may be accepted, and what was accepted', () => {
+    const waiting = utxo('1'.repeat(64), 0, 3_000_000n, [[TOKEN, 7n]]);
+    const refused = utxo('2'.repeat(64), 0, 900_000_000n);
+    const taken = utxo('3'.repeat(64), 0, 4_000_000n);
+    expect(unconfirmedFundsOf([waiting, refused], [waiting], [taken])).toEqual({
+      count: 2, lovelace: '903000000', units: [TOKEN],
+      acceptable: { count: 1, lovelace: '3000000', units: [TOKEN] },
+      accepted: { count: 1, lovelace: '4000000', units: [] },
+    });
+  });
+
+  it('is the plain summary when nothing may be or was accepted', () => {
+    expect(unconfirmedFundsOf([], [], [])).toEqual({ count: 0, lovelace: '0', units: [] });
   });
 });
 

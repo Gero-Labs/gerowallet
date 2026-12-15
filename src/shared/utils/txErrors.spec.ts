@@ -275,6 +275,26 @@ describe('friendlyTxError on the request rate limit', () => {
   });
 });
 
+// A send the network refuses because it does not know an input: spent already, or (after "Spend
+// anyway" on unconfirmed funds, issue 1515) never on chain. The node's own text is not shown.
+describe('friendlyTxError on an input the network does not know', () => {
+  it.each([
+    'Wallet could not send the tx. Ogmios rejected tx: (BadInputsUTxO (fromList [TxIn ...]))',
+    'The transaction contains unknown UTxO references as inputs',
+  ])('says the funds are not available, for %s', (raw) => {
+    const localized = friendlyTxError(new Error(raw));
+    expect(localized).toBe(i18n.t('errors.inputsUnavailable'));
+    expect(localized).not.toBe('errors.inputsUnavailable');
+    expect(localized).not.toContain('BadInputs');
+  });
+
+  it('is not mistaken for too little ADA when the node names the imbalance beside it', () => {
+    const raw = 'Ogmios rejected tx: BadInputsUTxO, ValueNotConservedUTxO';
+    expect(isInsufficientAdaError(raw)).toBe(true);
+    expect(friendlyTxError(new Error(raw))).toBe(i18n.t('errors.inputsUnavailable'));
+  });
+});
+
 describe('isMissingInputError', () => {
   it.each([
     'BadInputsUTxO',

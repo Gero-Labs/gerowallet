@@ -164,6 +164,8 @@ export interface WalletStore {
   /** Outputs reported at an own address that the worker has not yet proven exist on chain
    *  (utxoProofGate.ts, issue 1515). Kept out of `utxos`, so out of coin selection and the
    *  balance summed from them; their lovelace comes off the spendable `controlled_amount`.
+   *  `acceptable` is the part the user may choose to spend anyway, and `accepted` what they
+   *  did choose (those are in `utxos`, not in the counts).
    *  Display only: the worker's partition, not this summary, is what keeps them unspent. */
   unconfirmedFunds: UnconfirmedFunds;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- config is a dynamic settings bag (~20 varied fields read/written across the app); see GeroStore.config
@@ -967,9 +969,9 @@ export default {
 
   /** Outputs still waiting for proof (utxoProofGate.ts). Re-derives the spendable account. */
   setUnconfirmedFunds(unconfirmedFunds: UnconfirmedFunds) {
+    // Both are built by unconfirmedFundsOf(), so equal values have equal JSON (same key order).
     const held = walletStore.unconfirmedFunds;
-    if (held && held.count === unconfirmedFunds.count && held.lovelace === unconfirmedFunds.lovelace
-      && held.units.join() === unconfirmedFunds.units.join()) return;
+    if (held && JSON.stringify(held) === JSON.stringify(unconfirmedFunds)) return;
     walletStore.unconfirmedFunds = unconfirmedFunds;
     broadcastFromBackground({ unconfirmedFunds });
     this.setAccount(walletStore.account);

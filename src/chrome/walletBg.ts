@@ -89,7 +89,7 @@ import {
 import WalletStore, { spendableControlledAmount, totalAfterRewardsOnlyUpdate, type Account } from '@/stores/walletStore';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { backendSource, historySource } from '@/shared/utils/provenInputs';
-import { UtxoProofGate, proofRetryDelayMs, summarizeUnconfirmed } from '@/chrome/utxoProofGate';
+import { UtxoProofGate, proofRetryDelayMs, sameFunds, summarizeUnconfirmed, unconfirmedFundsOf } from '@/chrome/utxoProofGate';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
   analyzeTransactionForSignatures,
@@ -714,11 +714,12 @@ export class WalletBg {
   /** Number of the latest round started; only that round schedules the retry. */
   private proofRoundSeq = 0;
 
-  /** The reported outputs still waiting for a proof that could still come, as one key. */
+  /**
+   * The reported outputs still waiting for a proof that could still come, as one key. The ones
+   * the user chose to spend meanwhile are in it too: accepting them does not restart the backoff.
+   */
   private openProofKey(): string {
-    const gate = this.utxoProofGate;
-    return gate.partition(this.reportedSpendable).pending
-      .filter((utxo) => !gate.isContradicted(utxo))
+    return this.utxoProofGate.unproven(this.reportedSpendable)
       .map(([txIn]) => `${txIn.txId}#${txIn.index}`)
       .sort()
       .join(',');
@@ -731,10 +732,20 @@ export class WalletBg {
       load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
       save: (entries) => setPrivate(this.utxoProofKey(), entries),
     },
+    // The user's choices to spend before a proof. Private store only: a content script that
+    // could write this list could switch the gate off for outputs of its choosing.
+    acceptedStore: {
+      load: async () => (await getPrivate<string[]>(this.utxoAcceptedKey())) ?? [],
+      save: (entries) => setPrivate(this.utxoAcceptedKey(), entries),
+    },
   });
 
   private utxoProofKey(): string {
     return `utxoProofs:${this.id}`;
+  }
+
+  private utxoAcceptedKey(): string {
+    return `utxoAccepted:${this.id}`;
   }
 
   /**
@@ -746,15 +757,52 @@ export class WalletBg {
     return !!logged && logged.id === this.id && !WalletStore.state.isLocked;
   }
 
-  /** Put the proven part of the reported set in the store, and summarize the rest. */
+  /**
+   * Put the spendable part of the reported set in the store (the proven outputs, and the ones
+   * the user chose to spend before their proof), and summarize the rest.
+   */
   private async publishSpendable(): Promise<void> {
-    await this.utxoProofGate.ready();
-    const { proven, pending } = this.utxoProofGate.partition(this.reportedSpendable);
-    this.setAssets(proven);
-    WalletStore.setUtxos(proven);
-    // setUtxos keeps the old collateral for an empty set; an empty proven set has none.
-    if (proven.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
-    WalletStore.setUnconfirmedFunds(summarizeUnconfirmed(pending));
+    const gate = this.utxoProofGate;
+    await gate.ready();
+    const { proven, accepted, pending } = gate.partition(this.reportedSpendable);
+    // In reported order, as before.
+    const taken = new Set([...proven, ...accepted]);
+    const spendable = accepted.length === 0 ? proven : this.reportedSpendable.filter((utxo) => taken.has(utxo));
+    this.setAssets(spendable);
+    WalletStore.setUtxos(spendable);
+    // setUtxos keeps the old collateral for an empty set; an empty spendable set has none.
+    if (spendable.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
+    WalletStore.setUnconfirmedFunds(
+      unconfirmedFundsOf(pending, pending.filter((utxo) => !gate.isContradicted(utxo)), accepted),
+    );
+  }
+
+  /**
+   * The user's choice to spend the funds still waiting for proof ("Spend anyway", issue 1515
+   * override), so that gero-backend being slow or down never keeps a user from their funds.
+   * `seen` is the summary the page showed (`unconfirmedFunds.acceptable`): nothing is accepted
+   * when what waits is no longer that. A report its proof contradicted is never among them.
+   * The accepted outputs are still proven in the background.
+   */
+  async spendUnconfirmed(seen: unknown): Promise<'ok' | 'CHANGED' | 'LOCKED'> {
+    if (!this.servesLoggedWallet()) return 'LOCKED';
+    const gate = this.utxoProofGate;
+    await gate.ready();
+    const acceptable = gate.acceptable(this.reportedSpendable);
+    if (acceptable.length === 0 || !sameFunds(seen, summarizeUnconfirmed(acceptable))) return 'CHANGED';
+    await gate.accept(acceptable);
+    if (!this.servesLoggedWallet()) return 'LOCKED';
+    await this.publishSpendable();
+    return 'ok';
+  }
+
+  /** Takes that choice back: the accepted outputs wait for their proof again. */
+  async leaveOutUnconfirmed(): Promise<'ok' | 'LOCKED'> {
+    if (!this.servesLoggedWallet()) return 'LOCKED';
+    await this.utxoProofGate.revokeAccepted();
+    if (!this.servesLoggedWallet()) return 'LOCKED';
+    await this.publishSpendable();
+    return 'ok';
   }
 
   /** The proof sources that read only what the wallet already holds. */
@@ -765,10 +813,10 @@ export class WalletBg {
   /** Prove what the wallet's own records can, without asking gero-backend or touching the retry. */
   private proveFromOwnRecords(): void {
     const gate = this.utxoProofGate;
-    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    const open = gate.unproven(this.reportedSpendable);
     if (open.length === 0) return;
-    void gate.prove(open, this.ownRecordSources()).then(async (added) => {
-      if (added && this.servesLoggedWallet()) await this.publishSpendable();
+    void gate.prove(open, this.ownRecordSources()).then(async (changed) => {
+      if (changed && this.servesLoggedWallet()) await this.publishSpendable();
     }).catch((e) => debugLog('UTxO proofs: could not publish', e));
   }
 
@@ -779,17 +827,17 @@ export class WalletBg {
       this.proofTimer = null;
     }
     const gate = this.utxoProofGate;
-    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    const open = gate.unproven(this.reportedSpendable);
     if (open.length === 0) return;
     this.proofRounds++;
     const round = ++this.proofRoundSeq;
-    void gate.prove(open).then(async (added) => {
+    void gate.prove(open).then(async (changed) => {
       if (!this.servesLoggedWallet()) return;
-      if (added) await this.publishSpendable();
+      if (changed) await this.publishSpendable();
       // An older round that settles after a newer one started leaves the retry to that one,
       // so the backoff takes one step per scheduled retry.
       if (round !== this.proofRoundSeq) return;
-      const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+      const still = gate.unproven(this.reportedSpendable);
       if (this.proofTimer) clearTimeout(this.proofTimer);
       this.proofTimer = null;
       if (still.length === 0) return;
