@@ -804,7 +804,18 @@ export async function encryptPrivateKeyWithPrf(
   // Step 1: Evaluate PRF (requires user authentication) - OR use provided PRF output
   const prfOutput = providedPrfOutput || await evaluatePrfForWallet(credentialId, walletId);
 
-  // Step 2: Derive non-extractable encryption key (different info for domain separation)
+  const seal = await preparePrivateKeyEncryption(credentialId, walletId, prfOutput);
+  return seal(privateKeyBytes);
+}
+
+// The import wizard can verify its passkey before prompting for a spending
+// password. Keep only a non-extractable, encrypt-only key between these steps.
+export async function preparePrivateKeyEncryption(
+  credentialId: string,
+  walletId: string,
+  prfOutput: ArrayBuffer
+): Promise<(bytes: Uint8Array) => Promise<string>> {
+  if (prfOutput.byteLength !== 32) throw new Error('Invalid PRF length');
   const baseKey = await crypto.subtle.importKey(
     'raw',
     prfOutput,
@@ -823,10 +834,17 @@ export async function encryptPrivateKeyWithPrf(
     baseKey,
     { name: 'AES-GCM', length: 256 },
     false, // Non-extractable
-    ['encrypt', 'decrypt']
+    ['encrypt']
   );
 
-  // Step 3: Generate random IV for AES-GCM
+  return (bytes: Uint8Array) => sealPrivateKey(bytes, credentialId, encryptionKey);
+}
+
+async function sealPrivateKey(
+  privateKeyBytes: Uint8Array,
+  credentialId: string,
+  encryptionKey: CryptoKey,
+): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
 
   // Step 4: Encrypt private key with AES-GCM

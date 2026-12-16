@@ -1,17 +1,24 @@
 import { readHistoryTx } from '@/utils/musashiHistory';
 import { Blockchain, ChainDerivations, Key, Keys, Network, Paginate } from '@/models/types';
+import {
+  getPublicKey,
+  paymentKeyHash,
+  stakeKeyHash,
+  buildBaseAddress,
+  getPaymentKeyExternal,
+  getStakeKey,
+  baseForNetwork,
+  rewardForNetwork,
+} from '@/shared/utils/cardanoPublicAddresses';
 import { APIError, DataSignError, POPUP_WINDOW } from './config';
 import networks from '@/utils/networks';
 import {
-  Bip32PublicKey,
-  Ed25519KeyHash,
   Ed25519KeyHashHex,
   Ed25519PublicKey,
   Hash28ByteBase16,
 } from '@cardano-sdk/crypto';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { bech32, bech32m, Decoded } from 'bech32';
 import { Buffer } from 'buffer';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { toNexusNetwork } from '@/api/nexus-tx-api';
@@ -19,6 +26,8 @@ import { debugLog } from '@/utils/debug';
 import { toTransactionUnspentOutput } from '@/shared/utils/utxoCbor';
 import { paymentCredential } from '@/shared/utils/keyCreds';
 import WalletStore from '@/stores/walletStore';
+
+export { getPublicKey, paymentKeyHash, stakeKeyHash, buildBaseAddress, getPaymentKeyExternal, getStakeKey };
 
 const baseUrl = import.meta.env['VITE_BACKEND_URL'];
 
@@ -191,40 +200,8 @@ export function toPaymentCredential(address: Cardano.Address): Cardano.Credentia
   return undefined;
 }
 
-export function paymentKeyHash(pubKey: Bip32PublicKey, index: number): Ed25519KeyHash {
-  return pubKey
-    .derive([ChainDerivations.EXTERNAL, index])
-    .toRawKey()
-    .hash();
-}
-
-export function stakeKeyHash(pubKey: Bip32PublicKey, index: number): Ed25519KeyHash {
-  return pubKey
-    .derive([ChainDerivations.CHIMERIC_ACCOUNT, index])
-    .toRawKey()
-    .hash();
-}
-
 export function getAddress(xpub: string, chain: string, network: string, index: number = 0): Cardano.Address {
-  const networkId = networks.resolveNetworkId(chain, network);
-  const pubKey = getPublicKey(xpub);
-  return buildBaseAddress(networkId,
-    Hash28ByteBase16(paymentKeyHash(pubKey, index).hex()),
-    Hash28ByteBase16(stakeKeyHash(pubKey, 0).hex())).toAddress();
-}
-
-export function buildBaseAddress(networkId: Cardano.NetworkId, paymentKeyHash: Hash28ByteBase16, stakeKeyHash: Hash28ByteBase16) {
-  return Cardano.BaseAddress.fromCredentials(
-    networkId,
-    {
-      hash: paymentKeyHash,
-      type: Cardano.CredentialType.KeyHash
-    },
-    {
-      hash: stakeKeyHash,
-      type: Cardano.CredentialType.KeyHash
-    }
-  );
+  return baseForNetwork(xpub, networks.resolveNetworkId(chain, network), index);
 }
 
 /**
@@ -554,14 +531,7 @@ export function coalesceValueQuantities(quantities: Serialization.Value[]): Seri
 }
 
 export function getRewardAddress(xpub: string, chain: string, network: string): Cardano.Address {
-  const stakeKey = getStakeKey(xpub, 0);
-  const networkId = networks.resolveNetworkId(chain, network)
-  return Cardano.RewardAddress.fromCredentials(
-    networkId,
-    {
-      type: Cardano.CredentialType.KeyHash,
-      hash: Hash28ByteBase16(stakeKey.hash().hex())
-    }).toAddress()
+  return rewardForNetwork(xpub, networks.resolveNetworkId(chain, network));
 }
 
 export function getCip129DrepId(xpub: string): Cardano.DRepID {
@@ -877,32 +847,9 @@ export const urlScan = async (url: string) => {
   });
 };
 
-export function getPublicKey(xpub: string): Bip32PublicKey {
-  let words: Decoded;
-  try {
-    words = bech32.decode(xpub, 1023);
-  } catch (e) {
-    words = bech32m.decode(xpub, 1023);
-  }
-  const byteArray = Uint8Array.from(bech32.fromWords(words.words));
-  return Bip32PublicKey.fromBytes(byteArray);
-}
-
-export function getPaymentKeyExternal(xpub: string, index: number): Ed25519PublicKey {
-  return getPublicKey(xpub)
-    .derive([ChainDerivations.EXTERNAL, index])
-    .toRawKey()
-}
-
 export function getPaymentKeyInternal(xpub: string, index: number): Ed25519PublicKey {
   return getPublicKey(xpub)
     .derive([ChainDerivations.INTERNAL, index])
-    .toRawKey()
-}
-
-export function getStakeKey(xpub: string, index: number): Ed25519PublicKey {
-  return getPublicKey(xpub)
-    .derive([ChainDerivations.CHIMERIC_ACCOUNT, index])
     .toRawKey()
 }
 
