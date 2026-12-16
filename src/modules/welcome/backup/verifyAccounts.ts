@@ -49,12 +49,22 @@ export async function verifyRestoreAccounts(
       // A file that does not say: what this prompt reveals is kept in memory and saved with the
       // new record (no local record exists yet to write it to).
       const transports = wallet.webAuthnTransports?.length ? wallet.webAuthnTransports : undefined;
-      const learn = transports ? undefined : (found: AuthenticatorTransport[]) => { learnedTransports = found; };
+      const learn = transports
+        ? undefined
+        : (found: AuthenticatorTransport[]) => {
+            learnedTransports = found;
+          };
       prf = await evaluatePrfForWallet(credential, id, transports, learn, signal);
       signal.throwIfAborted();
       if (targetId !== undefined) {
         // Confirm the same credential for both IDs before opening any records.
-        targetPrf = await evaluatePrfForWallet(credential, String(targetId), transports ?? learnedTransports, undefined, signal);
+        targetPrf = await evaluatePrfForWallet(
+          credential,
+          String(targetId),
+          transports ?? learnedTransports,
+          undefined,
+          signal
+        );
         signal.throwIfAborted();
       }
       key = await decryptPrivateKeyWithPrf(wallet.prfEncryptedPrivateKey, credential, id, prf);
