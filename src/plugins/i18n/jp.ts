@@ -95,7 +95,7 @@ export default {
   'walletImport.refresh': '保存済みです。一覧を更新するにはGeroを開き直してください。',
   'walletBackup.file': '新しいファイルのパスワード',
   'walletBackup.confirm': 'ファイルのパスワードを確認',
-  'walletBackup.hint': '16文字以上にしてください。関連のない単語をいくつか組み合わせると安全です。ファイルとは別に保管してください。',
+  'walletBackup.hint': '{min}文字以上にしてください。関連のない単語をいくつか組み合わせると安全です。ファイルとは別に保管してください。',
   'walletBackup.mismatch': 'パスワードが一致しません。',
   'walletBackup.download': 'JSONをダウンロード',
   'walletBackup.ready': 'ダウンロード開始',

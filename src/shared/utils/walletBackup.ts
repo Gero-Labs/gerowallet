@@ -6,7 +6,7 @@ import { parentWallet } from './walletAccount';
 import { networkAvailable } from './walletAvailability';
 import networks from '@/utils/networks';
 import { encodeWalletRecords, parseWalletRecords, requireValid, walletBackupKind, type Kind } from './walletArchive';
-export { WALLET_BACKUP_FORMAT, WALLET_BACKUP_LIMIT, validBackupPassword, walletBackupKind } from './walletArchive';
+export { WALLET_BACKUP_FORMAT, WALLET_BACKUP_LIMIT, WALLET_BACKUP_MIN_PASSWORD, validBackupPassword, walletBackupKind } from './walletArchive';
 const encoder = new TextEncoder();
 
 export interface BackupChoice {

@@ -11,8 +11,17 @@ export function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new Error('Invalid wallet backup or changed selection');
 }
 
+/**
+ * The shortest file password (owner's decision, 2026-12-16; it was 16). The file password is an
+ * outer seal: every wallet inside is still locked with its own password or passkey, so it alone
+ * restores nothing. What it does protect is the list of wallets and their public keys.
+ */
+export const WALLET_BACKUP_MIN_PASSWORD = 8;
+
 export function validBackupPassword(value: string) {
-  return value.length <= 256 && Array.from(value.trim()).length >= 16 && !/[\p{Cc}\p{Cs}]/u.test(value);
+  return value.length <= 256
+    && Array.from(value.trim()).length >= WALLET_BACKUP_MIN_PASSWORD
+    && !/[\p{Cc}\p{Cs}]/u.test(value);
 }
 
 export type Kind = 'passkey' | 'password' | 'hardware' | 'google' | 'watch' | 'reference';

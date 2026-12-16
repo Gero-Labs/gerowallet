@@ -119,31 +119,56 @@
 
         <GNote icon="mdi-shield-alert-outline">{{ t('walletBackup.warning') }}</GNote>
         <div class="password-fields">
+          <!-- One switch shows or hides both boxes, so the two can be compared by eye. -->
           <label class="field t-body-sm"
             >{{ t('walletBackup.file') }}
-            <input
-              type="password"
-              ref="password"
-              autocomplete="new-password"
-              spellcheck="false"
-              aria-describedby="file-password-hint"
-              @input="update"
-              @keydown.enter.prevent="confirm?.focus()"
-            />
+            <span class="field-input">
+              <input
+                :type="showPassword ? 'text' : 'password'"
+                ref="password"
+                autocomplete="new-password"
+                spellcheck="false"
+                aria-describedby="file-password-hint"
+                @input="update"
+                @keydown.enter.prevent="confirm?.focus()"
+              />
+              <button
+                type="button"
+                class="reveal"
+                :aria-label="t(showPassword ? 'common.hidePassword' : 'common.showPassword')"
+                :aria-pressed="showPassword"
+                data-test="backup-password-reveal"
+                @click.prevent="showPassword = !showPassword"
+              >
+                <v-icon size="20" aria-hidden="true">{{ showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}</v-icon>
+              </button>
+            </span>
           </label>
           <label class="field t-body-sm"
             >{{ t('walletBackup.confirm') }}
-            <input
-              type="password"
-              ref="confirm"
-              autocomplete="new-password"
-              spellcheck="false"
-              @input="update"
-              @keydown.enter.prevent="download"
-            />
+            <span class="field-input">
+              <input
+                :type="showPassword ? 'text' : 'password'"
+                ref="confirm"
+                autocomplete="new-password"
+                spellcheck="false"
+                @input="update"
+                @keydown.enter.prevent="download"
+              />
+              <button
+                type="button"
+                class="reveal"
+                :aria-label="t(showPassword ? 'common.hidePassword' : 'common.showPassword')"
+                :aria-pressed="showPassword"
+                data-test="backup-confirm-reveal"
+                @click.prevent="showPassword = !showPassword"
+              >
+                <v-icon size="20" aria-hidden="true">{{ showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline' }}</v-icon>
+              </button>
+            </span>
           </label>
         </div>
-        <p class="t-caption" id="file-password-hint">{{ t('walletBackup.hint') }}</p>
+        <p class="t-caption" id="file-password-hint">{{ t('walletBackup.hint', { min: WALLET_BACKUP_MIN_PASSWORD }) }}</p>
         <p v-if="mismatch" role="status" class="mismatch t-caption">{{ t('walletBackup.mismatch') }}</p>
       </template>
       <GButton v-if="error" tier="secondary" @click="reload">{{ t('walletBackup.retry') }}</GButton>
@@ -196,6 +221,7 @@ import {
   listWalletBackups,
   prepareWalletRecords,
   validBackupPassword,
+  WALLET_BACKUP_MIN_PASSWORD,
   type BackupChoice,
 } from '@/shared/utils/walletBackup';
 
@@ -270,6 +296,8 @@ const password = ref<HTMLInputElement>();
 const confirm = ref<HTMLInputElement>();
 const ready = ref(false);
 const mismatch = ref(false);
+/** Both password boxes show their text. Off again whenever the boxes are cleared. */
+const showPassword = ref(false);
 let disposed = false;
 
 async function profile(): Promise<Wallet[]> {
@@ -313,6 +341,7 @@ function clearInputs() {
   if (password.value) password.value.value = '';
   if (confirm.value) confirm.value.value = '';
   ready.value = mismatch.value = false;
+  showPassword.value = false;
 }
 function back() {
   error.value = false;
@@ -534,6 +563,30 @@ async function download() {
   border-radius: var(--g-r-control);
   padding: var(--g-s-3);
   margin-block: var(--g-s-2);
+  color: var(--g-text-0);
+}
+/* The box with its show/hide button inside the right edge. */
+.field-input {
+  position: relative;
+  display: block;
+}
+.field-input input {
+  padding-right: var(--g-s-6);
+}
+.field-input .reveal {
+  position: absolute;
+  top: 50%;
+  right: var(--g-s-2);
+  transform: translateY(-50%);
+  display: inline-flex;
+  padding: var(--g-s-1);
+  background: none;
+  border: 0;
+  border-radius: var(--g-r-chip);
+  color: var(--g-text-2);
+  cursor: pointer;
+}
+.field-input .reveal:hover {
   color: var(--g-text-0);
 }
 .wallet-export .mismatch {
