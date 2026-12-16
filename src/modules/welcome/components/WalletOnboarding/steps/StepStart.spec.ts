@@ -1,6 +1,8 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { createTestVuetify } from '@test/helpers/vuetify';
-import { mount } from '@vue/test-utils';
+import { reactive } from 'vue';
+import { walletStore } from '@/stores/walletStore';
+import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import networks from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
@@ -14,9 +16,13 @@ vi.mock('@/stores/featureFlagsStore', () => {
   return { default: flags, featureFlagsStore: flags };
 });
 vi.mock('@/stores/geroStore', () => ({ default: {}, geroStore: { wallets: {} } }));
-vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: null } }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: reactive({ loggedWallet: null, isLocked: false }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: h.send } }));
 
+vi.mock('@/modules/welcome/backup/WalletRestoreDialog.vue', () => ({
+  __esModule: true,
+  default: { props: ['pending', 'eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
+}));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
 
@@ -32,7 +38,7 @@ const networkChosen = (): unknown[] => h.send.mock.calls
   .map((m) => m.data.event);
 
 async function continueWithCreate(wrapper: ReturnType<typeof mountStep>): Promise<void> {
-  await wrapper.findAll('button.method-card')[0]!.trigger('click');
+  await wrapper.find('.method-list button.method-card').trigger('click');
   await wrapper.find('.step-next').trigger('click');
 }
 
@@ -58,5 +64,50 @@ describe('StepStart funnel', () => {
     expect(networkChosen()).toEqual([]);
     await continueWithCreate(wrapper);
     expect(networkChosen()).toEqual([{ type: 'network_chosen', subject: 'midnight' }]);
+  });
+});
+
+describe('Gero archive entry', () => {
+  it('opens the Eternl hardware guide independently of the software experiment and hides it on lock', async () => {
+    const ui = mountStep();
+    await ui.get('.eternl-hardware').trigger('click');
+    await ui.get('.step-next').trigger('click');
+    await flushPromises();
+    expect(ui.get('.archive-open').attributes('data-source')).toBe('1');
+    expect(ui.emitted('preview-eternl')).toBeUndefined();
+    walletStore.isLocked = true;
+    await flushPromises();
+    expect(ui.find('.eternl-hardware').exists()).toBe(false);
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    ui.unmount();
+    walletStore.isLocked = false;
+    sessionStorage.removeItem('gero.archiveInterrupted');
+  });
+  it('waits for Continue, closes on lock and shows the interruption on return', async () => {
+    const ui = mountStep();
+    await ui.get('.gero-archive').trigger('click');
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    await ui.get('.step-next').trigger('click');
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(true);
+    walletStore.isLocked = true;
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    ui.unmount();
+    walletStore.isLocked = false;
+    const resumed = mountStep();
+    expect(resumed.text()).toContain('walletImport.interrupted');
+    await resumed.get('.gero-archive').trigger('click');
+    await resumed.get('.step-next').trigger('click');
+    expect(resumed.text()).not.toContain('walletImport.interrupted');
+    resumed.unmount();
+  });
+
+  it('marks the hardware recovery card as beta, and not the Gero backup card', async () => {
+    const wrapper = mountStep();
+    await flushPromises();
+    expect(wrapper.get('.eternl-hardware .method-card__beta').text()).toBe('settings.ownership.beta');
+    expect(wrapper.find('.gero-archive .method-card__beta').exists()).toBe(false);
+    wrapper.unmount();
   });
 });
