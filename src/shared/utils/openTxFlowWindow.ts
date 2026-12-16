@@ -15,7 +15,7 @@ export async function openTxFlowWindow(txId: string): Promise<void> {
   try {
     const windows = await chrome.windows.getAll({ populate: true, windowTypes: ['popup'] });
     for (const win of windows) {
-      const tab = win.tabs?.find((candidate) => candidate.url?.startsWith(base));
+      const tab = win.tabs?.find((candidate) => isFlowWindowUrl(candidate.url, base));
       if (win.id != null && tab?.id != null) {
         await chrome.tabs.update(tab.id, { url });
         await chrome.windows.update(win.id, { focused: true });
@@ -26,4 +26,17 @@ export async function openTxFlowWindow(txId: string): Promise<void> {
     // Fall through to a new window
   }
   await chrome.windows.create({ url, type: 'popup', focused: true, width: WIDTH, height: HEIGHT });
+}
+
+/**
+ * A flow window shows `#/tx-flow/<id>`, or, while the wallet is locked, the welcome
+ * page that will send it back there (`#/welcome?redirect=/tx-flow/<id>`, options/main.ts).
+ */
+function isFlowWindowUrl(url: string | undefined, base: string): boolean {
+  if (!url) return false;
+  if (url.startsWith(base)) return true;
+  const welcome = chrome.runtime.getURL('index.html#/welcome?');
+  if (!url.startsWith(welcome)) return false;
+  const redirect = new URLSearchParams(url.slice(welcome.length)).get('redirect');
+  return redirect?.startsWith('/tx-flow/') ?? false;
 }

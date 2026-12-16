@@ -73,6 +73,7 @@ beforeEach(() => {
     { path: '/blog/:slug', component, meta: { public: true } },
     { path: '/passkey-auth', name: 'passkey-auth', component },
     { path: '/ledger-ble-sign', name: 'ledger-ble-sign', component },
+    { path: '/tx-flow/:id', name: 'tx-flow', component },
   ] });
   env.router.beforeEach((to, _from, next) => {
     if (to.path === '/governance' && (!env.wallet.loggedWallet || env.wallet.isLocked || env.wallet.isSyncing)) {
@@ -116,6 +117,22 @@ describe('options entry point', () => {
     env.wallet.isLocked = true;
     await tick();
     expect(env.router.currentRoute.value.path).toBe('/welcome');
+  });
+
+  it('brings the flow diagram window back to its transaction after a lock and unlock', async () => {
+    const flow = `/tx-flow/${'ab'.repeat(32)}`;
+    env.wallet.loggedWallet = { id: 1 };
+    env.wallet.isLocked = false;
+    await env.router.push(flow);
+    await import('./main');
+    await tick();
+    env.wallet.isLocked = true;
+    await tick();
+    expect(env.router.currentRoute.value.path).toBe('/welcome');
+    expect(env.router.currentRoute.value.query['redirect']).toBe(flow);
+    env.wallet.isLocked = false;
+    await tick();
+    expect(env.router.currentRoute.value.fullPath).toBe(flow);
   });
 
   it('mounts once after five seconds when all storage remains pending', async () => {

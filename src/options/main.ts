@@ -121,7 +121,12 @@ void waitForOptionsStartup({
         && router.currentRoute.value.path !== '/welcome'
         && router.currentRoute.value.name !== 'passkey-auth'
         && router.currentRoute.value.name !== 'ledger-ble-sign') {
-        router.push('/welcome');
+        // The flow diagram's popup window comes back to its transaction after the
+        // unlock instead of opening the dashboard in a window sized for the diagram.
+        const current = router.currentRoute.value;
+        router.push(current.name === 'tx-flow'
+          ? { path: '/welcome', query: { redirect: current.fullPath } }
+          : '/welcome');
       }
     }
   );
