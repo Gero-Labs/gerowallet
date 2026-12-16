@@ -114,6 +114,10 @@ export interface FeatureFlags {
   // check: the helper is used only when the user also chose it and allowed the browser to
   // talk to it (midnightProvingFlags.ts).
   isGeroProverEnabled: boolean;
+  // The AI assistant connector (chrome/agentBridge/): a paired MCP client reads what the person
+  // allowed through the local Gero bridge (ws://127.0.0.1). Default OFF, ships dark. The worker reads it from the
+  // private-store mirror and answers NOT_ENABLED while it is off; it never loosens a check.
+  isAgentAccessEnabled: boolean;
   // Midnight proofs in the browser on several processor threads: a multi-threaded build of the
   // same zkir prover (midnightZkirThreads.ts), used when the browser can run it and its files
   // match their pins, else the standard build. Also offers "In this browser" under Proof server →
@@ -233,6 +237,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isSubmitApiEnabled: false,
     isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
+    isAgentAccessEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
@@ -344,6 +349,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isMidnightShieldedDeviceProvingEnabled = featureFlagService.getFlag('isMidnightShieldedDeviceProvingEnabled', false);
     // Gero Prover ships DARK (default false).
     featureFlagsState.flags.isGeroProverEnabled = featureFlagService.getFlag('isGeroProverEnabled', false);
+    // The AI assistant connector ships DARK (default false).
+    featureFlagsState.flags.isAgentAccessEnabled = featureFlagService.getFlag('isAgentAccessEnabled', false);
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
     featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
@@ -486,6 +493,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isGeroProverEnabled', (newValue) => {
       featureFlagsState.flags['isGeroProverEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isAgentAccessEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentAccessEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
       featureFlagsState.flags['isMidnightThreadedProvingEnabled'] = newValue === true;
@@ -812,6 +822,11 @@ export const featureFlagsStore = {
     return featureFlagsState.flags.isGeroProverEnabled;
   },
 
+  /** Offer the AI assistant connector in Settings. Ships DARK (default false). */
+  isAgentAccessEnabled(): boolean {
+    return featureFlagsState.flags.isAgentAccessEnabled;
+  },
+
   /**
    * Prove in the browser on several processor threads, and offer "In this
    * browser" as a way to prove on this computer. Ships DARK (default false);
@@ -965,6 +980,7 @@ export const featureFlagsStore = {
       isSubmitApiEnabled: false,
       isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
+    isAgentAccessEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,

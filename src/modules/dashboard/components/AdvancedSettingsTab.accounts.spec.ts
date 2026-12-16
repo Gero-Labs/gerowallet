@@ -15,6 +15,7 @@ const { env, stub } = vi.hoisted(() => ({
   stub: () => ({ default: { render: () => null } }),
 }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', stub);
+vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', stub);
 vi.mock('@/shared/components/ToggleSwitch.vue', stub);
 vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ isTurnedOff: false }), setTurnOff: vi.fn() }));
 vi.mock('@/utils/networks', () => ({ default: { resolveCashbackSupport: () => false, resolveStakingSupport: () => false } }));
