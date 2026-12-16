@@ -11,7 +11,8 @@
  * 3. BITCOIN_SUBMIT_SEND: the worker broadcasts the signed PSBT only if its
  *    unsigned transaction is byte for byte the one it prepared. A page can
  *    therefore not use this path to broadcast anything the worker did not
- *    build, and each prepared send is broadcast at most once.
+ *    build. The slot is used up once the broadcast went through; a failed
+ *    broadcast keeps it, so the same signature can be sent again.
  *
  * State lives in worker memory only: one slot, replaced by every prepare.
  */
@@ -38,40 +39,68 @@ interface PreparedSend {
 }
 
 let prepared: PreparedSend | null = null;
+/** The unsigned transaction of the send a newer prepare replaced, to say so. */
+let replaced: { walletId: string; unsignedTx: string } | null = null;
+
+export const PREPARED_SEND_REPLACED_ERROR = 'A newer send replaced this one. Send it again from the newer one.';
+
+const parsePsbt = (value: string, network?: bitcoin.networks.Network) => /^[\da-f]+$/i.test(value)
+  ? bitcoin.Psbt.fromHex(value, { network })
+  : bitcoin.Psbt.fromBase64(value, { network });
+
+const unsignedTxOf = (psbt: string): string | null => {
+  try {
+    return parsePsbt(psbt).data.globalMap.unsignedTx.toBuffer().toString('hex');
+  } catch {
+    return null;
+  }
+};
 
 /** Remember the PSBT the worker built for this wallet; replaces any earlier one. */
 export function rememberPreparedSend(walletId: string, psbtHex: string, now = Date.now()): void {
+  const earlier = prepared && prepared.expiresAt > now ? prepared : null;
+  const earlierTx = earlier ? unsignedTxOf(earlier.psbtHex) : null;
+  replaced = earlier && earlierTx ? { walletId: earlier.walletId, unsignedTx: earlierTx } : null;
   prepared = { walletId, psbtHex, expiresAt: now + PREPARED_SEND_TTL_MS };
 }
 
 /**
  * The finalized transaction for a device-signed PSBT, if it is the one prepared
- * for this wallet and still fresh. Uses the slot up only once the PSBT matches
- * and finalizes, so a wrong or unfinished answer from the device can be retried.
+ * for this wallet and still fresh. Does not use the slot up: the caller calls
+ * `completePreparedSend` once the broadcast went through, so a failed broadcast
+ * or a wrong answer from the device can be retried with the same signature.
  */
 export function takePreparedSend(
   walletId: string,
   signedPsbt: string,
   network: string,
   now = Date.now(),
-): { txHex: string; txId: string } {
+): { txHex: string; txId: string; psbtHex: string } {
+  if (typeof signedPsbt !== 'string' || !signedPsbt) throw new Error('No signed transaction');
   const slot = prepared;
   if (!slot || slot.walletId !== walletId || slot.expiresAt <= now) {
     if (slot && slot.expiresAt <= now) prepared = null;
     throw new Error(PREPARED_SEND_MISSING_ERROR);
   }
-  if (typeof signedPsbt !== 'string' || !signedPsbt) throw new Error('No signed transaction');
-  assertApprovedPsbt(slot.psbtHex, signedPsbt);
-  const net = getBitcoinNetwork(network);
-  const psbt = /^[\da-f]+$/i.test(signedPsbt)
-    ? bitcoin.Psbt.fromHex(signedPsbt, { network: net })
-    : bitcoin.Psbt.fromBase64(signedPsbt, { network: net });
-  const result = finalizePsbt(psbt);
-  prepared = null;
-  return result;
+  try {
+    assertApprovedPsbt(slot.psbtHex, signedPsbt);
+  } catch (error) {
+    if (replaced?.walletId === walletId && replaced.unsignedTx === unsignedTxOf(signedPsbt)) {
+      throw new Error(PREPARED_SEND_REPLACED_ERROR);
+    }
+    throw error;
+  }
+  return { ...finalizePsbt(parsePsbt(signedPsbt, getBitcoinNetwork(network))), psbtHex: slot.psbtHex };
+}
+
+/** The prepared send went out: use the slot up, unless a newer prepare already replaced it. */
+export function completePreparedSend(psbtHex: string): void {
+  if (prepared?.psbtHex === psbtHex) prepared = null;
+  replaced = null;
 }
 
 /** Drop the slot. */
 export function forgetPreparedSend(): void {
   prepared = null;
+  replaced = null;
 }

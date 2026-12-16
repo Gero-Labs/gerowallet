@@ -270,6 +270,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import { WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -418,7 +419,7 @@ const totalAmount = computed(() => BigInt(amountInSats.value) + BigInt(estimated
 // Hardware wallet
 const isHardwareWallet = computed(() => {
   const type = loggedWallet.value?.type;
-  return type === 'Ledger' || type === 'Trezor' || type === 'Keystone';
+  return type === WalletType.Ledger || type === WalletType.Trezor || type === WalletType.Keystone;
 });
 
 // PRF wallet
@@ -595,7 +596,7 @@ async function sendWithHardware() {
     txStatus.value = { type: 'info', message: t('send.hardwareWalletInstructions') };
 
     const type = loggedWallet.value?.type;
-    if (type === 'Keystone') {
+    if (type === WalletType.Keystone) {
       // Signed later, when the camera reads the device's answer (onKeystoneScan)
       const { generateBitcoinPSBTQR } = await import('@/shared/utils/keystone');
       const { URDecoder } = await import('@ngraveio/bc-ur');
@@ -609,7 +610,7 @@ async function sendWithHardware() {
     }
 
     let signedPsbtHex: string;
-    if (type === 'Ledger') {
+    if (type === WalletType.Ledger) {
       hardwareLoading.begin('Ledger', t('wallet.ledgerPleaseConfirmDevice') as string);
       try {
         const { default: ledger } = await import('@/shared/utils/ledger');
@@ -617,7 +618,7 @@ async function sendWithHardware() {
       } finally {
         hardwareLoading.end();
       }
-    } else if (type === 'Trezor') {
+    } else if (type === WalletType.Trezor) {
       hardwareLoading.begin('Trezor', t('wallet.confirmOnTrezor') as string);
       try {
         const { default: trezor } = await import('@/shared/utils/trezor');

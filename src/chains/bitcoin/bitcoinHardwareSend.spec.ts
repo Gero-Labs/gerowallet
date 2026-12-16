@@ -13,9 +13,11 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 });
 
 import {
+  completePreparedSend,
   forgetPreparedSend,
   isBitcoinHardwareType,
   PREPARED_SEND_MISSING_ERROR,
+  PREPARED_SEND_REPLACED_ERROR,
   PREPARED_SEND_TTL_MS,
   rememberPreparedSend,
   takePreparedSend,
@@ -42,9 +44,28 @@ describe('hardware Send binding', () => {
   it('broadcasts the device-signed PSBT the worker prepared, once', () => {
     const psbt = unsigned();
     rememberPreparedSend('7', psbt.toHex(), 0);
-    const { txHex, txId } = takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 1);
+    const { txHex, txId, psbtHex } = takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 1);
     expect(bitcoin.Transaction.fromHex(txHex).getId()).toBe(txId);
+    completePreparedSend(psbtHex);
     expect(() => takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 2)).toThrow(PREPARED_SEND_MISSING_ERROR);
+  });
+
+  it('keeps the slot when the broadcast failed, so the same signature can be sent again', () => {
+    const psbt = unsigned();
+    rememberPreparedSend('7', psbt.toHex(), 0);
+    const first = takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 1);
+    // no completePreparedSend: the broadcast threw
+    expect(takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 2).txId).toBe(first.txId);
+  });
+
+  it('says when a newer send replaced this one, and a late completion leaves the newer one alone', () => {
+    const older = unsigned();
+    const newer = unsigned(8_000);
+    rememberPreparedSend('7', older.toHex(), 0);
+    rememberPreparedSend('7', newer.toHex(), 1);
+    expect(() => takePreparedSend('7', signedBy(older).toHex(), 'Testnet', 2)).toThrow(PREPARED_SEND_REPLACED_ERROR);
+    completePreparedSend(older.toHex());
+    expect(() => takePreparedSend('7', signedBy(newer).toHex(), 'Testnet', 3)).not.toThrow();
   });
 
   it('refuses a transaction it did not prepare, and keeps the prepared one for a retry', () => {
@@ -81,5 +102,7 @@ describe('hardware Send binding', () => {
     const submit = handler('BITCOIN_SUBMIT_SEND');
     expect(submit.indexOf('takePreparedSend(')).toBeGreaterThan(submit.indexOf('bitcoinHardwareWallet('));
     expect(submit.indexOf('takePreparedSend(')).toBeLessThan(submit.indexOf('broadcastBitcoinSend('));
+    // used up only after the broadcast went through
+    expect(submit.indexOf('completePreparedSend(')).toBeGreaterThan(submit.indexOf('broadcastBitcoinSend('));
   });
 });

@@ -246,7 +246,7 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
-import { isBitcoinHardwareType, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import { completePreparedSend, isBitcoinHardwareType, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
@@ -4525,6 +4525,7 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     // OX Agent: [javascript-authorization-security] broadcasts only the transaction the worker prepared for this wallet
     const signedTx = takePreparedSend(String(walletBg.id), request.data?.signedPsbt, walletBg.network);
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
+    completePreparedSend(signedTx.psbtHex);
     sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
     console.error('Error sending Bitcoin transaction:', getErrorMessage(error));
