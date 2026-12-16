@@ -210,6 +210,8 @@ export function parseWalletRecords(items: unknown[]): Entry[] {
         // turn dual protection into a passkey-only wallet on restore.
         if (protection['requiresSpendingPassword'] !== false) return { rows, issue: 'extraLock' };
         const credential = label(protection['webAuthnCredentialId'], 2048);
+        // Padded standard base64 only: that is what the wallet writes (arrayBufferToBase64 of
+        // the credential's rawId) and the only form its readers decode (base64ToArrayBuffer).
         check(btoa(atob(credential)) === credential);
         root.webAuthnCredentialId = credential;
         root.encryptionMethod = 'prf';
@@ -232,6 +234,9 @@ export function parseWalletRecords(items: unknown[]): Entry[] {
             : chain === Blockchain.MIDNIGHT
               ? ['unshielded']
               : ['ed25519'];
+      // Only a Cardano record can be whole without its recovery phrase (an Eternl passkey import
+      // has none). Bitcoin and Midnight derive their keys from the phrase, so a record of any
+      // other chain that lacks one could not be used after a restore.
       if (
         walletBackupKind(root) !== kind ||
         (type && !validType.includes(type)) ||

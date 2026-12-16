@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { walletBackupKind, listWalletBackups, sealWalletBackup, validBackupPassword } from './walletBackup';
-import { openGpw2, sealGpw2Text, SecretPurpose } from './secretEnvelope';
+import { assertArgon2Params, GPW2_WRITE_PARAMS, openGpw2, sealGpw2Text, SecretPurpose } from './secretEnvelope';
 
 const password = 'Only for this synthetic archive';
 function row(id: number, network: string, fields: Partial<Wallet> = {}): Wallet {
@@ -164,5 +164,17 @@ describe('Gero profile exports', () => {
     const changed = sealed.slice(0, -5) + (sealed.at(-5) === 'a' ? 'b' : 'a') + sealed.slice(-4);
     expect(() => openGpw2(changed, password, SecretPurpose.WalletBackup)).toThrow();
     expect(() => openGpw2(sealed, password, SecretPurpose.RootKey)).toThrow();
+  });
+  it('seals the file with the wallet envelope\'s own Argon2id cost, never a weaker one', () => {
+    const rows = fixture();
+    const { sealed } = JSON.parse(sealWalletBackup(rows, listWalletBackups(rows), password));
+    // gpw2 header: version, purpose, KDF id, then t, m and p as big-endian uint32.
+    const raw = Uint8Array.from(atob(sealed.slice('gpw2.'.length).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const view = new DataView(raw.buffer);
+    expect(raw[1]).toBe(SecretPurpose.WalletBackup);
+    const cost = { t: view.getUint32(3), m: view.getUint32(7), p: view.getUint32(11) };
+    // The file can be attacked offline, so it must cost at least what a stored wallet secret costs.
+    expect(cost).toEqual(GPW2_WRITE_PARAMS);
+    expect(() => assertArgon2Params(cost)).not.toThrow();
   });
 });
