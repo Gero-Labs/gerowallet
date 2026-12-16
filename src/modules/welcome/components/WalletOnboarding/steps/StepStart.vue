@@ -84,7 +84,7 @@
         <GButton
           tier="secondary"
           :loading="watchLoading"
-          :disabled="!watchAddress.trim()"
+          :disabled="!canWatch"
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
@@ -102,6 +102,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, getCurrentInstance } from 'vue';
+import { Cardano } from '@cardano-sdk/core';
 import assets from '@/utils/assets';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { Blockchain, Network, Theme, WalletType } from '@/models/types';
@@ -201,9 +202,21 @@ const watchVisible = computed(
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
+const canWatch = computed(() => {
+  const address = watchAddress.value.trim();
+  if (!address || !watchVisible.value) return false;
+  if (!watchOnly.value) return true;
+  try {
+    const parsed = Cardano.Address.fromBech32(address);
+    return parsed.getNetworkId() === Cardano.NetworkId.Testnet && !!parsed.asBase() && parsed.toBech32() === address;
+  } catch {
+    return false;
+  }
+});
+
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!address || !watchVisible.value || (watchOnly.value && !address.startsWith('addr_test1'))) return;
+  if (!canWatch.value) return;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record

@@ -34,6 +34,14 @@ it('only offers watch mode for the experimental network and hides it outside dev
   expect(wrapper.find('.watch-dev').exists()).toBe(true);
   expect(wrapper.find('.method-card').exists()).toBe(false);
   expect(wrapper.find('.step-next').exists()).toBe(false);
+  const input = wrapper.get('.watch-dev input');
+  const watchButton = wrapper.get('.watch-dev button');
+  await input.setValue('addr_test1malformed');
+  expect(watchButton.attributes('disabled')).toBeDefined();
+  await input.setValue('stake_test1uqu8gnsdfc3j90eke7ehqeaf3a3jrn8etw5tay8njjcu4nseknwlp');
+  expect(watchButton.attributes('disabled')).toBeDefined();
+  await input.setValue('addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf');
+  expect(watchButton.attributes('disabled')).toBeUndefined();
   await wrapper.setProps({ devMode: false });
   expect(wrapper.find('.watch-dev').exists()).toBe(false);
   expect(wrapper.find('.net-pill').exists()).toBe(false);
