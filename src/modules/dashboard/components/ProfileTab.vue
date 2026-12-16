@@ -104,7 +104,7 @@
             item-value="id"
           >
             <template v-slot:item="{ item , props: itemProps }"><v-list-item v-bind="itemProps"><template #title>
-              <v-avatar size="20">
+              <v-avatar size="20" class="mr-2">
                 <v-img :src="EXPLORER_LOGOS[item.id]" alt="" />
               </v-avatar>
               <div class="g-list-content">
@@ -143,7 +143,7 @@
             @focus="handleLanguageSelectorFocus"
           >
             <template v-slot:item="{ item , props: itemProps }"><v-list-item v-bind="itemProps"><template #title>
-              <v-avatar size="20">
+              <v-avatar size="20" class="mr-2">
                 <flag :iso="item.iso" square style="font-size: 20px"></flag>
               </v-avatar>
               <div class="g-list-content">
