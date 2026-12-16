@@ -602,10 +602,15 @@ const holdersTabShown = computed(() => !!tokenPolicyId.value && holdersTabVisibl
 const ordersTabShown = computed(() => !!tokenPolicyId.value && ordersTabVisible.value);
 // About tab: nothing is fetched for ADA (no unit) or off a Cardano wallet.
 const {
-  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: profileTabVisible,
+  profile: tokenProfile, withheld: tokenProfileWithheld, tabVisible: profileTabVisible, settled: profileSettled,
 } = useTokenProfile(computed(() => props.token.unit), computed(() => !!props.token.verified));
 // News from the project's own channels (mainnet only) also opens the tab, once it has a headline.
-const { items: tokenNews, hasNews: tokenHasNews } = useTokenNews(computed(() => props.token.unit));
+// It is asked for only when it would be seen or would decide something: a request can make the
+// backend read the project's X account, which is billed per post. So: when About is open, or when
+// the profile is known and has nothing to show, since news is then all that can give the token an
+// About tab. Opening a token's panel alone asks for nothing.
+const newsWanted = computed(() => rightTab.value === 'about' || (profileSettled.value && !profileTabVisible.value));
+const { items: tokenNews, hasNews: tokenHasNews } = useTokenNews(computed(() => props.token.unit), newsWanted);
 const aboutTabShown = computed(() => profileTabVisible.value || tokenHasNews.value);
 // A tab that goes away while open (its token changed under it) falls back to Swap.
 watch([holdersTabShown, ordersTabShown, aboutTabShown], ([holders, orders, about]) => {

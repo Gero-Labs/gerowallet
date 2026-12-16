@@ -330,4 +330,79 @@ describe('useTokenNews', () => {
     await flushPromises();
     expect(api().hasNews.value).toBe(false);
   });
+
+  describe('only when wanted', () => {
+    const OTHER = 'b'.repeat(56) + '01';
+    function hostWanting(unit: string, wantedAtFirst: boolean) {
+      const unitRef = ref(unit);
+      const wanted = ref(wantedAtFirst);
+      let api!: ReturnType<typeof useTokenNews>;
+      mount(defineComponent({ setup() { api = useTokenNews(unitRef, wanted); return () => h('div'); } }));
+      return { unitRef, wanted, api: () => api };
+    }
+
+    it('asks nothing until the headlines are wanted, then asks once', async () => {
+      const { api, wanted } = hostWanting(SNEK, false);
+      await flushPromises();
+      expect(mocks.news.getTokenNews).not.toHaveBeenCalled();
+      expect(api().hasNews.value).toBe(false);
+      wanted.value = true;
+      await flushPromises();
+      expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(1);
+      expect(mocks.news.getTokenNews).toHaveBeenCalledWith(SNEK, 5);
+      expect(api().hasNews.value).toBe(true);
+    });
+
+    it('keeps the headlines when they are no longer wanted, and asks nothing more for them', async () => {
+      const { api, wanted } = hostWanting(SNEK, true);
+      await flushPromises();
+      wanted.value = false;
+      await flushPromises();
+      expect(api().hasNews.value).toBe(true);
+      wanted.value = true;
+      await flushPromises();
+      expect(api().hasNews.value).toBe(true);
+      expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the previous token\'s headlines at once and asks for the next token only when wanted', async () => {
+      const { api, wanted, unitRef } = hostWanting(SNEK, true);
+      await flushPromises();
+      wanted.value = false;
+      unitRef.value = OTHER;
+      await flushPromises();
+      expect(api().hasNews.value).toBe(false);
+      expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(1);
+      wanted.value = true;
+      await flushPromises();
+      expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(2);
+      expect(mocks.news.getTokenNews).toHaveBeenLastCalledWith(OTHER, 5);
+      expect(api().hasNews.value).toBe(true);
+    });
+
+    it('keeps showing the headlines while a newer answer for the same token is on its way', async () => {
+      const { api, wanted } = hostWanting(SNEK, true);
+      await flushPromises();
+      wanted.value = false;
+      await flushPromises();
+      // Later than the page's reuse time: wanting them again asks again.
+      const later = Date.now() + 11 * 60 * 1000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      let release!: (value: unknown) => void;
+      mocks.news.getTokenNews.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+      wanted.value = true;
+      await flushPromises();
+      expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(2);
+      expect(api().hasNews.value).toBe(true);
+      release({ state: 'ready', data: feed([item({ title: 'Newer headline' })]) });
+      await flushPromises();
+      expect(api().items.value.map(entry => entry.title)).toEqual(['Newer headline']);
+    });
+
+    it('asks by default: a caller that says nothing about wanting gets the headlines', async () => {
+      const { api } = host(SNEK);
+      await flushPromises();
+      expect(api().hasNews.value).toBe(true);
+    });
+  });
 });
