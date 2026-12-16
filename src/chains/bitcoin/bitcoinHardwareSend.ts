@@ -36,11 +36,15 @@ interface PreparedSend {
   walletId: string;
   psbtHex: string;
   expiresAt: number;
+  /** A submit of this send is broadcasting now. */
+  inFlight?: boolean;
 }
 
 let prepared: PreparedSend | null = null;
 /** The unsigned transaction of the send a newer prepare replaced, to say so. */
 let replaced: { walletId: string; unsignedTx: string } | null = null;
+
+export const PREPARED_SEND_IN_FLIGHT_ERROR = 'This send is already being sent.';
 
 export const PREPARED_SEND_REPLACED_ERROR = 'A newer send replaced this one. Send it again from the newer one.';
 
@@ -66,9 +70,11 @@ export function rememberPreparedSend(walletId: string, psbtHex: string, now = Da
 
 /**
  * The finalized transaction for a device-signed PSBT, if it is the one prepared
- * for this wallet and still fresh. Does not use the slot up: the caller calls
- * `completePreparedSend` once the broadcast went through, so a failed broadcast
- * or a wrong answer from the device can be retried with the same signature.
+ * for this wallet and still fresh. Marks it in flight, so a second submit
+ * cannot broadcast it at the same time; the caller then calls
+ * `completePreparedSend` once the broadcast went through, or
+ * `releasePreparedSend` when it failed, so the same signature can be retried.
+ * A wrong answer from the device leaves the slot as it was.
  */
 export function takePreparedSend(
   walletId: string,
@@ -90,7 +96,15 @@ export function takePreparedSend(
     }
     throw error;
   }
-  return { ...finalizePsbt(parsePsbt(signedPsbt, getBitcoinNetwork(network))), psbtHex: slot.psbtHex };
+  if (slot.inFlight) throw new Error(PREPARED_SEND_IN_FLIGHT_ERROR);
+  const result = finalizePsbt(parsePsbt(signedPsbt, getBitcoinNetwork(network)));
+  slot.inFlight = true;
+  return { ...result, psbtHex: slot.psbtHex };
+}
+
+/** The broadcast failed: the same signature may be sent again. */
+export function releasePreparedSend(psbtHex: string): void {
+  if (prepared?.psbtHex === psbtHex) prepared.inFlight = false;
 }
 
 /** The prepared send went out: use the slot up, unless a newer prepare already replaced it. */

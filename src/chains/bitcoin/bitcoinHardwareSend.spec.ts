@@ -16,9 +16,11 @@ import {
   completePreparedSend,
   forgetPreparedSend,
   isBitcoinHardwareType,
+  PREPARED_SEND_IN_FLIGHT_ERROR,
   PREPARED_SEND_MISSING_ERROR,
   PREPARED_SEND_REPLACED_ERROR,
   PREPARED_SEND_TTL_MS,
+  releasePreparedSend,
   rememberPreparedSend,
   takePreparedSend,
 } from './bitcoinHardwareSend';
@@ -54,8 +56,10 @@ describe('hardware Send binding', () => {
     const psbt = unsigned();
     rememberPreparedSend('7', psbt.toHex(), 0);
     const first = takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 1);
-    // no completePreparedSend: the broadcast threw
-    expect(takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 2).txId).toBe(first.txId);
+    // A second submit while the first broadcasts is refused
+    expect(() => takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 2)).toThrow(PREPARED_SEND_IN_FLIGHT_ERROR);
+    releasePreparedSend(first.psbtHex); // the broadcast threw
+    expect(takePreparedSend('7', signedBy(psbt).toHex(), 'Testnet', 3).txId).toBe(first.txId);
   });
 
   it('says when a newer send replaced this one, and a late completion leaves the newer one alone', () => {
@@ -101,8 +105,10 @@ describe('hardware Send binding', () => {
     expect(prepare).toContain('rememberPreparedSend(');
     const submit = handler('BITCOIN_SUBMIT_SEND');
     expect(submit.indexOf('takePreparedSend(')).toBeGreaterThan(submit.indexOf('bitcoinHardwareWallet('));
-    expect(submit.indexOf('takePreparedSend(')).toBeLessThan(submit.indexOf('broadcastBitcoinSend('));
-    // used up only after the broadcast went through
-    expect(submit.indexOf('completePreparedSend(')).toBeGreaterThan(submit.indexOf('broadcastBitcoinSend('));
+    expect(submit.indexOf('takePreparedSend(')).toBeLessThan(submit.indexOf('broadcastBitcoinTx('));
+    // released when the broadcast failed, used up once it went through, before the refresh
+    expect(submit.indexOf('releasePreparedSend(')).toBeGreaterThan(submit.indexOf('broadcastBitcoinTx('));
+    expect(submit.indexOf('completePreparedSend(')).toBeGreaterThan(submit.indexOf('releasePreparedSend('));
+    expect(submit.indexOf('completePreparedSend(')).toBeLessThan(submit.indexOf('refreshBitcoinAfterSend('));
   });
 });

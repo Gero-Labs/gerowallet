@@ -246,7 +246,7 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
-import { completePreparedSend, isBitcoinHardwareType, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
@@ -4470,15 +4470,23 @@ async function buildBitcoinSendPsbt(
   );
 }
 
-async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
+async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<string> {
   const { BitcoinApi } = await import('@/api/bitcoin-api');
   const bitcoinApi = new BitcoinApi(
     { chain: walletBg.chain, network: walletBg.network },
     walletBg.provider
   );
-  const txId = await bitcoinApi.broadcastTransaction(txHex);
+  return bitcoinApi.broadcastTransaction(txHex);
+}
+
+async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
   await walletBg.syncBitcoinWallet();
   await walletBg.syncBitcoinTransactions();
+}
+
+async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
+  const txId = await broadcastBitcoinTx(walletBg, txHex);
+  await refreshBitcoinAfterSend(walletBg);
   return txId;
 }
 
@@ -4524,8 +4532,16 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     if (!walletBg) return;
     // OX Agent: [javascript-authorization-security] broadcasts only the transaction the worker prepared for this wallet
     const signedTx = takePreparedSend(String(walletBg.id), request.data?.signedPsbt, walletBg.network);
-    const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
+    let txId: string;
+    try {
+      txId = await broadcastBitcoinTx(walletBg, signedTx.txHex);
+    } catch (error) {
+      releasePreparedSend(signedTx.psbtHex);
+      throw error;
+    }
+    // Out: used up before the refresh, which must not turn a sent payment into an error
     completePreparedSend(signedTx.psbtHex);
+    await refreshBitcoinAfterSend(walletBg).catch((error) => console.warn('Bitcoin refresh after send failed:', getErrorMessage(error)));
     sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
     console.error('Error sending Bitcoin transaction:', getErrorMessage(error));
