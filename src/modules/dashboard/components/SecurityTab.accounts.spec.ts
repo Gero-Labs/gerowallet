@@ -43,7 +43,13 @@ vi.mock('@/db/wallet-db', () => ({
   }),
 }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/shared/composables/useFeatureNotifications', () => ({ isFeatureNew: () => false, markFeatureAsSeen: vi.fn() }));
+const seen = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/composables/useFeatureNotifications', () => ({
+  isFeatureNew: () => false,
+  markFeatureAsSeen: seen,
+  IMPORT_WALLETS_FEATURE: 'settings.security.importWallets',
+  BACKUP_WALLETS_FEATURE: 'settings.security.backupWallets',
+}));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
 vi.mock('@/utils/assets', () => ({ default: { geroLogo: '' } }));
 
@@ -150,6 +156,8 @@ describe('wallet file export from Security', () => {
     const wrapper = await open();
     expect(document.querySelector('.v-otp-input')).not.toBeNull();
     expect(env.profile).not.toHaveBeenCalled();
+    // Opening the row is what ends its new-feature dot.
+    expect(seen).toHaveBeenCalledWith('settings.security.backupWallets');
     wrapper.unmount();
   });
 

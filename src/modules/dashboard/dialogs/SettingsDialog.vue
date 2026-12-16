@@ -79,7 +79,7 @@ import AdvancedSettingsTab    from '@/modules/dashboard/components/AdvancedSetti
 import walletStoreDefault, { walletStore } from '@/stores/walletStore';
 import SecurityTab from '@/modules/dashboard/components/SecurityTab.vue';
 import NotificationsTab from '@/modules/dashboard/components/NotificationsTab.vue';
-import { hasNewFeaturesInPath, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
+import { hasNewFeaturesInPath, IMPORT_WALLETS_FEATURE, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
 
 const { t } = useTranslation();
 
@@ -98,6 +98,7 @@ async function openBackup() {
 
 async function openImports() {
   if (!props.isOpen || walletStore.isLocked || !walletStore.loggedWallet) return;
+  markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
   // Reuse the signed-in Add Wallet route. No wallet data is passed in the URL.
   const failure = await router.push({ path: '/welcome', query: { addWallet: '1', importWallets: '1' } });
   if (!failure) emit('close');

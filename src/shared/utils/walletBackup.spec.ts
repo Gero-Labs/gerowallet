@@ -153,7 +153,11 @@ describe('Gero profile exports', () => {
   it('rejects short, whitespace-padded short and control-character passwords', () => {
     expect(validBackupPassword('       small       ')).toBe(false);
     expect(validBackupPassword('a'.repeat(16) + '\n')).toBe(false);
-    expect(validBackupPassword('👍'.repeat(15))).toBe(false);
+    // Eight characters is the minimum (it was 16 until 2026-12-16), counted in code points.
+    expect(validBackupPassword('a'.repeat(7))).toBe(false);
+    expect(validBackupPassword('a'.repeat(8))).toBe(true);
+    expect(validBackupPassword('👍'.repeat(7))).toBe(false);
+    expect(validBackupPassword('👍'.repeat(8))).toBe(true);
     expect(validBackupPassword(password)).toBe(true);
     expect(() => sealWalletBackup(fixture(), listWalletBackups(fixture()), 'short')).toThrow();
   });

@@ -24,7 +24,8 @@ const { prepare, worker } = vi.hoisted(() => ({ prepare: vi.fn(), worker: vi.fn(
 vi.mock('@/shared/utils/archiveTask', () => ({ runArchiveTask: worker }));
 vi.mock('@/shared/utils/walletBackup', () => ({
   prepareWalletRecords: prepare,
-  validBackupPassword: (s: string) => s.length >= 16,
+  validBackupPassword: (s: string) => s.length >= 8,
+  WALLET_BACKUP_MIN_PASSWORD: 8,
   listWalletBackups: () => [
     { id: 1, name: 'Trip', chain: 'Cardano', network: 'Preview', kind: 'passkey', noPhrase: true, accounts: ['Rent'] },
     {
@@ -92,6 +93,25 @@ describe('Wallet backup dialog', () => {
     await click('.export-actions button');
     expect(ui.emitted('close')).toHaveLength(1);
     expect(worker).not.toHaveBeenCalled();
+  });
+  it('names the minimum in the hint, and one switch shows or hides both password boxes', async () => {
+    await review();
+    expect(ui.text()).toContain('walletBackup.hint 8');
+    expect(ui.findAll('input[type=password]')).toHaveLength(2);
+    const reveal = ui.get('[data-test="backup-password-reveal"]');
+    expect(reveal.attributes('aria-pressed')).toBe('false');
+    expect(reveal.attributes('aria-label')).toBe('common.showPassword');
+    await fill();
+    await reveal.trigger('click');
+    expect(ui.findAll('input[type=password]')).toHaveLength(0);
+    const shown = ui.findAll<HTMLInputElement>('.field-input input');
+    expect(shown.map(input => input.attributes('type'))).toEqual(['text', 'text']);
+    // Showing the text keeps what was typed.
+    expect(shown.map(input => input.element.value)).toEqual(['Public test only 1234', 'Public test only 1234']);
+    expect(reveal.attributes('aria-pressed')).toBe('true');
+    expect(reveal.attributes('aria-label')).toBe('common.hidePassword');
+    await ui.get('[data-test="backup-confirm-reveal"]').trigger('click');
+    expect(ui.findAll('input[type=password]')).toHaveLength(2);
   });
   it('reports stale wallets and refreshes the picker without writing', async () => {
     prepare.mockImplementationOnce(() => {

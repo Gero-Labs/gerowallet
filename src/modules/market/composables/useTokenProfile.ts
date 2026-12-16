@@ -270,6 +270,9 @@ async function readRoute<T>(route: keyof typeof routeOff, read: () => Promise<Ma
 export function useTokenProfile(unit: Ref<string>, tokenVerified: Ref<boolean>) {
   const raw = ref<TokenProfile | null>(null);
   const loading = ref(false);
+  // The unit whose profile is known, whatever the answer was: `settled` compares it with the unit
+  // shown, so it is never true for a token that is still being read.
+  const settledFor = ref<string | null>(null);
   let generation = 0;
 
   async function load() {
@@ -278,12 +281,14 @@ export function useTokenProfile(unit: Ref<string>, tokenVerified: Ref<boolean>) 
     const asset = unit.value;
     if (!isTokenUnit(asset) || walletStore.loggedWallet?.chain !== Blockchain.CARDANO) {
       loading.value = false;
+      settledFor.value = asset;
       return;
     }
     const cached = cache.get(asset);
     if (cached) {
       raw.value = cached;
       loading.value = false;
+      settledFor.value = asset;
       return;
     }
     loading.value = true;
@@ -293,6 +298,7 @@ export function useTokenProfile(unit: Ref<string>, tokenVerified: Ref<boolean>) 
     ]);
     if (gen !== generation) return;
     loading.value = false;
+    settledFor.value = asset;
     if (!meta && !price) return;
     const profile = buildTokenProfile(meta, price, Date.now());
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
@@ -303,10 +309,12 @@ export function useTokenProfile(unit: Ref<string>, tokenVerified: Ref<boolean>) 
   const profile = computed(() => (raw.value ? visibleProfile(raw.value, tokenVerified.value) : null));
   const withheld = computed(() => !!raw.value && !tokenVerified.value && hasIssuerContent(raw.value));
   const tabVisible = computed(() => profileHasContent(profile.value));
+  /** The read for the token now shown has finished (with a profile or without). */
+  const settled = computed(() => settledFor.value === unit.value);
 
   watch(unit, () => { void load(); });
   onMounted(() => { void load(); });
   onBeforeUnmount(() => { generation++; });
 
-  return { profile, withheld, tabVisible, loading };
+  return { profile, withheld, tabVisible, loading, settled };
 }

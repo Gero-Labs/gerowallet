@@ -77,25 +77,35 @@
         </div>
       </v-list-item>
 
-      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" @click="$emit('import-wallets')">
-        <v-avatar class="my-0"><v-icon>mdi-file-import-outline</v-icon></v-avatar>
+      <!-- Import wallets and Back up wallets: new in 2.8.3, so each carries the new-feature dot
+           until it has been opened once. Built like the rows around them. -->
+      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-import-wallets" @click="openImportWallets">
+        <v-avatar class="my-0">
+          <NotificationDot :show="isFeatureNew(IMPORT_WALLETS_FEATURE)" color="error" overlap bordered>
+            <v-icon>mdi-file-import-outline</v-icon>
+          </NotificationDot>
+        </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 class="t-body font-weight-bold">{{ t('walletImport.title') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ t('walletImport.title') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left text-wrap">{{ t('walletImport.subtitle') }}</v-list-item-subtitle>
         </div>
-        <div class="my-0 g-list-icon"><v-icon size="large">mdi-chevron-right</v-icon></div>
+        <div class="my-0 g-list-icon" style="align-self: center"><v-icon size="large">mdi-chevron-right</v-icon></div>
       </v-list-item>
-      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" @click="handleBackupExportClick">
-        <v-avatar class="my-0"><v-icon>mdi-shield-lock-outline</v-icon></v-avatar>
+      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-back-up-wallets" @click="handleBackupExportClick">
+        <v-avatar class="my-0">
+          <NotificationDot :show="isFeatureNew(BACKUP_WALLETS_FEATURE)" color="error" overlap bordered>
+            <v-icon>mdi-shield-lock-outline</v-icon>
+          </NotificationDot>
+        </v-avatar>
         <div class="py-0 g-list-content">
           <v-list-item-title class="text-left">
-            <h3 class="t-body font-weight-bold">{{ t('walletBackup.title') }}</h3>
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ t('walletBackup.title') }}</h3>
           </v-list-item-title>
           <v-list-item-subtitle class="text-left text-wrap">{{ t('walletBackup.subtitle') }}</v-list-item-subtitle>
         </div>
-        <div class="my-0 g-list-icon"><v-icon size="large">mdi-chevron-right</v-icon></div>
+        <div class="my-0 g-list-icon" style="align-self: center"><v-icon size="large">mdi-chevron-right</v-icon></div>
       </v-list-item>
       <p v-if="backupConfigError" class="t-caption text-error" role="alert">{{ t('walletBackup.failed') }}</p>
 
@@ -509,7 +519,9 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import rules from '@/utils/rules';
 import NotificationDot from '@/shared/components/NotificationDot.vue';
-import { isFeatureNew } from '@/shared/composables/useFeatureNotifications';
+import {
+  BACKUP_WALLETS_FEATURE, IMPORT_WALLETS_FEATURE, isFeatureNew, markFeatureAsSeen,
+} from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
 import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
@@ -519,7 +531,12 @@ import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // The settings window keeps inactive tabs mounted. End the session on exit.
 const props = defineProps<{ active?: boolean }>();
-defineEmits<{ 'import-wallets': [] }>();
+const emit = defineEmits<{ 'import-wallets': [] }>();
+
+function openImportWallets() {
+  markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
+  emit('import-wallets');
+}
 defineExpose({ openBackup: handleBackupExportClick });
 const WalletBackupDialog = defineAsyncComponent(() => import('@/modules/dashboard/dialogs/WalletBackupDialog.vue'));
 const exportOpen = ref(false);
@@ -879,6 +896,7 @@ async function startVerifiedOpen() {
 // A failed or pending settings read must never count as "no lock configured".
 async function handleBackupExportClick() {
   if (!props.active || !loggedWallet.value || walletStore.isLocked || loadingBackup.value || showVerificationOverlay.value) return;
+  markFeatureAsSeen(BACKUP_WALLETS_FEATURE);
   const epoch = ++verificationEpoch;
   backupConfigError.value = false;
   loadingBackup.value = true;

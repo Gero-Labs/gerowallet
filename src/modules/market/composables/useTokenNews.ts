@@ -145,16 +145,30 @@ function newsAllowed(unit: string): boolean {
 /**
  * The About tab's headlines for one token. `items` stays empty until the request resolves ready
  * with at least one valid headline, so neither the section nor the tab flickers in on a miss.
+ *
+ * Nothing is asked while `wanted` is false. A request can make the backend read the project's X
+ * account, and X bills every post it returns, so the caller says when the headlines would be seen
+ * (the About tab is open) or would decide something (whether there is an About tab at all).
+ * Opening a token's panel is not a reason by itself. Headlines already read stay when `wanted`
+ * goes back to false, and go when the token changes.
  */
-export function useTokenNews(unit: Ref<string>) {
+export function useTokenNews(unit: Ref<string>, wanted: Ref<boolean> = ref(true)) {
   const items = ref<TokenNewsEntry[]>([]);
   let generation = 0;
+  let shownFor: string | null = null;
 
   async function load() {
     const gen = ++generation;
-    items.value = [];
     const asset = unit.value;
-    if (!newsAllowed(asset)) return;
+    // Another token: its headlines go at once. The same token (About opened again): they stay
+    // while a newer answer is on its way, so the section does not blink.
+    if (asset !== shownFor) items.value = [];
+    shownFor = asset;
+    if (!newsAllowed(asset)) {
+      items.value = [];
+      return;
+    }
+    if (!wanted.value) return;
     const cached = cache.get(asset);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
       items.value = cached.items;
@@ -171,6 +185,7 @@ export function useTokenNews(unit: Ref<string>) {
   const hasNews = computed(() => items.value.length > 0);
 
   watch(unit, () => { void load(); });
+  watch(wanted, now => { if (now) void load(); });
   onMounted(() => { void load(); });
   onBeforeUnmount(() => { generation++; });
 

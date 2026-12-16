@@ -4,7 +4,7 @@
 
 Open **Settings → Back up wallets** from Profile or Security. Select the wallets to include, or choose **Select all wallets**. The picker includes testnets and groups linked accounts under their parent.
 
-Review the access requirements before downloading. Choose a new file password of at least 16 characters. Save the encrypted JSON file and keep its password separately. You can select the downloaded file again to check that it matches the export. This check does not verify that you can unlock each wallet.
+Review the access requirements before downloading. Choose a new file password of at least 8 characters. Save the encrypted JSON file and keep its password separately. You can select the downloaded file again to check that it matches the export. This check does not verify that you can unlock each wallet.
 
 Keep your original recovery material. The file password opens the archive. The wallet still requires its original access method.
 
