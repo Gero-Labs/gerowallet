@@ -1,0 +1,101 @@
+{
+  "sync": {
+    "type": "SYNC",
+    "chain": "CARDANO",
+    "block": {
+      "height": 10991,
+      "hash": "ff6e141d3abbddb79786d037dce0a1053b4d50bda536635f0a44ecb4b33d526e",
+      "slot": 221859,
+      "epoch": 10,
+      "time": 1796477859,
+      "epoch_slot": 5859
+    },
+    "transactions": [
+      {
+        "tx_hash": "3babbde0188ad769c03117f0ef41f616c4d197311659e6b4897ad179e54ffc82",
+        "cbor": "83a500d90102818258202ac3e541d6346660958cfc06c90c3bfa223d1e7ecdba8298fa42801b4c71648c00018182583900eb4d8e64b5859351408cda448c5bd8c8e7eaa29e0ea4d4432f2cfff9983389820d61cb4d313c478c35b7ef0c9ce0983f3502b10707497bad1b00000002363b2bfb021a0003530504d90102818b03581c371a035c227549000ba2f02e5def44b8153511625634b25f62aa4ef0582032d2808964af7fa962c04c29efd85187d1620686508a5c36a94bdcf2529dbc4e8258c001083d4b30bf30b2467d439d1cf3f70cbb24a3ba97ce14783e3b27de8198bf840f8fc75d85fab25a94790b02d52ad7a1098d11e9e31fba6ac0cc38bf079074390ee543f37aee557cc34cb0a2bd31f9d28a095ea1c428c626f7657feba08fb68713e6c890871e5c6a35d33aefc2ae66b2ebefb395ad5651466b8ab1066cf79d74244cf459b5b511062623bc3d026f96f403de21fd64c9e0fa6ceffc9065506584798989d74afa2d6f364fce24f9ebd183a1c57c9f6c72ea645c89f2392d36f86158600309116ac2dce98a2c4266cb61e0b70cb8c0afe36a4a592a576603dca8ebd7fa0b46e5e513519bf3ffdbf5ab2cf8f86807bf5c2666f03f1a57df57f449cc0473614bb15c485d86c77336b1d7bf8de729659625f31637b3c38d7b4554d0b9d08e1a3b9aca001a1443fd00d81e820114581de0983389820d61cb4d313c478c35b7ef0c9ce0983f3502b10707497badd9010281581c983389820d61cb4d313c478c35b7ef0c9ce0983f3502b10707497bad818400190bc2443e92b782f682782c68747470733a2f2f7065746c6f7665727374616b652e636f6d2f7065745f6c65696f735f6e65772e6a736f6e58207ede796c0d4788f61dca550bda3414f7bbf656e8d8b11ff46dae799bcd3aaf27075820d91eb087d5f580133f57a3367bdd962d5aaf4150d041a09b53b207b1ac77b5d8a100d9010283825820ab5bd4d6ba4cd927d164fbd1ebd59832f8982af5269f980c74edab3ae8ac1de85840923bc4f1ed2d9695a538fd8cf80ad857b034dc2699f1b2a765a58834af0c9e0d2cf81cb0954c8d3c2dfbe9f9ebe1637177080b10904de4904cc52e5ef9363b0c825820e9929c6544e5e819201bbd747b977654a6134abd31d9b9a59a4a8d6d0d15987a5840829e737bdb467a3037f76bf79b1545941561254b2e5a771a023fdfad3c9f4fd3114504963c75ab939e435047027bb9871c5ca15853a2899b3cb367a2fa0e6d048258205117d3cbdca1f81a98ac3dd41bf3dd68387847cb43a088cec935492ac8a3da6f5840097d3114a460a80ef4582c00e129f18d4085a0d625e20ad71ef1e0d7ef47ac518f4fff6a6f94ffef36e0192ffdf377ff31ca9ba21ab16a23cb9c55c6ad821900d90103a100a11902a2a178266d7573617368696e65745f696e63656e74697665735f6170706c69636174696f6e5f636f6465784063383730636135386238346130636464646263383761323133643233393738633434376537383635363034383762663231653232663263653563326432326265",
+        "block_height": 10991,
+        "block_hash": "ff6e141d3abbddb79786d037dce0a1053b4d50bda536635f0a44ecb4b33d526e",
+        "absolute_slot": 221859,
+        "epoch_no": 10,
+        "tx_timestamp": 1796477859,
+        "pending": false,
+        "utxo": {
+          "inputs": [
+            {
+              "tx_hash": "2ac3e541d6346660958cfc06c90c3bfa223d1e7ecdba8298fa42801b4c71648c",
+              "output_index": 0,
+              "address": null,
+              "amount": []
+            }
+          ],
+          "outputs": [
+            {
+              "output_index": 0,
+              "address": "addr_test1qr45mrnykkzex52q3ndyfrzmmryw064znc82f4zr9uk0l7vcxwycyrtpedxnz0z83s6m0mcvnnsfs0e4q2cswp6f0wksqa5mnq",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "9499782139"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            }
+          ]
+        },
+        "vin": null,
+        "vout": null,
+        "net": null,
+        "direction": null,
+        "midnight_tx_id": null,
+        "midnight_shielded_start_index": null,
+        "midnight_shielded_end_index": null,
+        "midnight_shielded_collapsed_merkle_tree_update": null
+      }
+    ],
+    "account": {
+      "controlled_amount": "9499782139",
+      "rewards_sum": "0",
+      "withdrawable_amount": "0",
+      "pool_id": null,
+      "drep_id": null,
+      "dust_balance": null,
+      "dust_generating": null,
+      "dust_cap": null,
+      "night_shielded": null,
+      "night_registered": null,
+      "dust_registration_status": null,
+      "dust_generation_status": null,
+      "dust_time_remaining_seconds": null
+    },
+    "utxos": [
+      {
+        "txHash": "3babbde0188ad769c03117f0ef41f616c4d197311659e6b4897ad179e54ffc82",
+        "txIndex": 0,
+        "address": "addr_test1qr45mrnykkzex52q3ndyfrzmmryw064znc82f4zr9uk0l7vcxwycyrtpedxnz0z83s6m0mcvnnsfs0e4q2cswp6f0wksqa5mnq",
+        "value": "9499782139",
+        "stakeAddress": null,
+        "paymentCred": null,
+        "epochNo": 10,
+        "blockHeight": 10991,
+        "blockTime": 1796477859,
+        "datumHash": null,
+        "inlineDatum": null,
+        "referenceScript": null,
+        "assetList": [],
+        "isSpent": false
+      }
+    ],
+    "addresses": null,
+    "catch_up_total": null,
+    "catch_up_sent": null,
+    "success": true
+  },
+  "rollback": {
+    "type": "ROLLBACK",
+    "rollbackToHeight": 10990,
+    "rollbackToHash": "62d533a204f55cb5a1481410508fbf6d2b9a002acb51eebc72568cb01e0145af",
+    "rollbackToSlot": 221850
+  }
+}

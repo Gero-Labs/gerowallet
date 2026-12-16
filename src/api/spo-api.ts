@@ -15,6 +15,7 @@ export const KOIOS_URLS: Record<string, string> = {
 };
 
 function getKoiosUrl(network: string): string {
+  if (network === Network.MUSASHI) throw new Error('Musashi has no Koios provider');
   return KOIOS_URLS[network] || KOIOS_URLS[Network.MAINNET];
 }
 

@@ -113,6 +113,7 @@ function buildCSP(dev: boolean): string {
       ? [
           'https://guardarian.com/',
           'http://localhost:*',
+          'http://127.0.0.1:18081', // Isolated Musashi watch backend
           'ws://localhost:*',
           'ws://127.0.0.1:*',
           'ws://*.gerowallet.io',

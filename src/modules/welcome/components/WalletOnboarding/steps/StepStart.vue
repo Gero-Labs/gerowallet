@@ -7,8 +7,8 @@
     <v-divider class="my-3" style="border-color: var(--g-hairline-1);" />
 
     <!-- ── Method (stacked selectable cards) ───────────────── -->
-    <div class="t-label mb-2">{{ $t('welcome.onboardingStepMethod') }}</div>
-    <div class="method-list">
+    <div v-if="!watchOnly" class="t-label mb-2">{{ $t('welcome.onboardingStepMethod') }}</div>
+    <div v-if="!watchOnly" class="method-list">
       <button
         type="button"
         class="method-card glass-tier"
@@ -93,7 +93,7 @@
     </div>
 
     <!-- Navigation (footer — outside the scroll region above) -->
-    <div class="onboarding-actions d-flex">
+    <div v-if="!watchOnly" class="onboarding-actions d-flex">
       <v-spacer />
       <GButton tier="primary" :disabled="!selectedMethod" @click="onContinue()" class="step-next">{{ $t('common.continue') }}</GButton>
     </div>
@@ -104,7 +104,7 @@
 import { ref, computed, watch, getCurrentInstance } from 'vue';
 import assets from '@/utils/assets';
 import networks, { NetworkInfo } from '@/utils/networks';
-import { Blockchain, Theme, WalletType } from '@/models/types';
+import { Blockchain, Network, Theme, WalletType } from '@/models/types';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import GeroStore from '@/stores/geroStore';
@@ -131,6 +131,7 @@ const localNetwork = ref<NetworkInfo>(props.network);
 watch(() => props.network, (n) => { localNetwork.value = n; });
 
 const selectedMethod = ref<Method | null>(null);
+const watchOnly = computed(() => localNetwork.value?.network === Network.MUSASHI);
 const pairSupported = computed(() => !!localNetwork.value?.supportedHardware);
 
 // Google wallet (MPC "Sign in with Google") — ships DARK behind a feature flag
@@ -161,6 +162,7 @@ const glyphStyle = (url: string): Record<string, string> => ({
 
 const onNetworkChange = (n: NetworkInfo): void => {
   localNetwork.value = n;
+  if (watchOnly.value) selectedMethod.value = null;
   emit('change', n);
   // Drop a stale Pair choice if the new network can't pair hardware.
   if (selectedMethod.value === 'pair' && !n.supportedHardware) {
@@ -173,7 +175,7 @@ const onNetworkChange = (n: NetworkInfo): void => {
 };
 
 const onContinue = (): void => {
-  if (!selectedMethod.value) return;
+  if (watchOnly.value || !selectedMethod.value) return;
   // The chain the user goes on with, kept default or picked: counted here, once, not on every pick.
   trackNetworkChosen(localNetwork.value?.blockchain);
   const funnelStep = METHOD_STEP[selectedMethod.value];
@@ -201,7 +203,7 @@ const watchVisible = computed(
 
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!address) return;
+  if (!address || !watchVisible.value || (watchOnly.value && !address.startsWith('addr_test1'))) return;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record

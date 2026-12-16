@@ -56,7 +56,7 @@ import { computed, watch } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
-import { Blockchain } from '@/models/types';
+import { Blockchain, Network } from '@/models/types';
 import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
 
 interface Family {
@@ -120,9 +120,10 @@ const isFamilySelectable = (fam: Family): boolean => {
 const isNetActive = (net: NetworkInfo): boolean =>
   props.network?.blockchain === net.blockchain && props.network?.network === net.network;
 
-/** A Midnight network GeroWallet can only read for now (its sends and registrations are held). */
+/** Networks currently limited to read-only wallet access. */
 const isReadOnly = (net: NetworkInfo | undefined): boolean =>
-  net?.blockchain === Blockchain.MIDNIGHT && isMidnightReadOnlyNetwork(net.network);
+  net?.network === Network.MUSASHI ||
+  (net?.blockchain === Blockchain.MIDNIGHT && isMidnightReadOnlyNetwork(net.network));
 const activeReadOnly = computed<boolean>(() => isReadOnly(props.network));
 
 // Strip the family prefix so labels stay short: "Cardano Mainnet" -> "Mainnet".

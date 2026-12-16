@@ -1,3 +1,4 @@
+import { MUSASHI_BACKEND } from '@/utils/musashi';
 import axios from 'axios';
 import { parseHttpError } from '@/shared/utils/parser';
 import { Blockchain, Network, PaginationParams, PaginatedResponse, Tip } from '@/models/types';
@@ -257,7 +258,9 @@ export default {
     epoch?: number;
   }) {
     try {
-      const { data, status } = await axiosInstance.post('/api/sync2', syncRequest);
+      const { data, status } = syncRequest.network === 'MUSASHI'
+        ? await axiosInstance.post('/api/sync2', syncRequest, { baseURL: MUSASHI_BACKEND })
+        : await axiosInstance.post('/api/sync2', syncRequest);
       if (status === 200) return data;
       throw parseHttpError(data);
     } catch (error: unknown) {

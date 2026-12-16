@@ -1,3 +1,4 @@
+import { MUSASHI_SYNC } from '@/utils/musashi';
 import { debugLog } from '@/utils/debug';
 import LoadingState from '@/stores/loading';
 import FIFOCache from 'tiny-fifo-cache';
@@ -200,7 +201,8 @@ class WebSocketService {
     if (this.intentionallyClosed) return;
 
     LoadingState.setConnecting(true);
-    const url = `${this.WS_BASE_URL}/ws/sync`;
+    const endpoint = this.network === 'MUSASHI' ? MUSASHI_SYNC : this.WS_BASE_URL;
+    const url = `${endpoint}/ws/sync`;
     debugLog('WebSocket connecting to', url);
 
     try {
@@ -496,6 +498,23 @@ class WebSocketService {
 
         case 'ROLLBACK':
           debugLog(`⚠️ ROLLBACK to slot ${data['rollbackToSlot']}`);
+          if (this.chain === 'CARDANO' && this.network === 'MUSASHI') {
+            const slot = data['rollbackToSlot'];
+            if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) break;
+            // Both the parent snapshot and a re-adopted block can have a hash
+            // we have seen. Drop the orphaned batch before asking for the parent.
+            this.tipCache.flush();
+            this.pendingTxBatches = [];
+            const height = data['rollbackToHeight'];
+            const cursor = typeof height === 'number' && Number.isSafeInteger(height) && height >= 0 ? height : 0;
+            this.lastSyncedBlock = cursor;
+            const socket = this.ws;
+            void Promise.resolve(this.handlers.onRollback?.(data)).then(() => {
+              if (this.ws === socket && this.isConnected() && this.syncPendingToken === token
+                  && this.lastSyncedBlock === cursor) this.resubscribe(cursor);
+            }).catch(error => debugLog('Musashi rollback failed', error));
+            break;
+          }
           this.handlers.onRollback?.(data);
           break;
 

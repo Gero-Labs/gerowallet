@@ -174,6 +174,7 @@ enum Provider {
   BLOCKFROST,
   YACI,
   BLOCKSTREAM,
+  NEXUS,
 }
 
 const Blockchain = {
@@ -187,6 +188,7 @@ const Blockchain = {
 const Network = {
   MAINNET: 'Mainnet',
   PREVIEW: 'Preview',
+  MUSASHI: 'Musashi',
   PREPROD: 'Preprod',
   TESTNET: 'Testnet',
   // Solana-only. Solana mainnet uses MAINNET; no Cardano network carries this name.

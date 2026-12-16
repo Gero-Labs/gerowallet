@@ -1,3 +1,4 @@
+import { readHistoryTx } from '@/utils/musashiHistory';
 import { Blockchain, ChainDerivations, Key, Keys, Network, Paginate } from '@/models/types';
 import { APIError, DataSignError, POPUP_WINDOW } from './config';
 import networks from '@/utils/networks';
@@ -1120,11 +1121,11 @@ function storedOutputs(outputs: SdkLikeOutput[], previous: LegacyTxOutput[]): Le
   }));
 }
 
-function decodeForStorage(tx: LegacyTxRecord) {
+function decodeForStorage(tx: LegacyTxRecord, musashi: boolean) {
   // A serialized transaction starts with a CBOR array. A bare body is a map.
   if (tx.body || typeof tx.cbor !== 'string' || (parseInt(tx.cbor.slice(0, 2), 16) >> 5) !== 4) return undefined;
   try {
-    return { value: Serialization.TxCBOR.deserialize(Serialization.TxCBOR(tx.cbor)) };
+    return { value: readHistoryTx(tx.cbor, tx.tx_hash ?? tx.id, musashi) };
   } catch (error) {
     return { error };
   }
@@ -1137,12 +1138,12 @@ function decodeForStorage(tx: LegacyTxRecord) {
  * @param utxos - Current wallet UTXOs for input resolution
  * @returns Array of converted transactions ready for database storage
  */
-export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Cardano.Utxo[]): LegacyTxRecord[] {
+export function convertTransactionsForStorage(txs: LegacyTxRecord[], utxos: Cardano.Utxo[], musashi = false): LegacyTxRecord[] {
   // Inputs can reference later rows. Decode each raw transaction once while
   // indexing outputs and reuse the result (including failures) for storage.
   const outputLookup = new Map<string, LegacyAmount[]>();
   const decoded = txs.map(tx => {
-    const parsed = decodeForStorage(tx);
+    const parsed = decodeForStorage(tx, musashi);
     const txHash = tx.tx_hash || tx.id;
     if (txHash) {
       const outputs = tx.body?.outputs ?? parsed?.value?.body?.outputs;
