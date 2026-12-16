@@ -91,7 +91,7 @@ export default {
   'walletImport.invalidFile': '4 MB以下の空でないJSONバックアップを選んでください。',
   'walletImport.openFailed': 'バックアップを開けません。ファイルとパスワードを確認してください。',
   'walletImport.verifyFailed': 'ウォレットを確認できません。元のパスワードまたはパスキーを確認してください。追加されたウォレットはありません。',
-  'walletImport.passkeyUnavailable': 'このウォレットのパスキーを使用できませんでした。このブラウザからパスキーにアクセスできる必要があります（このChromeプロファイルでログインしているアカウントのGoogleパスワードマネージャー、この端末のWindows HelloまたはTouch ID、スマートフォン、セキュリティキーのいずれか）。もう一度お試しいただくか、「戻る」を選んでこのウォレットを除外してください。追加されたウォレットはありません。',
+  'walletImport.passkeyUnavailable': 'このウォレットのパスキーを使用できませんでした。パスキーはウォレットを設定した場所に保存されています（通常は、そのとき使用したChromeプロファイルのGoogleアカウントのGoogleパスワードマネージャー、またはその端末のWindows HelloかTouch ID）。このChromeプロファイルがそのアカウントでログインしていない場合、Chromeはセキュリティキーしか表示できません。このプロファイルでそのアカウントにログインしてもう一度お試しいただくか、「戻る」を選んでこのウォレットを除外し、後で復元フレーズから追加してください。追加されたウォレットはありません。',
   'walletImport.saveFailed': '保存できませんでした。再試行するか、戻って選択内容を変更してください。',
   'walletImport.refresh': '保存済みです。一覧を更新するにはGeroを開き直してください。',
   'walletBackup.file': '新しいファイルのパスワード',
