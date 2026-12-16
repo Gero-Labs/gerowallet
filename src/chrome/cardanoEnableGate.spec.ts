@@ -51,11 +51,22 @@ describe('CIP-30 enable wiring', () => {
   const body = bg.slice(start, bg.indexOf('\napp.add', start + 10));
 
   it('refuses before any prompt when the logged wallet is not a Cardano wallet', () => {
-    const route = body.slice(body.indexOf('const routeEnable'));
-    const chainCheck = route.indexOf('if (!cardanoLogged())');
+    const answer = body.slice(body.indexOf('const answerWithoutPrompt'));
+    const chainCheck = answer.indexOf('if (!cardanoLogged())');
     expect(chainCheck).toBeGreaterThan(-1);
-    expect(chainCheck).toBeLessThan(route.indexOf('isWhitelisted('));
-    expect(chainCheck).toBeLessThan(route.indexOf('cardanoEnableGate.join('));
+    expect(chainCheck).toBeLessThan(answer.indexOf('isWhitelisted('));
+    const route = body.slice(body.indexOf('const routeEnable'));
+    expect(route.indexOf('answerWithoutPrompt()')).toBeLessThan(route.indexOf('cardanoEnableGate.join('));
+  });
+
+  it('the logged-out path honours a Decline and shares one login prompt', () => {
+    const coldStart = body.slice(body.indexOf('if (!currentWallet) {'));
+    const declinedCheck = coldStart.indexOf('cardanoEnableGate.declined(tabId, origin)');
+    expect(declinedCheck).toBeGreaterThan(-1);
+    expect(declinedCheck).toBeLessThan(coldStart.indexOf('openSidebar('));
+    expect(coldStart).toContain('cardanoEnableGate.join(tabId, origin, coldStart)');
+    // After login the cold-start prompt checks the chain like any other call.
+    expect(coldStart).toContain('answerWithoutPrompt() ?? prompt()');
   });
 
   it('a declined site gets no new prompt, and the tab is forgotten on close and reload', () => {

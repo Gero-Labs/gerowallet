@@ -1203,21 +1203,24 @@ app.add(METHOD.enable, (request, sendResponse) => {
   // none is connected.
   const prompt = () => (miniGeroPorts.size > 0 ? handleMiniGeroEnable() : openSidePanelAndSend());
 
-  const routeEnable = () => {
+  // The answer for a logged-in request when no prompt is needed; null when the user must be asked.
+  const answerWithoutPrompt = (): ReplyOpts | null => {
     // OX Agent: [javascript-authorization-security] Refuses a Cardano dApp unless the logged wallet is a Cardano wallet
-    if (!cardanoLogged()) {
-      return reply({ error: APIError.Refused });
-    }
-    if (WalletStore.isWhitelisted(origin)) {
-      return reply({ data: true });
-    }
+    if (!cardanoLogged()) return { error: APIError.Refused };
+    if (WalletStore.isWhitelisted(origin)) return { data: true };
     // The user declined this site on this page: no new prompt until a reload.
-    if (cardanoEnableGate.declined(tabId, origin)) {
-      return reply({ error: APIError.Refused });
-    }
+    if (cardanoEnableGate.declined(tabId, origin)) return { error: APIError.Refused };
+    return null;
+  };
+
+  const failed = (err: unknown) => reply({ error: errorMessage(err) || APIError.InternalError });
+
+  const routeEnable = () => {
+    const now = answerWithoutPrompt();
+    if (now) return reply(now);
     // A repeated enable() while the prompt is up joins it instead of stacking another.
     const answer = typeof tabId === 'number' ? cardanoEnableGate.join(tabId, origin, prompt) : prompt();
-    answer.then(reply, (err: unknown) => reply({ error: errorMessage(err) || APIError.InternalError }));
+    answer.then(reply, failed);
   };
 
   const currentWallet = walletManager.getWallet();
@@ -1228,11 +1231,15 @@ app.add(METHOD.enable, (request, sendResponse) => {
     if (typeof tabId !== 'number') {
       return reply({ error: APIError.AccountNotSet });
     }
-    openSidebar(tabId, 'sidepanel/index.html')
-      .then((opened) => {
+    // A Decline holds while logged out too.
+    if (cardanoEnableGate.declined(tabId, origin)) {
+      return reply({ error: APIError.Refused });
+    }
+    const coldStart = (): Promise<ReplyOpts> => openSidebar(tabId, 'sidepanel/index.html')
+      .then((opened): Promise<ReplyOpts> => {
         // No user gesture → the side panel can't open; log in and connect via
         // the popup window instead of waiting on a panel that never appears.
-        if (!opened) return openPopupForEnable().then(reply);
+        if (!opened) return openPopupForEnable();
         return new Promise<boolean>((resolve) => {
           const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
           const started = Date.now();
@@ -1245,12 +1252,15 @@ app.add(METHOD.enable, (request, sendResponse) => {
               resolve(false);
             }
           }, 250);
-        }).then((loggedIn) => {
-          if (!loggedIn) return reply({ error: APIError.Refused });
-          routeEnable();
+        }).then((loggedIn): ReplyOpts | Promise<ReplyOpts> => {
+          if (!loggedIn) return { error: APIError.Refused };
+          return answerWithoutPrompt() ?? prompt();
         });
       })
-      .catch(() => reply({ error: APIError.InternalError }));
+      .catch((): ReplyOpts => ({ error: APIError.InternalError }));
+    // Repeated enable() calls while logged out share one login and one prompt;
+    // a call made after the login joins it through routeEnable.
+    cardanoEnableGate.join(tabId, origin, coldStart).then(reply, failed);
     return true;
   }
 
