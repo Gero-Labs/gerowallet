@@ -147,14 +147,14 @@
                 <flag :iso="item.iso" square style="font-size: 20px"></flag>
               </v-avatar>
               <div class="g-list-content">
-                <v-list-item-title>{{ item.name }}</v-list-item-title>
+                <v-list-item-title>{{ languageLabel(item) }}</v-list-item-title>
               </div>
             </template></v-list-item></template>
             <template v-slot:selection="{ item }">
               <v-avatar size="20" class="mr-2">
                 <flag :iso="item.iso" square style="font-size: 20px"></flag>
               </v-avatar>
-              <span>{{ item.name }}</span>
+              <span>{{ languageLabel(item) }}</span>
             </template>
           </v-select>
           <!--          <v-text-field disabled outlined dense value="English" hide-details></v-text-field>-->
@@ -249,6 +249,7 @@ const emit = defineEmits(['close']);
 const { t } = useTranslation();
 
 import { READY_LANGUAGES } from '@/plugins/i18n.config';
+import { languageLabel } from '@/shared/utils/languageLabel';
 
 // Feature notification for the newest language (Japanese)
 const hasNewLanguage = computed(() => isFeatureNew('settings.profile.japaneseLanguage'));
