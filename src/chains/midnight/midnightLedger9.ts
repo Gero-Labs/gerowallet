@@ -1,6 +1,6 @@
 /** Ledger 9 (`@midnightntwrk/ledger-v9`) with wallet SDK 2.0.0, isolated from the ledger 8 SDK. */
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { createKeystore } from 'midnight-v9-unshielded-wallet/v2';
+import { ledger9Keystore } from './midnightKeystore9';
 import type { BalanceAndSignUnshieldedTransferArgs, SyncDustAndBalanceFeesArgs } from './midnightTxBuilder';
 import {
   MIDNIGHT_LEDGER9_FIRST_BLOCK, MidnightLedgerChangedError, midnightLedgerKey, midnightLedgerVersion, midnightNetworkName,
@@ -26,9 +26,7 @@ function withinMs<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
 }
 
 /** Wallet SDK 2's Schnorr keystore for the unshielded key on `network`. */
-export function ledger9Keystore(secret: Uint8Array, network: string) {
-  return createKeystore({ kind: 'schnorr', secret }, network);
-}
+export { ledger9Keystore };
 
 /** Deserialize unproven ledger-9 transaction bytes; throws when they are not one. */
 export function readLedger9UnprovenTransaction(bytes: Uint8Array): ledger.UnprovenTransaction {

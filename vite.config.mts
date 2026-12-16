@@ -13,6 +13,7 @@ import { forbidRemoteCode } from './scripts/remote-code-guard.mjs';
 import { keepGlobalUrlPlugin } from './scripts/keep-global-url.mjs';
 import { OFFSCREEN_PROVER_PAGE, offscreenProverStandsAlone } from './scripts/offscreen-prover-guard.mjs';
 import { localeMessagesPlugin } from './scripts/i18n-compiler.mjs';
+import { archiveWorkerGuard } from './scripts/archive-worker-guard.mjs';
 import { bringSdkPatch } from './scripts/bring-sdk-patch.mjs';
 import { envDefaults } from './scripts/env-defaults.mjs';
 import { assetFileName, assetNameGuard } from './scripts/asset-names.mjs';
@@ -196,7 +197,7 @@ export const sharedConfig: UserConfig = {
       },
     }),
     vuetify({ autoImport: true, styles: { configFile: r('src/shared/styles/vuetify-settings.scss') } }),
-    Components({ dts: true }),
+    Components({ dts: isDev ? r('src/components.d.ts') : false }),
     wasm(), // Enable WebAssembly support
     // topLevelAwait(), // Temporarily disabled due to array length error
     nodePolyfills({
@@ -272,6 +273,8 @@ export const sharedConfig: UserConfig = {
     // loads zkir with a dynamic import, which an IIFE worker bundle cannot split.
     format: 'es',
     plugins: () => [
+      archiveWorkerGuard(),
+      localeMessagesPlugin(),
       stubEffectApiDocs,
       wasm(),
       // Worker bundles are built apart from the page chunks: same guard (see sharedConfig).

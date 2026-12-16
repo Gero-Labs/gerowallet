@@ -318,6 +318,11 @@ loadWallets().then(async () => {
     await scrubStoredMidnightViewingKeys((await getDb())['wallets']);
   } catch { /* non-fatal: retried on the next worker start */ }
 
+  // A previous import may have committed just before the browser closed.
+  void import('@/db/gero-db')
+    .then(({ initializeImportedWallets }) => initializeImportedWallets())
+    .catch(() => debugLog('Could not resume pending wallet settings.'));
+
   // Wait for the wallet store to be hydrated from Chrome storage
   await hydrateWalletStore();
 

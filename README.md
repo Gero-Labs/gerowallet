@@ -43,6 +43,7 @@ Mini-Gero is a focused subset of the dashboard. Anything not in the side panel i
 **💼 Wallet Management**
 - Create and import wallets with BIP39 mnemonic phrases
 - Hardware wallet support (Ledger, Trezor, Keystone)
+- [Encrypted backups and guided hardware reconnection](docs/wallet-backup.md) for selected wallets across networks
 - PassKey (WebAuthn PRF) wallets with hardware-backed key encryption
 - Multiple wallets; broader account-index support is tracked in [#1307](https://github.com/Gero-Labs/gerowallet/issues/1307)
 - Versioned authenticated encryption for stored software-wallet secrets

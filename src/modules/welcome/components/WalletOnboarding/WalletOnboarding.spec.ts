@@ -19,6 +19,7 @@ vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isMultiAccountEnabled: () => flags.multiAccount } }));
 vi.mock('@/shared/utils/webauthn-prf', () => ({ isPrfSupported: async () => false }));
 vi.mock('./steps/StepStart.vue', () => ({ default: stub('StepStart') }));
+vi.mock('./steps/StepEternlPreview.vue', () => ({ __esModule: true, default: stub('StepEternlPreview') }));
 vi.mock('./steps/StepSecurity.vue', () => ({ default: stub('StepSecurity') }));
 vi.mock('./steps/StepCreateConfirm.vue', () => ({ default: stub('StepCreateConfirm') }));
 vi.mock('./steps/StepSeedPhrase.vue', () => ({ default: stub('StepSeedPhrase') }));
@@ -57,6 +58,31 @@ const connected = async (wrapper: ReturnType<typeof render>, accounts: AccountXp
 afterEach(() => {
   flags.multiAccount = true;
   vi.clearAllMocks();
+});
+
+describe('Eternl preview entry points', () => {
+  it('returns a method-picker import to the methods', async () => {
+    const wrapper = render(null);
+    await wrapper.setProps({ allowEternlPreview: true });
+    wrapper.getComponent({ name: 'StepStart' }).vm.$emit('preview-eternl');
+    await flushPromises();
+    wrapper.getComponent({ name: 'StepEternlPreview' }).vm.$emit('back');
+    await flushPromises();
+    expect(wrapper.findComponent({ name: 'StepStart' }).exists()).toBe(true);
+    expect(wrapper.emitted('exit-eternl-preview')).toBeUndefined();
+  });
+
+  it('keeps the preview out of Add Account and non-Cardano onboarding', async () => {
+    const device = render();
+    await device.setProps({ allowEternlPreview: true });
+    expect(device.findComponent({ name: 'StepConnect' }).exists()).toBe(true);
+    const other = render(null, networks.resolveNetwork(Blockchain.BITCOIN, Network.MAINNET));
+    await other.setProps({ allowEternlPreview: true });
+    other.getComponent({ name: 'StepStart' }).vm.$emit('preview-eternl');
+    await flushPromises();
+    expect(other.findComponent({ name: 'StepEternlPreview' }).exists()).toBe(false);
+    expect(other.findComponent({ name: 'StepStart' }).exists()).toBe(true);
+  });
 });
 
 describe('adding accounts of a paired device', () => {
