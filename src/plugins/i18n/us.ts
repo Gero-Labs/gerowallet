@@ -38,6 +38,7 @@ export default {
   'reconnect.reviewLater': 'Waiting for a device · {count}. These wallets stay separate until you reconnect and verify all accounts.',
   'reconnect.safety': 'Connect your {device} to check the public accounts. Keep your PIN on the device. No recovery words or transaction approval are needed.',
   'reconnect.laterHint': 'If you reconnect later, Gero saves the names, network, device type and public account keys on this device.',
+  'reconnect.beta': 'Reconnecting hardware wallets is in beta. If a device does not reconnect here, pair it again from the wallet setup screen.',
   'reconnect.later': 'Reconnect later',
   'reconnect.saved': 'Waiting for a device · {count}. To continue without the file, select Reconnect hardware wallets in Import wallets.',
   'reconnect.save': 'Save · {now} now, {later} later',

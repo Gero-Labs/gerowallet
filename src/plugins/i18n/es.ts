@@ -38,6 +38,7 @@ export default {
   'reconnect.reviewLater': 'Pendientes de conexión · {count}. Estas billeteras se guardan por separado hasta que conecte el dispositivo y verifique todas las cuentas.',
   'reconnect.safety': 'Conecte su {device} para comprobar las cuentas públicas. Introduzca el PIN solo en el dispositivo. No se necesitan palabras de recuperación ni aprobar transacciones.',
   'reconnect.laterHint': 'Para reconectar más tarde, Gero guarda los nombres, la red, el tipo de dispositivo y las claves públicas de las cuentas en este dispositivo.',
+  'reconnect.beta': 'La reconexión de billeteras físicas está en fase beta. Si un dispositivo no se reconecta aquí, vuelva a vincularlo desde la pantalla de configuración de la billetera.',
   'reconnect.later': 'Conectar más tarde',
   'reconnect.saved': 'Pendientes de conexión · {count}. Continúe sin el archivo en Importar billeteras → Reconectar billeteras físicas.',
   'reconnect.save': 'Guardar · {now} ahora, {later} después',

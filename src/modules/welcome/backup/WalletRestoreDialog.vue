@@ -134,6 +134,10 @@
             )
           }}
         </p>
+        <!-- Hardware recovery ships as beta in 2.8.3: say so where a device entry can be chosen. -->
+        <p v-if="stage === 'pick' && available.some(w => w.hardware)" class="t-caption" data-test="hardware-beta">
+          {{ t('reconnect.beta') }}
+        </p>
       </template>
       <template v-if="stage === 'verify' && current">
         <p role="status" class="t-caption">

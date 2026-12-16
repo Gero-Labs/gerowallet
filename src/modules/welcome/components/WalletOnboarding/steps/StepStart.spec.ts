@@ -102,4 +102,12 @@ describe('Gero archive entry', () => {
     expect(resumed.text()).not.toContain('walletImport.interrupted');
     resumed.unmount();
   });
+
+  it('marks the hardware recovery card as beta, and not the Gero backup card', async () => {
+    const wrapper = mountStep();
+    await flushPromises();
+    expect(wrapper.get('.eternl-hardware .method-card__beta').text()).toBe('settings.ownership.beta');
+    expect(wrapper.find('.gero-archive .method-card__beta').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });

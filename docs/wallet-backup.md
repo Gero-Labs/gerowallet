@@ -23,6 +23,8 @@ Choose the wallet groups to restore. Existing accounts are skipped. Some network
 
 ## Reconnect hardware wallets
 
+Hardware reconnection is in beta in 2.8.3 and is marked **Beta** in the app. If a device does not reconnect, pair it again from the wallet setup screen.
+
 For a Gero file, select the hardware entries in the same import. For an encrypted Eternl 2.3.5 export, select **Eternl hardware wallets** and enter the export password. This route checks standard Cardano hardware accounts and skips software wallets. Cardano hardware pairing currently supports Mainnet.
 
 - **Connect now** follows the pairing instructions for the selected device. For a Ledger Nano S, choose USB and open the relevant app on the device. Gero compares each requested account with its saved public key before adding the group. If an account differs, check the device and wallet selection.

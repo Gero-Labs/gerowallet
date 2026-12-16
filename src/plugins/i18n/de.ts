@@ -38,6 +38,7 @@ export default {
   'reconnect.reviewLater': 'Warten auf ein Gerät · {count}. Diese Wallets bleiben getrennt, bis Sie das Gerät verbinden und alle Konten prüfen.',
   'reconnect.safety': 'Verbinden Sie Ihr Gerät ({device}), um die öffentlichen Konten zu prüfen. Geben Sie die PIN nur am Gerät ein. Keine Wiederherstellungswörter oder Transaktionsfreigaben erforderlich.',
   'reconnect.laterHint': 'Für die spätere Verbindung speichert Gero Namen, Netzwerk, Gerätetyp und öffentliche Kontoschlüssel auf diesem Gerät.',
+  'reconnect.beta': 'Das erneute Verbinden von Hardware-Wallets ist noch in der Beta-Phase. Lässt sich ein Gerät hier nicht verbinden, koppeln Sie es in der Wallet-Einrichtung neu.',
   'reconnect.later': 'Später verbinden',
   'reconnect.saved': 'Warten auf ein Gerät · {count}. Unter Wallets importieren → Hardware-Wallets erneut verbinden können Sie ohne Datei fortfahren.',
   'reconnect.save': 'Speichern · {now} jetzt, {later} später',

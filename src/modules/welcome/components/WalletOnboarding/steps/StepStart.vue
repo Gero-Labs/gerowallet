@@ -6,7 +6,8 @@
       class="method-card glass-tier resume-hardware mb-3" @click="openArchive(true)">
       <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-clock-outline</v-icon></span>
       <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.resume') }}</span>
+        <!-- Hardware recovery ships as beta in 2.8.3: no device run was done before release. -->
+        <span class="method-card__title t-body-lg">{{ $t('reconnect.resume') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
         <span class="method-card__desc t-body-sm">{{ $t('reconnect.pending', { count: pendingCount }) }}</span>
       </span>
       <v-icon class="ml-auto" size="18">mdi-chevron-right</v-icon>
@@ -26,7 +27,7 @@
       :aria-pressed="selectedMethod === 'hardwareArchive'" @click="selectedMethod = 'hardwareArchive'">
       <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-usb</v-icon></span>
       <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.eternl') }}</span>
+        <span class="method-card__title t-body-lg">{{ $t('reconnect.eternl') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
         <span class="method-card__desc t-body-sm">{{ $t('reconnect.eternlSub') }}</span>
       </span>
       <v-icon class="ml-auto" size="18">{{ selectedMethod === 'hardwareArchive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
@@ -422,6 +423,12 @@ const onWatchSubmit = async (): Promise<void> => {
 /* Type comes from the ramp classes in the markup; these rules only space. */
 .method-card__title {
   line-height: 1.25;
+}
+
+/* "Beta" beside a card's title: quiet, and its own element so no translation is joined. */
+.method-card__beta {
+  margin-left: var(--g-s-2);
+  color: var(--g-text-2);
 }
 
 .method-card__desc {

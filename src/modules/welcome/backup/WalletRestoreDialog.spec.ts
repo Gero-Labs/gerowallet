@@ -77,6 +77,19 @@ describe('Wallet restore dialog', () => {
     if (issues.some(issue => issue === 'duplicate')) expect(ui.text()).toContain('walletImport.duplicate');
     expect(ui.get('.restore-next').attributes('disabled')).toBeDefined();
   });
+  it('says hardware reconnection is in beta only when the file has a hardware wallet to add', async () => {
+    await openFile();
+    expect(ui.find('[data-test="hardware-beta"]').exists()).toBe(false);
+    ui.unmount();
+    open.mockResolvedValueOnce({
+      choices: [{ index: 0, name: 'Device', chain: 'Cardano', network: 'Mainnet', accounts: [{ name: 'Main', index: 0 }], hardware: 'Ledger' }],
+      verify,
+      save,
+    });
+    ui = render();
+    await openFile();
+    expect(ui.get('[data-test="hardware-beta"]').text()).toBe('reconnect.beta');
+  });
   it('counts only eligible choices, displays account names and supports Back and Cancel', async () => {
     await openFile();
     expect(stage()).toBe('pick');
