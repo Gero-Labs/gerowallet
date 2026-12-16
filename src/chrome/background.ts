@@ -43,6 +43,7 @@ import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { ownExtension } from '@/chrome/senderTrust';
 import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
+import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
@@ -1104,6 +1105,9 @@ function connectApproved(approval: ConnectApproval, shownForId: number | undefin
   });
 }
 
+/** One CIP-30 connect prompt per tab and site, and no new one after a Decline (cardanoEnableGate.ts). */
+const cardanoEnableGate = new CardanoEnableGate<ReplyOpts>();
+
 app.add(METHOD.enable, (request, sendResponse) => {
   const { id, origin, send } = request;
   const tabId = send.tab?.id;
@@ -1119,7 +1123,24 @@ app.add(METHOD.enable, (request, sendResponse) => {
   const favIconUrl = send.tab?.favIconUrl;
   const enablePayload = { ...request.data, website: origin, favIconUrl, embeddedIn: embeddingSite(origin, request.send) };
 
-  const handleMiniGeroEnable = () => {
+  // CIP-30 is Cardano's API: a Bitcoin, Midnight or Solana wallet is never
+  // offered to a Cardano dApp (the read handlers refuse it the same way).
+  const cardanoLogged = () => walletManager.getWallet()?.chain === Blockchain.CARDANO;
+
+  // Only an explicit approval connects; anything else is the user's Decline.
+  const settleApproval = async (response: BackgroundResponse, shownForId: number | undefined): Promise<ReplyOpts> => {
+    const approval = readConnectApproval(response);
+    if (!approval) {
+      cardanoEnableGate.recordDecline(tabId, origin);
+      // CIP-30: a declined enable() rejects with APIError Refused.
+      return { error: APIError.Refused };
+    }
+    // A cold-start prompt may have logged in a wallet of another chain.
+    if (!cardanoLogged()) return { error: APIError.Refused };
+    return (await connectApproved(approval, shownForId, origin)) ? { data: true } : { error: APIError.Refused };
+  };
+
+  const handleMiniGeroEnable = (): Promise<ReplyOpts> => {
     // Prefer this tab's panel port, else any open panel (same rationale as
     // handleMiniGeroSignTx — the panel may register under a different tab).
     const deliverTabId = typeof tabId === 'number' && miniGeroPorts.has(tabId) ? tabId : undefined;
@@ -1127,18 +1148,16 @@ app.add(METHOD.enable, (request, sendResponse) => {
     // between the initial check and the prompt.
     const shownForId = walletManager.getWallet()?.id;
     return sendToMiniGero('enable', enablePayload, deliverTabId)
-      .then(async (response) => {
-        const approval = readConnectApproval(response);
-        if (approval && await connectApproved(approval, shownForId, origin)) {
-          reply({ data: true });
-        } else {
-          // CIP-30: a declined enable() rejects with APIError Refused.
-          reply({ error: APIError.Refused });
-        }
+      .then((response) => settleApproval(response, shownForId))
+      .catch((err: unknown): ReplyOpts => {
+        const message = errorMessage(err);
+        // The panel's Reject answers with the hub's default reason.
+        if (message === 'user_rejected') cardanoEnableGate.recordDecline(tabId, origin);
+        return { error: message || APIError.InternalError };
       });
   };
 
-  const openPopupForEnable = () => {
+  const openPopupForEnable = (): Promise<ReplyOpts> => {
     // Legacy popup window — only when the side panel itself can't open.
     const popupURL = chrome.runtime.getURL(
       `index.html#/${POPUP.dappConnect}?website=${encodeURIComponent(origin)}` +
@@ -1149,18 +1168,13 @@ app.add(METHOD.enable, (request, sendResponse) => {
     return focusOrCreatePopup(popupURL, 470, 600)
       // The popup shows the same embedding-site warning as the side panel.
       .then(newTab => Messaging.sendToPopupInternal(newTab.id, { ...request, embeddedIn: enablePayload.embeddedIn }))
-      .then(async (response: BackgroundResponse) => {
-        // Only an explicit approval connects; Decline (or anything else) refuses.
-        const approval = readConnectApproval(response);
-        if (approval && await connectApproved(approval, shownForId, origin)) reply({ data: true });
-        else reply({ error: APIError.Refused });
-      })
-      .catch(err => reply({ error: toDappError(err) }));
+      .then((response: BackgroundResponse) => settleApproval(response, shownForId))
+      .catch((err): ReplyOpts => ({ error: toDappError(err) }));
   };
 
-  const openSidePanelAndSend = async () => {
+  const openSidePanelAndSend = async (): Promise<ReplyOpts> => {
     if (typeof tabId !== 'number') {
-      return reply({ error: APIError.InternalError });
+      return { error: APIError.InternalError };
     }
     // Phase 1: open the panel. A website-initiated enable carries no user
     // gesture, so chrome.sidePanel.open() can't open it — only a user action
@@ -1178,29 +1192,32 @@ app.add(METHOD.enable, (request, sendResponse) => {
     try {
       await waitForMiniGeroPort(DAPP_PANEL_PORT_WAIT_MS);
     } catch {
-      return reply({ error: APIError.Refused });
+      return { error: APIError.Refused };
     }
     // Phase 3: deliver via the connected panel.
-    handleMiniGeroEnable().catch((err: unknown) => {
-      reply({ error: errorMessage(err) || APIError.InternalError });
-    });
+    return handleMiniGeroEnable();
   };
 
+  // Primary: route through the drawer if ANY panel is open (handleMiniGeroEnable
+  // prefers this tab's port, falls back to any). Only open a fresh panel when
+  // none is connected.
+  const prompt = () => (miniGeroPorts.size > 0 ? handleMiniGeroEnable() : openSidePanelAndSend());
+
   const routeEnable = () => {
+    // OX Agent: [javascript-authorization-security] Refuses a Cardano dApp unless the logged wallet is a Cardano wallet
+    if (!cardanoLogged()) {
+      return reply({ error: APIError.Refused });
+    }
     if (WalletStore.isWhitelisted(origin)) {
       return reply({ data: true });
     }
-    // Primary: route through the drawer if ANY panel is open (handleMiniGeroEnable
-    // prefers this tab's port, falls back to any). Only open a fresh panel when
-    // none is connected.
-    if (miniGeroPorts.size > 0) {
-      handleMiniGeroEnable()
-        .catch((err: unknown) => {
-          reply({ error: errorMessage(err) || APIError.InternalError });
-        });
-    } else {
-      openSidePanelAndSend();
+    // The user declined this site on this page: no new prompt until a reload.
+    if (cardanoEnableGate.declined(tabId, origin)) {
+      return reply({ error: APIError.Refused });
     }
+    // A repeated enable() while the prompt is up joins it instead of stacking another.
+    const answer = typeof tabId === 'number' ? cardanoEnableGate.join(tabId, origin, prompt) : prompt();
+    answer.then(reply, (err: unknown) => reply({ error: errorMessage(err) || APIError.InternalError }));
   };
 
   const currentWallet = walletManager.getWallet();
@@ -1215,7 +1232,7 @@ app.add(METHOD.enable, (request, sendResponse) => {
       .then((opened) => {
         // No user gesture → the side panel can't open; log in and connect via
         // the popup window instead of waiting on a panel that never appears.
-        if (!opened) return openPopupForEnable();
+        if (!opened) return openPopupForEnable().then(reply);
         return new Promise<boolean>((resolve) => {
           const LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
           const started = Date.now();
@@ -8091,6 +8108,7 @@ let midnightProvingPark: InstanceType<ProvingParkModule['ProvingPark']> | undefi
 
 chrome.tabs?.onRemoved?.addListener((tabId) => {
   midnightDeclinedMethodsByTab.delete(tabId);
+  cardanoEnableGate.forgetTab(tabId);
   privateBalanceGate?.clearTab(tabId);
   privateBalanceGate?.dropTab(tabId);
   midnightProvingPark?.cancelTab(tabId);
@@ -8137,6 +8155,8 @@ function settleParkedMidnightRequests(tabId: number, methods: ReadonlySet<string
 chrome.webNavigation?.onCommitted?.addListener((details) => {
   if (!isNewTopDocument(details as { frameId: number; documentLifecycle?: string })) return;
   parkedMidnightConnects.forgetTab(details.tabId);
+  // A reload or a new page may ask the CIP-30 connect prompt again.
+  cardanoEnableGate.forgetTab(details.tabId);
   settleParkedMidnightRequests(details.tabId, PARKED_MIDNIGHT_METHODS, {
     code: MidnightErrorCode.Disconnected,
     reason: 'The page left before the request was answered',
