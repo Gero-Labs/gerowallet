@@ -91,6 +91,7 @@ export default {
   'walletImport.invalidFile': 'Choose a non-empty JSON backup up to 4 MB.',
   'walletImport.openFailed': 'Couldn’t open the backup. Check the file and its password.',
   'walletImport.verifyFailed': 'Couldn’t verify this wallet. Check the original password or passkey. No wallets were added.',
+  'walletImport.passkeyUnavailable': 'Couldn’t use this wallet’s passkey. This browser has to be able to reach it: in Google Password Manager for the account this Chrome profile is signed in to, in this computer’s Windows Hello or Touch ID, on your phone, or on a security key. Try again, or choose Back to leave this wallet out. No wallets were added.',
   'walletImport.saveFailed': 'Couldn’t save. Retry or go back to change the selection. If another wallet changed, reopen the file.',
   'walletImport.refresh': 'Saved. Reopen Gero to refresh your wallet list.',
   'walletBackup.file': 'New file password',

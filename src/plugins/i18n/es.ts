@@ -91,6 +91,7 @@ export default {
   'walletImport.invalidFile': 'Elija una copia JSON que no esté vacía y de hasta 4 MB.',
   'walletImport.openFailed': 'No se pudo abrir la copia. Comprueba el archivo y su contraseña.',
   'walletImport.verifyFailed': 'No se pudo verificar la billetera. Comprueba la contraseña o clave de acceso original. No se añadió ninguna billetera.',
+  'walletImport.passkeyUnavailable': 'No se pudo usar la clave de acceso de esta billetera. Este navegador debe poder acceder a ella: en el Gestor de contraseñas de Google de la cuenta con la que iniciaste sesión en este perfil de Chrome, en Windows Hello o Touch ID de esta computadora, en tu teléfono o en una llave de seguridad. Inténtalo de nuevo o elige Atrás para dejar fuera esta billetera. No se añadió ninguna billetera.',
   'walletImport.saveFailed': 'No se pudo guardar. Reintenta o cambia la selección. Si otra billetera cambió, vuelve a abrir el archivo.',
   'walletImport.refresh': 'Se guardó la selección. Vuelve a abrir Gero para actualizar la lista.',
   'walletBackup.file': 'Nueva contraseña del archivo',

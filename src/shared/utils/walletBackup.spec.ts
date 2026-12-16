@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { walletBackupKind, listWalletBackups, sealWalletBackup, validBackupPassword } from './walletBackup';
 import { assertArgon2Params, GPW2_WRITE_PARAMS, openGpw2, sealGpw2Text, SecretPurpose } from './secretEnvelope';
+import { parseWalletRecords } from './walletArchive';
+import { knownTransports } from './webauthnTransports';
 
 const password = 'Only for this synthetic archive';
 function row(id: number, network: string, fields: Partial<Wallet> = {}): Wallet {
@@ -180,5 +182,29 @@ describe('Gero profile exports', () => {
     // The file can be attacked offline, so it must cost at least what a stored wallet secret costs.
     expect(cost).toEqual(GPW2_WRITE_PARAMS);
     expect(() => assertArgon2Params(cost)).not.toThrow();
+  });
+  it('keeps where a passkey lives, cleaned, so a restore can point the browser at it', () => {
+    const rows = fixture();
+    rows[3].webAuthnTransports = ['hybrid', 'internal', 'telepathy' as AuthenticatorTransport];
+    const [entry] = readTestFile(sealWalletBackup(rows, listWalletBackups(rows).filter(w => w.id === 3), password));
+    expect(entry.protection.webAuthnTransports).toEqual(['hybrid', 'internal']);
+    expect(parseWalletRecords([entry])[0].rows[0].webAuthnTransports).toEqual(['hybrid', 'internal']);
+
+    // A file without them (written before they were kept) or with nothing usable: no hint, the browser's own picker.
+    for (const carried of [undefined, [], ['telepathy'], 'internal', [7, null]]) {
+      const item = { ...entry, protection: { ...entry.protection, webAuthnTransports: carried } };
+      const [parsed] = parseWalletRecords([item]);
+      expect(parsed.issue).toBeUndefined();
+      expect(parsed.rows[0].webAuthnTransports).toBeUndefined();
+    }
+    const plain = readTestFile(sealWalletBackup(fixture(), listWalletBackups(fixture()).filter(w => w.id === 3), password))[0];
+    expect('webAuthnTransports' in plain.protection).toBe(false);
+  });
+
+  it('cleans a list of transports to the names WebAuthn knows, each once', () => {
+    expect(knownTransports(['internal', 'usb', 'internal', 'smart-card', 'nfc', 'ble', 'hybrid'])).toEqual(['usb', 'nfc', 'ble', 'hybrid', 'internal']);
+    expect(knownTransports(['INTERNAL', ' internal'])).toBeUndefined();
+    expect(knownTransports(undefined)).toBeUndefined();
+    expect(knownTransports({ 0: 'internal', length: 1 })).toBeUndefined();
   });
 });

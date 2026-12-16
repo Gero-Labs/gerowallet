@@ -17,8 +17,21 @@ import {
 // An authenticated JSON file proves only that its author knew the file
 // password. Check the original wallet protection and derive all identities
 // before trusting any of its account entries. Return only public data and
-// authenticated ciphertext if a passkey wallet needed a new local ID.
-export async function verifyRestoreAccounts(rows: Wallet[], password: string, signal: AbortSignal, targetId?: number) {
+// authenticated ciphertext if a passkey wallet needed a new local ID, and where
+// the passkey turned out to live when the file did not say.
+export interface VerifiedAccounts {
+  publicKeys: string[];
+  xfp?: string;
+  replacement?: { id: number; prfEncryptedPrivateKey: string; prfEncryptedMnemonic?: string };
+  learnedTransports?: AuthenticatorTransport[];
+}
+
+export async function verifyRestoreAccounts(
+  rows: Wallet[],
+  password: string,
+  signal: AbortSignal,
+  targetId?: number
+): Promise<VerifiedAccounts> {
   signal.throwIfAborted();
   const wallet = rows[0];
   const id = String(wallet.id);
@@ -28,14 +41,20 @@ export async function verifyRestoreAccounts(rows: Wallet[], password: string, si
   let key: Uint8Array | undefined;
   let phrase: string | undefined;
   let xfp: string | undefined;
+  let learnedTransports: AuthenticatorTransport[] | undefined;
   try {
     if (wallet.encryptionMethod === 'prf' && credential && wallet.prfEncryptedPrivateKey) {
-      // No local record exists yet. Don't write transport hints to this id.
-      prf = await evaluatePrfForWallet(credential, id, undefined, undefined, signal);
+      // Tell the browser where the passkey lives, as every unlock does: without it, it offers a
+      // picker that can end at "insert your security key" for a passkey that is not on one.
+      // A file that does not say: what this prompt reveals is kept in memory and saved with the
+      // new record (no local record exists yet to write it to).
+      const transports = wallet.webAuthnTransports?.length ? wallet.webAuthnTransports : undefined;
+      const learn = transports ? undefined : (found: AuthenticatorTransport[]) => { learnedTransports = found; };
+      prf = await evaluatePrfForWallet(credential, id, transports, learn, signal);
       signal.throwIfAborted();
       if (targetId !== undefined) {
         // Confirm the same credential for both IDs before opening any records.
-        targetPrf = await evaluatePrfForWallet(credential, String(targetId), undefined, undefined, signal);
+        targetPrf = await evaluatePrfForWallet(credential, String(targetId), transports ?? learnedTransports, undefined, signal);
         signal.throwIfAborted();
       }
       key = await decryptPrivateKeyWithPrf(wallet.prfEncryptedPrivateKey, credential, id, prf);
@@ -93,7 +112,8 @@ export async function verifyRestoreAccounts(rows: Wallet[], password: string, si
     }
     signal.throwIfAborted();
     if (publicKeys.length !== rows.length) throw new Error('Incomplete wallet');
-    if (targetId === undefined) return { publicKeys, xfp };
+    const learned = learnedTransports ? { learnedTransports } : {};
+    if (targetId === undefined) return { publicKeys, xfp, ...learned };
     if (!targetPrf || !credential) throw new Error('Passkey verification required');
     const target = String(targetId);
     const replacement = {
@@ -102,7 +122,7 @@ export async function verifyRestoreAccounts(rows: Wallet[], password: string, si
       ...(phrase ? { prfEncryptedMnemonic: await encryptMnemonicWithPrf(phrase, credential, target, targetPrf) } : {}),
     };
     signal.throwIfAborted();
-    return { publicKeys, xfp, replacement };
+    return { publicKeys, xfp, replacement, ...learned };
   } finally {
     key?.fill(0);
     if (prf) new Uint8Array(prf).fill(0);

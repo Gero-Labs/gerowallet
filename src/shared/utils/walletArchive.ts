@@ -3,6 +3,7 @@ import { toWalletIdentity } from '@/db/walletIdentity';
 import { fromB64url, toB64url } from './mpc/base64url';
 import { openGpw2, SecretPurpose, sealGpw2 } from './secretEnvelope';
 import { isHardwareWallet } from './walletAccount';
+import { knownTransports } from './webauthnTransports';
 export const WALLET_BACKUP_FORMAT = 'gero-wallet-backup-v1';
 export const WALLET_BACKUP_LIMIT = 4 * 1024 * 1024;
 const encoder = new TextEncoder();
@@ -223,6 +224,10 @@ export function parseWalletRecords(items: unknown[]): Entry[] {
         // the credential's rawId) and the only form its readers decode (base64ToArrayBuffer).
         check(btoa(atob(credential)) === credential);
         root.webAuthnCredentialId = credential;
+        // Only a hint of where to look: unknown names are dropped, and a missing or unusable
+        // list leaves the browser's own picker (files written before 2.8.3 shipped have none).
+        const transports = knownTransports(protection['webAuthnTransports']);
+        if (transports) root.webAuthnTransports = transports;
         root.encryptionMethod = 'prf';
         root.prfEncryptedPrivateKey = label(protection['prfEncryptedPrivateKey'], 4096);
         if (protection['prfEncryptedMnemonic'])

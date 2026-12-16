@@ -160,4 +160,17 @@ describe('Wallet restore dialog', () => {
     await next();
     expect(stage()).toBe('pick');
   });
+  it('says where a passkey must be when its prompt fails, and how to leave that wallet out', async () => {
+    verify.mockRejectedValueOnce(new Error('PassKey authentication was cancelled'));
+    await openFile();
+    await next();
+    expect(stage()).toBe('verify');
+    await next();
+    expect(stage()).toBe('verify');
+    expect(ui.get('aside').text()).toBe('walletImport.passkeyUnavailable');
+    expect(ui.text()).not.toContain('walletImport.verifyFailed');
+    await next();
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(stage()).toBe('review');
+  });
 });

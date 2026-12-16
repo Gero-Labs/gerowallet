@@ -526,7 +526,11 @@ async function advance() {
           : stage.value === 'verify'
             ? current.value?.hardware
               ? 'deviceCancelled'
-              : 'verifyFailed'
+              : current.value?.passkey
+                ? // The prompt pins this wallet's own credential, so a failure means it was not
+                  // reachable from this browser (or was cancelled): say where it can be, and the way out.
+                  'passkeyUnavailable'
+                : 'verifyFailed'
             : 'saveFailed';
   } finally {
     busy.value = false;
