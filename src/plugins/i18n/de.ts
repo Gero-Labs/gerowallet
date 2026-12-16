@@ -94,7 +94,7 @@ export default {
   'walletImport.refresh': 'Gespeichert. Öffnen Sie Gero erneut, um die Wallet-Liste zu aktualisieren.',
   'walletBackup.file': 'Neues Dateipasswort',
   'walletBackup.confirm': 'Dateipasswort bestätigen',
-  'walletBackup.hint': 'Mindestens 16 Zeichen. Bewahren Sie das Passwort getrennt von der Datei auf.',
+  'walletBackup.hint': 'Mindestens 16 Zeichen, am besten mehrere Wörter ohne Zusammenhang. Bewahren Sie das Passwort getrennt von der Datei auf.',
   'walletBackup.mismatch': 'Die Passwörter stimmen nicht überein.',
   'walletBackup.download': 'JSON herunterladen',
   'walletBackup.ready': 'Download gestartet',
