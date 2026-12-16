@@ -24,7 +24,8 @@
 
 import * as bip39 from 'bip39';
 import { HDWallet, Roles } from '@midnightntwrk/wallet-sdk-hd';
-import { midnightKeystore, schnorrHex } from './midnightLedger';
+import { midnightLedgerKey, schnorrHex } from './midnightLedger';
+import { ledger9Keystore } from './midnightKeystore9';
 import {
   DustAddress,
   MidnightBech32m,
@@ -38,10 +39,9 @@ import {
   Bip32PublicKeyHex,
   SodiumBip32Ed25519,
 } from '@cardano-sdk/crypto';
-import { resolvePrivateKey } from '@/shared/utils/resolver';
-import { getAddress, getPaymentKeyExternal, getRewardAddress } from '@/chrome/serialization';
+import { resolvePrivateKey } from '@/shared/utils/cardanoRoot';
+import { baseForNetwork, getPaymentKeyExternal, rewardForNetwork } from '@/shared/utils/cardanoPublicAddresses';
 import {
-  Blockchain,
   CoinTypes,
   HARDENED,
   Network,
@@ -174,14 +174,11 @@ async function deriveCardanoMaterial(
   }
   const cardanoXpub = bech32.encode('xpub', words, 120);
 
-  // The Cardano helpers resolve a NETWORK ID out of the Cardano network table,
-  // so they need a Cardano network name: the Midnight network's Cardano twin.
-  // Every testnet twin resolves to network id 0, so a wallet moved from
-  // Stagenet (twin preprod) to Preview (twin preview) keeps byte-identical
-  // Cardano addresses.
-  const cardanoNetwork = cardanoTwinNetwork(network);
-  const cardanoBaseAddress = getAddress(cardanoXpub, Blockchain.CARDANO, cardanoNetwork, 0).toBech32();
-  const cardanoStakeAddress = getRewardAddress(cardanoXpub, Blockchain.CARDANO, cardanoNetwork).toBech32();
+  // Midnight's Cardano twin uses network ID 1 on mainnet and 0 on each testnet.
+  // midnightNetworkId already validated the source network before this call.
+  const networkId = cardanoTwinNetwork(network) === Network.MAINNET ? 1 : 0;
+  const cardanoBaseAddress = baseForNetwork(cardanoXpub, networkId, 0).toBech32();
+  const cardanoStakeAddress = rewardForNetwork(cardanoXpub, networkId).toBech32();
   const cardanoPaymentKeyHashHex = getPaymentKeyExternal(cardanoXpub, 0).hash().hex();
 
   return {
@@ -252,7 +249,8 @@ export async function deriveMidnightKeys(
   const zswapSecretKey = zswapRoleKey.key;
 
   const networkId = midnightNetworkId(network);
-  const keystore = await midnightKeystore(unshieldedSecretKey, networkId);
+  // Derivation also runs in the backup worker, without the transaction module.
+  const keystore = ledger9Keystore(unshieldedSecretKey, midnightLedgerKey(networkId));
   const { DustSecretKey, ZswapSecretKeys } = await import('@midnightntwrk/ledger-v9');
   const unshieldedAddress = keystore.getBech32Address().toString();
   // These two are needed by the Nexus sidecar for seedless wallet construction.

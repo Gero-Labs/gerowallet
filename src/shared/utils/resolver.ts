@@ -2,12 +2,11 @@ import { crc8 } from 'crc';
 import { jsonToPlutusData } from '@/chrome/serialization';
 import { Asset, Cardano, Serialization } from '@cardano-sdk/core';
 import { isNotNil } from '@cardano-sdk/util';
-import { Hash28ByteBase16, Bip32PrivateKey } from '@cardano-sdk/crypto';
+import { Hash28ByteBase16 } from '@cardano-sdk/crypto';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import NetworkStore from '@/stores/networkStore';
 import { unwrapForIndexedDB } from '@/db/cloneBoundary';
 import { resolveIconUrl, type IconPlaceholders } from '@/shared/utils/iconResolver';
-import * as bip39 from 'bip39';
 import { Buffer } from 'buffer';
 import { HARDENED, Keys } from '@/models/types';
 import { debugLog } from '@/utils/debug';
@@ -654,10 +653,7 @@ export function get24hChange(data) {
   };
 }
 
-export function resolvePrivateKey(mnemonic: string): Bip32PrivateKey {
-  const bip39entropy = bip39.mnemonicToEntropy(mnemonic);
-  return Bip32PrivateKey.fromBip39Entropy(Buffer.from(bip39entropy, 'hex'), '');
-}
+export { resolvePrivateKey } from './cardanoRoot';
 
 /**
  * Analyzes transaction to determine which keys need to sign

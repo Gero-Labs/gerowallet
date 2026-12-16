@@ -50,7 +50,7 @@ export function compileMessages(messages, locale) {
   return { code: `export default {${fields.join(',')}};`, count };
 }
 
-function catalogCompiler(root) {
+function catalogCompiler(root, preview = true) {
   const directory = resolve(root, 'src/plugins/i18n');
   const pushPath = resolve(directory, 'push.ts');
   const paths = Object.fromEntries(locales.map(locale => [locale, resolve(directory, `${locale}.ts`)]));
@@ -67,6 +67,9 @@ function catalogCompiler(root) {
         compiled.set(locale, (async () => {
           const [source, pushMessages] = await Promise.all([readFile(paths[locale], 'utf8'), push]);
           const messages = readLiteralModule(source, paths[locale]);
+          if (!preview) for (const key of Object.keys(messages)) {
+            if (key.startsWith('welcome.eternl.')) delete messages[key];
+          }
           return { ...compileMessages({ ...messages, ...pushMessages[locale] }, locale), paths: [paths[locale], pushPath] };
         })());
       }
@@ -82,20 +85,24 @@ export async function compileCatalogs(root = repository) {
 
 /** UI, service-worker and tests share these modules. Raw catalog imports stay strings. */
 export function localeMessagesPlugin(root = repository) {
-  let compiler = catalogCompiler(root);
+  let preview = true;
+  let compiler = catalogCompiler(root, preview);
   const watchedPaths = new Set(compiler.paths);
   return {
     name: 'gero-precompiled-locale-messages', enforce: 'pre',
     resolveId(id) { if (id.startsWith(prefix)) return `\0${id}`; },
+    configResolved(config) {
+      preview = config.command === 'serve' || config.mode === 'eternl-storage' || config.mode === 'test';
+    },
     async buildStart() {
-      compiler = catalogCompiler(root);
+      compiler = catalogCompiler(root, preview);
       // Watch every shipped catalog even if it is not imported (or fails to
       // compile), so correcting it can recover a failed watch build.
       for (const path of compiler.paths) this.addWatchFile(path);
       await Promise.all(locales.map(locale => compiler.compile(locale)));
     },
     watchChange(file) {
-      if (watchedPaths.has(resolve(file))) compiler = catalogCompiler(root);
+      if (watchedPaths.has(resolve(file))) compiler = catalogCompiler(root, preview);
     },
     async load(id) {
       if (!id.startsWith(`\0${prefix}`)) return;

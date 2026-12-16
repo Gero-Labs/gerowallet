@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GeroWallet | Offline migration test</title>
+    <link rel="stylesheet" href="ui.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header><b>GeroWallet</b><span id="label">Offline migration test</span></header>
+      <article>
+        <section id="device" hidden>
+          <small>Device check 1 of 2</small>
+          <h2 tabindex="-1">Check your passkey first</h2>
+          <p>
+            This isolated test creates one disposable passkey. No wallet file or passwords are needed for this check.
+          </p>
+          <p id="device-help">Match the extension ID in the address bar with the one shown by Windows.</p>
+          <button id="create-device">Create on this device</button>
+          <button id="create-key" class="alt">Use an external security key</button>
+        </section>
+        <section id="lookup" hidden>
+          <small>Device check 2 of 2</small>
+          <h2 tabindex="-1">Extension ID verified</h2>
+          <p>
+            The authenticator confirmed this extension’s identity. Check whether the same passkey can be found and
+            return a PRF result.
+          </p>
+          <button id="check-device">Check passkey lookup</button>
+          <button class="alt" id="switch-device">Choose a different authenticator</button>
+        </section>
+        <section id="choose" hidden>
+          <small>01 / 03 &nbsp; · &nbsp; Check backup</small>
+          <h2 tabindex="-1">Open the test backup</h2>
+          <p id="matched" hidden>Extension ID, passkey lookup and PRF verified.</p>
+          <p>
+            This experimental extension runs in an isolated browser. Use only the disposable Eternl wallet chosen for
+            this test. Keep your original backup.
+          </p>
+          <label for="backup">Eternl backup file</label><input id="backup" type="file" accept=".json" />
+          <label for="file-password">Eternl backup password</label>
+          <input id="file-password" type="password" autocomplete="off" spellcheck="false" maxlength="1024" />
+          <button id="open">Review accounts</button>
+        </section>
+        <section id="confirm" hidden>
+          <small>02 / 03 &nbsp; · &nbsp; Protect the test copy</small>
+          <h2 tabindex="-1">Verify your accounts</h2>
+          <p>
+            Check the first receive address for each account. Hover to see it in full. Only the selected wallet's
+            standard Cardano accounts are tested.
+          </p>
+          <select id="wallet" aria-label="Eligible software wallet"></select>
+          <div id="addresses"></div>
+          <label for="wallet-password">Eternl spending password</label>
+          <input id="wallet-password" type="password" autocomplete="off" spellcheck="false" maxlength="1024" />
+          <p>
+            Approve the passkey prompts to protect and reopen a temporary copy of this wallet. Keep your original
+            recovery material.
+          </p>
+          <button id="enroll">Protect and verify test copy</button>
+          <button class="alt" id="back">Cancel and clear</button>
+        </section>
+        <section id="close" hidden>
+          <small>02 / 03 &nbsp; · &nbsp; Passkey verified</small>
+          <h2 tabindex="-1">Ready to restart</h2>
+          <p>
+            The test copy is encrypted. Close this test window. The launcher will reopen the isolated browser to verify
+            signing with the same passkey.
+          </p>
+          <button id="finish">Close test browser</button>
+        </section>
+        <section id="authorize" hidden>
+          <small>03 / 03 &nbsp; · &nbsp; Verify after restart</small>
+          <h2 tabindex="-1">Sign a test message</h2>
+          <p>
+            Approve the same passkey. This signs a random, local test message for each imported Cardano account. The
+            test verifies each signature, rejects a changed message and removes the test copy.
+          </p>
+          <p>A local receipt records pass or fail only. It contains no keys, addresses or signatures.</p>
+          <p>Only your passkey is needed. No transaction or funds transfer is possible here.</p>
+          <button id="prove">Verify with passkey</button>
+          <button class="alt" id="discard">Remove test copy without signing</button>
+        </section>
+        <section id="done" hidden>
+          <small>03 / 03 &nbsp; · &nbsp; Complete</small>
+          <h2 tabindex="-1">Signature verified</h2>
+          <p>
+            Every account passed. The altered message failed as expected. The test wallet record was removed. Your
+            original Eternl wallet is unchanged.
+          </p>
+          <p>
+            You may remove the disposable “Gero offline test only” passkey from your authenticator. Close this test
+            window to finish.
+          </p>
+        </section>
+        <section id="duplicate" hidden>
+          <h2 tabindex="-1">Continue in the first test tab</h2>
+          <p>
+            Chrome already has this test open. Close the duplicate and use the original Gero test tab. Keep your
+            existing test passkey.
+          </p>
+          <button id="close-duplicate">Close this duplicate tab</button>
+        </section>
+        <section id="empty" hidden>
+          <h2 tabindex="-1">No test wallet saved</h2>
+          <p>Close this test window to exit.</p>
+        </section>
+        <p id="status" role="status">Starting isolated check…</p>
+        <p id="error" role="alert" hidden></p>
+      </article>
+      <footer>Local only &nbsp;·&nbsp; No transactions &nbsp;·&nbsp; No recovery words</footer>
+    </main>
+  </body>
+</html>

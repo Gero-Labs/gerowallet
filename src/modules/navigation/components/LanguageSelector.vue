@@ -16,7 +16,7 @@
             <template #prepend><v-avatar size="20">
               <flag :iso="item.iso" square style="font-size: 20px;"></flag>
             </v-avatar>
-            </template><v-list-item-title class="text-center">{{ item.name }}</v-list-item-title>
+            </template><v-list-item-title class="text-center">{{ languageLabel(item) }}</v-list-item-title>
           </v-list-item>
 
       </v-list>
@@ -30,6 +30,7 @@ import GeroStore from '@/stores/geroStore';
 import languages from '@/plugins/languages';
 import i18n, { loadLanguage } from '@/plugins/i18n';
 import { READY_LANGUAGES } from '@/plugins/i18n.config';
+import { languageLabel } from '@/shared/utils/languageLabel';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
 const selectedLang = ref(-1);

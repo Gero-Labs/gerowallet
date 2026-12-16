@@ -316,6 +316,57 @@ export async function applyPendingBackupRecheck(walletId: number): Promise<boole
   return reset;
 }
 
+// A failed settings write must never turn a committed batch into a failed
+// import. Only the two importers and worker startup may resume pending work.
+export async function initializeImportedWallets(ids?: readonly number[]): Promise<void> {
+  try {
+    const db = await getDb();
+    const table = db.table<Wallet, number>('wallets');
+    const rows = ids ? await table.bulkGet([...ids]) : await table.filter(w => !!w.pendingWalletDefaults).toArray();
+    for (const wallet of rows) {
+      if (wallet?.pendingWalletDefaults) await finishImportedSettings(db, wallet);
+    }
+  } catch {
+    debugLog('Could not load pending wallet settings. Will retry on worker startup.');
+  }
+}
+
+async function finishImportedSettings(db: Dexie, wallet: Wallet) {
+  const table = db.table<Wallet, number>('wallets');
+  try {
+    const settings = await getWalletDb(wallet.id);
+    if (!settings) throw new Error('Wallet settings unavailable');
+    const config = settings.table('config');
+    const defaults = initialWalletSettings(!!(wallet.encryptedMnemonic || wallet.prfEncryptedMnemonic), false);
+    // Never replace preferences already written by another tab or a user.
+    await settings.transaction('rw', config, async () => {
+      for (const row of defaults) if (!(await config.get(row.key))) await config.add(row);
+    });
+    await db.transaction('rw', table, async () => {
+      const current = await table.get(wallet.id);
+      if (current?.pendingWalletDefaults && current.publicKey === wallet.publicKey) {
+        await table.update(wallet.id, { pendingWalletDefaults: undefined });
+      }
+    });
+  } catch {
+    debugLog('Could not initialize imported wallet settings. Will retry on worker startup.');
+  }
+}
+
+function initialWalletSettings(hasEncryptedMnemonic: boolean, isRestore: boolean) {
+  const initialData = [
+    { key: 'currency', value: Currency.USD.short },
+    { key: 'txAutoSubmit', value: true },
+    { key: 'tokenAllocationSort', value: { by: 'allocation', desc: true } },
+    { key: 'hideScamTokens', value: false },
+    { key: 'hideUnverifiedTokens', value: false },
+    { key: 'stakingProView', value: false },
+    { key: 'locale', value: 'us' },
+  ];
+  if (hasEncryptedMnemonic) initialData.push({ key: 'backup', value: isRestore });
+  return initialData;
+}
+
 export async function createNewWalletDb(walletId: number|string, hasEncryptedMnemonic: boolean, isRestore: boolean = false) {
   const walletName = typeof walletId === 'number' ? `wallet-${walletId}` : walletId;
   const db = configureCloneBoundary(new Dexie(walletName));
@@ -329,22 +380,7 @@ export async function createNewWalletDb(walletId: number|string, hasEncryptedMne
   });
   await db['config'].toArray().then(async rows => {
     if (rows.length === 0) {
-      const initialData = [
-        { key: 'currency', value: Currency.USD.short },
-        { key: 'txAutoSubmit', value: true },
-        { key: 'tokenAllocationSort', value: { by: 'allocation', desc: true } },
-        { key: 'hideScamTokens', value: false },
-        { key: 'hideUnverifiedTokens', value: false },
-        { key: 'stakingProView', value: false },
-        { key: 'locale', value: 'us' },
-      ]
-      if (hasEncryptedMnemonic) {
-        if (isRestore) {
-          initialData.push({ key: 'backup', value: true })
-        } else {
-          initialData.push({ key: 'backup', value: false })
-        }
-      }
+      const initialData = initialWalletSettings(hasEncryptedMnemonic, isRestore);
       await db['config'].bulkAdd(initialData).catch(error => {
         console.error('Error adding initial data:', error);
       });

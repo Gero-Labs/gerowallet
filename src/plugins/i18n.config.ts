@@ -20,6 +20,16 @@ export const READY_LANGUAGES = ['us', 'de', 'es', 'jp'] as const;
 export type ReadyLanguage = typeof READY_LANGUAGES[number];
 
 /**
+ * Ready languages whose translation is still being reviewed: every language picker shows "Beta"
+ * beside them (`languageLabel()`). Japanese ships as beta in 2.8.3 (decided 2026-12-16).
+ */
+export const BETA_LANGUAGES: readonly ReadyLanguage[] = ['jp'];
+
+export function isBetaLanguage(locale: string | null | undefined): boolean {
+  return BETA_LANGUAGES.some((beta) => beta === locale);
+}
+
+/**
  * What everything outside this app calls each of our locale keys. Our keys are
  * flag codes ('us' is English, 'jp' is Japanese), so a browser API, a library
  * or a server never takes one as it is:

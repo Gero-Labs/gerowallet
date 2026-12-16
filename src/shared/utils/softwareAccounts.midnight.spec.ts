@@ -12,6 +12,7 @@ import { deriveWalletPublicKey } from '@/db/gero-db';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { deriveMidnightAddresses } from '@/chains/midnight/midnightKeyManager';
 import { deriveAccountXpubs, deriveAccountXpubsFromMnemonic } from './softwareAccounts';
+import { getAddress, getRewardAddress, getPaymentKeyExternal } from '@/chrome/serialization';
 import { resolvePrivateKey } from './resolver';
 
 // Public BIP39 test vector; never fund these wallets.
@@ -46,6 +47,12 @@ describe('Midnight accounts of a recovery phrase', () => {
     const [preprod] = await deriveAccountXpubsFromMnemonic(PHRASE, [1], MIDNIGHT);
     const [mainnet] = await deriveAccountXpubsFromMnemonic(PHRASE, [1], { ...MIDNIGHT, network: Network.MAINNET });
 
+    for (const [account, network] of [[preprod, Network.PREPROD], [mainnet, Network.MAINNET]] as const) {
+      const blob = JSON.parse(account.publicKey);
+      expect(blob.cardanoBaseAddress).toBe(getAddress(blob.cardanoXpub, Blockchain.CARDANO, network).toBech32());
+      expect(blob.cardanoStakeAddress).toBe(getRewardAddress(blob.cardanoXpub, Blockchain.CARDANO, network).toBech32());
+      expect(blob.cardanoPaymentKeyHashHex).toBe(getPaymentKeyExternal(blob.cardanoXpub, 0).hash().hex());
+    }
     expect(JSON.parse(mainnet.publicKey).unshielded).toMatch(/^mn_addr1/);
     expect(isSameWalletKey(Blockchain.MIDNIGHT, preprod.publicKey, mainnet.publicKey)).toBe(false);
   }, 60_000);

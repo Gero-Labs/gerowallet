@@ -30,6 +30,7 @@ export const SecretPurpose = {
   SecurityData: 4,
   ColdKey: 5,
   StrikeKey: 6,
+  WalletBackup: 7,
 } as const;
 export type SecretPurpose = typeof SecretPurpose[keyof typeof SecretPurpose];
 

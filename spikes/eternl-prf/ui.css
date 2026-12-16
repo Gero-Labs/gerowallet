@@ -1,0 +1,134 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #101722;
+  color: #edf4f7;
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+}
+main {
+  width: min(94vw, 540px);
+  margin: clamp(18px, 5vh, 52px) auto;
+}
+header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 4px;
+}
+header b {
+  font-size: 21px;
+  letter-spacing: -0.7px;
+}
+header span,
+footer {
+  color: #adc1d6;
+  font-size: 14px;
+}
+footer {
+  justify-content: center;
+  text-align: center;
+}
+article {
+  padding: clamp(18px, 4vw, 32px);
+  border: 1px solid #304056;
+  border-radius: 20px;
+  background: #172231;
+}
+small {
+  font-weight: 600;
+  color: #7ae3c9;
+  font-size: 13px;
+  letter-spacing: 0.45px;
+}
+h2 {
+  font-size: 28px;
+  margin: 6px 0;
+  line-height: 1.25;
+  outline: none;
+  letter-spacing: -0.8px;
+}
+p {
+  color: #c1d2e2;
+  margin: 12px 0;
+  font-size: 15px;
+}
+label {
+  display: block;
+  margin: 18px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+input,
+select,
+button {
+  font: inherit;
+  width: 100%;
+  padding: 13px;
+  border-radius: 10px;
+  color: inherit;
+  background: #0f1825;
+  border: 1px solid #48607c;
+}
+input:focus-visible,
+select:focus-visible,
+button:focus-visible {
+  outline: 3px solid #96cfef;
+  outline-offset: 3px;
+}
+input::file-selector-button {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 10px;
+  margin-right: 12px;
+  color: white;
+  background: #29425f;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+input[type='file'] {
+  font-size: 13px;
+}
+button {
+  background: #78e1c6;
+  color: #0d262a;
+  border: 0;
+  cursor: pointer;
+  font-weight: 650;
+  margin-top: 18px;
+}
+button.alt {
+  color: #d1e1ef;
+  background: transparent;
+  font-size: 14px;
+  margin-top: 4px;
+}
+button:hover {
+  filter: brightness(1.08);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+#error {
+  color: #ffb8ae;
+  font-size: 15px;
+}
+#status:empty {
+  display: none;
+}
+#addresses {
+  max-height: 110px;
+  overflow: auto;
+}
+#addresses p {
+  font:
+    14px/1.4 ui-monospace,
+    monospace;
+  color: #b2dad8;
+}
