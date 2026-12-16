@@ -6,6 +6,7 @@ import { parentWallet } from './walletAccount';
 import { networkAvailable } from './walletAvailability';
 import networks from '@/utils/networks';
 import { encodeWalletRecords, parseWalletRecords, requireValid, walletBackupKind, type Kind } from './walletArchive';
+import { knownTransports } from './webauthnTransports';
 export { WALLET_BACKUP_FORMAT, WALLET_BACKUP_LIMIT, WALLET_BACKUP_MIN_PASSWORD, validBackupPassword, walletBackupKind } from './walletArchive';
 const encoder = new TextEncoder();
 
@@ -32,6 +33,10 @@ function record(root: Wallet, members: Wallet[]) {
       ? {
           encryptionMethod: 'prf',
           webAuthnCredentialId: root.webAuthnCredentialId,
+          // Where the passkey lives (this device, a phone, a security key): a restore replays it,
+          // as every unlock does, so the browser asks for the right authenticator instead of
+          // offering a picker that can lead to a security key the passkey is not on.
+          webAuthnTransports: knownTransports(root.webAuthnTransports),
           prfEncryptedPrivateKey: root.prfEncryptedPrivateKey,
           prfEncryptedMnemonic: root.prfEncryptedMnemonic,
           requiresSpendingPassword: !!root.prfSpendingPassword,

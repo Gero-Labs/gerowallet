@@ -227,10 +227,13 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
       signal.throwIfAborted();
       check(allowed.has(index) && !hardware.has(index) && !committing);
       const rows = entries[index].rows;
-      const { publicKeys, xfp, replacement } =
+      const result =
         rows[0].encryptionMethod === 'password'
           ? await runArchiveTask({ action: 'verify', rows, password: originalPassword }, signal)
           : await verifyRestoreAccounts(rows, originalPassword, signal, targets.get(index));
+      const { publicKeys, xfp, replacement } = result;
+      // A passkey the file did not locate: what its prompt revealed, so the next unlock goes straight there.
+      const learned = 'learnedTransports' in result ? result.learnedTransports : undefined;
       signal.throwIfAborted();
       verified.set(
         index,
@@ -239,6 +242,7 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
           publicKey: publicKeys[i],
           ...(xfp ? { xfp } : {}),
           ...(i === 0 ? replacement : {}),
+          ...(i === 0 && learned ? { webAuthnTransports: learned } : {}),
         }))
       );
     },

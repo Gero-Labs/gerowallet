@@ -101,11 +101,12 @@ describe('Gero JSON restore', () => {
     await expect(restore.save(picked)).rejects.toThrow();
     const first = restore.choices.find(w => w.passkey)!;
     await restore.verify(first.index, '');
+    // The file does not say where the passkey lives: no hint, and what the prompt reveals is kept.
     expect(webauthn.evaluatePrfForWallet).toHaveBeenCalledWith(
       cred,
       String(id),
       undefined,
-      undefined,
+      expect.any(Function),
       expect.anything()
     );
     expect(await getAllWallets()).toEqual({});
@@ -322,6 +323,45 @@ describe('Gero JSON restore', () => {
     expect(Object.values(retried)[0].pendingWalletDefaults).toBeUndefined();
     const loaded = await walletDb.getDb(Object.values(retried)[0].id);
     expect((await loaded!.table('config').get('backup')).value).toBe(false);
+  });
+
+  it('points the passkey prompt where the file says the passkey lives, and keeps that on the restored wallet', async () => {
+    const restore = await open(pack([{ ...cardano[0], webAuthnTransports: ['hybrid', 'internal'] }, cardano[1]]));
+    await restore.verify(0, '');
+    expect(webauthn.evaluatePrfForWallet).toHaveBeenCalledWith(cred, String(id), ['hybrid', 'internal'], undefined, expect.anything());
+    await restore.save([0]);
+    const rows: Record<number, Wallet> = await getAllWallets();
+    // Found by key: an earlier test's wallet database can make the original ID occupied, and the copy then gets a new one.
+    const parent = Object.values(rows).find(w => w.publicKey === cardano[0].publicKey)!;
+    expect(parent.webAuthnTransports).toEqual(['hybrid', 'internal']);
+    const child = Object.values(rows).find(w => w.accountIndex === 7)!;
+    expect(child.webAuthnTransports).toBeUndefined();
+  });
+
+  it('keeps what the prompt revealed when the file did not say where the passkey lives', async () => {
+    vi.mocked(webauthn.evaluatePrfForWallet).mockImplementation(async (_credential, _walletId, _transports, learned) => {
+      learned?.(['internal']);
+      return fakeOutput();
+    });
+    const restore = await open(pack(cardano));
+    await restore.verify(0, '');
+    await restore.save([0]);
+    const rows: Record<number, Wallet> = await getAllWallets();
+    expect(Object.values(rows).find(w => w.publicKey === cardano[0].publicKey)!.webAuthnTransports).toEqual(['internal']);
+  });
+
+  it('confirms a copy bound to a new ID at the same place as the first prompt', async () => {
+    await (await getDb()).table('wallets').add({ id, name: 'Already here', chain: Blockchain.CARDANO, network: Network.MAINNET, publicKey: 'existing' });
+    const evaluate = vi.mocked(webauthn.evaluatePrfForWallet).mockImplementation(async (_credential, _walletId, _transports, learned) => {
+      learned?.(['internal']);
+      return fakeOutput();
+    });
+    const restore = await open(pack(cardano));
+    await restore.verify(0, '');
+    expect(evaluate.mock.calls.map(([, , transports, learned]) => [transports, typeof learned])).toEqual([
+      [undefined, 'function'],
+      [['internal'], 'undefined'],
+    ]);
   });
 });
 
