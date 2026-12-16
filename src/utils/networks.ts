@@ -909,12 +909,12 @@ export default {
     return this.resolveNetwork(chain, network)?.transactionSupport
   },
   /**
-   * Whether the Transactions page has a history view for this chain: every chain with
-   * transactionSupport, and Solana, whose history page needs no Cardano-shaped send path
-   * (its transactionSupport stays off for those).
+   * History is also available for Solana and the developer-only Musashi watch wallet.
+   * Neither needs the generic send path.
    */
   resolveTransactionHistorySupport(chain: string, network: string): boolean {
     return this.resolveTransactionsSupport(chain, network)
+      || (chain === Blockchain.CARDANO && network === Network.MUSASHI && MUSASHI_ENABLED)
       || (chain === Blockchain.SOLANA && !!this.resolveNetwork(chain, network));
   },
   resolveSwapSupport(chain: string, network: string): boolean {

@@ -34,6 +34,8 @@ function drepGivenName(drep: DRepRecord): string {
 
 export default {
   async getPoolById(poolId: string, chain: string, network: string) {
+    // Musashi watch history has no pool or governance metadata on the shared service.
+    if (network === Network.MUSASHI) return null;
     const chainEnum: string = Object.keys(Blockchain).find(key => Blockchain[key] === chain) || '';
     const networkEnum: string = Object.keys(Network).find(key => Network[key] === network) || '';
     try {
@@ -224,6 +226,8 @@ export default {
   },
 
   async getDRepById(drepId: string, chain: string, network: string) {
+    // Musashi watch history has no pool or governance metadata on the shared service.
+    if (network === Network.MUSASHI) return null;
     const chainEnum: string = Object.keys(Blockchain).find(key => Blockchain[key] === chain) || '';
     const networkEnum: string = Object.keys(Network).find(key => Network[key] === network) || '';
     try {

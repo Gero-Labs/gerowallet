@@ -1669,6 +1669,7 @@ export default {
   'dashboard.backupStripCta': 'Respaldar',
   'dashboard.emptyWelcomeTitle': 'Te damos la bienvenida a Gero.',
   'dashboard.emptyWelcomeSub': 'Agrega {ticker} para darle vida a tu billetera.',
+  'dashboard.musashiWatch': 'Esta dirección es de solo lectura. Muestra ADA de prueba en Musashi. Nunca envíes ADA reales a esta dirección.',
   'dashboard.fundWaysTitle': 'Agrega fondos',
   'dashboard.fundBuyTitle': 'Compra con tarjeta',
   'dashboard.fundBuyDesc': 'Tarjeta de débito o crédito. Tu {ticker} llega en minutos.',

@@ -1574,6 +1574,7 @@ export default {
   "dashboard.backupStripCta": "バックアップ",
   "dashboard.emptyWelcomeTitle": "ジェロへようこそ。",
   "dashboard.emptyWelcomeSub": "{ticker}を追加して、ウォレットを使い始めましょう。",
+  "dashboard.musashiWatch": "このアドレスは閲覧専用です。Musashi のテスト用 ADA を表示します。このアドレスに本物の ADA を送らないでください。",
   "dashboard.fundWaysTitle": "資金の追加方法",
   "dashboard.fundBuyTitle": "カードで購入",
   "dashboard.fundBuyDesc": "デビットカードまたはクレジットカード。{ticker}は数分で届きます。",
