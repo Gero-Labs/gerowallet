@@ -246,6 +246,17 @@
         {{ $t('send.send') }}
       </GButton>
     </v-card-actions>
+
+    <!-- Keystone: the device scans the PSBT, then the camera reads its signature back -->
+    <KeystoneSignDialog
+      :isOpen="keystoneOpen"
+      :keystoneType="keystoneType"
+      :keystoneCbor="keystoneCbor"
+      :urTypes="['crypto-psbt']"
+      @scan="onKeystoneScan"
+      @error="onKeystoneError"
+      @close="onKeystoneClose"
+    />
   </BaseDialog>
 </template>
 
@@ -270,6 +281,12 @@ import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
+import { assertApprovedPsbt } from '@/chains/bitcoin/psbtApproval';
+import type { BitcoinHardwareAccount } from '@/chains/bitcoin/bitcoinKeyManager';
+import { resolveAccountIndex } from '@/shared/utils/walletAccount';
+import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
+import hardwareLoading from '@/plugins/hardwareLoading';
+import type { UR } from '@keystonehq/keystone-sdk';
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
@@ -502,6 +519,7 @@ async function authenticateWithPassKey() {
 
 async function confirmSend() {
   if (!isStepValid.value || loading.value || !feeRates.value) return;
+  if (isHardwareWallet.value) return sendWithHardware();
   loading.value = true;
   txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
   try {
@@ -536,6 +554,129 @@ async function confirmSend() {
   }
 }
 
+// ── Hardware wallet send (worker: chains/bitcoin/bitcoinHardwareSend.ts) ──
+// The worker builds the PSBT and remembers it (BITCOIN_PREPARE_SEND), the device
+// signs it here, and the worker broadcasts it only if it is that same
+// transaction (BITCOIN_SUBMIT_SEND).
+const keystoneOpen = ref(false);
+const keystoneType = ref('');
+const keystoneCbor = ref('');
+let preparedPsbtHex = '';
+
+/** The logged hardware wallet's Bitcoin account, which the device signs with. */
+function hardwareAccount(): BitcoinHardwareAccount {
+  const wallet = loggedWallet.value;
+  return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
+}
+
+function failSend(error: unknown) {
+  const msg = error instanceof Error ? error.message : String(error);
+  txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+  loading.value = false;
+}
+
+async function sendWithHardware() {
+  loading.value = true;
+  txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+    const prepared: any = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.BITCOIN_PREPARE_SEND,
+      data: {
+        recipientAddress: recipientAddress.value,
+        amount: amountInSats.value,
+        feeRate: feeRates.value?.[selectedFeePriority.value],
+      },
+    });
+    if (!prepared?.data?.success || typeof prepared.data.psbtHex !== 'string') {
+      throw new Error(prepared?.data?.error || t('send.transactionFailed'));
+    }
+    preparedPsbtHex = prepared.data.psbtHex;
+    txStatus.value = { type: 'info', message: t('send.hardwareWalletInstructions') };
+
+    const type = loggedWallet.value?.type;
+    if (type === 'Keystone') {
+      // Signed later, when the camera reads the device's answer (onKeystoneScan)
+      const { generateBitcoinPSBTQR } = await import('@/shared/utils/keystone');
+      const { URDecoder } = await import('@ngraveio/bc-ur');
+      const decoder = new URDecoder();
+      decoder.receivePart(String(generateBitcoinPSBTQR(preparedPsbtHex).data));
+      const ur = decoder.resultUR();
+      keystoneType.value = ur.type;
+      keystoneCbor.value = ur.cbor.toString('hex');
+      keystoneOpen.value = true;
+      return;
+    }
+
+    let signedPsbtHex: string;
+    if (type === 'Ledger') {
+      hardwareLoading.begin('Ledger', t('wallet.ledgerPleaseConfirmDevice') as string);
+      try {
+        const { default: ledger } = await import('@/shared/utils/ledger');
+        signedPsbtHex = await ledger.signBitcoinTransaction(preparedPsbtHex, hardwareAccount());
+      } finally {
+        hardwareLoading.end();
+      }
+    } else if (type === 'Trezor') {
+      hardwareLoading.begin('Trezor', t('wallet.confirmOnTrezor') as string);
+      try {
+        const { default: trezor } = await import('@/shared/utils/trezor');
+        signedPsbtHex = await trezor.signBitcoinTransaction(preparedPsbtHex, hardwareAccount());
+      } finally {
+        hardwareLoading.end();
+      }
+    } else {
+      throw new Error(t('send.transactionFailed'));
+    }
+    await submitSigned(signedPsbtHex);
+  } catch (error) {
+    failSend(error);
+  }
+}
+
+async function submitSigned(signedPsbtHex: string) {
+  try {
+    // The device may only add signatures; the worker checks the same again.
+    assertApprovedPsbt(preparedPsbtHex, signedPsbtHex);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+    const response: any = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.BITCOIN_SUBMIT_SEND,
+      data: { signedPsbt: signedPsbtHex },
+    });
+    if (!response?.data?.success) throw new Error(response?.data?.error || t('send.transactionFailed'));
+    preparedPsbtHex = '';
+    trackFunnel({ type: 'first_send_done' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
+    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
+    emit('success', response.data.txId);
+    loading.value = false;
+    setTimeout(() => closeDialog(), 2000);
+  } catch (error) {
+    failSend(error);
+  }
+}
+
+async function onKeystoneScan(ur: UR) {
+  keystoneOpen.value = false;
+  try {
+    const { parseBitcoinSignature } = await import('@/shared/utils/keystone');
+    await submitSigned(parseBitcoinSignature(ur));
+  } catch {
+    failSend(new Error(t('wallet.keystoneQRScanError')));
+  }
+}
+
+function onKeystoneError(error: string) {
+  txStatus.value = { type: 'error', message: error || t('wallet.keystoneScanError') };
+}
+
+function onKeystoneClose() {
+  keystoneOpen.value = false;
+  loading.value = false;
+  txStatus.value = { type: 'info', message: '' };
+}
+
 function closeDialog() {
   emit('update:modelValue', false);
   currentStep.value = 1;
@@ -544,6 +685,8 @@ function closeDialog() {
   password.value = '';
   showPassword.value = false;
   privateKeyBytes.value = null;
+  keystoneOpen.value = false;
+  preparedPsbtHex = '';
   selectedFeePriority.value = 'medium';
   feeRates.value = null;
   txStatus.value = { type: 'info', message: '' };

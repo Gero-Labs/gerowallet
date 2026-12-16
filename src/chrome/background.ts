@@ -246,6 +246,8 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
+import { isBitcoinHardwareType, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
   prepareSolanaHardwareTokenSend,
@@ -4431,6 +4433,105 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
   }
 });
 
+/**
+ * The PSBT for a plain Bitcoin send from the logged wallet: SEND_BITCOIN and
+ * BITCOIN_PREPARE_SEND build it the same way. The page names recipient, amount
+ * and fee rate only; inputs, change and key paths come from the worker.
+ */
+async function buildBitcoinSendPsbt(
+  walletBg: WalletBg,
+  data: { recipientAddress?: unknown; amount?: unknown; feeRate?: unknown },
+) {
+  const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
+  const { recipientAddress, amount, feeRate } = data ?? {};
+  if (typeof recipientAddress !== 'string' || !recipientAddress) throw new Error('Invalid recipient address');
+  if ((typeof amount !== 'number' && typeof amount !== 'string') || !/^\d+$/.test(String(amount))) throw new Error('Invalid amount');
+  if (typeof feeRate !== 'number') throw new Error('Invalid fee rate');
+
+  // WalletBg doesn't hold UTXOs directly
+  const utxos = WalletStore.state.utxos;
+  if (!utxos || utxos.length === 0) {
+    throw new Error('No UTXOs available');
+  }
+
+  return buildSimpleSendPsbt(
+    utxos as IUnifiedUtxo[],
+    recipientAddress,
+    BigInt(amount),
+    walletBg.baseAddress,
+    feeRate,
+    walletBg.network,
+    // Each input names its key by the wallet's master fingerprint and full path
+    {
+      xpub: walletBg.publicKey,
+      path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
+      masterFingerprint: walletBg.xfp,
+    }
+  );
+}
+
+async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
+  const { BitcoinApi } = await import('@/api/bitcoin-api');
+  const bitcoinApi = new BitcoinApi(
+    { chain: walletBg.chain, network: walletBg.network },
+    walletBg.provider
+  );
+  const txId = await bitcoinApi.broadcastTransaction(txHex);
+  await walletBg.syncBitcoinWallet();
+  await walletBg.syncBitcoinTransactions();
+  return txId;
+}
+
+/** The logged Bitcoin hardware wallet, or an answer to the page saying why not. */
+function bitcoinHardwareWallet(request: { id?: unknown }, sendResponse: (response: unknown) => void): WalletBg | null {
+  const walletBg = walletManager.getWallet();
+  // OX Agent: [javascript-authorization-security] only the logged Bitcoin hardware wallet may prepare or submit a hardware send
+  if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || !isBitcoinHardwareType(walletBg.type)) {
+    sendResponse({
+      id: request.id,
+      data: { success: false, error: 'Not a Bitcoin hardware wallet or wallet not available' },
+      target: TARGET,
+      sender: SENDER.extension,
+    });
+    return null;
+  }
+  return walletBg;
+}
+
+// Bitcoin Send from a hardware wallet, step 1 (bitcoinHardwareSend.ts): the worker
+// builds the PSBT and remembers it; the page has the device sign it.
+app.addToOptions(MessageTypes.BITCOIN_PREPARE_SEND, async (request, sendResponse) => {
+  try {
+    const walletBg = bitcoinHardwareWallet(request, sendResponse);
+    if (!walletBg) return;
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
+    rememberPreparedSend(String(walletBg.id), unsignedTx.raw.hex);
+    sendResponse({
+      id: request.id,
+      data: { success: true, psbtHex: unsignedTx.raw.hex, fee: unsignedTx.fee.toString() },
+      target: TARGET,
+      sender: SENDER.extension,
+    });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// Step 2: broadcast the device-signed PSBT, only if it is the transaction step 1 built.
+app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse) => {
+  try {
+    const walletBg = bitcoinHardwareWallet(request, sendResponse);
+    if (!walletBg) return;
+    // OX Agent: [javascript-authorization-security] broadcasts only the transaction the worker prepared for this wallet
+    const signedTx = takePreparedSend(String(walletBg.id), request.data?.signedPsbt, walletBg.network);
+    const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
+    sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    console.error('Error sending Bitcoin transaction:', getErrorMessage(error));
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
 // Bitcoin send transaction handler (complete flow: build, sign, broadcast)
 app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
   try {
@@ -4449,37 +4550,13 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // guard the Bitcoin send path explicitly so MPC never hits decrypt(undefined).
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
 
-    const { recipientAddress, amount, feeRate, password, privateKeyBytes } = request.data;
+    const { password, privateKeyBytes } = request.data;
 
     // Convert privateKeyBytes array back to Uint8Array if passed (PRF wallets)
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
 
-    // Import Bitcoin transaction building modules
-    const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-    const { BitcoinApi } = await import('@/api/bitcoin-api');
-
-    // Step 1: Fetch UTXOs from store (WalletBg doesn't hold UTXOs directly)
-    const utxos = WalletStore.state.utxos;
-    if (!utxos || utxos.length === 0) {
-      throw new Error('No UTXOs available');
-    }
-
-    // Step 2: Build PSBT
-    const changeAddress = walletBg.baseAddress;
-    const unsignedTx = buildSimpleSendPsbt(
-      utxos as IUnifiedUtxo[],
-      recipientAddress,
-      BigInt(amount),
-      changeAddress,
-      feeRate,
-      walletBg.network,
-      // Each input names its key by the wallet's master fingerprint and full path
-      {
-        xpub: walletBg.publicKey,
-        path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
-        masterFingerprint: walletBg.xfp,
-      }
-    );
+    // Steps 1-2: build the PSBT from the store's UTxOs
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
 
     // Step 3: Sign PSBT
     const signedTx = await walletBg.signBitcoinTransaction(
@@ -4488,16 +4565,8 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       prfSecret
     );
 
-    // Step 4: Broadcast transaction
-    const bitcoinApi = new BitcoinApi(
-      { chain: walletBg.chain, network: walletBg.network },
-      walletBg.provider
-    );
-    const txId = await bitcoinApi.broadcastTransaction(signedTx.txHex);
-
-    // Step 5: Refresh wallet data
-    await walletBg.syncBitcoinWallet();
-    await walletBg.syncBitcoinTransactions();
+    // Steps 4-5: broadcast, then refresh wallet data
+    const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
 
     sendResponse({
       id: request.id,
