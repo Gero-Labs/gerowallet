@@ -244,7 +244,7 @@ export class BitcoinAdapter implements IChainAdapter {
    * Estimate maximum sendable amount
    */
   getMaxSendable(utxos: IUnifiedUtxo[], feeRate: number): bigint {
-    return estimateMaxSendable(utxos, feeRate, 1);
+    return estimateMaxSendable(utxos, feeRate, 1, this.network);
   }
 
   /**
