@@ -16,9 +16,11 @@ vi.mock('@/stores/walletStore', () => ({
   walletStore: reactive({ isLocked: false, loggedWallet: { id: 25 } }),
 }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const seen = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/composables/useFeatureNotifications', () => ({
   hasNewFeaturesInPath: () => false,
-  markFeatureAsSeen: vi.fn(),
+  markFeatureAsSeen: seen,
+  IMPORT_WALLETS_FEATURE: 'settings.security.importWallets',
 }));
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<section><slot /></section>' } }));
 vi.mock('@/modules/dashboard/components/ContactsTab.vue', tab);
@@ -54,6 +56,8 @@ describe('wallet actions inside Settings', () => {
     await wrapper.get('.import-wallets').trigger('click');
     await flushPromises();
     expect(push).toHaveBeenCalledWith({ path: '/welcome', query: { addWallet: '1', importWallets: '1' } });
+    // Opening the import chooser is what ends the row's new-feature dot.
+    expect(seen).toHaveBeenCalledWith('settings.security.importWallets');
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(walletStore.loggedWallet?.id).toBe(25);
     wrapper.unmount();
