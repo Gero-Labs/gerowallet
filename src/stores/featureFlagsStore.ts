@@ -35,8 +35,9 @@ export interface FeatureFlags {
   isSolanaEnabled: boolean;
   // Solana Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
   // only Devnet can be picked (dev mode). ON lifts that without a release; Solana still needs
-  // isSolanaEnabled. UI-only: read through networkAvailable() (welcome NetworkSelector, wallet
-  // and backup restore) and nothing else, so a Solana Mainnet wallet made while it was on keeps working.
+  // isSolanaEnabled. UI-only: read only through networkAvailable(), by the welcome NetworkSelector,
+  // restore, hardware pairing and the backup restore (walletBackup.ts). The worker never reads it,
+  // so a Solana Mainnet wallet made while it was on keeps working.
   isSolanaMainnetEnabled: boolean;
   // Master gate for the daemon-free Trezor WebUSB signing path.
   isTrezorWebUsbEnabled: boolean;
