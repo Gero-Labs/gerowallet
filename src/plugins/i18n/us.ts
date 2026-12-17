@@ -9893,6 +9893,8 @@ export default {
   'solana.balanceLoading': 'Loading balance…',
   'solana.tokens': 'Tokens',
   'solana.noTokens': 'No tokens yet',
+  'solana.token.lookalike': 'Lookalike',
+  'solana.token.lookalikeHint': 'This token uses the name of a well-known token, but it is a different token. Check its address before you trust it.',
   'solana.activity': 'Activity',
   'solana.noActivity': 'No transactions yet',
   'solana.olderActivity': 'Older activity is on Solscan.',

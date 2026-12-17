@@ -8,6 +8,9 @@
         <span class="sol-home__amount g-num" data-test="sol-home-balance-value">{{ hideBalances ? '••••••' : formatSol(lamports) }}</span>
         <span class="sol-home__unit g-mono">{{ ticker }}</span>
       </div>
+      <span v-if="lamports !== null && totalUsd !== null" class="sol-home__fiat g-num" data-test="sol-home-fiat">
+        {{ hideBalances ? '•••' : formatValue(totalUsd) }}
+      </span>
       <!-- null until Gero Sync has reported: never shown as 0 -->
       <span v-else class="t-caption" role="status">{{ $t('solana.balanceLoading') }}</span>
       <span v-if="!isMainnet" class="t-caption sol-home__notice">{{ $t('solana.devnetNotice') }}</span>
@@ -25,20 +28,17 @@
       <li class="sol-home__row sol-home__row--native">
         <img :src="solanaLogo" class="sol-home__logo" alt="" />
         <span class="sol-home__name">{{ $t('assets.solana') }}</span>
-        <span class="sol-home__value g-num">{{ lamports === null ? '—' : hideBalances ? '••••' : formatSol(lamports) }} {{ ticker }}</span>
-      </li>
-      <li v-for="token in tokens" :key="token.mint" class="sol-home__row">
-        <span class="sol-home__logo sol-home__logo--token" aria-hidden="true">
-          <v-icon size="16">mdi-circle-outline</v-icon>
+        <span class="sol-home__amounts">
+          <span class="sol-home__value g-num">{{ lamports === null ? '—' : hideBalances ? '••••' : formatSol(lamports) }} {{ ticker }}</span>
+          <span v-if="solValueUsd !== null" class="sol-home__row-fiat t-caption g-num">{{ hideBalances ? '•••' : formatValue(solValueUsd) }}</span>
         </span>
-        <a
-          :href="solscanUrl('account', token.mint, networkName) || undefined"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="sol-home__name sol-home__link g-mono"
-          :title="token.mint"
-        >{{ shortId(token.mint) }}</a>
-        <span class="sol-home__value g-num">{{ hideBalances ? '••••' : formatUnits(token.amount, token.decimals) }}</span>
+      </li>
+      <li v-for="token in tokens" :key="token.mint" class="sol-home__row" data-test="sol-home-token">
+        <SolanaTokenIdentity class="sol-home__name" :row="token" :network-name="networkName" compact />
+        <span class="sol-home__amounts">
+          <span class="sol-home__value g-num">{{ hideBalances ? '••••' : formatUnits(token.amount, token.decimals) }}</span>
+          <span v-if="token.valueUsd !== null" class="sol-home__row-fiat t-caption g-num">{{ hideBalances ? '•••' : formatValue(token.valueUsd) }}</span>
+        </span>
       </li>
     </ul>
     <p v-if="tokens.length === 0" class="t-caption sol-home__empty">{{ $t('solana.noTokens') }}</p>
@@ -62,8 +62,9 @@ import { Network } from '@/models/types';
 import networks from '@/utils/networks';
 import QuickActions from './QuickActions.vue';
 import SolanaStakingSection from './SolanaStakingSection.vue';
+import SolanaTokenIdentity from '@/shared/components/SolanaTokenIdentity.vue';
+import { useSolanaTokenInfo } from '@/shared/composables/useSolanaTokenInfo';
 import { formatSol, formatUnits, parseRawAmount } from '@/chains/solana/solanaAmount';
-import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import { solanaNftCandidates } from '@/chains/solana/solanaNfts';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 import solanaLogo from '@/assets/svg/solana.svg';
@@ -80,9 +81,9 @@ const lamports = computed<bigint | null>(() => {
   return raw == null ? null : parseRawAmount(raw);
 });
 
-// NFTs are counted apart and shown on the dashboard.
-const tokens = computed(() => (walletStore.solana?.tokens ?? [])
-  .filter((token) => token.amount !== '0' && !walletStore.solanaNfts?.[token.mint]));
+// Held fungible tokens with names, logos and values, as the dashboard shows them (NFTs are
+// counted apart and shown on the dashboard).
+const { holdings: tokens, solValueUsd, totalUsd, formatValue } = useSolanaTokenInfo();
 const nftCount = computed(() => solanaNftCandidates(walletStore.solana?.tokens).filter((mint) => !!walletStore.solanaNfts?.[mint]).length
   + (walletStore.solanaAssets?.length ?? 0));
 
@@ -90,9 +91,6 @@ function openCollectibles(): void {
   void openFullDashboard('#/?view=collectibles', true);
 }
 
-function shortId(id: string): string {
-  return id.length > 20 ? `${id.slice(0, 6)}…${id.slice(-6)}` : id;
-}
 </script>
 
 <style scoped>
@@ -185,14 +183,6 @@ function shortId(id: string): string {
 }
 
 /* An avatar is a control: solid hairline fill (glass rule exception). */
-.sol-home__logo--token {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--g-r-pill);
-  background: var(--g-hairline-1);
-  color: var(--g-text-3);
-}
 
 .sol-home__name {
   flex: 1;
@@ -204,17 +194,22 @@ function shortId(id: string): string {
   white-space: nowrap;
 }
 
-.sol-home__link {
-  text-decoration: none;
-}
 
-.sol-home__link:hover {
-  color: var(--g-accent);
-}
 
 .sol-home__value {
   color: var(--g-text-2);
   text-align: right;
+}
+
+.sol-home__amounts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.sol-home__row-fiat,
+.sol-home__fiat {
+  color: var(--g-text-3);
 }
 
 .sol-home__empty {

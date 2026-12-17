@@ -15,7 +15,7 @@ const VERSION = 'v1';
 export const LAST_KNOWN_MAX_AGE_MS = 24 * 60 * 60_000;
 const MAX_ENTRIES = 12;
 
-export type LastKnownKind = 'walletHistory' | 'walletPnl' | 'heldPrices';
+export type LastKnownKind = 'walletHistory' | 'walletPnl' | 'heldPrices' | 'solanaTokenInfo';
 
 interface Entry {
   at: number;
