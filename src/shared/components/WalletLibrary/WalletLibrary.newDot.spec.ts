@@ -1,13 +1,13 @@
 // A wallet added from an import is listed with a dot until the user points at it (or reaches it
 // by keyboard); pointing at it marks it seen, with the accounts listed inside its row.
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, type Mock } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 
 const state = vi.hoisted(() => ({
   wallets: [] as unknown[],
   children: {} as Record<number, unknown[]>,
-  markSeen: undefined as unknown as ReturnType<typeof vi.fn>,
+  markSeen: undefined as unknown as Mock<(id: number) => Promise<boolean>>,
 }));
 vi.mock('@/shared/composables/useWalletLibrary', async () => {
   const { computed: vueComputed, ref: vueRef } = await import('vue');
