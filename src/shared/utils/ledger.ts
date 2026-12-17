@@ -33,7 +33,8 @@ import { trackError } from '@/services/usageCounters/trackError';
 import { assertNoVaultSignature } from '@/shared/utils/vaultSignGuard';
 import { accountIndexFromKeys, assertAccountIndices, cardanoAccountPath, accountXpub, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { BitcoinHardwareAccount } from '@/chains/bitcoin/bitcoinKeyManager';
-import { ACCOUNT_XPUB_VERSION, bitcoinAccountPath, bitcoinAddressPath } from '@/chains/bitcoin/bitcoinPaths';
+import { bitcoinAccountPath, bitcoinAddressPath, ledgerXpubVersion } from '@/chains/bitcoin/bitcoinPaths';
+import { toAccountXpub } from '@/chains/bitcoin/bitcoinKeyManager';
 
 /**
  * The wallet's network as the Ledger agent's chain. The device builds the body's network id,
@@ -820,10 +821,12 @@ export default {
 
       const path = bitcoinAccountPath(network, addressType, accountIndex);
 
-      // getWalletXpub returns the base58 key directly, in the version asked for: the
-      // wallet's `xpub` form on every network, as a software wallet stores it (a `tpub`
-      // would be refused by every derivation).
-      const xpub = await btc.getWalletXpub({ path, xpubVersion: ACCOUNT_XPUB_VERSION });
+      // The app encodes the key with its own network's version and hw-app-btc refuses any
+      // other: the Bitcoin Test app answers only a `tpub`. Ask for that, then store it in the
+      // wallet's `xpub` form, as a software wallet does (a `tpub` would be refused by every
+      // derivation). The key bytes are unchanged.
+      const deviceXpub = await btc.getWalletXpub({ path, xpubVersion: ledgerXpubVersion(network) });
+      const xpub = toAccountXpub(deviceXpub);
 
       return { productName, version, xpub, btSupported };
     } catch (error: unknown) {
