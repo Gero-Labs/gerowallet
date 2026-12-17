@@ -6615,6 +6615,8 @@ export default {
   'wallet.ledgerPickAgain': 'Chrome necesita que vuelvas a elegir tu Ledger. Inténtalo de nuevo y elígelo cuando Chrome te lo pida.',
   'wallet.ledgerPleaseConfirmDevice': 'Confirma la transacción en tu dispositivo Ledger.',
   'wallet.ledgerPreparingTransaction': 'Preparando la transacción...',
+  'wallet.ledgerOpenBitcoinApp': 'Abre la app de Bitcoin en tu Ledger e inténtalo de nuevo.',
+  'wallet.ledgerOpenBitcoinTestApp': 'Abre la app Bitcoin Test en tu Ledger e inténtalo de nuevo. Las billeteras de testnet la necesitan en lugar de la app de Bitcoin. Para instalarla, activa el modo de desarrollador en la configuración de Ledger Live.',
   'wallet.ledgerOpenCardanoApp': 'Abre la app de Cardano en tu dispositivo Ledger e inténtalo de nuevo.',
   'wallet.ledgerSecurityNotSatisfied': 'Dispositivo Ledger: no se cumple el estado de seguridad. Revisa tu dispositivo.',
   'wallet.ledgerSigningFailed': 'Falló la firma con Ledger',

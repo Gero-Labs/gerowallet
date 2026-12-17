@@ -8,6 +8,7 @@ import {
   TxOutputFormat,
 } from '@cardano-foundation/ledgerjs-hw-app-cardano';
 import AppBtc from '@ledgerhq/hw-app-btc';
+import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { getAppAndVersion as getBtcAppAndVersion } from '@ledgerhq/hw-app-btc/lib/getAppAndVersion';
 import { Key, Keys } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
@@ -750,6 +751,33 @@ export default {
   // ============================================================================
 
   /**
+   * A Bitcoin Ledger failure as an Error a screen can show: the wrong app, a locked
+   * device or a rejection in the user's language (ledgerBitcoinErrors.ts), any other
+   * device status by its code. An error without a device status (no device picked,
+   * transport) is returned as it is. The original stays as `cause`.
+   */
+  bitcoinLedgerError(error: unknown, network: string): unknown {
+    const failure = classifyBitcoinLedgerError(error, network);
+    const t = (key: string, values?: Record<string, unknown>) => i18n.t(key, values ?? {}) as string;
+    let text: string;
+    switch (failure.kind) {
+      case 'open-app':
+        text = t(failure.testnet ? 'wallet.ledgerOpenBitcoinTestApp' : 'wallet.ledgerOpenBitcoinApp');
+        break;
+      case 'locked':
+        text = t('wallet.ledgerDeviceLockedError');
+        break;
+      case 'rejected':
+        text = t('wallet.ledgerTransactionRejected');
+        break;
+      default:
+        if (failure.code === null) return error;
+        text = t('wallet.ledgerDeviceError', { message: `0x${failure.code.toString(16).toUpperCase().padStart(4, '0')}` });
+    }
+    return new Error(text, { cause: error });
+  },
+
+  /**
    * Initialize Bitcoin Ledger connection and get extended public key (xpub)
    * @param isBluetooth - Use Bluetooth or USB connection
    * @param addressType - Bitcoin address type ('legacy', 'segwit', 'taproot')
@@ -800,9 +828,9 @@ export default {
       return { productName, version, xpub, btSupported };
     } catch (error: unknown) {
       console.log('[LEDGER] Error initializing Bitcoin Ledger:', error);
-      snackbar.setError(error instanceof Error ? error.message : String(error));
       this.usbDevice = undefined;
-      throw error;
+      // The pairing step shows the message; showing it here too made two toasts.
+      throw this.bitcoinLedgerError(error, network);
     }
   },
 
@@ -844,7 +872,7 @@ export default {
       return result.bitcoinAddress;
     } catch (error: unknown) {
       console.error('[LEDGER] Error getting Bitcoin address:', error);
-      throw error;
+      throw this.bitcoinLedgerError(error, network);
     }
   },
 
@@ -877,7 +905,7 @@ export default {
     } catch (error: unknown) {
       console.error('[LEDGER] Error signing Bitcoin transaction:', error);
       hardwareLoading.setLoading(false);
-      throw error;
+      throw this.bitcoinLedgerError(error, account.network);
     }
   },
 

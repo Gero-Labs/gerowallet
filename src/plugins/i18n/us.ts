@@ -6684,6 +6684,8 @@ export default {
   'wallet.ledgerPickAgain': 'Chrome needs you to choose your Ledger again. Please try again and pick it when Chrome asks.',
   'wallet.ledgerPleaseConfirmDevice': 'Please confirm the transaction on your Ledger device.',
   'wallet.ledgerPreparingTransaction': 'Preparing transaction...',
+  'wallet.ledgerOpenBitcoinApp': 'Open the Bitcoin app on your Ledger and try again.',
+  'wallet.ledgerOpenBitcoinTestApp': 'Open the Bitcoin Test app on your Ledger and try again. Testnet wallets need it instead of the Bitcoin app. To install it, turn on Developer mode in the Ledger Live settings.',
   'wallet.ledgerOpenCardanoApp': 'Please open the Cardano app on your Ledger device and try again.',
   'wallet.ledgerSecurityNotSatisfied': 'Ledger device: Security status not satisfied. Please check your device.',
   'wallet.ledgerSigningFailed': 'Ledger signing failed',

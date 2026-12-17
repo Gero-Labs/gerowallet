@@ -7257,6 +7257,8 @@ export default {
   'wallet.ledgerInvalidStateRestart': 'Das Ledger-Gerät befindet sich in einem ungültigen Zustand. Bitte starten Sie die Cardano-App neu.',
   'wallet.ledgerNoDevice': 'Kein Ledger-Gerät gefunden. Bitte schließen Sie Ihr Ledger-Gerät an und versuchen Sie es erneut.',
   'wallet.ledgerPickAgain': 'Chrome benötigt erneut Ihre Auswahl des Ledger-Geräts. Bitte versuchen Sie es noch einmal und wählen Sie es aus, wenn Chrome danach fragt.',
+  'wallet.ledgerOpenBitcoinApp': 'Öffnen Sie die Bitcoin-App auf Ihrem Ledger und versuchen Sie es erneut.',
+  'wallet.ledgerOpenBitcoinTestApp': 'Öffnen Sie die App Bitcoin Test auf Ihrem Ledger und versuchen Sie es erneut. Testnet-Wallets benötigen sie anstelle der Bitcoin-App. Zum Installieren aktivieren Sie den Entwicklermodus in den Einstellungen von Ledger Live.',
   'wallet.ledgerOpenCardanoApp': 'Bitte öffnen Sie die Cardano-App auf Ihrem Ledger-Gerät und versuchen Sie es erneut.',
   'wallet.ledgerPleaseConfirmDevice': 'Bitte bestätigen Sie die Transaktion auf Ihrem Ledger-Gerät.',
   'wallet.ledgerPreparingTransaction': 'Transaktion wird vorbereitet...',

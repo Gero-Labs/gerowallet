@@ -6506,6 +6506,8 @@ export default {
   "wallet.ledgerPickAgain": "ChromeでLedgerを選択し直す必要があります。もう一度お試しのうえ、Chromeに求められたらLedgerを選択してください。",
   "wallet.ledgerPleaseConfirmDevice": "Ledgerデバイスでトランザクションを確認してください。",
   "wallet.ledgerPreparingTransaction": "トランザクションを準備中…",
+  "wallet.ledgerOpenBitcoinApp": "LedgerでBitcoinアプリを開いて、もう一度お試しください。",
+  "wallet.ledgerOpenBitcoinTestApp": "LedgerでBitcoin Testアプリを開いて、もう一度お試しください。テストネットのウォレットには、Bitcoinアプリではなくこのアプリが必要です。インストールするには、Ledger Liveの設定で開発者モードをオンにしてください。",
   "wallet.ledgerOpenCardanoApp": "LedgerデバイスでCardanoアプリを開いて、もう一度お試しください。",
   "wallet.ledgerSecurityNotSatisfied": "Ledgerデバイス：セキュリティ条件が満たされていません。デバイスをご確認ください。",
   "wallet.ledgerSigningFailed": "Ledgerでの署名に失敗しました",
