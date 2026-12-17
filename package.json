@@ -1,7 +1,7 @@
 {
   "name": "gero-wallet",
   "displayName": "Gero Wallet: Multichain Crypto Wallet",
-  "version": "2.8.3",
+  "version": "2.8.4",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "Non-custodial wallet for Cardano, Bitcoin and Midnight. Stake, swap, vote and connect to dApps, with Ledger, Trezor or Keystone.",
