@@ -1,6 +1,7 @@
 import Dialog from './WalletRestoreDialog.vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { EternlUnlockError } from '../eternl/softwareSeal';
 import { PasskeyCancelledError } from '@/shared/utils/webauthn-prf';
@@ -236,9 +237,15 @@ describe('Wallet restore dialog', () => {
       await ui.get('.eternl-password').setValue('right');
       // What the registration helper throws when the prompt is dismissed.
       importEternl.mockRejectedValueOnce(new PasskeyCancelledError());
+      const focus = vi.spyOn(ui.get('.eternl-password').element as HTMLInputElement, 'focus');
       await next();
       expect(ui.text()).toContain('walletImport.passkeyNotCreated');
       expect(ui.text()).not.toContain('verifyFailed');
+      // The box was emptied, so the button waits for the Eternl password again, and the cursor is there.
+      expect((ui.get('.eternl-password').element as HTMLInputElement).value).toBe('');
+      expect(disabled()).toBe(true);
+      await nextTick();
+      expect(focus).toHaveBeenCalled();
       await ui.get('.eternl-password').setValue('right');
       importEternl.mockRejectedValueOnce(new EternlUnlockError('mismatch'));
       await next();

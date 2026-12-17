@@ -204,6 +204,7 @@ export async function getDb() {
 
   if (db.isOpen()) await moveStagenetWalletsToPreview(db);
   if (db.isOpen()) await dropHardwareReconnectReminders(db);
+  if (db.isOpen()) await repairRestoredAvatars(db);
 
   cachedDb = db;
   return db;
@@ -221,6 +222,28 @@ async function dropHardwareReconnectReminders(db: Dexie): Promise<void> {
     await db.table('config').where('key').equals(HARDWARE_RECONNECT_KEY).delete();
   } catch (error) {
     debugLog('Could not drop hardware reconnect reminders:', error);
+  }
+}
+
+/**
+ * 2.8.3's restore, and 2.8.4's import before it was fixed, stored a wallet's avatar as the extension
+ * URL of its SVG (`chrome-extension://<id>/assets/blue.svg`) instead of the colour key wallet setup
+ * stores (`blue`), so the wallet list drew the error image. Put the colour key back, on every open.
+ * Best effort: a failure must not block the database.
+ */
+const RESTORED_AVATAR_URL = /^chrome-extension:\/\/[a-p]{32}\/assets\/(green|purple|pink|orange|yellow|blue|grey|solana-wallet)\.svg$/;
+export function avatarKeyOf(icon: unknown): string | null {
+  const match = typeof icon === 'string' ? RESTORED_AVATAR_URL.exec(icon) : null;
+  if (!match) return null;
+  return match[1] === 'solana-wallet' ? 'solana' : match[1];
+}
+async function repairRestoredAvatars(db: Dexie): Promise<void> {
+  try {
+    await db.table<Wallet>('wallets').filter(wallet => avatarKeyOf(wallet.icon) !== null).modify(wallet => {
+      wallet.icon = avatarKeyOf(wallet.icon) ?? wallet.icon;
+    });
+  } catch (error) {
+    debugLog('Could not repair restored wallet avatars:', error);
   }
 }
 

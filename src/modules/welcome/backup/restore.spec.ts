@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { decryptPrivateKey } from '@/shared/utils/crypto';
 import { canAddAccounts, deriveSigningAccountKey } from '@/shared/utils/walletAccount';
 import { EternlUnlockError } from '../eternl/softwareSeal';
+import networks from '@/utils/networks';
 
 // Published all-zero BIP39 test entropy. Never load a browser profile.
 const password = 'synthetic wallet password';
@@ -651,6 +652,23 @@ describe('Eternl software wallets', () => {
     expect(() => decryptPrivateKey(root.encryptedPrivateKey!, eternlSpending)).toThrow();
   });
 
+  it('lists an imported wallet first, with its network avatar and a new-wallet mark', async () => {
+    const db = await getDb();
+    await db.table('wallets').add({ name: 'Already here', chain: Blockchain.BITCOIN, network: Network.MAINNET, order: -3, icon: 'orange' });
+    const { r, index } = await eternlChoice();
+    await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
+    await r.save([index]);
+    const rows = (await stored()).filter(w => w.name !== 'Already here');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      // The colour key wallet setup stores, never an asset URL the avatar cannot draw.
+      expect(row.icon).toBe(networks.resolveIconColor(row.chain, row.network));
+      expect(row.newlyAdded).toBe(true);
+      expect(row.order).toBeLessThan(-3);
+    }
+    const [root, child] = rows;
+    expect(root.order!).toBeLessThan(child.order!);
+  });
   it('marks every account, offers no Add account on any, and keeps both through a Gero backup and restore', async () => {
     const { r, index } = await eternlChoice();
     await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
