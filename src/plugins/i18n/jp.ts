@@ -9546,6 +9546,8 @@ export default {
   "solana.balanceLoading": "残高を読み込み中…",
   "solana.tokens": "トークン",
   "solana.noTokens": "トークンはまだありません",
+  "solana.token.lookalike": "なりすまし",
+  "solana.token.lookalikeHint": "このトークンは有名なトークンの名前を使っていますが、別のトークンです。信頼する前にアドレスを確認してください。",
   "solana.activity": "アクティビティ",
   "solana.noActivity": "トランザクションはまだありません",
   "solana.olderActivity": "これより前のアクティビティはSolscanで確認できます。",

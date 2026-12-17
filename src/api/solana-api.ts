@@ -13,6 +13,7 @@ import { getNexusAccessToken, reauthenticateNexus } from '@/services/nexusDevice
 import { debugLog } from '@/utils/debug';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 import { SOLANA_NFT_BATCH, parseSolanaNftRows, type SolanaNft } from '@/chains/solana/solanaNfts';
+import { SOLANA_TOKEN_INFO_BATCH, parseSolanaTokenInfoRows, type SolanaTokenInfo } from '@/chains/solana/solanaTokenInfo';
 import { parseSolanaAssetTransfer, parseSolanaAssets, type SolanaAssetTransferInputs } from '@/chains/solana/solanaAssets';
 import {
   parseSolanaStakeInfo,
@@ -215,6 +216,18 @@ export class SolanaApi {
     mints.forEach((m) => this.address(m));
     const { data } = await this.http.post<unknown>('/api/sol/nfts/metadata', { mints }, { params: this.params() });
     return parseSolanaNftRows(data, mints, now);
+  }
+
+  /**
+   * `POST /api/sol/tokens/info`: names, logos and prices from Gero's Solana market engine, one entry
+   * per mint, in order (solanaTokenInfo.ts reads it strictly). At most SOLANA_TOKEN_INFO_BATCH mints.
+   */
+  async getTokenInfo(mints: string[]): Promise<Array<SolanaTokenInfo | null | undefined>> {
+    if (mints.length === 0) return [];
+    if (mints.length > SOLANA_TOKEN_INFO_BATCH) throw new Error(`At most ${SOLANA_TOKEN_INFO_BATCH} mints per call`);
+    mints.forEach((m) => this.address(m));
+    const { data } = await this.http.post<unknown>('/api/sol/tokens/info', { mints }, { params: this.params() });
+    return parseSolanaTokenInfoRows(data, mints);
   }
 
   /**

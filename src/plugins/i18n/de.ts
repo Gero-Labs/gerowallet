@@ -9786,6 +9786,8 @@ export default {
   'solana.balanceLoading': 'Guthaben wird geladen …',
   'solana.tokens': 'Token',
   'solana.noTokens': 'Noch keine Token',
+  'solana.token.lookalike': 'Nachahmung',
+  'solana.token.lookalikeHint': 'Dieser Token trägt den Namen eines bekannten Tokens, ist aber ein anderer. Prüfen Sie seine Adresse, bevor Sie ihm vertrauen.',
   'solana.activity': 'Aktivität',
   'solana.noActivity': 'Noch keine Transaktionen',
   'solana.olderActivity': 'Ältere Aktivität finden Sie auf Solscan.',

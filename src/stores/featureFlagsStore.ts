@@ -33,6 +33,12 @@ export interface FeatureFlags {
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
+  // Solana Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
+  // only Devnet can be picked (dev mode). ON lifts that without a release; Solana still needs
+  // isSolanaEnabled. UI-only: read only through networkAvailable(), by the welcome NetworkSelector,
+  // restore, hardware pairing and the backup restore (walletBackup.ts). The worker never reads it,
+  // so a Solana Mainnet wallet made while it was on keeps working.
+  isSolanaMainnetEnabled: boolean;
   // Master gate for the daemon-free Trezor WebUSB signing path.
   isTrezorWebUsbEnabled: boolean;
   isPoolOperatorEnabled: boolean;
@@ -215,6 +221,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isBitcoinEnabled: false,
     isBitcoinMainnetEnabled: false,
     isSolanaEnabled: false,
+    isSolanaMainnetEnabled: false,
     isTrezorWebUsbEnabled: false,
     isPoolOperatorEnabled: false,
     isGovernanceEnabled: false,
@@ -318,6 +325,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
     featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
+    featureFlagsState.flags.isSolanaMainnetEnabled = featureFlagService.getFlag('isSolanaMainnetEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
     featureFlagsState.flags.isPoolOperatorEnabled = featureFlagService.getFlag('isPoolOperatorEnabled', false);
     featureFlagsState.flags.isGovernanceEnabled = featureFlagService.getFlag('isGovernanceEnabled', false);
@@ -422,6 +430,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isSolanaMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isSolanaMainnetEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isPoolOperatorEnabled', (newValue) => {
       featureFlagsState.flags['isPoolOperatorEnabled'] = newValue === true;
@@ -619,6 +630,15 @@ export const featureFlagsStore = {
    */
   isSolanaEnabled(): boolean {
     return featureFlagsState.flags.isSolanaEnabled;
+  },
+
+  /**
+   * Whether Solana Mainnet can be picked in onboarding and restored from a backup. Driven by
+   * the gero-sync `isSolanaMainnetEnabled` flag (default off); without it Mainnet stays the
+   * `comingSoon` entry networks.ts ships. Solana as a whole still needs `isSolanaEnabled`.
+   */
+  isSolanaMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isSolanaMainnetEnabled;
   },
 
   /**
@@ -962,6 +982,7 @@ export const featureFlagsStore = {
       isBitcoinEnabled: false,
       isBitcoinMainnetEnabled: false,
       isSolanaEnabled: false,
+      isSolanaMainnetEnabled: false,
       isPoolOperatorEnabled: false,
       isGovernanceEnabled: false,
       isGovernanceVotingEnabled: false,
