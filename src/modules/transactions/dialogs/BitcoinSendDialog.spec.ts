@@ -24,6 +24,11 @@ vi.mock('@/stores/walletStore', async () => {
     walletStore: reactive({
       loggedWallet: { id: 1, chain: 'Bitcoin', network: 'Mainnet', type: 'Normal', encryptionMethod: 'password' },
       utxos: [{ txHash: 'aa'.repeat(32), outputIndex: 0, value: 1_000_000n, confirmed: true }] as unknown[],
+      contacts: {
+        bc1qzed: { name: 'Zed', address: 'bc1qzed' },
+        tb1qtestnet: { name: 'Testnet friend', address: 'tb1qtestnet' },
+        bc1qamy: { name: 'Amy', address: 'bc1qamy' },
+      },
     }),
   };
 });
@@ -31,7 +36,8 @@ vi.mock('@/stores/priceStore', () => ({ priceStore: { btcUsd: null } }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ convertFiat: (value: number) => value, getCurrencySymbol: () => '$' }),
 }));
-vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ validateBitcoinAddress: () => true }));
+// A mainnet wallet: a bc1 address is its own network's, anything else is not.
+vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ validateBitcoinAddress: (address: string) => address.startsWith('bc1') }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 // `<script setup>` imports are not registered by name, so they are mocked as modules.
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
@@ -80,6 +86,8 @@ function mountDialog(modelValue = false) {
         'v-icon': true,
         'v-btn': true,
         'v-progress-circular': true,
+        // The menu renders its activator and its list in place, so the rows can be clicked.
+        'v-menu': { setup: (_p: unknown, { slots }: { slots: Vue.Slots }) => () => Vue.h('div', [slots['activator']?.({ props: {} }), slots['default']?.()]) },
         'v-card-text': { setup: (_p: unknown, { slots }: { slots: Vue.Slots }) => () => Vue.h('div', slots['default']?.()) },
       },
     },
@@ -227,5 +235,21 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     await vi.waitFor(() => expect(getFeeEstimates).toHaveBeenCalled());
     await settle();
     expect(button('common.max').attributes('disabled')).toBeUndefined();
+  });
+});
+
+describe('BitcoinSendDialog contacts book', () => {
+  it("lists only contacts on the wallet's network, by name, and fills the recipient", async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+
+    const rows = wrapper.findAll('.btc-contacts__item');
+    expect(rows.map((row) => row.find('.btc-contacts__name').text())).toEqual(['Amy', 'Zed']);
+
+    await rows[1].trigger('click');
+    await settle();
+    expect((wrapper.find('input.g-mono').element as HTMLInputElement).value).toBe('bc1qzed');
+    expect(wrapper.find('.btc-field__error').exists()).toBe(false);
   });
 });

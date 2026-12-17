@@ -52,6 +52,34 @@
               >
                 <v-icon size="small">mdi-content-paste</v-icon>
               </v-btn>
+              <v-menu v-model="contactsMenu" location="bottom end" :close-on-content-click="true" content-class="glass-popover">
+                <template #activator="{ props: menuProps }">
+                  <v-btn
+                    v-bind="menuProps"
+                    icon
+                    variant="text"
+                    size="small"
+                    :aria-label="t('wallet.contacts')"
+                    :title="t('wallet.contacts')"
+                  >
+                    <v-icon size="small" color="var(--g-accent)">mdi-book-open-variant-outline</v-icon>
+                  </v-btn>
+                </template>
+                <div class="btc-contacts" role="listbox" :aria-label="t('wallet.contacts')">
+                  <button
+                    v-for="contact in bitcoinContacts"
+                    :key="contact.address"
+                    type="button"
+                    role="option"
+                    class="btc-contacts__item"
+                    @click="selectContact(contact.address)"
+                  >
+                    <span class="btc-contacts__name">{{ contact.name }}</span>
+                    <span class="btc-contacts__address g-mono">{{ filters.shortenStringWithEllipsis(contact.address, 24) }}</span>
+                  </button>
+                  <div v-if="bitcoinContacts.length === 0" class="btc-contacts__empty">{{ t('wallet.noContacts') }}</div>
+                </div>
+              </v-menu>
             </span>
             <span v-if="addressError" class="btc-field__error">{{ addressError }}</span>
           </label>
@@ -270,7 +298,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
-import { WalletType } from '@/models/types';
+import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -288,10 +316,11 @@ import { resolveAccountIndex } from '@/shared/utils/walletAccount';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import type { UR } from '@keystonehq/keystone-sdk';
+import rules from '@/utils/rules';
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
-const { loggedWallet, utxos } = toRefs(walletStore);
+const { loggedWallet, utxos, contacts } = toRefs(walletStore);
 
 // Props
 const props = defineProps<{
@@ -458,6 +487,21 @@ function validateAmount() {
   const amount = parseFloat(amountBtc.value);
   if (isNaN(amount) || amount <= 0) { amountError.value = t('send.invalidAmount'); return; }
   if (totalAmount.value > availableBalance.value) amountError.value = t('send.insufficientBalance');
+}
+
+// Contacts book: only the saved contacts whose address belongs to this wallet's network
+const contactsMenu = ref(false);
+const bitcoinContacts = computed(() => {
+  const isOwnNetwork = rules.recipientRules(Blockchain.BITCOIN, loggedWallet.value?.network || 'Mainnet');
+  return Object.values(contacts.value ?? {})
+    .filter((contact) => isOwnNetwork(contact.address) === true)
+    .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
+});
+
+function selectContact(address: string) {
+  contactsMenu.value = false;
+  recipientAddress.value = address;
+  validateAddress();
 }
 
 async function pasteAddress() {
@@ -849,6 +893,50 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 .btc-input__unit {
   color: var(--g-text-3);
   font-size: 12px;
+}
+
+/* Contacts menu: rows on the popover's own glass */
+.btc-contacts {
+  display: flex;
+  flex-direction: column;
+  min-width: 260px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: var(--g-s-1);
+}
+
+.btc-contacts__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--g-s-2) var(--g-s-3);
+  border-radius: var(--g-r-control);
+  background: transparent;
+  color: var(--g-text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.btc-contacts__item:hover,
+.btc-contacts__item:focus-visible {
+  background: var(--g-hairline-1);
+}
+
+.btc-contacts__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btc-contacts__address {
+  color: var(--g-text-3);
+  font-size: 12px;
+}
+
+.btc-contacts__empty {
+  padding: var(--g-s-2) var(--g-s-3);
+  color: var(--g-text-3);
+  font-size: 13px;
 }
 
 .btc-send__balance {
