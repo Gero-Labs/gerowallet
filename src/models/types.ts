@@ -20,6 +20,8 @@ export interface Wallet {
   order?: number;
   isFavorite?: boolean;
   categoryId?: string | null;
+  /** Added from an import and not yet pointed at in the wallet list (the list shows a dot). */
+  newlyAdded?: boolean;
   baseAddress?: string;
   stakeAddress?: string;
   id: number;

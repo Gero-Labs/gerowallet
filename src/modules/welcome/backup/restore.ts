@@ -3,7 +3,6 @@ import { Theme, type Wallet } from '@/models/types';
 import { getAllWallets, getDb, initializeImportedWallets } from '@/db/gero-db';
 import { findDuplicateWallet } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
-import assets from '@/utils/assets';
 import { importWalletName } from '@/shared/utils/importWalletName';
 import { hardwareIssue, matchDevice, type DeviceRead } from './hardware';
 import { isHardwareWallet } from '@/shared/utils/walletAccount';
@@ -89,7 +88,9 @@ async function insertVerified(batch: Wallet[][], signal: AbortSignal, archivePas
       used.add(w.id);
       if (w.parentWalletId != null) used.add(w.parentWalletId);
     }
-    let order = existing.reduce((last, w) => Math.max(last, w.order ?? 0), 0);
+    // Imported wallets go to the top of the list: ranks below every existing one, in file order.
+    const lowest = existing.reduce((low, w) => (Number.isFinite(w.order) ? Math.min(low, w.order!) : low), 0);
+    let order = lowest - batch.reduce((count, rows) => count + rows.length, 0) - 1;
     let next = existing.reduce((last, w) => Math.max(last, w.id), 0);
     for (const rows of batch) {
       const root = rows[0];
@@ -114,8 +115,8 @@ async function insertVerified(batch: Wallet[][], signal: AbortSignal, archivePas
     for (const rows of batch) {
       const root = rows[0];
       const parent = root.encryptionMethod === 'prf' ? root.id : allocate();
-      const iconKey = networks.resolveIconColor(root.chain, root.network);
-      const icon = assets[(iconKey + 'Svg') as keyof typeof assets];
+      // The colour key wallet setup stores (`assets.resolveIcon` draws it), never an asset URL.
+      const icon = networks.resolveIconColor(root.chain, root.network);
       for (const row of rows) {
         signal.throwIfAborted();
         const record = {
@@ -124,7 +125,9 @@ async function insertVerified(batch: Wallet[][], signal: AbortSignal, archivePas
           ...(row === root ? {} : { parentWalletId: parent }),
           encryptionMethod: root.encryptionMethod,
           order: ++order,
-          icon: typeof icon === 'string' ? icon : '',
+          icon,
+          // Shown with a dot in the wallet list until the user points at it.
+          newlyAdded: true,
           theme: Theme.GERO,
           passwordLastUpdate: new Date(),
         };

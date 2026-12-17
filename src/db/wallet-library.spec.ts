@@ -27,6 +27,13 @@ describe('wallet library persistence', () => {
     expect(state.wallets[0]).not.toHaveProperty('encryptedPrivateKey');
     expect(state.wallets[0]).not.toHaveProperty('publicKey');
   });
+  it('reads the new-wallet mark and clears it, leaving the rest of the record', async () => {
+    await db.table('wallets').update(2, { newlyAdded: true });
+    expect((await repo.read()).wallets.find(wallet => wallet.id === 2)?.newlyAdded).toBe(true);
+    await repo.markSeen(2);
+    expect((await repo.read()).wallets.find(wallet => wallet.id === 2)?.newlyAdded).toBeUndefined();
+    expect(await db.table('wallets').get(2)).toEqual({ id: 2, name: 'Operations', order: 1 });
+  });
   it('saves a new order and preserves unrelated wallet data', async () => {
     await repo.moveWallet(3, null, 1);
     expect((await db.table('wallets').orderBy('order').toArray()).map(row => row.id)).toEqual([3, 1, 2]);

@@ -98,7 +98,7 @@ export default {
   'walletImport.eternlWrongPassword': 'このウォレットのEternlの送信パスワードではありません。確認して、もう一度お試しください。',
   'walletImport.eternlMismatch': 'このウォレットの鍵がバックアップ内のアカウントと一致しないため、インポートしませんでした。Eternlからもう一度エクスポートして、やり直してください。',
   'walletImport.passkeyUnsupported': 'このブラウザではGeroで使えるパスキーを作成できません。送信パスワードを選んでください。',
-  'walletImport.passkeyNotCreated': 'このウォレットのパスキーは設定されず、何も保存されませんでした。もう一度お試しいただくか、送信パスワードを選んでください。',
+  'walletImport.passkeyNotCreated': 'パスキーは設定されず、何も保存されませんでした。もう一度お試しいただくには、Eternlの送信パスワードを入力し直してください。送信パスワードを選ぶこともできます。',
   'walletImport.saveFailed': '保存できませんでした。再試行するか、戻って選択内容を変更してください。',
   'walletImport.refresh': '保存済みです。一覧を更新するにはGeroを開き直してください。',
   'walletBackup.file': '新しいファイルのパスワード',

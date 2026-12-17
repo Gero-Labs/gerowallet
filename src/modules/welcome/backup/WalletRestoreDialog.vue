@@ -541,6 +541,9 @@ async function advance() {
                   'passkeyUnavailable'
                 : 'verifyFailed'
             : 'saveFailed';
+    // An Eternl attempt empties its password boxes (clearField), so the button stays off until the
+    // Eternl spending password is typed again: the message says so, and the cursor waits there.
+    if (!signal.aborted && stage.value === 'verify' && current.value?.eternl) void nextTick(() => field.value?.focus());
   } finally {
     busy.value = false;
   }
