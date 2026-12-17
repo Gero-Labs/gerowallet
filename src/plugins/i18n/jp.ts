@@ -7,7 +7,7 @@ export default {
   'walletBackup.all': 'すべてのウォレットを選択',
   'walletBackup.selected': '{total}件中{count}件を選択',
   'walletBackup.linked': '{names}を含む',
-  'walletBackup.passkey': '復元先の端末で同じパスキーが必要です。',
+  'walletBackup.passkey': '同じパスキーが必要 · 利用できる場所でのみ復元できます（この端末のWindows HelloまたはTouch ID、同じGoogleアカウント、スマートフォン、セキュリティキー）',
   'walletBackup.password': '元のウォレットのパスワードが必要です。',
   'walletBackup.hardware': '公開アカウント情報 · デバイスが必要です',
   'walletBackup.google': '情報のみ · Googleでログイン',

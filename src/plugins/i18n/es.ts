@@ -7,7 +7,7 @@ export default {
   'walletBackup.all': 'Seleccionar todas las billeteras',
   'walletBackup.selected': '{count} de {total} seleccionadas',
   'walletBackup.linked': 'Incluye {names}',
-  'walletBackup.passkey': 'Necesitarás esta misma clave de acceso en el dispositivo de destino.',
+  'walletBackup.passkey': 'Requiere la misma clave de acceso · Solo donde esté disponible: Windows Hello o Touch ID de esta computadora, la misma cuenta de Google, un teléfono o una llave de seguridad',
   'walletBackup.password': 'Requiere la contraseña original',
   'walletBackup.hardware': 'Datos públicos de las cuentas · Dispositivo necesario',
   'walletBackup.google': 'Solo datos · Inicia sesión con Google',

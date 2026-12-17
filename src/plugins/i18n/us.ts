@@ -7,7 +7,7 @@ export default {
   'walletBackup.all': 'Select all wallets',
   'walletBackup.selected': '{count} of {total} selected',
   'walletBackup.linked': 'Includes {names}',
-  'walletBackup.passkey': 'You need this same passkey on the device you restore to.',
+  'walletBackup.passkey': 'Same passkey required · Only where it’s reachable: this computer’s Windows Hello or Touch ID, the same Google account, a phone or a security key',
   'walletBackup.password': 'Original wallet password required',
   'walletBackup.hardware': 'Public account details · Device required',
   'walletBackup.google': 'Details only · Sign in with Google',

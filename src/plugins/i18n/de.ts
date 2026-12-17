@@ -7,7 +7,7 @@ export default {
   'walletBackup.all': 'Alle Wallets auswählen',
   'walletBackup.selected': '{count} von {total} ausgewählt',
   'walletBackup.linked': 'Enthält {names}',
-  'walletBackup.passkey': 'Sie benötigen denselben Passkey auf dem Zielgerät.',
+  'walletBackup.passkey': 'Derselbe Passkey erforderlich · Nur dort, wo er erreichbar ist: Windows Hello oder Touch ID dieses Computers, dasselbe Google-Konto, ein Smartphone oder ein Sicherheitsschlüssel',
   'walletBackup.password': 'Bisheriges Wallet-Passwort erforderlich',
   'walletBackup.hardware': 'Öffentliche Kontodaten · Gerät erforderlich',
   'walletBackup.google': 'Nur Daten · Mit Google anmelden',
