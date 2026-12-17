@@ -1,17 +1,7 @@
 <template>
   <div class="step-start">
     <div class="step-scroll">
-    <!-- File and reminder flows use the network recorded with each account. -->
-    <button v-if="!walletStore.isLocked && pendingCount" type="button"
-      class="method-card glass-tier resume-hardware mb-3" @click="openArchive(true)">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-clock-outline</v-icon></span>
-      <span class="method-card__text">
-        <!-- Hardware recovery ships as beta in 2.8.3: no device run was done before release. -->
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.resume') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
-        <span class="method-card__desc t-body-sm">{{ $t('reconnect.pending', { count: pendingCount }) }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">mdi-chevron-right</v-icon>
-    </button>
+    <!-- File flows use the network recorded with each account. -->
     <button v-if="!walletStore.isLocked" type="button" class="method-card glass-tier gero-archive mb-3"
        :class="{ 'method-card--active': selectedMethod === 'archive' }"
       :aria-pressed="selectedMethod === 'archive'" @click="selectedMethod = 'archive'">
@@ -22,7 +12,8 @@
       </span>
       <v-icon class="ml-auto" size="18">{{ selectedMethod === 'archive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
     </button>
-    <button v-if="!walletStore.isLocked" type="button" class="method-card glass-tier eternl-hardware mb-3"
+    <!-- Import from Eternl ships behind isEternlImportEnabled (off until the flag service says true). -->
+    <button v-if="!walletStore.isLocked && eternlImportVisible" type="button" class="method-card glass-tier eternl-hardware mb-3"
       :class="{ 'method-card--active': selectedMethod === 'hardwareArchive' }"
       :aria-pressed="selectedMethod === 'hardwareArchive'" @click="selectedMethod = 'hardwareArchive'">
       <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-usb</v-icon></span>
@@ -33,8 +24,8 @@
       <v-icon class="ml-auto" size="18">{{ selectedMethod === 'hardwareArchive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
     </button>
     <p v-if="interrupted" class="t-body-sm mb-3" role="status">{{ $t('walletImport.interrupted') }}</p>
-    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked" :pending="resume"
-      :eternl="!resume && selectedMethod === 'hardwareArchive'" @close="closeArchive"
+    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked"
+      :eternl="selectedMethod === 'hardwareArchive'" @close="closeArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
     <NetworkSelector :network="localNetwork" :dev-mode="devMode" @change="onNetworkChange" />
@@ -174,31 +165,19 @@ const METHOD_STEP: Partial<Record<Method, 'create_started' | 'restore_started' |
 
 const WalletRestoreDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/WalletRestoreDialog.vue'));
 const showArchive = ref(false);
-const resume = ref(false);
-const pendingCount = ref(0);
-async function refreshReminders() {
-  pendingCount.value = 0;
-  if (walletStore.isLocked || typeof indexedDB === 'undefined') return;
-  try {
-    const { pendingHardware } = await import('@/modules/welcome/backup/hardware');
-    const entries = await pendingHardware();
-    if (!walletStore.isLocked) pendingCount.value = entries.length;
-  } catch {
-    // A failed reminder lookup must not disable onboarding or other imports.
-    pendingCount.value = 0;
-  }
-}
-watch(() => walletStore.isLocked, refreshReminders, { immediate: true });
-function openArchive(pending: boolean) {
+const eternlImportVisible = computed(() => featureFlagsStore.isEternlImportEnabled());
+watch(eternlImportVisible, visible => {
+  if (!visible && selectedMethod.value === 'hardwareArchive') selectedMethod.value = null;
+});
+function openArchive() {
   if (walletStore.isLocked) return;
+  if (selectedMethod.value === 'hardwareArchive' && !eternlImportVisible.value) return;
   sessionStorage.removeItem(interruptionKey);
   interrupted.value = false;
-  resume.value = pending;
   showArchive.value = true;
 }
 function closeArchive() {
   showArchive.value = false;
-  void refreshReminders();
 }
 // Retain only the notice across a lock redirect, never a file or wallet identifier.
 const interruptionKey = 'gero.archiveInterrupted';
@@ -270,7 +249,7 @@ const onNetworkChange = (n: NetworkInfo): void => {
 
 const onContinue = (): void => {
   if (selectedMethod.value === 'archive' || selectedMethod.value === 'hardwareArchive') {
-    openArchive(false);
+    openArchive();
     return;
   }
   if (selectedMethod.value === 'eternl') {

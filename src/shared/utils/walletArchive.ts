@@ -105,7 +105,7 @@ export type Issue =
   | 'watch'
   | 'google'
   | 'reference';
-export type Entry = { rows: Wallet[]; issue?: Issue; reminderId?: number };
+export type Entry = { rows: Wallet[]; issue?: Issue };
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject {
   check(value && typeof value === 'object' && !Array.isArray(value));

@@ -8,7 +8,7 @@
     :loading="busy"
     icon="mdi-file-lock-outline"
     icon-color="var(--g-accent)"
-    :title="t(pending ? 'reconnect.resume' : eternl ? 'reconnect.eternl' : 'walletImport.gero')"
+    :title="t(eternl ? 'reconnect.eternl' : 'walletImport.gero')"
     :subtitle="t(subtitle)"
     @close="close"
   >
@@ -50,10 +50,7 @@
             })
           }}</span>
         </label>
-        <GNote v-if="pending && !choices.length && !busy && !error" tone="info" icon="mdi-clock-outline">{{
-          t('reconnect.empty')
-        }}</GNote>
-        <GNote v-else-if="!available.length && !busy && !error" tone="info" role="status" icon="mdi-information-outline">
+        <GNote v-if="!available.length && !busy && !error" tone="info" role="status" icon="mdi-information-outline">
           {{ t(emptyReason) }}
         </GNote>
         <div class="rows">
@@ -72,9 +69,7 @@
                 :disabled="!!item.issue"
                 class="restore-choice"
               />
-              <v-icon v-else size="20" color="var(--g-accent)">{{
-                laterIds.has(item.index) ? 'mdi-clock-outline' : 'mdi-check-circle-outline'
-              }}</v-icon>
+              <v-icon v-else size="20" color="var(--g-accent)">mdi-check-circle-outline</v-icon>
               <span class="identity">
                 <strong class="t-body">{{ item.name }}</strong>
                 <span v-if="item.chain" class="t-caption"
@@ -93,16 +88,7 @@
                 }}</span>
                 <span v-else-if="item.hardware" class="t-caption"
                   ><v-icon size="16" aria-hidden="true">mdi-usb</v-icon>
-                  {{
-                    t(
-                      laterIds.has(item.index)
-                        ? 'reconnect.waiting'
-                        : stage === 'review'
-                          ? 'reconnect.matched'
-                          : 'reconnect.device',
-                      { device: item.hardware }
-                    )
-                  }}
+                  {{ t(stage === 'review' ? 'reconnect.matched' : 'reconnect.device', { device: item.hardware }) }}
                 </span>
                 <span v-else-if="stage === 'pick'" class="t-caption">{{
                   t(item.passkey ? 'walletBackup.passkey' : 'walletBackup.password')
@@ -110,19 +96,8 @@
                 <span v-if="item.rebind && stage === 'pick'" class="t-caption">{{ t('walletImport.rebind') }}</span>
               </span>
             </label>
-            <button
-              v-if="pending && stage === 'pick' && item.reminderId"
-              type="button"
-              class="forget t-caption"
-              @click.prevent="forget(item)"
-            >
-              {{ t(removing === item.index ? 'reconnect.confirmForget' : 'reconnect.forget') }}
-            </button>
           </div>
         </div>
-        <GNote v-if="laterIds.size && stage === 'review'" tone="info" icon="mdi-clock-outline">{{
-          t('reconnect.reviewLater', { count: laterIds.size })
-        }}</GNote>
         <p v-if="available.length && (stage === 'pick' || ready.length)" class="t-body-sm">
           {{
             t(
@@ -158,7 +133,7 @@
           <GNote icon="mdi-shield-check-outline" class="mb-2">{{
             t('reconnect.safety', { device: current.hardware })
           }}</GNote>
-          <p class="t-caption mb-2">{{ t('reconnect.laterHint') }}</p>
+          <p class="t-caption mb-2">{{ t('reconnect.backHint') }}</p>
           <StepConnect
             :key="current.index + '-' + attempt"
             ref="connector"
@@ -210,14 +185,6 @@
           class="mt-4"
           >{{ t('walletImport.testnetHint') }}</GNote
         >
-        <GNote v-if="laterIds.size" role="status" tone="info" icon="mdi-clock-outline" class="mt-3">{{
-          t('reconnect.saved', { count: laterIds.size })
-        }}</GNote>
-        <ul v-if="laterIds.size" class="mt-3 px-5 t-body">
-          <li v-for="row in selected.filter(w => laterIds.has(w.index))" :key="row.index">
-            {{ row.name }} · {{ row.hardware }} · {{ row.network }}
-          </li>
-        </ul>
       </template>
       <GNote ref="alert" v-if="error" class="mt-3" icon="mdi-alert-circle-outline" role="alert" tone="error">{{
         t('walletImport.' + error)
@@ -228,14 +195,6 @@
         t(stage === 'file' ? 'common.cancel' : 'common.back')
       }}</GButton>
       <v-spacer />
-      <GButton
-        v-if="stage === 'verify' && current?.hardware"
-        class="restore-later"
-        tier="secondary"
-        :disabled="busy"
-        @click="later"
-        >{{ t('reconnect.later') }}</GButton
-      >
       <GButton tier="primary" class="restore-next" :disabled="disabled" :loading="busy" @click="advance">{{
         action
       }}</GButton>
@@ -243,7 +202,7 @@
   </BaseDialog>
 </template>
 <script setup lang="ts">
-import { watch, computed, ref, shallowRef, nextTick, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue';
+import { watch, computed, ref, shallowRef, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { Network, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -252,16 +211,14 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { WALLET_BACKUP_LIMIT } from '@/shared/utils/walletBackup';
 import { getAllWallets } from '@/db/gero-db';
 import GeroStore from '@/stores/geroStore';
-import { forgetReminder, type DeviceRead } from './hardware';
+import type { DeviceRead } from './hardware';
 import networks from '@/utils/networks';
-import { beginPendingRestore, beginWalletRestore, type RestoreChoice } from './restore';
+import { beginWalletRestore, type RestoreChoice } from './restore';
 
-const props = defineProps<{ pending?: boolean; eternl?: boolean }>();
+const props = defineProps<{ eternl?: boolean }>();
 const StepConnect = defineAsyncComponent(() => import('../components/WalletOnboarding/steps/StepConnect.vue'));
 const connector = ref<{ connect: () => Promise<void>; scanning?: boolean }>();
-const removing = ref<number>();
 const attempt = ref(0);
-const laterIds = ref(new Set<number>());
 type Stage = 'file' | 'pick' | 'verify' | 'review' | 'done';
 const emit = defineEmits<{ close: []; done: [] }>();
 const { t } = useTranslation();
@@ -270,7 +227,7 @@ function accountList(item: RestoreChoice) {
     .map(({ name, index }) => (name ? name + ' (#' + index + ')' : t('accounts.label', { index })))
     .join(', ');
 }
-const stage = ref<Stage>(props.pending ? 'pick' : 'file');
+const stage = ref<Stage>('file');
 const file = shallowRef<File>();
 const choices = shallowRef<RestoreChoice[]>([]);
 const ids = ref<number[]>([]);
@@ -287,7 +244,7 @@ const selected = computed(() =>
     .filter(item => ids.value.includes(item.index))
     .sort((a, b) => Number(!!a.hardware) - Number(!!b.hardware))
 );
-const ready = computed(() => selected.value.filter(item => !laterIds.value.has(item.index)));
+const ready = selected;
 const position = ref(0);
 const current = computed(() => selected.value[position.value]);
 const deviceNetwork = computed(() =>
@@ -306,19 +263,12 @@ const controller = new AbortController();
 const { signal } = controller;
 let session: Awaited<ReturnType<typeof beginWalletRestore>> | undefined;
 const checked = new Set<number>();
-const subtitle = computed(() => {
-  if (stage.value === 'done' && !ready.value.length) return 'reconnect.onlySaved';
-  if (stage.value === 'review' && laterIds.value.size) return 'reconnect.review';
-  return 'walletImport.' + stage.value;
-});
+const subtitle = computed(() => 'walletImport.' + stage.value);
 const action = computed(() => {
   if (stage.value === 'done') return t('common.done');
   if (stage.value === 'review' && error.value) return t('walletImport.retry');
-  if (stage.value === 'review' && !ready.value.length) return t('reconnect.onlyLater', { count: laterIds.value.size });
   if (stage.value === 'verify' && current.value?.hardware === WalletType.Keystone)
     return t(connector.value?.scanning ? 'reconnect.scanWaiting' : 'reconnect.scan');
-  if (stage.value === 'review' && laterIds.value.size)
-    return t('reconnect.save', { now: ready.value.length, later: laterIds.value.size });
   if (stage.value === 'verify' && current.value?.hardware)
     return t('reconnect.connect', { device: current.value.hardware });
   if (stage.value === 'review') return t('walletImport.save', { count: selected.value.length });
@@ -390,48 +340,6 @@ function move(next: Stage) {
     });
   });
 }
-async function loadPending() {
-  busy.value = true;
-  try {
-    session = await beginPendingRestore(signal, t('walletImport.fallback'));
-    signal.throwIfAborted();
-    choices.value = session.choices;
-    ids.value = available.value.map(w => w.index);
-    checked.clear();
-    laterIds.value.clear();
-    move('pick');
-  } catch {
-    if (!signal.aborted) error.value = 'openFailed';
-  } finally {
-    busy.value = false;
-  }
-}
-onMounted(() => {
-  if (props.pending) void loadPending();
-});
-async function forget(item: RestoreChoice) {
-  if (!item.reminderId || busy.value) return;
-  if (removing.value !== item.index) {
-    removing.value = item.index;
-    return;
-  }
-  removing.value = undefined;
-  busy.value = true;
-  try {
-    await forgetReminder(item.reminderId);
-    await loadPending();
-  } catch {
-    error.value = 'saveFailed';
-    busy.value = false;
-  }
-}
-function later() {
-  if (!session || !current.value?.hardware || busy.value) return;
-  session.later(current.value.index);
-  checked.add(current.value.index);
-  laterIds.value.add(current.value.index);
-  nextCheck();
-}
 function interrupted() {
   if (!signal.aborted && stage.value === 'verify') {
     error.value = 'deviceCancelled';
@@ -456,10 +364,7 @@ function connected(read: DeviceRead) {
 }
 function back() {
   if (busy.value) return;
-  if (stage.value === 'file' || (props.pending && stage.value === 'pick')) return close();
-  removing.value = undefined;
-  for (const index of laterIds.value) checked.delete(index);
-  laterIds.value.clear();
+  if (stage.value === 'file') return close();
   if (stage.value === 'pick') {
     session = undefined;
     choices.value = [];
@@ -476,7 +381,6 @@ function nextCheck() {
 async function advance() {
   if (disabled.value || signal.aborted) return;
   if (stage.value === 'done') return emit('done');
-  removing.value = undefined;
   busy.value = true;
   error.value = '';
   try {
@@ -538,11 +442,6 @@ async function advance() {
 }
 </script>
 <style scoped>
-.forget {
-  color: var(--g-accent);
-  text-decoration: underline;
-  margin-inline-start: auto;
-}
 .restore-body {
   flex: 1 1 auto;
   overflow-y: auto;

@@ -5,7 +5,7 @@ import { findDuplicateWallet } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { importWalletName } from '@/shared/utils/importWalletName';
-import { hardwareIssue, matchDevice, pendingHardware, updateReminders, type DeviceRead } from './hardware';
+import { hardwareIssue, matchDevice, type DeviceRead } from './hardware';
 import { isHardwareWallet } from '@/shared/utils/walletAccount';
 import { id, type Issue, type Entry } from '@/shared/utils/walletArchive';
 import { networkAvailable } from '@/shared/utils/walletAvailability';
@@ -28,7 +28,6 @@ export interface RestoreChoice {
   issue?: Issue | 'repeated';
   hardware?: string;
   derivation?: number;
-  reminderId?: number;
   expectedRoot?: string;
 }
 
@@ -67,16 +66,12 @@ function suggestedName(name: string, names: Set<string>, fallback: string) {
 
 // Only this module's verified records reach the write boundary. IDs are
 // allocated inside a single, add-only transaction across every selected chain.
-async function insertVerified(
-  batch: Wallet[][],
-  signal: AbortSignal,
-  archivePasskeys: Set<number>,
-  deferred: Wallet[][],
-  resumed: number[]
-) {
+// Nothing else read from the file is kept: a wallet left out (a device not
+// reconnected now) needs the file again.
+async function insertVerified(batch: Wallet[][], signal: AbortSignal, archivePasskeys: Set<number>) {
   const db = await getDb();
   const table = db.table<Wallet, number, Omit<Wallet, 'id'> & { id?: number }>('wallets');
-  const inserted = await db.transaction('rw', table, db.table('config'), async () => {
+  const inserted = await db.transaction('rw', table, async () => {
     const ids: number[] = [];
     signal.throwIfAborted();
     const existing = await table.toArray();
@@ -102,9 +97,6 @@ async function insertVerified(
         existing.push(row);
       }
     }
-    for (const rows of deferred) check(!conflict(rows, existing, databases));
-    if (deferred.length || batch.some(rows => isHardwareWallet(rows[0])))
-      await updateReminders(db, batch, deferred, resumed);
     const allocate = () => {
       do {
         next++;
@@ -142,10 +134,6 @@ export async function beginWalletRestore(text: string, password: string, signal:
   signal.throwIfAborted();
   const entries = await runArchiveTask({ action: 'open', text, password }, signal);
   return prepareRestore(entries, signal, fallback);
-}
-
-export async function beginPendingRestore(signal: AbortSignal, fallback = 'Gero') {
-  return prepareRestore(await pendingHardware(), signal, fallback);
 }
 
 async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: string) {
@@ -190,7 +178,6 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     return {
       index,
       issue,
-      reminderId: entries[index].reminderId,
       ...(hardware ? { hardware: root.type, derivation: root.trezorDerivationType, expectedRoot: root.publicKey } : {}),
       name: root.name || fallback + ' ' + (index + 1),
       chain: root.chain,
@@ -204,7 +191,6 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     };
   });
   const verified = new Map<number, Wallet[]>();
-  const deferred = new Set<number>();
   const hardware = new Set(choices.filter(c => c.hardware && !c.issue).map(c => c.index));
   const allowed = new Set(choices.filter(w => !w.issue).map(w => w.index));
   let committing = false;
@@ -215,13 +201,6 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
       check(hardware.has(index) && !committing);
       verified.delete(index);
       verified.set(index, matchDevice(entries[index].rows, device));
-      deferred.delete(index);
-    },
-    later(index: number) {
-      signal.throwIfAborted();
-      check(hardware.has(index) && !committing);
-      verified.delete(index);
-      deferred.add(index);
     },
     async verify(index: number, originalPassword: string) {
       signal.throwIfAborted();
@@ -249,22 +228,14 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     async save(indices: number[]) {
       signal.throwIfAborted();
       check(!committing && indices.length && new Set(indices).size === indices.length);
-      const batch = indices
-        .filter(i => !deferred.has(i))
-        .map(index => {
-          const rows = verified.get(index);
-          check(rows);
-          return rows;
-        });
+      const batch = indices.map(index => {
+        const rows = verified.get(index);
+        check(rows);
+        return rows;
+      });
       committing = true;
       try {
-        await insertVerified(
-          batch,
-          signal,
-          archivePasskeys,
-          indices.filter(i => deferred.has(i)).map(i => entries[i].rows),
-          indices.flatMap(i => (entries[i].reminderId ? [entries[i].reminderId!] : []))
-        );
+        await insertVerified(batch, signal, archivePasskeys);
       } catch (error) {
         committing = false;
         throw error;

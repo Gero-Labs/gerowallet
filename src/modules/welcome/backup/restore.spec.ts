@@ -14,9 +14,8 @@ import { sealGpw2Text, SecretPurpose } from '@/shared/utils/secretEnvelope';
 import { sealWalletBackup, listWalletBackups, WALLET_BACKUP_LIMIT } from '@/shared/utils/walletBackup';
 import * as webauthn from '@/shared/utils/webauthn-prf';
 import { verifyRestoreAccounts } from './verifyAccounts';
-import { beginPendingRestore, beginWalletRestore } from './restore';
+import { beginWalletRestore } from './restore';
 import { accountXpub, cardanoAccountPath } from '@/shared/utils/walletAccount';
-import { pendingHardware, forgetReminder } from './hardware';
 import { bech32 } from 'bech32';
 import { createCipheriv, pbkdf2Sync } from 'node:crypto';
 
@@ -91,6 +90,10 @@ beforeEach(async () => {
   vi.spyOn(webauthn, 'evaluatePrfForWallet').mockImplementation(async () => fakeOutput());
 });
 afterEach(() => vi.restoreAllMocks());
+/** 2.8.3's "reconnect later" rows; from 2.8.4 nothing from a file is kept. */
+async function reminderRows() {
+  return (await getDb()).table('config').where('key').equals('gero.hardwareReconnect.v1').count();
+}
 
 describe('Gero JSON restore', () => {
   it('verifies all selected wallets and commits protected groups together with sparse linked accounts', async () => {
@@ -439,7 +442,6 @@ describe('Hardware wallet restoration with simulated devices', () => {
     const existing = await open(file);
     expect(existing.choices.map(row => row.issue)).toEqual(['duplicate', 'softwareOnly', 'watch']);
     expect(JSON.stringify(existing.choices)).not.toContain('xpub1');
-    expect(() => existing.later(0)).toThrow();
     await expect(existing.save([0])).rejects.toThrow();
     expect((await open(fromEternl('mnemonic', true))).choices[0].issue).toBe('softwareOnly');
     expect(await table.count()).toBe(3);
@@ -488,7 +490,7 @@ describe('Hardware wallet restoration with simulated devices', () => {
     expect((await open(pack(saved))).choices[0].issue).toBe('duplicate');
     expect(webauthn.evaluatePrfForWallet).not.toHaveBeenCalled();
   });
-  it('persists deferred public details, resumes without the file, rejects stale reminders and removes only the verified group', async () => {
+  it('keeps nothing from the file when a device is not reconnected, and needs the file again later', async () => {
     const file = fromEternl();
     await expect(open(file, 'wrong file password')).rejects.toThrow();
     const r = await open(file);
@@ -498,35 +500,24 @@ describe('Hardware wallet restoration with simulated devices', () => {
       hardware: 'Ledger',
       accounts: [{ index: 0 }, { index: 7, name: 'Travel' }],
     });
-    expect(() => r.later(1)).toThrow();
-    r.later(0);
-    expect(await pendingHardware()).toHaveLength(0);
-    await r.save([0]);
+    expect('later' in r).toBe(false);
+    // A device that was not reconnected cannot be saved, and nothing about it is stored.
+    await expect(r.save([0])).rejects.toThrow();
     expect(await getAllWallets()).toEqual({});
-    const pending = await pendingHardware();
-    expect(pending).toHaveLength(1);
-    expect(JSON.stringify(pending)).not.toMatch(/password|prf|encrypted|mnemonic|rootKey|ignored data/i);
-    const resume = () => beginPendingRestore(new AbortController().signal);
-    const stale = await resume();
-    const fresh = await open(file);
-    fresh.later(0);
-    await fresh.save([0]);
-    expect(await pendingHardware()).toHaveLength(1);
-    stale.reconnect(0, simulatedDevice());
-    await expect(stale.save([0])).rejects.toThrow();
-    const current = await resume();
-    current.reconnect(0, simulatedDevice());
-    await current.save([0]);
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await reminderRows()).toBe(0);
+    const again = await open(file);
+    again.reconnect(0, simulatedDevice());
+    await again.save([0]);
+    expect(await reminderRows()).toBe(0);
     expect(Object.values<Wallet>(await getAllWallets()).map(w => w.name)).toEqual(['My device', 'Travel']);
   });
-  it('writes mixed software and deferred hardware atomically, then lets the user forget the reminder', async () => {
+  it('writes software and reconnected hardware wallets atomically, and keeps no reminder', async () => {
     const r = await open(pack([...ledgerRows(), btc]));
     const hw = r.choices.find(w => w.hardware)!;
     const sw = r.choices.find(w => !w.hardware)!;
-    r.later(hw.index);
     await expect(r.save([sw.index, hw.index])).rejects.toThrow();
     await r.verify(sw.index, password);
+    r.reconnect(hw.index, simulatedDevice());
     const table = (await getDb()).table('wallets');
     const fail = () => {
       throw Error('simulated quota');
@@ -537,13 +528,10 @@ describe('Hardware wallet restoration with simulated devices', () => {
     } finally {
       table.hook('creating').unsubscribe(fail);
     }
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await getAllWallets()).toEqual({});
     await r.save([sw.index, hw.index]);
-    expect(Object.values(await getAllWallets())).toHaveLength(1);
-    const [pending] = await pendingHardware();
-    await forgetReminder(pending.reminderId!);
-    expect(await pendingHardware()).toHaveLength(0);
-    expect(Object.values(await getAllWallets())).toHaveLength(1);
+    expect(Object.values(await getAllWallets())).toHaveLength(3);
+    expect(await reminderRows()).toBe(0);
   });
   it('refuses mismatched Eternl paths and unsupported networks, groups and device derivations', async () => {
     expect((await open(fromEternl('ledger', true))).choices[0].issue).toBe('unsupported');
@@ -604,19 +592,22 @@ describe('Hardware wallet restoration with simulated devices', () => {
     const [first] = ledgerRows();
     const r = await open(pack([first, { ...first, id: 300, name: 'Second copy' }]));
     expect(r.choices.map(w => w.issue)).toEqual([undefined, 'repeated']);
-    expect(() => r.later(1)).toThrow();
-    r.later(0);
+    // The group is account #0 alone, so the device read is too.
+    const device = simulatedDevice();
+    const single = { ...device, accounts: device.accounts.slice(0, 1) };
+    expect(() => r.reconnect(1, single)).toThrow();
+    r.reconnect(0, single);
     await r.save([0]);
-    expect(await pendingHardware()).toHaveLength(1);
+    expect(Object.values<Wallet>(await getAllWallets()).map(w => w.name)).toEqual([first.name]);
+    expect(await reminderRows()).toBe(0);
   });
   it('aborts a connection without adding a wallet or reminder', async () => {
     const abort = new AbortController();
     const r = await beginWalletRestore(pack(ledgerRows()), filePassword, abort.signal);
     abort.abort();
     expect(() => r.reconnect(0, simulatedDevice())).toThrow();
-    expect(() => r.later(0)).toThrow();
     await expect(r.save([0])).rejects.toThrow();
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await reminderRows()).toBe(0);
     expect(await getAllWallets()).toEqual({});
   });
 });

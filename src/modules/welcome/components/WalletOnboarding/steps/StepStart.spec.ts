@@ -7,11 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import networks from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
 
-const h = vi.hoisted(() => ({ send: vi.fn() }));
+const h = vi.hoisted(() => ({ send: vi.fn(), eternl: false }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = {
     isBitcoinEnabled: () => false, isBitcoinMainnetEnabled: () => false, isSolanaEnabled: () => false,
     isGoogleWalletEnabled: () => false,
+    isEternlImportEnabled: () => h.eternl,
   };
   return { default: flags, featureFlagsStore: flags };
 });
@@ -21,7 +22,7 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions:
 
 vi.mock('@/modules/welcome/backup/WalletRestoreDialog.vue', () => ({
   __esModule: true,
-  default: { props: ['pending', 'eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
+  default: { props: ['eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
 }));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
@@ -44,6 +45,7 @@ async function continueWithCreate(wrapper: ReturnType<typeof mountStep>): Promis
 
 beforeEach(() => {
   h.send.mockReset().mockResolvedValue({ data: { success: true } });
+  h.eternl = false;
   vi.stubGlobal('chrome', { runtime: { getManifest: () => ({ version: '2.9.0' }) } });
 });
 
@@ -68,7 +70,16 @@ describe('StepStart funnel', () => {
 });
 
 describe('Gero archive entry', () => {
+  it('hides the Eternl import until the flag service says so; the Gero backup card stays', async () => {
+    const ui = mountStep();
+    await flushPromises();
+    expect(ui.find('.eternl-hardware').exists()).toBe(false);
+    expect(ui.find('.gero-archive').exists()).toBe(true);
+    ui.unmount();
+  });
+
   it('opens the Eternl hardware guide independently of the software experiment and hides it on lock', async () => {
+    h.eternl = true;
     const ui = mountStep();
     await ui.get('.eternl-hardware').trigger('click');
     await ui.get('.step-next').trigger('click');
@@ -104,6 +115,7 @@ describe('Gero archive entry', () => {
   });
 
   it('marks the hardware recovery card as beta, and not the Gero backup card', async () => {
+    h.eternl = true;
     const wrapper = mountStep();
     await flushPromises();
     expect(wrapper.get('.eternl-hardware .method-card__beta').text()).toBe('settings.ownership.beta');
