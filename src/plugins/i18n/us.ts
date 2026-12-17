@@ -98,7 +98,7 @@ export default {
   'walletImport.eternlWrongPassword': 'That isn’t this wallet’s Eternl spending password. Check it and try again.',
   'walletImport.eternlMismatch': 'This wallet’s key doesn’t match the accounts in the backup, so it wasn’t imported. Export it from Eternl again and retry.',
   'walletImport.passkeyUnsupported': 'This browser can’t create a passkey Gero can use. Choose a spending password instead.',
-  'walletImport.passkeyNotCreated': 'The passkey wasn’t created. Try again, or choose a spending password.',
+  'walletImport.passkeyNotCreated': 'The passkey wasn’t set up for this wallet, and nothing was saved. Try again, or choose a spending password.',
   'walletImport.saveFailed': 'Couldn’t save. Retry or go back to change the selection. If another wallet changed, reopen the file.',
   'walletImport.refresh': 'Saved. Reopen Gero to refresh your wallet list.',
   'walletBackup.file': 'New file password',

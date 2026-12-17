@@ -387,10 +387,10 @@ export async function evaluatePrfForWallet(
     debugLog('[PRF] ✅ PRF evaluation successful (32 bytes)');
     return takePrfOutput(prfResults.results.first);
   } catch (error) {
-    // User cancelled
+    // User cancelled: typed, with the message callers match on.
     if ((error as Error).name === 'NotAllowedError' || (error as Error).name === 'AbortError') {
       debugLog('[PRF] User cancelled PRF evaluation');
-      throw new Error('PassKey authentication was cancelled');
+      throw new PasskeyCancelledError('PassKey authentication was cancelled');
     }
 
     // Other errors

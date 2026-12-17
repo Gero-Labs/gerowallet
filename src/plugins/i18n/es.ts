@@ -98,7 +98,7 @@ export default {
   'walletImport.eternlWrongPassword': 'Esa no es la contraseña de gasto de Eternl de esta billetera. Revísala e inténtalo de nuevo.',
   'walletImport.eternlMismatch': 'La clave de esta billetera no coincide con las cuentas de la copia, así que no se importó. Vuelve a exportarla desde Eternl e inténtalo de nuevo.',
   'walletImport.passkeyUnsupported': 'Este navegador no puede crear una clave de acceso que Gero pueda usar. Elige una contraseña de gasto.',
-  'walletImport.passkeyNotCreated': 'No se creó la clave de acceso. Inténtalo de nuevo o elige una contraseña de gasto.',
+  'walletImport.passkeyNotCreated': 'La clave de acceso no se configuró para esta billetera y no se guardó nada. Inténtalo de nuevo o elige una contraseña de gasto.',
   'walletImport.saveFailed': 'No se pudo guardar. Reintenta o cambia la selección. Si otra billetera cambió, vuelve a abrir el archivo.',
   'walletImport.refresh': 'Se guardó la selección. Vuelve a abrir Gero para actualizar la lista.',
   'walletBackup.file': 'Nueva contraseña del archivo',

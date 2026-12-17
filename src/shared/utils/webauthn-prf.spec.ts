@@ -103,6 +103,8 @@ it('cancels the browser prompt and requires user verification with the group cre
     });
     controller.abort();
     await expect(pending).rejects.toThrow(/cancelled/i);
+    // Typed, so a caller can tell a dismissed prompt from a failure (the Eternl import's second prompt).
+    await expect(pending).rejects.toBeInstanceOf(PasskeyCancelledError);
   } finally {
     vi.unstubAllGlobals();
   }

@@ -291,7 +291,7 @@ export function isWebAuthnSupported(): boolean {
 
 /**
  * Register a new WebAuthn credential for passkey authentication with PRF support
- * @param walletId - Wallet ID to use as credential ID
+ * @param walletId - Wallet ID, the PRF input's scope (never the WebAuthn user handle)
  * @param walletName - Wallet name for display
  * @returns Object with credential ID and PRF enabled status
  */
@@ -315,8 +315,12 @@ export async function registerWebAuthnCredential(
         name: WEBAUTHN_RELYING_PARTY_NAME,
         id: window.location.hostname
       },
+      // A random user handle, never the wallet id: platform authenticators shared by every
+      // Chrome profile (Windows Hello, Google Password Manager) REPLACE a stored passkey with the
+      // same RP and user handle, and wallet ids start at 1 in every profile. Nothing reads the
+      // handle back. Same rule as registerWebAuthnCredentialWithPrf (webauthn-prf.ts).
       user: {
-        id: new TextEncoder().encode(walletId),
+        id: crypto.getRandomValues(new Uint8Array(32)),
         name: walletName,
         displayName: walletName
       },
