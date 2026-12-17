@@ -269,6 +269,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import filters from '@/shared/utils/filters';
 import assets from '@/utils/assets';
+import { chainQrLogo } from '@/shared/utils/chainQrLogo';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import networks from '@/utils/networks';
@@ -615,12 +616,7 @@ function nextBitcoinAddress(): void {
 // ---- QR -------------------------------------------------------------------------
 
 // QR-center Gero mark, tinted per chain as in the navigation drawer.
-const qrLogo = computed(() => {
-  if (isBitcoinWallet.value) return assets.geroNoTextBitcoin;
-  if (isMidnightWallet.value) return assets.geroNoTextMidnight;
-  if (isSolanaWallet.value) return assets.geroNoTextSolana;
-  return assets.geroLogo;
-});
+const qrLogo = computed(() => chainQrLogo(loggedWallet.value?.chain) ?? assets.geroLogo);
 
 // Bitcoin encodes a BIP21 URI so the optional amount and label travel with it.
 const qrData = computed(() => {
