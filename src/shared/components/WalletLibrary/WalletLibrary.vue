@@ -338,7 +338,8 @@ function reordered(event: { added?: { element: LibraryWallet; newIndex: number }
 .library-wallet--fallback { opacity: 0.95; pointer-events: none; }
 /* A wallet with added accounts lists them on the line below its own row. */
 .library-wallet--group { flex-wrap: wrap; }
-.library-accounts { list-style: none; flex-basis: 100%; display: flex; flex-direction: column; gap: var(--g-s-1); margin: var(--g-s-1) 0 0; padding: 0 0 0 var(--g-s-6); }
+/* border-box: with its left indent, a 100% basis ran past the wallet's card. */
+.library-accounts { list-style: none; flex-basis: 100%; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; gap: var(--g-s-1); margin: var(--g-s-1) 0 0; padding: 0 0 0 var(--g-s-6); }
 /* An added account is a card nested in its wallet's row: the glass-tier
    material lifts its hairline on hover and deepens its tint for the locked
    (current) account, rather than the parent row's accent border. */
