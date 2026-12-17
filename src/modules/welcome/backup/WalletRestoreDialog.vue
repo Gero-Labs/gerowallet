@@ -8,7 +8,7 @@
     :loading="busy"
     icon="mdi-file-lock-outline"
     icon-color="var(--g-accent)"
-    :title="t(pending ? 'reconnect.resume' : eternl ? 'reconnect.eternl' : 'walletImport.gero')"
+    :title="t(eternl ? 'reconnect.eternl' : 'walletImport.gero')"
     :subtitle="t(subtitle)"
     @close="close"
   >
@@ -50,10 +50,7 @@
             })
           }}</span>
         </label>
-        <GNote v-if="pending && !choices.length && !busy && !error" tone="info" icon="mdi-clock-outline">{{
-          t('reconnect.empty')
-        }}</GNote>
-        <GNote v-else-if="!available.length && !busy && !error" tone="info" role="status" icon="mdi-information-outline">
+        <GNote v-if="!available.length && !busy && !error" tone="info" role="status" icon="mdi-information-outline">
           {{ t(emptyReason) }}
         </GNote>
         <div class="rows">
@@ -72,9 +69,7 @@
                 :disabled="!!item.issue"
                 class="restore-choice"
               />
-              <v-icon v-else size="20" color="var(--g-accent)">{{
-                laterIds.has(item.index) ? 'mdi-clock-outline' : 'mdi-check-circle-outline'
-              }}</v-icon>
+              <v-icon v-else size="20" color="var(--g-accent)">mdi-check-circle-outline</v-icon>
               <span class="identity">
                 <strong class="t-body">{{ item.name }}</strong>
                 <span v-if="item.chain" class="t-caption"
@@ -93,36 +88,16 @@
                 }}</span>
                 <span v-else-if="item.hardware" class="t-caption"
                   ><v-icon size="16" aria-hidden="true">mdi-usb</v-icon>
-                  {{
-                    t(
-                      laterIds.has(item.index)
-                        ? 'reconnect.waiting'
-                        : stage === 'review'
-                          ? 'reconnect.matched'
-                          : 'reconnect.device',
-                      { device: item.hardware }
-                    )
-                  }}
+                  {{ t(stage === 'review' ? 'reconnect.matched' : 'reconnect.device', { device: item.hardware }) }}
                 </span>
                 <span v-else-if="stage === 'pick'" class="t-caption">{{
-                  t(item.passkey ? 'walletBackup.passkey' : 'walletBackup.password')
+                  t(item.eternl ? 'walletImport.eternlSoftware' : item.passkey ? 'walletBackup.passkey' : 'walletBackup.password')
                 }}</span>
                 <span v-if="item.rebind && stage === 'pick'" class="t-caption">{{ t('walletImport.rebind') }}</span>
               </span>
             </label>
-            <button
-              v-if="pending && stage === 'pick' && item.reminderId"
-              type="button"
-              class="forget t-caption"
-              @click.prevent="forget(item)"
-            >
-              {{ t(removing === item.index ? 'reconnect.confirmForget' : 'reconnect.forget') }}
-            </button>
           </div>
         </div>
-        <GNote v-if="laterIds.size && stage === 'review'" tone="info" icon="mdi-clock-outline">{{
-          t('reconnect.reviewLater', { count: laterIds.size })
-        }}</GNote>
         <p v-if="available.length && (stage === 'pick' || ready.length)" class="t-body-sm">
           {{
             t(
@@ -146,7 +121,13 @@
         <div class="rows">
           <div class="restore-row chosen">
             <v-icon color="var(--g-accent)">{{
-              current.hardware ? 'mdi-usb' : current.passkey ? 'mdi-fingerprint' : 'mdi-lock-outline'
+              current.hardware
+                ? 'mdi-usb'
+                : current.eternl
+                  ? 'mdi-wallet-outline'
+                  : current.passkey
+                    ? 'mdi-fingerprint'
+                    : 'mdi-lock-outline'
             }}</v-icon>
             <div class="identity">
               <strong class="t-body">{{ current.name }}</strong>
@@ -158,7 +139,7 @@
           <GNote icon="mdi-shield-check-outline" class="mb-2">{{
             t('reconnect.safety', { device: current.hardware })
           }}</GNote>
-          <p class="t-caption mb-2">{{ t('reconnect.laterHint') }}</p>
+          <p class="t-caption mb-2">{{ t('reconnect.backHint') }}</p>
           <StepConnect
             :key="current.index + '-' + attempt"
             ref="connector"
@@ -172,6 +153,62 @@
             @interrupted="interrupted"
           />
         </template>
+        <template v-else-if="current.eternl">
+          <p class="t-body">{{ t('walletImport.eternlUnlock') }}</p>
+          <label class="field t-body-sm"
+            >{{ t('walletImport.eternlPassword') }}
+            <input
+              type="password"
+              ref="field"
+              :key="'eternl-' + current.index"
+              class="eternl-password"
+              autocomplete="off"
+              spellcheck="false"
+              @input="input"
+            />
+          </label>
+          <fieldset class="protect" :disabled="busy">
+            <legend class="t-body-sm">{{ t('walletImport.protectWith') }}</legend>
+            <label class="protect-choice t-body-sm"
+              ><input type="radio" value="password" v-model="protectKind" class="protect-password" />
+              {{ t('walletImport.protectPassword') }}</label
+            >
+            <label class="protect-choice t-body-sm"
+              ><input type="radio" value="passkey" v-model="protectKind" class="protect-passkey" />
+              {{ t('walletImport.protectPasskey') }}</label
+            >
+          </fieldset>
+          <template v-if="protectKind === 'password'">
+            <label class="field t-body-sm"
+              >{{ t('walletImport.newPassword') }}
+              <input
+                type="password"
+                ref="newField"
+                :key="'new-' + current.index"
+                class="eternl-new"
+                autocomplete="new-password"
+                spellcheck="false"
+                @input="input"
+              />
+            </label>
+            <label class="field t-body-sm"
+              >{{ t('walletImport.confirmNewPassword') }}
+              <input
+                type="password"
+                ref="confirmField"
+                :key="'confirm-' + current.index"
+                class="eternl-confirm"
+                autocomplete="new-password"
+                spellcheck="false"
+                @input="input"
+                @keydown.enter.prevent="advance"
+              />
+            </label>
+            <p class="t-caption">{{ t('walletImport.passwordRule') }}</p>
+          </template>
+          <p v-else class="t-caption">{{ t('walletImport.passkeyHint') }}</p>
+          <GNote tone="info" icon="mdi-information-outline">{{ t('walletImport.eternlNoPhrase') }}</GNote>
+        </template>
         <p v-else class="t-body">
           {{
             t(
@@ -183,7 +220,7 @@
             )
           }}
         </p>
-        <label v-if="!current.passkey && !current.hardware" class="field t-body-sm"
+        <label v-if="!current.passkey && !current.hardware && !current.eternl" class="field t-body-sm"
           >{{ t('walletImport.original') }}
           <input
             type="password"
@@ -210,14 +247,6 @@
           class="mt-4"
           >{{ t('walletImport.testnetHint') }}</GNote
         >
-        <GNote v-if="laterIds.size" role="status" tone="info" icon="mdi-clock-outline" class="mt-3">{{
-          t('reconnect.saved', { count: laterIds.size })
-        }}</GNote>
-        <ul v-if="laterIds.size" class="mt-3 px-5 t-body">
-          <li v-for="row in selected.filter(w => laterIds.has(w.index))" :key="row.index">
-            {{ row.name }} · {{ row.hardware }} · {{ row.network }}
-          </li>
-        </ul>
       </template>
       <GNote ref="alert" v-if="error" class="mt-3" icon="mdi-alert-circle-outline" role="alert" tone="error">{{
         t('walletImport.' + error)
@@ -228,14 +257,6 @@
         t(stage === 'file' ? 'common.cancel' : 'common.back')
       }}</GButton>
       <v-spacer />
-      <GButton
-        v-if="stage === 'verify' && current?.hardware"
-        class="restore-later"
-        tier="secondary"
-        :disabled="busy"
-        @click="later"
-        >{{ t('reconnect.later') }}</GButton
-      >
       <GButton tier="primary" class="restore-next" :disabled="disabled" :loading="busy" @click="advance">{{
         action
       }}</GButton>
@@ -243,7 +264,7 @@
   </BaseDialog>
 </template>
 <script setup lang="ts">
-import { watch, computed, ref, shallowRef, nextTick, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue';
+import { watch, computed, ref, shallowRef, nextTick, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { Network, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -252,16 +273,16 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { WALLET_BACKUP_LIMIT } from '@/shared/utils/walletBackup';
 import { getAllWallets } from '@/db/gero-db';
 import GeroStore from '@/stores/geroStore';
-import { forgetReminder, type DeviceRead } from './hardware';
+import type { DeviceRead } from './hardware';
 import networks from '@/utils/networks';
-import { beginPendingRestore, beginWalletRestore, type RestoreChoice } from './restore';
+import { beginWalletRestore, type EternlProtection, type RestoreChoice } from './restore';
+import { EternlUnlockError } from '../eternl/softwareSeal';
+import { isSetupSpendingPassword } from '@/shared/utils/spendingPasswordRule';
 
-const props = defineProps<{ pending?: boolean; eternl?: boolean }>();
+const props = defineProps<{ eternl?: boolean }>();
 const StepConnect = defineAsyncComponent(() => import('../components/WalletOnboarding/steps/StepConnect.vue'));
 const connector = ref<{ connect: () => Promise<void>; scanning?: boolean }>();
-const removing = ref<number>();
 const attempt = ref(0);
-const laterIds = ref(new Set<number>());
 type Stage = 'file' | 'pick' | 'verify' | 'review' | 'done';
 const emit = defineEmits<{ close: []; done: [] }>();
 const { t } = useTranslation();
@@ -270,7 +291,7 @@ function accountList(item: RestoreChoice) {
     .map(({ name, index }) => (name ? name + ' (#' + index + ')' : t('accounts.label', { index })))
     .join(', ');
 }
-const stage = ref<Stage>(props.pending ? 'pick' : 'file');
+const stage = ref<Stage>('file');
 const file = shallowRef<File>();
 const choices = shallowRef<RestoreChoice[]>([]);
 const ids = ref<number[]>([]);
@@ -279,7 +300,6 @@ const emptyReason = computed(() => {
   const rows = choices.value;
   if (rows.length && rows.every(item => item.issue === 'duplicate'))
     return rows.length === 1 ? 'walletImport.singleDuplicate' : 'walletImport.allDuplicates';
-  if (rows.length && rows.every(item => item.issue === 'softwareOnly')) return 'walletImport.noHardware';
   return 'walletImport.none';
 });
 const selected = computed(() =>
@@ -287,7 +307,7 @@ const selected = computed(() =>
     .filter(item => ids.value.includes(item.index))
     .sort((a, b) => Number(!!a.hardware) - Number(!!b.hardware))
 );
-const ready = computed(() => selected.value.filter(item => !laterIds.value.has(item.index)));
+const ready = selected;
 const position = ref(0);
 const current = computed(() => selected.value[position.value]);
 const deviceNetwork = computed(() =>
@@ -300,25 +320,27 @@ watch(error, value => {
   if (value) void nextTick(() => alert.value?.$el?.scrollIntoView?.({ block: 'nearest' }));
 });
 const field = ref<HTMLInputElement>();
+// An Eternl software wallet: how Gero protects it, and its new password fields (values are
+// read from the inputs when needed, never kept in reactive state).
+const protectKind = ref<EternlProtection['kind']>('password');
+const newField = ref<HTMLInputElement>();
+const confirmField = ref<HTMLInputElement>();
+const eternlReady = ref(false);
+watch(protectKind, () => input());
 const panel = ref<{ $el: HTMLElement }>();
 const filled = ref(false);
 const controller = new AbortController();
 const { signal } = controller;
 let session: Awaited<ReturnType<typeof beginWalletRestore>> | undefined;
 const checked = new Set<number>();
-const subtitle = computed(() => {
-  if (stage.value === 'done' && !ready.value.length) return 'reconnect.onlySaved';
-  if (stage.value === 'review' && laterIds.value.size) return 'reconnect.review';
-  return 'walletImport.' + stage.value;
-});
+const subtitle = computed(() => 'walletImport.' + stage.value);
 const action = computed(() => {
   if (stage.value === 'done') return t('common.done');
   if (stage.value === 'review' && error.value) return t('walletImport.retry');
-  if (stage.value === 'review' && !ready.value.length) return t('reconnect.onlyLater', { count: laterIds.value.size });
+  if (stage.value === 'verify' && current.value?.eternl)
+    return t(protectKind.value === 'passkey' ? 'walletImport.eternlImportPasskey' : 'walletImport.eternlImport');
   if (stage.value === 'verify' && current.value?.hardware === WalletType.Keystone)
     return t(connector.value?.scanning ? 'reconnect.scanWaiting' : 'reconnect.scan');
-  if (stage.value === 'review' && laterIds.value.size)
-    return t('reconnect.save', { now: ready.value.length, later: laterIds.value.size });
   if (stage.value === 'verify' && current.value?.hardware)
     return t('reconnect.connect', { device: current.value.hardware });
   if (stage.value === 'review') return t('walletImport.save', { count: selected.value.length });
@@ -334,15 +356,22 @@ const disabled = computed(
     (stage.value === 'verify' &&
       (current.value?.hardware
         ? !connector.value || !!connector.value.scanning
-        : !current.value?.passkey && !filled.value))
+        : current.value?.eternl
+          ? !eternlReady.value
+          : !current.value?.passkey && !filled.value))
 );
 
 function clearField() {
-  if (field.value) field.value.value = '';
+  for (const box of [field.value, newField.value, confirmField.value]) if (box) box.value = '';
   filled.value = false;
+  eternlReady.value = false;
 }
 function input() {
   filled.value = !!field.value?.value;
+  const next = newField.value?.value ?? '';
+  eternlReady.value =
+    filled.value &&
+    (protectKind.value === 'passkey' || (isSetupSpendingPassword(next) && next === confirmField.value?.value));
   if (stage.value === 'verify' || file.value) error.value = '';
 }
 function chooseFile(event: Event) {
@@ -390,48 +419,6 @@ function move(next: Stage) {
     });
   });
 }
-async function loadPending() {
-  busy.value = true;
-  try {
-    session = await beginPendingRestore(signal, t('walletImport.fallback'));
-    signal.throwIfAborted();
-    choices.value = session.choices;
-    ids.value = available.value.map(w => w.index);
-    checked.clear();
-    laterIds.value.clear();
-    move('pick');
-  } catch {
-    if (!signal.aborted) error.value = 'openFailed';
-  } finally {
-    busy.value = false;
-  }
-}
-onMounted(() => {
-  if (props.pending) void loadPending();
-});
-async function forget(item: RestoreChoice) {
-  if (!item.reminderId || busy.value) return;
-  if (removing.value !== item.index) {
-    removing.value = item.index;
-    return;
-  }
-  removing.value = undefined;
-  busy.value = true;
-  try {
-    await forgetReminder(item.reminderId);
-    await loadPending();
-  } catch {
-    error.value = 'saveFailed';
-    busy.value = false;
-  }
-}
-function later() {
-  if (!session || !current.value?.hardware || busy.value) return;
-  session.later(current.value.index);
-  checked.add(current.value.index);
-  laterIds.value.add(current.value.index);
-  nextCheck();
-}
 function interrupted() {
   if (!signal.aborted && stage.value === 'verify') {
     error.value = 'deviceCancelled';
@@ -456,10 +443,7 @@ function connected(read: DeviceRead) {
 }
 function back() {
   if (busy.value) return;
-  if (stage.value === 'file' || (props.pending && stage.value === 'pick')) return close();
-  removing.value = undefined;
-  for (const index of laterIds.value) checked.delete(index);
-  laterIds.value.clear();
+  if (stage.value === 'file') return close();
   if (stage.value === 'pick') {
     session = undefined;
     choices.value = [];
@@ -473,10 +457,19 @@ function nextCheck() {
   move(position.value < 0 ? 'review' : 'verify');
 }
 
+/** The message for an Eternl software wallet that was not imported. Never the error's own text. */
+function eternlFailure(failure: unknown): string {
+  if (failure instanceof EternlUnlockError) return failure.reason === 'password' ? 'eternlWrongPassword' : 'eternlMismatch';
+  const name = failure instanceof Error ? failure.name : '';
+  if (name === 'PrfUnsupportedError') return 'passkeyUnsupported';
+  // The registration helper answers a dismissed prompt with PasskeyCancelledError.
+  if (name === 'PasskeyCancelledError' || name === 'NotAllowedError' || name === 'AbortError') return 'passkeyNotCreated';
+  return 'verifyFailed';
+}
+
 async function advance() {
   if (disabled.value || signal.aborted) return;
   if (stage.value === 'done') return emit('done');
-  removing.value = undefined;
   busy.value = true;
   error.value = '';
   try {
@@ -498,6 +491,20 @@ async function advance() {
         await connector.value?.connect();
         return;
       }
+      if (current.value.eternl) {
+        const index = current.value.index;
+        const protection: EternlProtection =
+          protectKind.value === 'passkey'
+            ? { kind: 'passkey' }
+            : { kind: 'password', password: newField.value?.value ?? '' };
+        const importing = session.importEternl(index, field.value?.value ?? '', protection);
+        clearField();
+        await importing;
+        signal.throwIfAborted();
+        checked.add(index);
+        nextCheck();
+        return;
+      }
       const index = current.value.index;
       const verification = session.verify(index, field.value?.value ?? '');
       clearField();
@@ -517,7 +524,7 @@ async function advance() {
         error.value = 'refresh';
       }
     }
-  } catch {
+  } catch (failure) {
     clearField();
     if (!signal.aborted)
       error.value =
@@ -526,6 +533,8 @@ async function advance() {
           : stage.value === 'verify'
             ? current.value?.hardware
               ? 'deviceCancelled'
+              : current.value?.eternl
+                ? eternlFailure(failure)
               : current.value?.passkey
                 ? // The prompt pins this wallet's own credential, so a failure means it was not
                   // reachable from this browser (or was cancelled): say where it can be, and the way out.
@@ -538,11 +547,6 @@ async function advance() {
 }
 </script>
 <style scoped>
-.forget {
-  color: var(--g-accent);
-  text-decoration: underline;
-  margin-inline-start: auto;
-}
 .restore-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -563,6 +567,20 @@ async function advance() {
   color: var(--g-text-0);
   text-align: start;
   overflow-wrap: anywhere;
+}
+.protect {
+  border: 0;
+  margin: var(--g-s-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+}
+.protect-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  cursor: pointer;
 }
 .field {
   display: block;

@@ -1,40 +1,24 @@
 <template>
   <div class="step-start">
     <div class="step-scroll">
-    <!-- File and reminder flows use the network recorded with each account. -->
-    <button v-if="!walletStore.isLocked && pendingCount" type="button"
-      class="method-card glass-tier resume-hardware mb-3" @click="openArchive(true)">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-clock-outline</v-icon></span>
-      <span class="method-card__text">
-        <!-- Hardware recovery ships as beta in 2.8.3: no device run was done before release. -->
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.resume') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
-        <span class="method-card__desc t-body-sm">{{ $t('reconnect.pending', { count: pendingCount }) }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">mdi-chevron-right</v-icon>
-    </button>
-    <button v-if="!walletStore.isLocked" type="button" class="method-card glass-tier gero-archive mb-3"
-       :class="{ 'method-card--active': selectedMethod === 'archive' }"
-      :aria-pressed="selectedMethod === 'archive'" @click="selectedMethod = 'archive'">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-file-lock-outline</v-icon></span>
-      <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('walletImport.gero') }}</span>
-        <span class="method-card__desc t-body-sm">{{ $t('walletImport.fromFile') }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">{{ selectedMethod === 'archive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
-    </button>
-    <button v-if="!walletStore.isLocked" type="button" class="method-card glass-tier eternl-hardware mb-3"
-      :class="{ 'method-card--active': selectedMethod === 'hardwareArchive' }"
-      :aria-pressed="selectedMethod === 'hardwareArchive'" @click="selectedMethod = 'hardwareArchive'">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-usb</v-icon></span>
-      <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.eternl') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
-        <span class="method-card__desc t-body-sm">{{ $t('reconnect.eternlSub') }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">{{ selectedMethod === 'hardwareArchive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
-    </button>
+    <!-- Imports add every wallet in the file on the network recorded with it, whatever is chosen
+         below, so they sit apart from the chain and method choice as one compact row. -->
+    <div v-if="!walletStore.isLocked" class="import-row mb-3">
+      <span class="t-label">{{ $t('walletImport.importRow') }}</span>
+      <div class="import-row__actions">
+        <GButton tier="tertiary" compact class="gero-archive" @click="openArchive(false)">
+          <v-icon start size="18" aria-hidden="true">mdi-file-lock-outline</v-icon>{{ $t('walletImport.fromGero') }}
+        </GButton>
+        <!-- Import from other wallets ships behind isEternlImportEnabled (off until the flag service says true). -->
+        <GButton v-if="eternlImportVisible" tier="tertiary" compact class="other-wallets" @click="openSources">
+          <v-icon start size="18" aria-hidden="true">mdi-swap-horizontal</v-icon>{{ $t('walletImport.fromOther') }}
+        </GButton>
+      </div>
+    </div>
     <p v-if="interrupted" class="t-body-sm mb-3" role="status">{{ $t('walletImport.interrupted') }}</p>
-    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked" :pending="resume"
-      :eternl="!resume && selectedMethod === 'hardwareArchive'" @close="closeArchive"
+    <ImportSourceDialog v-if="showSources && !walletStore.isLocked" @close="showSources = false" @choose="openArchive(true)" />
+    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked"
+      :eternl="archiveFromEternl" @close="closeArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
     <NetworkSelector :network="localNetwork" :dev-mode="devMode" @change="onNetworkChange" />
@@ -173,32 +157,29 @@ const METHOD_STEP: Partial<Record<Method, 'create_started' | 'restore_started' |
 };
 
 const WalletRestoreDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/WalletRestoreDialog.vue'));
+const ImportSourceDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/ImportSourceDialog.vue'));
 const showArchive = ref(false);
-const resume = ref(false);
-const pendingCount = ref(0);
-async function refreshReminders() {
-  pendingCount.value = 0;
-  if (walletStore.isLocked || typeof indexedDB === 'undefined') return;
-  try {
-    const { pendingHardware } = await import('@/modules/welcome/backup/hardware');
-    const entries = await pendingHardware();
-    if (!walletStore.isLocked) pendingCount.value = entries.length;
-  } catch {
-    // A failed reminder lookup must not disable onboarding or other imports.
-    pendingCount.value = 0;
-  }
+const showSources = ref(false);
+const archiveFromEternl = ref(false);
+const eternlImportVisible = computed(() => featureFlagsStore.isEternlImportEnabled());
+watch(eternlImportVisible, visible => {
+  if (!visible) showSources.value = false;
+});
+function openSources() {
+  if (walletStore.isLocked || !eternlImportVisible.value) return;
+  showSources.value = true;
 }
-watch(() => walletStore.isLocked, refreshReminders, { immediate: true });
-function openArchive(pending: boolean) {
-  if (walletStore.isLocked) return;
+/** Opens the import of a Gero backup, or (`eternl`) of an Eternl backup chosen under "From another wallet". */
+function openArchive(eternl: boolean) {
+  if (walletStore.isLocked || (eternl && !eternlImportVisible.value)) return;
   sessionStorage.removeItem(interruptionKey);
   interrupted.value = false;
-  resume.value = pending;
+  showSources.value = false;
+  archiveFromEternl.value = eternl;
   showArchive.value = true;
 }
 function closeArchive() {
   showArchive.value = false;
-  void refreshReminders();
 }
 // Retain only the notice across a lock redirect, never a file or wallet identifier.
 const interruptionKey = 'gero.archiveInterrupted';
@@ -209,6 +190,7 @@ watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
     sessionStorage.setItem(interruptionKey, '1');
   }
   showArchive.value = false;
+  showSources.value = false;
 }, { flush: 'sync' });
 const props = defineProps<{ network: NetworkInfo; devMode?: boolean; allowEternlPreview?: boolean; importOnly?: boolean }>();
 const emit = defineEmits<{
@@ -223,7 +205,7 @@ const localNetwork = ref<NetworkInfo>(props.network);
 // wallet in the left list flows back down as a new prop).
 watch(() => props.network, (n) => { localNetwork.value = n; });
 
-const selectedMethod = ref<Method | 'eternl' | 'archive' | 'hardwareArchive' | null>(null);
+const selectedMethod = ref<Method | 'eternl' | null>(null);
 watch(() => props.allowEternlPreview, allowed => {
   if (!allowed && selectedMethod.value === 'eternl') selectedMethod.value = null;
 });
@@ -269,10 +251,6 @@ const onNetworkChange = (n: NetworkInfo): void => {
 };
 
 const onContinue = (): void => {
-  if (selectedMethod.value === 'archive' || selectedMethod.value === 'hardwareArchive') {
-    openArchive(false);
-    return;
-  }
   if (selectedMethod.value === 'eternl') {
     if (props.allowEternlPreview) emit('preview-eternl');
     return;
@@ -360,6 +338,17 @@ const onWatchSubmit = async (): Promise<void> => {
   border-top: 1px solid var(--g-hairline-1);
 }
 
+.import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-1) var(--g-s-3);
+}
+.import-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+}
 .method-list {
   display: flex;
   flex-direction: column;
@@ -426,11 +415,6 @@ const onWatchSubmit = async (): Promise<void> => {
 }
 
 /* "Beta" beside a card's title: quiet, and its own element so no translation is joined. */
-.method-card__beta {
-  margin-left: var(--g-s-2);
-  color: var(--g-text-2);
-}
-
 .method-card__desc {
   margin-top: 2px;
   line-height: 1.35;

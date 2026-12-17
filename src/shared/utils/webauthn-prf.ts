@@ -31,6 +31,14 @@ export class PrfUnsupportedError extends Error {
   }
 }
 
+/** The user dismissed the browser's passkey creation prompt. The message keeps the word callers match. */
+export class PasskeyCancelledError extends Error {
+  constructor(message = 'PassKey registration was cancelled') {
+    super(message);
+    this.name = 'PasskeyCancelledError';
+  }
+}
+
 /**
  * WebAuthn PRF (Pseudo-Random Function) Extension Utilities
  *
@@ -379,10 +387,10 @@ export async function evaluatePrfForWallet(
     debugLog('[PRF] ✅ PRF evaluation successful (32 bytes)');
     return takePrfOutput(prfResults.results.first);
   } catch (error) {
-    // User cancelled
+    // User cancelled: typed, with the message callers match on.
     if ((error as Error).name === 'NotAllowedError' || (error as Error).name === 'AbortError') {
       debugLog('[PRF] User cancelled PRF evaluation');
-      throw new Error('PassKey authentication was cancelled');
+      throw new PasskeyCancelledError('PassKey authentication was cancelled');
     }
 
     // Other errors
@@ -442,8 +450,14 @@ export async function registerWebAuthnCredentialWithPrf(
         name: 'Gero Dashboard',
         id: window.location.hostname
       },
+      // A random user handle, never the wallet id. Platform authenticators (Windows Hello, Google
+      // Password Manager) are shared by every Chrome profile on the machine or account, and they
+      // REPLACE a stored passkey with the same RP and user handle. Wallet ids start at 1 in every
+      // profile, so a wallet-id handle let a new passkey wallet in one profile evict another
+      // profile's passkey. Nothing reads the handle back; the PRF input below stays bound to the
+      // wallet id.
       user: {
-        id: new TextEncoder().encode(walletId),
+        id: crypto.getRandomValues(new Uint8Array(32)),
         name: walletName,
         displayName: walletName
       },
@@ -529,7 +543,7 @@ export async function registerWebAuthnCredentialWithPrf(
 
     // User cancelled the passkey prompt — not an error condition.
     if (err.name === 'NotAllowedError') {
-      throw new Error('PassKey registration was cancelled');
+      throw new PasskeyCancelledError();
     }
 
     // Browser/authenticator can't create a PRF PassKey (e.g. Brave, or an older
