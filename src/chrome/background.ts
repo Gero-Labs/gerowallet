@@ -458,7 +458,7 @@ async function showUpdateNotification(): Promise<void> {
     title: String(i18n.t('common.extensionUpdatedTitle', locale)),
     message: String(i18n.t('common.extensionUpdatedMessage', locale, { version: currentVersion })),
     iconUrl: chrome.runtime.getURL('public/logo128.png'),
-    imageUrl: chrome.runtime.getURL('public/v2.8.3.png'),
+    imageUrl: chrome.runtime.getURL('public/v2.8.4.png'),
   });
 }
 
