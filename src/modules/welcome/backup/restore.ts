@@ -11,6 +11,11 @@ import { id, type Issue, type Entry } from '@/shared/utils/walletArchive';
 import { networkAvailable } from '@/shared/utils/walletAvailability';
 import { runArchiveTask } from '@/shared/utils/archiveTask';
 import { verifyRestoreAccounts } from './verifyAccounts';
+import { checkEternlRoot, passwordSeal, sealEternlRoot } from '../eternl/softwareSeal';
+import { isSetupSpendingPassword } from '@/shared/utils/spendingPasswordRule';
+
+/** How an Eternl software wallet is protected in Gero: a new spending password or a new PassKey. */
+export type EternlProtection = { kind: 'password'; password: string } | { kind: 'passkey' };
 
 function check(value: unknown): asserts value {
   if (!value) throw new Error('Invalid wallet archive or selection');
@@ -29,6 +34,8 @@ export interface RestoreChoice {
   hardware?: string;
   derivation?: number;
   expectedRoot?: string;
+  /** An Eternl software wallet: unlocked with its Eternl spending password, then protected anew. */
+  eternl?: boolean;
 }
 
 function conflict(rows: Wallet[], existing: Wallet[], databases: Set<string>): Issue | undefined {
@@ -160,7 +167,6 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     const root = rows[0];
     const hardware = issue === 'hardware' && isHardwareWallet(root);
     if (hardware) issue = undefined;
-    if (issue === 'softwareOnly' && findDuplicateWallet(root, existing)) issue = 'duplicate';
     issue ??= conflict(rows, existing, databases);
     if (hardware && !issue) {
       if (rows.some(row => findDuplicateWallet(row, seenDevices))) issue = 'repeated';
@@ -179,6 +185,7 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
       index,
       issue,
       ...(hardware ? { hardware: root.type, derivation: root.trezorDerivationType, expectedRoot: root.publicKey } : {}),
+      ...(entries[index].eternl ? { eternl: true } : {}),
       name: root.name || fallback + ' ' + (index + 1),
       chain: root.chain,
       network: root.network,
@@ -191,6 +198,17 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     };
   });
   const verified = new Map<number, Wallet[]>();
+  // A PassKey made for an Eternl wallet binds its PRF input to the wallet id, so the id is
+  // chosen before the PassKey exists and kept for that wallet (archivePasskeys keeps it free).
+  const passkeyIds = new Map<number, number>();
+  const reserveId = () => {
+    do {
+      next++;
+    } while (reserved.has(next) || databases.has('wallet-' + next));
+    reserved.add(next);
+    archivePasskeys.add(next);
+    return id(next);
+  };
   const hardware = new Set(choices.filter(c => c.hardware && !c.issue).map(c => c.index));
   const allowed = new Set(choices.filter(w => !w.issue).map(w => w.index));
   let committing = false;
@@ -204,7 +222,7 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
     },
     async verify(index: number, originalPassword: string) {
       signal.throwIfAborted();
-      check(allowed.has(index) && !hardware.has(index) && !committing);
+      check(allowed.has(index) && !hardware.has(index) && !entries[index].eternl && !committing);
       const rows = entries[index].rows;
       const result =
         rows[0].encryptionMethod === 'password'
@@ -224,6 +242,61 @@ async function prepareRestore(entries: Entry[], signal: AbortSignal, fallback: s
           ...(i === 0 && learned ? { webAuthnTransports: learned } : {}),
         }))
       );
+    },
+    /**
+     * Import an Eternl software wallet: its Eternl spending password opens the root key, which
+     * must derive every account the backup lists, and the key is sealed under `protection`.
+     * Throws `EternlUnlockError` for a wrong password or a key that does not match.
+     */
+    async importEternl(index: number, eternlPassword: string, protection: EternlProtection) {
+      signal.throwIfAborted();
+      const { rows, eternl } = entries[index];
+      check(eternl && allowed.has(index) && !committing);
+      const accounts = rows.map(row => ({ index: row.accountIndex!, publicKey: row.publicKey! }));
+      if (protection.kind === 'password') {
+        check(isSetupSpendingPassword(protection.password));
+        const encryptedPrivateKey = await sealEternlRoot(eternl, accounts, eternlPassword, passwordSeal(protection.password));
+        signal.throwIfAborted();
+        verified.set(
+          index,
+          rows.map((row, i) => ({ ...row, encryptionMethod: 'password', ...(i === 0 ? { encryptedPrivateKey } : {}) }))
+        );
+        return;
+      }
+      // Check the Eternl password before the PassKey prompt: a wrong one leaves no unused PassKey.
+      await checkEternlRoot(eternl, accounts, eternlPassword);
+      signal.throwIfAborted();
+      const walletId = passkeyIds.get(index) ?? reserveId();
+      passkeyIds.set(index, walletId);
+      const prf = await import('@/shared/utils/webauthn-prf');
+      const { credentialId, prfEnabled, prfOutput, transports } = await prf.registerWebAuthnCredentialWithPrf(
+        String(walletId),
+        rows[0].name
+      );
+      if (!prfEnabled) throw new prf.PrfUnsupportedError();
+      const output = prfOutput ?? (await prf.evaluatePrfForWallet(credentialId, String(walletId), transports ?? undefined));
+      try {
+        const seal = await prf.preparePrivateKeyEncryption(credentialId, String(walletId), output);
+        const prfEncryptedPrivateKey = await sealEternlRoot(eternl, accounts, eternlPassword, seal);
+        signal.throwIfAborted();
+        verified.set(
+          index,
+          rows.map((row, i) => ({
+            ...row,
+            encryptionMethod: 'prf',
+            ...(i === 0
+              ? {
+                  id: walletId,
+                  prfEncryptedPrivateKey,
+                  webAuthnCredentialId: credentialId,
+                  ...(transports?.length ? { webAuthnTransports: transports } : {}),
+                }
+              : {}),
+          }))
+        );
+      } finally {
+        new Uint8Array(output).fill(0);
+      }
     },
     async save(indices: number[]) {
       signal.throwIfAborted();

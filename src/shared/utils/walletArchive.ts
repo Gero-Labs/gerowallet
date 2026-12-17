@@ -101,11 +101,11 @@ export type Issue =
   | 'unavailable'
   | 'extraLock'
   | 'hardware'
-  | 'softwareOnly'
   | 'watch'
   | 'google'
   | 'reference';
-export type Entry = { rows: Wallet[]; issue?: Issue };
+/** `eternl`: an Eternl software wallet's root key, still under its Eternl spending password. */
+export type Entry = { rows: Wallet[]; issue?: Issue; eternl?: { rootPublic: string; protectedRoot: string } };
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject {
   check(value && typeof value === 'object' && !Array.isArray(value));

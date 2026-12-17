@@ -91,7 +91,7 @@
                   {{ t(stage === 'review' ? 'reconnect.matched' : 'reconnect.device', { device: item.hardware }) }}
                 </span>
                 <span v-else-if="stage === 'pick'" class="t-caption">{{
-                  t(item.passkey ? 'walletBackup.passkey' : 'walletBackup.password')
+                  t(item.eternl ? 'walletImport.eternlSoftware' : item.passkey ? 'walletBackup.passkey' : 'walletBackup.password')
                 }}</span>
                 <span v-if="item.rebind && stage === 'pick'" class="t-caption">{{ t('walletImport.rebind') }}</span>
               </span>
@@ -121,7 +121,13 @@
         <div class="rows">
           <div class="restore-row chosen">
             <v-icon color="var(--g-accent)">{{
-              current.hardware ? 'mdi-usb' : current.passkey ? 'mdi-fingerprint' : 'mdi-lock-outline'
+              current.hardware
+                ? 'mdi-usb'
+                : current.eternl
+                  ? 'mdi-wallet-outline'
+                  : current.passkey
+                    ? 'mdi-fingerprint'
+                    : 'mdi-lock-outline'
             }}</v-icon>
             <div class="identity">
               <strong class="t-body">{{ current.name }}</strong>
@@ -147,6 +153,62 @@
             @interrupted="interrupted"
           />
         </template>
+        <template v-else-if="current.eternl">
+          <p class="t-body">{{ t('walletImport.eternlUnlock') }}</p>
+          <label class="field t-body-sm"
+            >{{ t('walletImport.eternlPassword') }}
+            <input
+              type="password"
+              ref="field"
+              :key="'eternl-' + current.index"
+              class="eternl-password"
+              autocomplete="off"
+              spellcheck="false"
+              @input="input"
+            />
+          </label>
+          <fieldset class="protect" :disabled="busy">
+            <legend class="t-body-sm">{{ t('walletImport.protectWith') }}</legend>
+            <label class="protect-choice t-body-sm"
+              ><input type="radio" value="password" v-model="protectKind" class="protect-password" />
+              {{ t('walletImport.protectPassword') }}</label
+            >
+            <label class="protect-choice t-body-sm"
+              ><input type="radio" value="passkey" v-model="protectKind" class="protect-passkey" />
+              {{ t('walletImport.protectPasskey') }}</label
+            >
+          </fieldset>
+          <template v-if="protectKind === 'password'">
+            <label class="field t-body-sm"
+              >{{ t('walletImport.newPassword') }}
+              <input
+                type="password"
+                ref="newField"
+                :key="'new-' + current.index"
+                class="eternl-new"
+                autocomplete="new-password"
+                spellcheck="false"
+                @input="input"
+              />
+            </label>
+            <label class="field t-body-sm"
+              >{{ t('walletImport.confirmNewPassword') }}
+              <input
+                type="password"
+                ref="confirmField"
+                :key="'confirm-' + current.index"
+                class="eternl-confirm"
+                autocomplete="new-password"
+                spellcheck="false"
+                @input="input"
+                @keydown.enter.prevent="advance"
+              />
+            </label>
+            <p class="t-caption">{{ t('walletImport.passwordRule') }}</p>
+          </template>
+          <p v-else class="t-caption">{{ t('walletImport.passkeyHint') }}</p>
+          <GNote tone="info" icon="mdi-information-outline">{{ t('walletImport.eternlNoPhrase') }}</GNote>
+        </template>
         <p v-else class="t-body">
           {{
             t(
@@ -158,7 +220,7 @@
             )
           }}
         </p>
-        <label v-if="!current.passkey && !current.hardware" class="field t-body-sm"
+        <label v-if="!current.passkey && !current.hardware && !current.eternl" class="field t-body-sm"
           >{{ t('walletImport.original') }}
           <input
             type="password"
@@ -213,7 +275,9 @@ import { getAllWallets } from '@/db/gero-db';
 import GeroStore from '@/stores/geroStore';
 import type { DeviceRead } from './hardware';
 import networks from '@/utils/networks';
-import { beginWalletRestore, type RestoreChoice } from './restore';
+import { beginWalletRestore, type EternlProtection, type RestoreChoice } from './restore';
+import { EternlUnlockError } from '../eternl/softwareSeal';
+import { isSetupSpendingPassword } from '@/shared/utils/spendingPasswordRule';
 
 const props = defineProps<{ eternl?: boolean }>();
 const StepConnect = defineAsyncComponent(() => import('../components/WalletOnboarding/steps/StepConnect.vue'));
@@ -236,7 +300,6 @@ const emptyReason = computed(() => {
   const rows = choices.value;
   if (rows.length && rows.every(item => item.issue === 'duplicate'))
     return rows.length === 1 ? 'walletImport.singleDuplicate' : 'walletImport.allDuplicates';
-  if (rows.length && rows.every(item => item.issue === 'softwareOnly')) return 'walletImport.noHardware';
   return 'walletImport.none';
 });
 const selected = computed(() =>
@@ -257,6 +320,13 @@ watch(error, value => {
   if (value) void nextTick(() => alert.value?.$el?.scrollIntoView?.({ block: 'nearest' }));
 });
 const field = ref<HTMLInputElement>();
+// An Eternl software wallet: how Gero protects it, and its new password fields (values are
+// read from the inputs when needed, never kept in reactive state).
+const protectKind = ref<EternlProtection['kind']>('password');
+const newField = ref<HTMLInputElement>();
+const confirmField = ref<HTMLInputElement>();
+const eternlReady = ref(false);
+watch(protectKind, () => input());
 const panel = ref<{ $el: HTMLElement }>();
 const filled = ref(false);
 const controller = new AbortController();
@@ -267,6 +337,8 @@ const subtitle = computed(() => 'walletImport.' + stage.value);
 const action = computed(() => {
   if (stage.value === 'done') return t('common.done');
   if (stage.value === 'review' && error.value) return t('walletImport.retry');
+  if (stage.value === 'verify' && current.value?.eternl)
+    return t(protectKind.value === 'passkey' ? 'walletImport.eternlImportPasskey' : 'walletImport.eternlImport');
   if (stage.value === 'verify' && current.value?.hardware === WalletType.Keystone)
     return t(connector.value?.scanning ? 'reconnect.scanWaiting' : 'reconnect.scan');
   if (stage.value === 'verify' && current.value?.hardware)
@@ -284,15 +356,22 @@ const disabled = computed(
     (stage.value === 'verify' &&
       (current.value?.hardware
         ? !connector.value || !!connector.value.scanning
-        : !current.value?.passkey && !filled.value))
+        : current.value?.eternl
+          ? !eternlReady.value
+          : !current.value?.passkey && !filled.value))
 );
 
 function clearField() {
-  if (field.value) field.value.value = '';
+  for (const box of [field.value, newField.value, confirmField.value]) if (box) box.value = '';
   filled.value = false;
+  eternlReady.value = false;
 }
 function input() {
   filled.value = !!field.value?.value;
+  const next = newField.value?.value ?? '';
+  eternlReady.value =
+    filled.value &&
+    (protectKind.value === 'passkey' || (isSetupSpendingPassword(next) && next === confirmField.value?.value));
   if (stage.value === 'verify' || file.value) error.value = '';
 }
 function chooseFile(event: Event) {
@@ -378,6 +457,15 @@ function nextCheck() {
   move(position.value < 0 ? 'review' : 'verify');
 }
 
+/** The message for an Eternl software wallet that was not imported. Never the error's own text. */
+function eternlFailure(failure: unknown): string {
+  if (failure instanceof EternlUnlockError) return failure.reason === 'password' ? 'eternlWrongPassword' : 'eternlMismatch';
+  const name = failure instanceof Error ? failure.name : '';
+  if (name === 'PrfUnsupportedError') return 'passkeyUnsupported';
+  if (name === 'NotAllowedError' || name === 'AbortError') return 'passkeyNotCreated';
+  return 'verifyFailed';
+}
+
 async function advance() {
   if (disabled.value || signal.aborted) return;
   if (stage.value === 'done') return emit('done');
@@ -402,6 +490,20 @@ async function advance() {
         await connector.value?.connect();
         return;
       }
+      if (current.value.eternl) {
+        const index = current.value.index;
+        const protection: EternlProtection =
+          protectKind.value === 'passkey'
+            ? { kind: 'passkey' }
+            : { kind: 'password', password: newField.value?.value ?? '' };
+        const importing = session.importEternl(index, field.value?.value ?? '', protection);
+        clearField();
+        await importing;
+        signal.throwIfAborted();
+        checked.add(index);
+        nextCheck();
+        return;
+      }
       const index = current.value.index;
       const verification = session.verify(index, field.value?.value ?? '');
       clearField();
@@ -421,7 +523,7 @@ async function advance() {
         error.value = 'refresh';
       }
     }
-  } catch {
+  } catch (failure) {
     clearField();
     if (!signal.aborted)
       error.value =
@@ -430,6 +532,8 @@ async function advance() {
           : stage.value === 'verify'
             ? current.value?.hardware
               ? 'deviceCancelled'
+              : current.value?.eternl
+                ? eternlFailure(failure)
               : current.value?.passkey
                 ? // The prompt pins this wallet's own credential, so a failure means it was not
                   // reachable from this browser (or was cancelled): say where it can be, and the way out.
@@ -462,6 +566,20 @@ async function advance() {
   color: var(--g-text-0);
   text-align: start;
   overflow-wrap: anywhere;
+}
+.protect {
+  border: 0;
+  margin: var(--g-s-3) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-2);
+}
+.protect-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  cursor: pointer;
 }
 .field {
   display: block;

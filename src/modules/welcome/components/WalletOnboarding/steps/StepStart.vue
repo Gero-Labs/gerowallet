@@ -16,7 +16,7 @@
     <button v-if="!walletStore.isLocked && eternlImportVisible" type="button" class="method-card glass-tier eternl-hardware mb-3"
       :class="{ 'method-card--active': selectedMethod === 'hardwareArchive' }"
       :aria-pressed="selectedMethod === 'hardwareArchive'" @click="selectedMethod = 'hardwareArchive'">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-usb</v-icon></span>
+      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-import</v-icon></span>
       <span class="method-card__text">
         <span class="method-card__title t-body-lg">{{ $t('reconnect.eternl') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
         <span class="method-card__desc t-body-sm">{{ $t('reconnect.eternlSub') }}</span>
