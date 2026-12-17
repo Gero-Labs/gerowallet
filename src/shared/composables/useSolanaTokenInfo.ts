@@ -123,6 +123,8 @@ async function read(): Promise<void> {
       writeLastKnown('solanaTokenInfo', current.address, next, lastReadAt);
     }
   } catch {
+    // A failure for the account the user has left says nothing about the one now shown.
+    if (account()?.key !== current.key) return;
     retryMs = Math.min(retryMs ? retryMs * 2 : RETRY_FIRST_MS, RETRY_MAX_MS);
     nextAllowedAt = Date.now() + retryMs;
   } finally {
@@ -134,27 +136,44 @@ function visible(): boolean {
   return typeof document === 'undefined' || document.visibilityState !== 'hidden';
 }
 
+/** Never sooner than this, whatever the clock says: a timer must not spin. */
+const SCHEDULE_MIN_MS = 1000;
+
+/**
+ * Arms the next read. No timer without a Mainnet Solana account or while the page is hidden: the
+ * account watcher and `visibilitychange` start it again (through `readIfDue`), so nothing re-arms
+ * at 0 ms on Devnet or in a background tab.
+ */
 function schedule(): void {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (consumers === 0) return;
+  if (consumers === 0 || !useAccount() || !visible()) return;
   const now = Date.now();
-  const due = Math.max(lastReadAt + SOLANA_TOKEN_INFO_POLL_MS, nextAllowedAt, now);
+  const due = Math.max(lastReadAt + SOLANA_TOKEN_INFO_POLL_MS, nextAllowedAt, now + SCHEDULE_MIN_MS);
   timer = setTimeout(() => {
     timer = null;
-    void (visible() ? read() : Promise.resolve()).then(schedule);
+    void read().then(schedule);
   }, due - now);
 }
 
-/** Reads now when a held mint has no answer yet, or the last read is due. */
+/**
+ * Reads now when a held mint has no answer yet, or the last read is due. A mint the route never
+ * answers (it is not deployed, or keeps failing) stays "missing", but `read()` still waits for the
+ * backoff (`nextAllowedAt`), so a missing mint never makes it ask more often than that.
+ */
 function readIfDue(): void {
-  if (!useAccount()) return;
+  if (!useAccount()) {
+    schedule();
+    return;
+  }
   const missing = wantedMints().some((mint) => !(mint in info.value));
   if ((missing || Date.now() - lastReadAt >= SOLANA_TOKEN_INFO_POLL_MS) && visible()) void read().then(schedule);
+  else schedule();
 }
 
 function onVisibility(): void {
   if (visible()) readIfDue();
+  else schedule();
 }
 
 export function useSolanaTokenInfo() {

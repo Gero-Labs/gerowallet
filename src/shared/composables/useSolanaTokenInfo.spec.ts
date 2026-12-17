@@ -46,6 +46,11 @@ const getTokenInfo = vi.fn(async (mints: string[]) => {
   return mints.map((m) => (m in answers ? answers[m] : null));
 });
 
+function hidden(value: boolean) {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (value ? 'hidden' : 'visible') });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
 function use() {
   const scope = Vue.effectScope();
   const result = scope.run(() => useSolanaTokenInfo())!;
@@ -84,6 +89,7 @@ describe('useSolanaTokenInfo', () => {
   });
 
   afterEach(() => {
+    hidden(false);
     resetSolanaTokenInfoForTests();
     vi.useRealTimers();
   });
@@ -138,6 +144,60 @@ describe('useSolanaTokenInfo', () => {
     expect(totalUsd.value).toBeNull();
     expect(holdings.value.every((r) => r.name === null && r.valueUsd === null)).toBe(true);
     stop();
+  });
+
+  it('arms no timer on Devnet, so nothing spins there', async () => {
+    store.loggedWallet.network = 'Devnet';
+    const { stop } = use();
+    await settle();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(SOLANA_TOKEN_INFO_POLL_MS * 5);
+    expect(getTokenInfo).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    stop();
+  });
+
+  it('arms no timer while the page is hidden, and reads once it is shown again', async () => {
+    const { stop } = use();
+    await settle();
+    expect(getTokenInfo).toHaveBeenCalledTimes(1);
+
+    hidden(true);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(SOLANA_TOKEN_INFO_POLL_MS * 5);
+    expect(getTokenInfo).toHaveBeenCalledTimes(1);
+
+    hidden(false);
+    await settle();
+    expect(getTokenInfo).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+  });
+
+  it('reads once a minute while shown, never once per timer tick', async () => {
+    const { stop } = use();
+    await settle();
+    await vi.advanceTimersByTimeAsync(SOLANA_TOKEN_INFO_POLL_MS * 3);
+    // One read a minute, not one per tick.
+    expect(getTokenInfo).toHaveBeenCalledTimes(4);
+    stop();
+  });
+
+  it('a failed read for the account the user left does not hold back the new one', async () => {
+    let fail1: (e: Error) => void = () => {};
+    getTokenInfo.mockImplementationOnce(() => new Promise((_, reject) => { fail1 = reject; }));
+    const first = use();
+    await settle();
+    store.loggedWallet = { chain: 'Solana', network: 'Mainnet', publicKey: FAKE };
+    await settle();
+    fail1(new Error('timeout'));
+    await settle();
+    // The new account reads at once, with no backoff carried over.
+    const before = getTokenInfo.mock.calls.length;
+    store.solana = { ...store.solana, tokens: [...store.solana.tokens, { mint: 'Mint111111111111111111111111111111111111111', amount: '5', decimals: 0 }] };
+    await settle();
+    expect(getTokenInfo.mock.calls.length).toBe(before + 1);
+    first.stop();
   });
 
   it('reads again every minute while used, and stops when nothing uses it', async () => {
