@@ -462,7 +462,8 @@ function eternlFailure(failure: unknown): string {
   if (failure instanceof EternlUnlockError) return failure.reason === 'password' ? 'eternlWrongPassword' : 'eternlMismatch';
   const name = failure instanceof Error ? failure.name : '';
   if (name === 'PrfUnsupportedError') return 'passkeyUnsupported';
-  if (name === 'NotAllowedError' || name === 'AbortError') return 'passkeyNotCreated';
+  // The registration helper answers a dismissed prompt with PasskeyCancelledError.
+  if (name === 'PasskeyCancelledError' || name === 'NotAllowedError' || name === 'AbortError') return 'passkeyNotCreated';
   return 'verifyFailed';
 }
 

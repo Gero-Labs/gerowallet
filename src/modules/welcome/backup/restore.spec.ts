@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decryptPrivateKey } from '@/shared/utils/crypto';
-import { deriveSigningAccountKey } from '@/shared/utils/walletAccount';
+import { canAddAccounts, deriveSigningAccountKey } from '@/shared/utils/walletAccount';
 import { EternlUnlockError } from '../eternl/softwareSeal';
 
 // Published all-zero BIP39 test entropy. Never load a browser profile.
@@ -649,6 +649,27 @@ describe('Eternl software wallets', () => {
     const key = Bip32PrivateKey.fromBytes(decryptPrivateKey(root.encryptedPrivateKey!, newPassword));
     for (const row of rows) expect(() => deriveSigningAccountKey(key, row.accountIndex!, row.publicKey!)).not.toThrow();
     expect(() => decryptPrivateKey(root.encryptedPrivateKey!, eternlSpending)).toThrow();
+  });
+
+  it('marks every account, offers no Add account on any, and keeps both through a Gero backup and restore', async () => {
+    const { r, index } = await eternlChoice();
+    await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
+    await r.save([index]);
+    const imported = await stored();
+    expect(imported.map(w => w.recoverySource)).toEqual(['eternl', 'eternl']);
+    expect(imported.map(w => canAddAccounts(w))).toEqual([false, false]);
+    // Back the wallet up as Gero does, empty the profile, restore it from the file.
+    const backup = sealWalletBackup(imported, listWalletBackups(imported), filePassword);
+    await (await getDb()).table('wallets').clear();
+    const again = await open(backup);
+    const choice = again.choices.findIndex(c => !c.issue);
+    expect(again.choices[choice]).toMatchObject({ noPhrase: true, passkey: false });
+    await again.verify(choice, newPassword);
+    await again.save([choice]);
+    const restored = await stored();
+    expect(restored.map(w => w.recoverySource)).toEqual(['eternl', 'eternl']);
+    expect(restored.map(w => canAddAccounts(w))).toEqual([false, false]);
+    expect(restored[0].encryptedMnemonic).toBeUndefined();
   });
 
   it('imports under a new passkey bound to the stored wallet id, and a wrong Eternl password makes no passkey', async () => {

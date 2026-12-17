@@ -18,7 +18,7 @@ export default {
   'walletBackup.scope': 'Ausgewählte Wallets · {count}',
   'walletBackup.warning': 'Bewahren Sie Ihre Wiederherstellungsphrasen, Passwörter und Passkeys auf. Das Dateipasswort allein reicht nicht aus.',
   'walletImport.title': 'Wallets importieren',
-  'walletImport.subtitle': 'Öffnen Sie ein Gero-Backup, verbinden Sie Hardware-Wallets aus Eternl oder wählen Sie eine andere Importmethode.',
+  'walletImport.subtitle': 'Öffnen Sie eine Backup-Datei oder wählen Sie eine andere Art, Ihre Wallets hinzuzufügen.',
   'walletBackup.deviceHeading': 'Hardware-Wallets · Gerät erforderlich',
   'reconnect.exportHint': 'Hardware-Wallets · {count}. Nur öffentliche Kontodaten werden gesichert. Verbinden Sie zur Nutzung das passende Gerät erneut.',
   'reconnect.eternl': 'Aus Eternl importieren',

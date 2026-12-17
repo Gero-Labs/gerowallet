@@ -18,7 +18,7 @@ export default {
   'walletBackup.scope': 'Billeteras seleccionadas · {count}',
   'walletBackup.warning': 'Conserva tus frases de recuperación, contraseñas y claves de acceso originales. La contraseña del archivo por sí sola no recupera las billeteras.',
   'walletImport.title': 'Importar billeteras',
-  'walletImport.subtitle': 'Abra una copia de Gero, reconecte billeteras físicas de Eternl o elija otro método de importación.',
+  'walletImport.subtitle': 'Abre un archivo de copia de seguridad o elige otra forma de añadir tus billeteras.',
   'walletBackup.deviceHeading': 'Billeteras físicas · Se necesita el dispositivo',
   'reconnect.exportHint': 'Billeteras físicas · {count}. Solo se guardan datos públicos de las cuentas. Vuelva a conectar el dispositivo correspondiente para usarlas.',
   'reconnect.eternl': 'Importar desde Eternl',

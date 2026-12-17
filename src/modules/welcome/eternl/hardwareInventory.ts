@@ -92,7 +92,8 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
             accountIndex: a.index!,
             addressType: 'shelley',
             name: a.index ? (names.get(a.index) ?? importAccountName(name, a.index)) : name,
-            ...(a.index === 0 && root ? root : {}),
+            // Every account of a software wallet is marked: none has a recovery phrase in Gero.
+            ...(root ?? {}),
           }));
       if (!type) {
         // A software wallet: its CIP-1852 accounts (a 1854 multisig account is left out) and

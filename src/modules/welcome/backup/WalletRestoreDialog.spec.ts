@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { EternlUnlockError } from '../eternl/softwareSeal';
+import { PasskeyCancelledError } from '@/shared/utils/webauthn-prf';
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<section><slot /></section>' } }));
 vi.mock('@/shared/components/GButton/GButton.vue', () => ({ default: { template: '<button><slot /></button>' } }));
 vi.mock('@/shared/components/GNote.vue', () => ({ default: { template: '<aside><slot /></aside>' } }));
@@ -233,10 +234,11 @@ describe('Wallet restore dialog', () => {
       expect(ui.get('aside[role="alert"], aside:last-of-type').text()).toContain('walletImport.eternlWrongPassword');
       expect((ui.get('.eternl-password').element as HTMLInputElement).value).toBe('');
       await ui.get('.eternl-password').setValue('right');
-      importEternl.mockRejectedValueOnce(Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' }));
+      // What the registration helper throws when the prompt is dismissed.
+      importEternl.mockRejectedValueOnce(new PasskeyCancelledError());
       await next();
       expect(ui.text()).toContain('walletImport.passkeyNotCreated');
-      expect(ui.text()).not.toContain('timed out');
+      expect(ui.text()).not.toContain('verifyFailed');
       await ui.get('.eternl-password').setValue('right');
       importEternl.mockRejectedValueOnce(new EternlUnlockError('mismatch'));
       await next();

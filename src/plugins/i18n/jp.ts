@@ -18,7 +18,7 @@ export default {
   'walletBackup.scope': '選択したウォレット · {count}件',
   'walletBackup.warning': '復元フレーズ、元のパスワード、パスキーを保管してください。ファイルのパスワードだけでは復元できません。',
   'walletImport.title': 'ウォレットをインポート',
-  'walletImport.subtitle': 'Geroのバックアップを開く、Eternlのハードウェアウォレットを再接続する、または他の方法でインポートします。',
+  'walletImport.subtitle': 'バックアップファイルを開くか、ウォレットを追加する別の方法を選択してください。',
   'walletBackup.deviceHeading': 'ハードウェアウォレット · デバイスが必要です',
   'reconnect.exportHint': 'ハードウェアウォレット {count} 件。保存されるのは公開アカウント情報のみです。利用するには対応するデバイスを再接続してください。',
   'reconnect.eternl': 'Eternlからインポート',
