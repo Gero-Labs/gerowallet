@@ -36,6 +36,7 @@ const repo = {
   saveCategory: vi.fn(async () => undefined),
   deleteCategory: vi.fn(async () => undefined),
   setCollapsed: vi.fn(async () => undefined),
+  markSeen: vi.fn(async () => undefined),
 };
 
 let library: ReturnType<typeof useWalletLibrary>;
