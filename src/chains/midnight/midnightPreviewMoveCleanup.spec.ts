@@ -153,7 +153,7 @@ describe('applyPendingPreviewMove', () => {
 
   it('runs at login before the wallet starts, never failing the login', () => {
     // Read from the source: the login path is too large to drive here.
-    const src = readFileSync(join(__dirname, '../../services/walletManager.service.ts'), 'utf8');
+    const src = readFileSync(join(__dirname, '../../services/walletManager.service.ts'), 'utf8').replace(/\r\n/g, '\n');
     const loginPaths = src.split('await this.recheckBackup(wallet.id);\n        await this.completePreviewMove(wallet.id);');
     expect(loginPaths).toHaveLength(3); // both login paths
     const body = src.slice(src.indexOf('private async completePreviewMove'), src.indexOf('Login with a wallet'));
