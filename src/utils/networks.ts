@@ -408,7 +408,7 @@ export default {
     // reveal it without a client release. (Replaces the old BITCOIN_REMOVED_2_7
     // comment-out; mainnet stays comingSoon until validated — testnet is live.)
     // The isBitcoinMainnetEnabled flag (gero-sync, default off) lifts Mainnet's comingSoon
-    // in NetworkSelector without a release; nothing else reads comingSoon.
+    // through networkAvailable() without a release; nothing else reads comingSoon.
     // Bitcoin Mainnet
     {
       icon: bitcoinLogo,
@@ -660,8 +660,9 @@ export default {
     },
     // Solana: behind isSolanaEnabled. While it is off, NetworkSelector leaves the family
     // out entirely (no "Soon" tile). Nexus and Gero Sync serve mainnet and devnet only.
-    // Mainnet stays comingSoon until sync and send ship; Devnet is pickable in dev mode only
-    // (NetworkSelector needs a live mainnet for regular users).
+    // Mainnet ships comingSoon; the isSolanaMainnetEnabled flag (gero-sync, default off) lifts it
+    // through networkAvailable() without a release. While it is off, Devnet is pickable in dev mode
+    // only (NetworkSelector needs a live mainnet for regular users).
     { ...solanaNetwork(Network.MAINNET, 'Solana Mainnet', 0, 'SOL'), comingSoon: true },
     solanaNetwork(Network.DEVNET, 'Solana Devnet', 1, 'SOL'),
   ]  as NetworkInfo[],

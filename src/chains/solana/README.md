@@ -1,13 +1,13 @@
 # Solana
 
-Solana support, gated by the `isSolanaEnabled` feature flag (default off).
+Solana support, gated by the `isSolanaEnabled` feature flag (default off). Solana Mainnet also needs `isSolanaMainnetEnabled` (default off); without it only Devnet can be picked, in dev mode.
 
-This folder is the chain core. Wallet create/restore, Gero Sync and the screens (balance, tokens, activity, receive, send) are wired in. The side panel shows no Solana view yet.
+This folder is the chain core. Wallet create/restore, Gero Sync and the screens (balance, tokens, activity, receive, send, staking) are wired in, on the dashboard and in the side panel (`SolanaHome`, its send and stake sheets).
 
 ## Wiring
 
 - **Wallet record** (`gero-db.ts`): `publicKey` is account #0's base58 address and the stored root key is the 64-byte BIP-39 seed, so added accounts (`softwareAccounts`, `addAccountKeys`) derive from it. Wallet identity compares addresses exactly (`walletIdentity.ts`).
-- **Networks** (`utils/networks.ts`): Solana Mainnet (`comingSoon`) and Devnet, every feature off. `NetworkSelector` shows no Solana tile while `isSolanaEnabled` is off.
+- **Networks** (`utils/networks.ts`): Solana Mainnet (`comingSoon`) and Devnet, every feature off. `NetworkSelector` shows no Solana tile while `isSolanaEnabled` is off. `isSolanaMainnetEnabled` lifts Mainnet's `comingSoon` through `networkAvailable()` (`shared/utils/walletAvailability.ts`, also read by wallet and backup restore); it is UI-only, so a Mainnet wallet made while it was on keeps working when it is turned off.
 - **Gero Sync**:
   - `walletManager` subscribes `chain: 'SOLANA'` by the record's address, with the slot cursor from the wallet's `sync` table.
   - `websocket.service` sends the Solana SUBSCRIBE. On a catch-up it keeps the cursor at the newest delivered slot, and carries the `solana_*` snapshot through.

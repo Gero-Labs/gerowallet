@@ -73,8 +73,9 @@ const emit = defineEmits<{ (e: 'change', n: NetworkInfo): void }>();
 // names (e.g. "Cardano", "Bitcoin", "Midnight").
 const familyName = (blockchain: string): string => blockchain;
 
-// A network that is shown but cannot be picked. Bitcoin Mainnet ships `comingSoon` in
-// networks.ts; the isBitcoinMainnetEnabled flag (gero-sync) lifts that without a release.
+// A network that is shown but cannot be picked. Bitcoin and Solana Mainnet ship `comingSoon` in
+// networks.ts; the isBitcoinMainnetEnabled / isSolanaMainnetEnabled flags (gero-sync) lift that
+// without a release.
 const isComingSoon = (n: NetworkInfo): boolean => !networkAvailable(n);
 
 const families = computed<Family[]>(() => {
