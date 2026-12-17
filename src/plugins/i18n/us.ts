@@ -7850,9 +7850,9 @@ export default {
   'receive.legacy': 'Legacy',
   'receive.taproot': 'Taproot',
   'receive.recommended': 'Recommended',
-  'receive.segwitDescription': 'Native SegWit (P2WPKH) - Lowest fees, starts with bc1q...',
-  'receive.legacyDescription': 'Legacy (P2PKH) - Oldest address format, starts with 1...',
-  'receive.taprootDescription': 'Taproot (P2TR) - Latest upgrade with enhanced privacy, starts with bc1p...',
+  'receive.segwitDescription': 'Native SegWit (P2WPKH) - Lowest fees, starts with {prefix}...',
+  'receive.legacyDescription': 'Legacy (P2PKH) - Oldest address format, starts with {prefix}...',
+  'receive.taprootDescription': 'Taproot (P2TR) - Latest upgrade with enhanced privacy, starts with {prefix}...',
   'receive.shareTitle': 'Share Bitcoin Address',
   'receive.myBitcoinAddress': 'My Bitcoin Address',
 

@@ -99,7 +99,7 @@
           </div>
 
           <p v-if="target.hint" class="receive-hint">
-            <v-icon size="small" color="var(--g-info)" class="receive-hint__icon">mdi-information-outline</v-icon>
+            <v-icon size="small" color="var(--g-accent)" class="receive-hint__icon">mdi-information-outline</v-icon>
             <span>{{ target.hint }}</span>
           </p>
         </div>
@@ -413,14 +413,16 @@ const bitcoinAddressTypeLabel = computed(() => {
   }
 });
 
+// The prefix is read off the address shown, so a testnet address says tb1q, not bc1q.
 const bitcoinAddressTypeDescription = computed(() => {
+  const address = bitcoinAddress.value;
   switch (bitcoinAddressType.value) {
     case 'segwit':
-      return t('receive.segwitDescription');
+      return address ? t('receive.segwitDescription', { prefix: address.slice(0, 4) }) : '';
     case 'legacy':
-      return t('receive.legacyDescription');
+      return address ? t('receive.legacyDescription', { prefix: address.slice(0, 1) }) : '';
     case 'taproot':
-      return t('receive.taprootDescription');
+      return address ? t('receive.taprootDescription', { prefix: address.slice(0, 4) }) : '';
     default:
       return '';
   }
@@ -612,8 +614,13 @@ function nextBitcoinAddress(): void {
 
 // ---- QR -------------------------------------------------------------------------
 
-// QR-center Gero logo.
-const qrLogo = computed(() => assets.geroLogo);
+// QR-center Gero mark, tinted per chain as in the navigation drawer.
+const qrLogo = computed(() => {
+  if (isBitcoinWallet.value) return assets.geroNoTextBitcoin;
+  if (isMidnightWallet.value) return assets.geroNoTextMidnight;
+  if (isSolanaWallet.value) return assets.geroNoTextSolana;
+  return assets.geroLogo;
+});
 
 // Bitcoin encodes a BIP21 URI so the optional amount and label travel with it.
 const qrData = computed(() => {
