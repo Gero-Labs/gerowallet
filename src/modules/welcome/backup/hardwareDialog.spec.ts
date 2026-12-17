@@ -8,7 +8,6 @@ import { Blockchain, Network, WalletType } from '@/models/types';
 import { accountXpub, cardanoAccountPath } from '@/shared/utils/walletAccount';
 import { sealWalletBackup, listWalletBackups } from '@/shared/utils/walletBackup';
 import Dialog from './WalletRestoreDialog.vue';
-import { pendingHardware } from './hardware';
 const { read, trezor, discovery } = vi.hoisted(() => ({ read: vi.fn(), trezor: vi.fn(), discovery: vi.fn() }));
 vi.mock('@/shared/utils/ledger', () => ({ default: { initLedgerAccounts: read } }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { begin: vi.fn(), setLoading: vi.fn(), setText: vi.fn() } }));
@@ -20,9 +19,8 @@ vi.mock('@/shared/components/GButton/GButton.vue', () => ({ default: { template:
 vi.mock('@/shared/components/GNote.vue', () => ({ default: { template: '<aside><slot /></aside>' } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/geroStore', () => ({ default: { setWallets: vi.fn() } }));
-const mountDialog = (pending = false) =>
+const mountDialog = () =>
   mount(Dialog, {
-    props: { pending },
     global: {
       plugins: [createTestVuetify()],
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
@@ -58,7 +56,12 @@ async function toDevice(ui: ReturnType<typeof mountDialog>) {
   await vi.waitFor(() => expect(ui.find('.step-connect--guided').exists()).toBe(true), { timeout: 8000 });
   expect(ui.find('input[type=password]').exists()).toBe(false);
   expect(ui.find('.step-connect .step-next').exists()).toBe(false);
-  expect(ui.text()).toContain('reconnect.laterHint');
+  expect(ui.text()).toContain('reconnect.backHint');
+  expect(ui.find('.restore-later').exists()).toBe(false);
+}
+/** 2.8.3's "reconnect later" rows; from 2.8.4 nothing from a file is kept. */
+async function reminderRows() {
+  return (await getDb()).table('config').where('key').equals('gero.hardwareReconnect.v1').count();
 }
 enableAutoUnmount(afterEach);
 beforeEach(async () => {
@@ -70,7 +73,7 @@ beforeEach(async () => {
   await db.table('config').clear();
 });
 describe('Guided hardware connection using the real pairing and restore components', () => {
-  it('chooses a matching Trezor account locally after a mismatch and defers another device separately', async () => {
+  it('chooses a matching Trezor account locally after a mismatch and leaves another device out', async () => {
     const first = accountXpub('03'.repeat(32), '44'.repeat(32), cardanoAccountPath(0));
     const mixed = [
       ...rows,
@@ -92,16 +95,19 @@ describe('Guided hardware connection using the real pairing and restore componen
     await next();
     expect(ui.text()).toContain('Offline Ledger');
     expect(discovery).not.toHaveBeenCalled();
-    await ui.get('.restore-later').trigger('click');
+    // Leave the Ledger out: Back to the list, untick it, continue with the matched Trezor.
+    await ui.get('.restore-back').trigger('click');
+    const ledger = ui.findAll('.restore-row').find(row => row.text().includes('Offline Ledger'))!;
+    await ledger.get('.restore-choice').setValue(false);
+    await next();
     expect(ui.text()).toContain('reconnect.matched');
-    expect(ui.text()).toContain('reconnect.reviewLater');
+    expect(ui.text()).not.toContain('Offline Ledger');
     await next();
     await vi.waitFor(() => expect(ui.text()).toContain('walletImport.success'));
-    expect(ui.text()).toContain('reconnect.saved');
     expect(Object.values(await getAllWallets())).toMatchObject([
       { type: WalletType.Trezor, trezorDerivationType: 2, publicKey: first.publicKey },
     ]);
-    expect((await pendingHardware())[0].rows[0].type).toBe(WalletType.Ledger);
+    expect(await reminderRows()).toBe(0);
     expect(read).not.toHaveBeenCalled();
   });
   it('keeps an interrupted or wrong device out of the catalog and retries with the right account', async () => {
@@ -128,33 +134,26 @@ describe('Guided hardware connection using the real pairing and restore componen
     expect(Object.values(await getAllWallets())).toMatchObject([
       { type: WalletType.Ledger, name: 'Offline Ledger', publicKey: fixture.publicKey },
     ]);
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await reminderRows()).toBe(0);
   });
-  it('keeps reminders separate across remount, backing out of review and a later reconnect', async () => {
+  it('keeps nothing when the device is left out, and reconnects once the file is opened again', async () => {
     const ui = await fromFile();
-    await ui.get('.restore-later').trigger('click');
-    expect(ui.text()).toContain('reconnect.reviewLater');
-    expect(await pendingHardware()).toHaveLength(0);
     await ui.get('.restore-back').trigger('click');
-    await toDevice(ui);
-    await ui.get('.restore-later').trigger('click');
-    await ui.get('.restore-next').trigger('click');
-    await vi.waitFor(() => expect(ui.text()).toContain('reconnect.saved'));
-    expect(ui.text()).not.toContain('walletImport.success');
+    await ui.get('.restore-back').trigger('click');
+    await ui.get('.restore-back').trigger('click');
+    expect(ui.emitted('close')).toBeTruthy();
+    ui.unmount();
     expect(read).not.toHaveBeenCalled();
     expect(await getAllWallets()).toEqual({});
-    ui.unmount();
-    const resume = mountDialog(true);
-    await vi.waitFor(() => expect(resume.text()).toContain('Offline Ledger'));
-    expect(resume.find('.restore-file').exists()).toBe(false);
-    await toDevice(resume);
+    expect(await reminderRows()).toBe(0);
+    const again = await fromFile();
     read.mockResolvedValueOnce({ accounts: [fixture], btSupported: false });
-    await resume.get('.restore-next').trigger('click');
+    await again.get('.restore-next').trigger('click');
     await flushPromises();
-    expect(resume.text()).toContain('reconnect.matched');
-    await resume.get('.restore-next').trigger('click');
-    await vi.waitFor(() => expect(resume.text()).toContain('walletImport.success'));
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(again.text()).toContain('reconnect.matched');
+    await again.get('.restore-next').trigger('click');
+    await vi.waitFor(() => expect(again.text()).toContain('walletImport.success'));
+    expect(await reminderRows()).toBe(0);
     expect(Object.values(await getAllWallets())).toHaveLength(1);
   });
 });

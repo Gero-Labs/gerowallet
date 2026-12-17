@@ -11,7 +11,7 @@
 // security key points Chrome at a device the key is not in, and a PRF wallet has
 // no password to fall back on — that is a signing lockout, not a worse prompt.
 import { describe, it, expect, vi } from 'vitest';
-import { allowCredentialFor, readTransports, registerWebAuthnCredentialWithPrf } from './webauthn-prf';
+import { allowCredentialFor, PasskeyCancelledError, readTransports, registerWebAuthnCredentialWithPrf } from './webauthn-prf';
 import { evaluateWalletPrf } from './passkeyPrf';
 
 /** A base64 credential id; the value is irrelevant, only that it round-trips. */
@@ -38,6 +38,51 @@ it.each(['create', 'get'])('copies and wipes only the PRF view on %s', async ope
   }
 });
 
+describe('passkey registration', () => {
+  const stub = (create: (options: CredentialCreationOptions) => Promise<unknown>) => {
+    const PublicKeyCredential = { getClientCapabilities: async () => ({ 'extension:prf': true }) };
+    vi.stubGlobal('window', { PublicKeyCredential, location: { hostname: 'example.test' } });
+    vi.stubGlobal('PublicKeyCredential', PublicKeyCredential);
+    vi.stubGlobal('navigator', { credentials: { create } });
+  };
+
+  it('gives every passkey a random user handle, never the wallet id, and keeps the PRF input on the wallet id', async () => {
+    const create = vi.fn(async (_options: CredentialCreationOptions) => ({
+      rawId: new Uint8Array(16).buffer,
+      response: {},
+      getClientExtensionResults: () => ({ prf: { results: { first: new Uint8Array(32).fill(7) } } }),
+    }));
+    stub(create);
+    try {
+      await registerWebAuthnCredentialWithPrf('1', 'Wallet');
+      await registerWebAuthnCredentialWithPrf('1', 'Wallet');
+      const [first, second] = create.mock.calls.map(([options]) => options.publicKey!);
+      // Wallet ids start at 1 in every Chrome profile: a wallet-id handle let one profile's new
+      // passkey replace another's on a shared authenticator (Windows Hello, Google Password Manager).
+      const handle = (options: PublicKeyCredentialCreationOptions) => Buffer.from(options.user.id as Uint8Array).toString('hex');
+      expect(handle(first)).not.toBe(handle(second));
+      expect(handle(first)).not.toBe(Buffer.from('1').toString('hex'));
+      expect((first.user.id as Uint8Array).byteLength).toBe(32);
+      expect(first.extensions).toEqual({ prf: { eval: { first: new TextEncoder().encode('gero-wallet-passkey-v1:1') } } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('answers a dismissed prompt with a typed cancellation that still says cancelled', async () => {
+    stub(async () => {
+      throw new DOMException('The operation either timed out or was not allowed.', 'NotAllowedError');
+    });
+    try {
+      const failure = registerWebAuthnCredentialWithPrf('2', 'Wallet');
+      await expect(failure).rejects.toBeInstanceOf(PasskeyCancelledError);
+      await expect(failure).rejects.toThrow(/cancelled/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 it('cancels the browser prompt and requires user verification with the group credential', async () => {
   const controller = new AbortController();
   const get = vi.fn(({ signal }: CredentialRequestOptions) => new Promise<never>((_, reject) => {
@@ -58,6 +103,8 @@ it('cancels the browser prompt and requires user verification with the group cre
     });
     controller.abort();
     await expect(pending).rejects.toThrow(/cancelled/i);
+    // Typed, so a caller can tell a dismissed prompt from a failure (the Eternl import's second prompt).
+    await expect(pending).rejects.toBeInstanceOf(PasskeyCancelledError);
   } finally {
     vi.unstubAllGlobals();
   }

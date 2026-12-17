@@ -1,19 +1,15 @@
-import type Dexie from 'dexie';
 import { bech32 } from 'bech32';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
 import { base58Decode } from '@/chains/solana/solanaBase58';
 import { solanaAccountIndexOfPath } from '@/chains/solana/solanaHardwarePolicy';
 import { Blockchain, WalletType, type Wallet } from '@/models/types';
-import { getDb } from '@/db/gero-db';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { accountXpub, assertAccountIndices, isHardwareWallet, type AccountXpub } from '@/shared/utils/walletAccount';
-import { parseWalletRecords, type Entry, type Issue } from '@/shared/utils/walletArchive';
+import type { Issue } from '@/shared/utils/walletArchive';
 import { networkAvailable } from '@/shared/utils/walletAvailability';
 import { isTrezorDerivationType } from '@/shared/utils/trezorDerivation';
 import networks from '@/utils/networks';
-
-const pendingKey = 'gero.hardwareReconnect.v1';
 
 export interface DeviceRead {
   publicKey: string;
@@ -126,72 +122,4 @@ export function matchDevice(rows: Wallet[], device: DeviceRead): Wallet[] {
       ...(device.firmwareVersion ? { firmwareVersion: device.firmwareVersion } : {}),
     };
   });
-}
-
-// Reconnect reminders live outside the active wallet catalog. Serialize only
-// the public fields required for a future device match and revalidate on read.
-function reference(rows: Wallet[]) {
-  const { id, name, chain, network, type } = rows[0];
-  return {
-    id,
-    name,
-    chain,
-    network,
-    type,
-    kind: 'hardware',
-    accounts: rows.map(({ id, name, accountIndex, publicKey, addressType, trezorDerivationType }) => ({
-      id,
-      name,
-      accountIndex,
-      publicKey,
-      addressType,
-      trezorDerivationType,
-    })),
-  };
-}
-
-interface Reminder {
-  id?: number;
-  key: string;
-  value: ReturnType<typeof reference>;
-}
-const reminders = (db: Dexie) => db.table<Reminder, number>('config').where('key').equals(pendingKey);
-
-export async function pendingHardware(): Promise<Entry[]> {
-  const stored = await reminders(await getDb()).toArray();
-  return stored.flatMap(({ value, id }) => {
-    const [entry] = parseWalletRecords([value]);
-    return entry.issue === 'hardware' ? [{ ...entry, reminderId: id }] : [];
-  });
-}
-
-export async function forgetReminder(id: number) {
-  const db = await getDb();
-  await db
-    .table<Reminder, number>('config')
-    .where('id')
-    .equals(id)
-    .and(row => row.key === pendingKey)
-    .delete();
-}
-
-export async function updateReminders(db: Dexie, added: Wallet[][], deferred: Wallet[][], resumed: number[]) {
-  const table = db.table<Reminder, number>('config');
-  const pending = await reminders(db).toArray();
-  if (resumed.some(id => !pending.some(row => row.id === id))) throw new Error('Reminder changed');
-  const seen: Wallet[] = [];
-  for (const rows of [...added.filter(rows => isHardwareWallet(rows[0])), ...deferred]) {
-    const root = rows[0];
-    const same = (other: Pick<Wallet, 'chain' | 'network' | 'publicKey'>) =>
-      other.chain === root.chain &&
-      other.network === root.network &&
-      isSameWalletKey(root.chain, root.publicKey, other.publicKey);
-    if (hardwareIssue(rows) || seen.some(same)) throw new Error('Invalid hardware selection');
-    seen.push(root);
-    for (const { id, value } of pending) {
-      const [entry] = parseWalletRecords([value]);
-      if (id && entry.issue === 'hardware' && same(entry.rows[0])) await table.delete(id);
-    }
-  }
-  for (const rows of deferred) await table.add({ key: pendingKey, value: reference(rows) });
 }

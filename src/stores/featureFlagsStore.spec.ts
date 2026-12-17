@@ -193,6 +193,35 @@ test('exposes isTaxViewEnabled, off until the service says true exactly, followi
   vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
 });
 
+test('exposes isEternlImportEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isEternlImportEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isEternlImportEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isEternlImportEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isEternlImportEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isEternlImportEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
 test('exposes isVaultsEnabled as a kill switch: on until the service says false, following a live flip', () => {
   // On before the service answers (an outage, a fresh profile): a vault's exits and recovery never wait for it.
   featureFlagsStore.reset();

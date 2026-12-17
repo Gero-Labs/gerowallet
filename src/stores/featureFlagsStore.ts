@@ -154,6 +154,10 @@ export interface FeatureFlags {
   // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
   // vault screens' own gates hold too).
   isTaxViewEnabled: boolean;
+  // Import from Eternl on the wallet setup screen (hardware and software wallets from an Eternl
+  // backup). Default OFF, only an exact true shows it. Gates the UI only; nothing in the worker
+  // reads it. Added in 2.8.4 after 2.8.3 shipped the hardware part with no switch.
+  isEternlImportEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -244,6 +248,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsEnabled: true,
     isVaultsMainnetEnabled: false,
     isTaxViewEnabled: false,
+    isEternlImportEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -362,6 +367,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
     // The account Tax view ships DARK (default false); UI-only gate.
     featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
+    // Import from Eternl stays HIDDEN until the service says true, exactly.
+    featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -513,6 +520,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isTaxViewEnabled', (newValue) => {
       featureFlagsState.flags['isTaxViewEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isEternlImportEnabled', (newValue) => {
+      featureFlagsState.flags['isEternlImportEnabled'] = newValue === true;
     });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
@@ -918,6 +928,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Import from Eternl on the wallet setup screen (default false, and false until the flags
+   * load; only an exact true shows it). Gates the UI only.
+   */
+  isEternlImportEnabled(): boolean {
+    return featureFlagsState.flags.isEternlImportEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -974,6 +992,7 @@ export const featureFlagsStore = {
       isVaultsEnabled: true,
       isVaultsMainnetEnabled: false,
       isTaxViewEnabled: false,
+    isEternlImportEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,
