@@ -19,9 +19,7 @@
           @click="emit('choose', 'eternl')"
         >
           <span class="source__text">
-            <span class="source__title t-body-lg"
-              >{{ t('walletImport.sourceEternl') }}<span class="source__beta t-caption">{{ t('settings.ownership.beta') }}</span></span
-            >
+            <span class="source__title t-body-lg">{{ t('walletImport.sourceEternl') }}</span>
             <span class="source__desc t-body-sm">{{ t('walletImport.sourceEternlDesc') }}</span>
           </span>
           <v-icon size="18" aria-hidden="true">mdi-chevron-right</v-icon>
@@ -71,14 +69,6 @@ const { t } = useTranslation();
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-.source__title {
-  display: flex;
-  align-items: baseline;
-  gap: var(--g-s-2);
-}
-.source__beta {
-  color: var(--g-text-2);
 }
 .source__desc {
   color: var(--g-text-2);
