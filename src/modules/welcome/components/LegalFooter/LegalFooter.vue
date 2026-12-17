@@ -22,16 +22,12 @@
       {{ $t('navigation.termsOfService') }}
     </GButton>
     <v-divider vertical></v-divider>
-    <GButton tier="tertiary" compact :ripple="false" class="footer-btn" data-test="footer-about" @click="openDialog('about')">
-      {{ $t('about.title') }}
-    </GButton>
-    <v-divider vertical></v-divider>
-    <GButton tier="tertiary" compact :ripple="false" class="footer-btn" @click="openDialog('news')">
+    <GButton tier="tertiary" compact :ripple="false" class="footer-btn" @click="changeLogDialog = true">
       {{ $t('common.labelParens', { label: $t('help.welcome.whatsNew'), value: `v${version}` }) }}
     </GButton>
 
     <!-- Dialogs -->
-    <ChangeLogDialog :isOpen="changeLogDialog" :initialTab="dialogTab" @close="changeLogDialog = false" :persistent="false" />
+    <ChangeLogDialog :isOpen="changeLogDialog" initialTab="news" @close="changeLogDialog = false" :persistent="false" />
   </div>
 </template>
 <script setup lang="ts">
@@ -39,13 +35,8 @@ import { ref } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ChangeLogDialog from '@/options/modules/navigation/dialogs/ChangeLogDialog.vue';
 
+// About Gero stays reachable as a tab inside this dialog.
 const changeLogDialog = ref(false);
-const dialogTab = ref<'news' | 'about'>('news');
-
-function openDialog(tab: 'news' | 'about') {
-  dialogTab.value = tab;
-  changeLogDialog.value = true;
-}
 
 //@ts-ignore
 const version = ref<string>(APP_VERSION);

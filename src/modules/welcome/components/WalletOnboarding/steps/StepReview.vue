@@ -436,12 +436,20 @@ const walletCreationStep3 = (): Promise<void> => approval.run(async () => {
   border-radius: var(--g-r-card);
 }
 
+/* An editable name reads as a control: a hairline box with the control radius, and the text
+   inset from it, so the keyboard focus ring (vuetify-compat.css, drawn on the field's
+   outline with its radius) has rounded corners and never touches the text. */
 .wallet-name-field {
+  :deep(.v-field) {
+    border-radius: var(--g-r-control);
+    box-shadow: inset 0 0 0 1px var(--g-hairline-2);
+  }
+
   :deep(input) {
     font-size: 14px;
     font-weight: 500;
     color: var(--g-text-1);
-    padding: 0;
+    padding: var(--g-s-1) var(--g-s-2);
   }
 }
 </style>
