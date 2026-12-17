@@ -35,7 +35,7 @@ export default {
     // A Bitcoin wallet's contacts and recipients are Bitcoin addresses of its own network
     // (tb1… on Testnet4); the Cardano check below refused every one of them.
     if (chain === Blockchain.BITCOIN) {
-      return (value: string) => (!!value && validateBitcoinAddress(value.trim(), network)) || (i18n.t('common.invalidPaymentAddress') as string);
+      return (value: string) => (!!value && validateBitcoinAddress(value, network)) || (i18n.t('common.invalidPaymentAddress') as string);
     }
     if (network === Network.MAINNET) {
       if (chain === Blockchain.CARDANO) {

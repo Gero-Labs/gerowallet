@@ -22,4 +22,8 @@ describe('recipientRules on Bitcoin', () => {
     expect(testnet('addr_test1qz2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3jcu5d8ps7zex2k2xt3uqxgjqnnj83ws8lhrn648jjxtwq2ytjqp')).toBe(INVALID);
     expect(testnet('')).toBe(INVALID);
   });
+
+  it('refuses an address with surrounding spaces, as the value is saved and sent as typed', () => {
+    expect(testnet(' tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx ')).toBe(INVALID);
+  });
 });
