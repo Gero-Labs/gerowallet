@@ -100,6 +100,9 @@ const RECORD_IDENTITY_FIELDS: readonly string[] = [
   'firmwareVersion', 'trezorDerivationType',
 ];
 
+/** How long a Bitcoin login waits for its catch-up before it opens the dashboard anyway. */
+export const BTC_LOGIN_CATCH_UP_WAIT_MS = 8_000;
+
 /**
  * True when a login keeps walletStore's data rather than emptying it: the worker has started again
  * (no wallet instance yet) and the store was restored for this same Cardano wallet. Its bulk fields
@@ -481,9 +484,15 @@ export class WalletManager {
           btcWsForRestore;
         const lastSyncInfo = useSyncInfo ? await walletBg.getLastSyncInfo() : {};
         const isFirstRestore = !lastSyncInfo;
+        // A Bitcoin wallet's store was emptied above (clearForWalletSwitch: its history lives only
+        // in the store), so every login, not only the first, has nothing to show until the
+        // catch-up lands. Wait for it too, or the dashboard opens on an empty wallet and fills a
+        // moment later; but only up to BTC_LOGIN_CATCH_UP_WAIT_MS, so a slow server never holds
+        // the login screen (the catch-up then finishes on the dashboard).
+        const waitsForBitcoinCatchUp = !isFirstRestore && btcWsForRestore;
 
         // If first restore, prepare sync promise BEFORE connecting WebSocket (avoids race)
-        if (isFirstRestore) {
+        if (isFirstRestore || waitsForBitcoinCatchUp) {
           webSocketService.pauseSyncCheck();
           this.pendingSyncPromise = webSocketService.waitForSync();
         }
@@ -511,6 +520,16 @@ export class WalletManager {
             await new Promise(r => setTimeout(r, 1500 - elapsed));
           }
           LoadingState.setProgress(0);
+        } else if (waitsForBitcoinCatchUp && this.pendingSyncPromise) {
+          const caughtUp = this.pendingSyncPromise;
+          this.pendingSyncPromise = null;
+          void caughtUp.then(() => webSocketService.resumeSyncCheck());
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            caughtUp,
+            new Promise<void>(done => { timer = setTimeout(done, BTC_LOGIN_CATCH_UP_WAIT_MS); }),
+          ]);
+          clearTimeout(timer);
         }
 
         // Clear syncing/restoring — allows router + WalletsListLogin to navigate

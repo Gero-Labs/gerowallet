@@ -21,7 +21,7 @@
          then beside the camera that scans its answer. -->
     <div v-if="isKeystone" class="keystone-pair">
       <div class="keystone-pair__guide">
-        <img class="keystone-pair__device" :src="assets.connectKeystoneSvg" :alt="t('wallet.connectKeystone')" />
+        <div class="keystone-pair__device" role="img" :aria-label="t('wallet.connectKeystone')" v-html="connectKeystoneArt" />
         <NumberedSteps :steps="keystoneScan ? keystoneScanSteps : keystoneShowSteps" />
       </div>
       <div v-if="!keystoneScan" id="qr-code" ref="qrCodeRef" class="keystone-pair__qr" />
@@ -105,8 +105,8 @@ import {
 import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { getKeystoneSolanaAccountsUR, parseKeystoneSolanaAccounts } from '@/shared/utils/solanaKeystone';
 import QRCodeStyling from 'qr-code-styling';
-import assets from '@/utils/assets';
-import { connectLedgerArt, connectTrezorArt } from './connectArt';
+import { connectKeystoneArt, connectLedgerArt, connectTrezorArt } from './connectArt';
+import { chainQrLogo } from '@/shared/utils/chainQrLogo';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import NumberedSteps, { type NumberedStep } from '@/shared/components/NumberedSteps.vue';
@@ -235,6 +235,8 @@ const initKeystoneQR = (): void => {
   if (qrOptions) {
     qrCode.value = new QRCodeStyling({
       ...qrOptions,
+      // The chain's own Gero mark in the middle, as on Receive.
+      image: chainQrLogo(props.network?.blockchain) ?? qrOptions.image,
       width: PAIRING_QR_SIZE,
       height: PAIRING_QR_SIZE,
       // Rounded down to whole pixels, ~80 modules came out 2 px each at 190 and at 230 alike,
@@ -523,6 +525,19 @@ defineExpose({ connect: walletCreationStep2, scanning: keystoneScan });
 </script>
 
 <style scoped lang="scss">
+/* Drawn inline like .connect-art, so its cable takes the chain accent. */
+.keystone-pair__device {
+  width: 230px;
+  max-width: 100%;
+  color: var(--g-accent);
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
 .connect-art {
   width: 400px;
   max-width: 100%;
