@@ -30,7 +30,7 @@ describe('evaluateWalletPrf failure counter', () => {
   });
 
   it('matches the text evaluatePrfForWallet throws for a cancel', () => {
-    expect(webauthnPrfSource).toContain("throw new Error('PassKey authentication was cancelled')");
+    expect(webauthnPrfSource).toContain("throw new PasskeyCancelledError('PassKey authentication was cancelled')");
   });
 
   it('counts nothing on success', async () => {

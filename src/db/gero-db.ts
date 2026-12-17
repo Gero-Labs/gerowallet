@@ -203,9 +203,25 @@ export async function getDb() {
   });
 
   if (db.isOpen()) await moveStagenetWalletsToPreview(db);
+  if (db.isOpen()) await dropHardwareReconnectReminders(db);
 
   cachedDb = db;
   return db;
+}
+
+/**
+ * 2.8.3 kept a hardware wallet's "reconnect later" reminder in `config`: names, device, network
+ * and public account keys taken from an imported backup file. From 2.8.4 nothing read from an
+ * imported file is kept; reconnecting later means choosing the file again. Delete any reminder
+ * an earlier version left, on every open. Best effort: a failure must not block the database.
+ */
+export const HARDWARE_RECONNECT_KEY = 'gero.hardwareReconnect.v1';
+async function dropHardwareReconnectReminders(db: Dexie): Promise<void> {
+  try {
+    await db.table('config').where('key').equals(HARDWARE_RECONNECT_KEY).delete();
+  } catch (error) {
+    debugLog('Could not drop hardware reconnect reminders:', error);
+  }
 }
 
 /** Apply {@link previewMoveOf} to every Midnight Stagenet record of `wallets`. Returns how many moved. */
