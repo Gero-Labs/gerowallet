@@ -24,6 +24,13 @@ vi.mock('@/modules/welcome/backup/WalletRestoreDialog.vue', () => ({
   __esModule: true,
   default: { props: ['eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
 }));
+vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
+  __esModule: true,
+  default: {
+    emits: ['choose', 'close'],
+    template: '<div class="sources-open"><button class="import-source-eternl" @click="$emit(\'choose\', \'eternl\')" /></div>',
+  },
+}));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
 
@@ -69,36 +76,51 @@ describe('StepStart funnel', () => {
   });
 });
 
-describe('Gero archive entry', () => {
-  it('hides the Eternl import until the flag service says so; the Gero backup card stays', async () => {
+describe('Import wallets row', () => {
+  it('offers a Gero backup always, and other wallets only once the flag service says so', async () => {
     const ui = mountStep();
     await flushPromises();
-    expect(ui.find('.eternl-hardware').exists()).toBe(false);
-    expect(ui.find('.gero-archive').exists()).toBe(true);
+    expect(ui.find('.import-row .gero-archive').exists()).toBe(true);
+    expect(ui.find('.other-wallets').exists()).toBe(false);
+    // The first screen never names Eternl: it is a choice inside "From another wallet".
+    expect(ui.text()).not.toMatch(/eternl/i);
     ui.unmount();
   });
 
-  it('opens the Eternl hardware guide independently of the software experiment and hides it on lock', async () => {
+  it('opens a Gero backup at once, with no method or Continue', async () => {
+    const ui = mountStep();
+    await ui.get('.gero-archive').trigger('click');
+    await flushPromises();
+    expect(ui.get('.archive-open').attributes('data-source')).toBe('0');
+    expect(ui.emitted('select')).toBeUndefined();
+    ui.unmount();
+  });
+
+  it('chooses Eternl under another wallet, opens its import and closes everything on lock', async () => {
     h.eternl = true;
     const ui = mountStep();
-    await ui.get('.eternl-hardware').trigger('click');
-    await ui.get('.step-next').trigger('click');
     await flushPromises();
+    expect(ui.text()).not.toMatch(/eternl/i);
+    await ui.get('.other-wallets').trigger('click');
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    await ui.get('.import-source-eternl').trigger('click');
+    await flushPromises();
+    expect(ui.find('.sources-open').exists()).toBe(false);
     expect(ui.get('.archive-open').attributes('data-source')).toBe('1');
     expect(ui.emitted('preview-eternl')).toBeUndefined();
     walletStore.isLocked = true;
     await flushPromises();
-    expect(ui.find('.eternl-hardware').exists()).toBe(false);
+    expect(ui.find('.import-row').exists()).toBe(false);
     expect(ui.find('.archive-open').exists()).toBe(false);
     ui.unmount();
     walletStore.isLocked = false;
     sessionStorage.removeItem('gero.archiveInterrupted');
   });
-  it('waits for Continue, closes on lock and shows the interruption on return', async () => {
+
+  it('shows the interruption after a lock and clears it on the next import', async () => {
     const ui = mountStep();
     await ui.get('.gero-archive').trigger('click');
-    expect(ui.find('.archive-open').exists()).toBe(false);
-    await ui.get('.step-next').trigger('click');
     await flushPromises();
     expect(ui.find('.archive-open').exists()).toBe(true);
     walletStore.isLocked = true;
@@ -109,17 +131,7 @@ describe('Gero archive entry', () => {
     const resumed = mountStep();
     expect(resumed.text()).toContain('walletImport.interrupted');
     await resumed.get('.gero-archive').trigger('click');
-    await resumed.get('.step-next').trigger('click');
     expect(resumed.text()).not.toContain('walletImport.interrupted');
     resumed.unmount();
-  });
-
-  it('marks the hardware recovery card as beta, and not the Gero backup card', async () => {
-    h.eternl = true;
-    const wrapper = mountStep();
-    await flushPromises();
-    expect(wrapper.get('.eternl-hardware .method-card__beta').text()).toBe('settings.ownership.beta');
-    expect(wrapper.find('.gero-archive .method-card__beta').exists()).toBe(false);
-    wrapper.unmount();
   });
 });
