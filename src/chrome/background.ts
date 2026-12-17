@@ -5020,6 +5020,19 @@ app.addToOptions(MessageTypes.BABYLON_STAKE, async (request, sendResponse) => {
       return;
     }
 
+    // Babylon staking only where the network table opens it (closed on mainnet):
+    // the page's gate alone would leave this handler reachable.
+    // OX Agent: [javascript-authorization-security] Refuses Babylon staking on networks where it is not supported
+    if (!networks.resolveBabylonSupport(walletBg.chain, walletBg.network)) {
+      sendResponse({
+        id: request.id,
+        data: { success: false, error: 'Babylon staking is not available on this network' },
+        target: TARGET,
+        sender: SENDER.extension,
+      });
+      return;
+    }
+
     // Defense-in-depth: MPC wallets are Cardano-only (chain-gated out above).
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
 

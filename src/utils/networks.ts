@@ -448,8 +448,14 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: true,
-      babylonSupport: true,
-      ordinalsSupport: true,
+      // Off on mainnet until Babylon's mainnet registration flow is built and
+      // checked: the worker signs a page-built staking PSBT with no review, and a
+      // stake without registration would lock BTC for the timelock. BABYLON_STAKE
+      // refuses wherever this is false.
+      babylonSupport: false,
+      // Off: the ordinals indexer (Hiro) refuses unauthenticated requests, so the
+      // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
+      ordinalsSupport: false,
       thorchainSupport: true,
       mempoolSupport: true,
       lightningSupport: true,
