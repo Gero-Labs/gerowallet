@@ -9659,6 +9659,8 @@ export default {
   'solana.balanceLoading': 'Cargando saldo…',
   'solana.tokens': 'Tokens',
   'solana.noTokens': 'Aún no hay tokens',
+  'solana.token.lookalike': 'Imitación',
+  'solana.token.lookalikeHint': 'Este token usa el nombre de un token conocido, pero es otro token. Revisa su dirección antes de confiar en él.',
   'solana.activity': 'Actividad',
   'solana.noActivity': 'Aún no hay transacciones',
   'solana.olderActivity': 'La actividad anterior está en Solscan.',
