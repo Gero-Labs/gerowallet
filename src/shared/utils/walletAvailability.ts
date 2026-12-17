@@ -15,5 +15,8 @@ export function networkAvailable(net?: NetworkInfo): boolean {
   if (net.blockchain === Blockchain.BITCOIN && net.network === Network.MAINNET) {
     return featureFlagsStore.isBitcoinMainnetEnabled();
   }
+  if (net.blockchain === Blockchain.SOLANA && net.network === Network.MAINNET) {
+    return featureFlagsStore.isSolanaMainnetEnabled();
+  }
   return !net.comingSoon;
 }
