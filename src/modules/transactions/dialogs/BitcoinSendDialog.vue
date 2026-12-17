@@ -269,6 +269,7 @@ import { formatBtc, formatSats } from '@/shared/utils/format';
 import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
+import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
@@ -344,11 +345,17 @@ function amountLine(sats: number): string {
   return fiat ? `${satsText} · ≈ ${fiat}` : satsText;
 }
 
-// Available balance (from UTXOs)
+// Available balance: the coins the worker may spend, i.e. confirmed and, on
+// mainnet, above the small-coin protection (bitcoinSendGuards.ts), so Max and
+// the balance check agree with what the send can actually use.
 const availableBalance = computed(() => {
   return bitcoinUtxos.value.reduce((sum, utxo) => sum + BigInt(utxo.value), BigInt(0));
 });
-const bitcoinUtxos = computed(() => utxos.value.filter((utxo): utxo is IUnifiedUtxo => !Array.isArray(utxo)));
+const bitcoinUtxos = computed(() => {
+  const network = loggedWallet.value?.network || 'Mainnet';
+  return utxos.value.filter((utxo): utxo is IUnifiedUtxo =>
+    !Array.isArray(utxo) && utxo.confirmed && !isProtectedUtxo(utxo, network));
+});
 
 // Amount in satoshis
 const amountInSats = computed(() => {
