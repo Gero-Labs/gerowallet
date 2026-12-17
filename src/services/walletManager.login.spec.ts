@@ -13,11 +13,12 @@ const env = vi.hoisted(() => {
 vi.mock('@/chrome/walletBg', () => ({
   WalletBg: class {
     id: number;
-    chain = 'Cardano';
+    chain: string;
     xfp?: string;
     firmwareVersion?: string;
-    constructor(wallet: { id: number; xfp?: string; firmwareVersion?: string }) {
+    constructor(wallet: { id: number; chain?: string; xfp?: string; firmwareVersion?: string }) {
       this.id = wallet.id;
+      this.chain = wallet.chain ?? 'Cardano';
       this.xfp = wallet.xfp;
       this.firmwareVersion = wallet.firmwareVersion;
       env.constructed(wallet.id);
@@ -249,5 +250,46 @@ describe('the store a worker restart logs back in to', () => {
     const store = await storeCalls();
     expect(store.resumeRestoredWallet).toHaveBeenCalledTimes(1);
     expect(store.clearForWalletSwitch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('a Bitcoin login, whose store every login empties', () => {
+  const bitcoin = { ...wallet, chain: 'Bitcoin', network: 'Testnet' };
+
+  it('waits for the catch-up before the dashboard opens, not only on the first restore', async () => {
+    const { instance } = await manager();
+    const caughtUp = deferred();
+    env.waitForSync.mockReturnValue(caughtUp.promise);
+    let loggedIn = false;
+    const login = instance.login(bitcoin).then(() => { loggedIn = true; });
+    await vi.waitFor(() => expect(env.waitForSync).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(loggedIn).toBe(false);
+    expect(env.state.isSyncing).toBe(true);
+    caughtUp.resolve();
+    await login;
+    expect(env.state.isSyncing).toBe(false);
+  });
+
+  it('opens the dashboard anyway when the catch-up takes too long', async () => {
+    vi.useFakeTimers();
+    try {
+      const { instance } = await manager();
+      const { BTC_LOGIN_CATCH_UP_WAIT_MS } = await import('./walletManager.service');
+      env.waitForSync.mockReturnValue(new Promise<void>(() => undefined));
+      const login = instance.login(bitcoin);
+      await vi.waitFor(() => expect(env.waitForSync).toHaveBeenCalledTimes(1));
+      await vi.advanceTimersByTimeAsync(BTC_LOGIN_CATCH_UP_WAIT_MS);
+      await login;
+      expect(env.state.isSyncing).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not wait on a Cardano login that has synced before', async () => {
+    const { instance } = await manager();
+    await instance.login(wallet);
+    expect(env.waitForSync).not.toHaveBeenCalled();
   });
 });
