@@ -3,8 +3,9 @@
 import { Buffer } from 'buffer';
 import { bech32 } from 'bech32';
 import { withinV2 } from './envelope';
-import { Bip32PrivateKey, Bip32PublicKey, ready } from '@cardano-sdk/crypto';
-import { deriveSigningAccountKey, assertAccountIndices } from '@/shared/utils/walletAccount';
+import { ready } from '@cardano-sdk/crypto';
+import { assertAccountIndices } from '@/shared/utils/walletAccount';
+import { matchAccounts, readPublicKey } from './accountMatch';
 import { preparePrivateKeyEncryption } from '@/shared/utils/webauthn-prf';
 import { explicitPrf } from './registration';
 import type { PrfWalletRef } from '@/shared/utils/passkeyPrf';
@@ -19,13 +20,6 @@ function guard(ok: unknown): asserts ok {
   if (!ok) throw new Error('Invalid backup');
 }
 
-export function readPublicKey(value: string) {
-  const { prefix, words } = bech32.decode(value, 128);
-  guard(prefix === 'xpub');
-  const bytes = Uint8Array.from(bech32.fromWords(words));
-  guard(bytes.length === 64);
-  return Bip32PublicKey.fromBytes(bytes);
-}
 function accountFields(a: PublicAccount): PublicAccount {
   return {
     id: a.id,
@@ -84,14 +78,7 @@ function inventory(data: Uint8Array) {
   return { eligible, skipped: doc.wallets.length - eligible.length };
 }
 
-export function matchAccounts(bytes: Uint8Array, accounts: Account[], rootPublic?: string) {
-  const key = Bip32PrivateKey.fromBytes(bytes);
-  if (rootPublic) guard(key.toPublic().hex() === readPublicKey(rootPublic).hex());
-  for (const a of accounts) {
-    const acct = deriveSigningAccountKey(key, a.index, a.publicKey);
-    acct.bytes().fill(0);
-  }
-}
+export { matchAccounts, readPublicKey };
 
 function receiveAddress(a: Account, main: boolean) {
   const key = readPublicKey(a.publicKey);

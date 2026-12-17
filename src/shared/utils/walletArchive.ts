@@ -101,11 +101,11 @@ export type Issue =
   | 'unavailable'
   | 'extraLock'
   | 'hardware'
-  | 'softwareOnly'
   | 'watch'
   | 'google'
   | 'reference';
-export type Entry = { rows: Wallet[]; issue?: Issue; reminderId?: number };
+/** `eternl`: an Eternl software wallet's root key, still under its Eternl spending password. */
+export type Entry = { rows: Wallet[]; issue?: Issue; eternl?: { rootPublic: string; protectedRoot: string } };
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject {
   check(value && typeof value === 'object' && !Array.isArray(value));
@@ -232,13 +232,16 @@ export function parseWalletRecords(items: unknown[]): Entry[] {
         root.prfEncryptedPrivateKey = label(protection['prfEncryptedPrivateKey'], 4096);
         if (protection['prfEncryptedMnemonic'])
           root.prfEncryptedMnemonic = label(protection['prfEncryptedMnemonic'], 8192);
-        if (item['recoverySource'] === 'eternl' && chain === Blockchain.CARDANO && !root.prfEncryptedMnemonic)
-          root.recoverySource = 'eternl';
       } else if (kind === 'password' && protection['encryptionMethod'] === 'password') {
         root.encryptionMethod = 'password';
         root.encryptedPrivateKey = label(protection['encryptedPrivateKey'], 4096);
         if (protection['encryptedMnemonic']) root.encryptedMnemonic = label(protection['encryptedMnemonic'], 8192);
       } else return { rows, issue: 'unsupported' };
+      // A wallet imported from Eternl has its key but no recovery phrase, under either protection.
+      // Every account of it keeps the mark: the restore list says so, and Add account (which reads
+      // the phrase) is not offered on any of them (canAddAccounts).
+      if (item['recoverySource'] === 'eternl' && chain === Blockchain.CARDANO && !root.prfEncryptedMnemonic && !root.encryptedMnemonic)
+        for (const row of rows) row.recoverySource = 'eternl';
       const type = root.addressType;
       const validType =
         chain === Blockchain.BITCOIN

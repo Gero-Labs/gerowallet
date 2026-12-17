@@ -193,6 +193,9 @@ describe('account groups', () => {
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Trezor }))).toBe(true);
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Normal }))).toBe(true);
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Normal, encryptionMethod: 'prf' }))).toBe(true);
+    // Imported from Eternl: a root key but no recovery phrase, which adding an account reads.
+    expect(canAddAccounts(record(2, 'x', { type: WalletType.Normal, recoverySource: 'eternl' }))).toBe(false);
+    expect(canAddAccounts(record(2, 'x', { type: WalletType.Normal, encryptionMethod: 'prf', recoverySource: 'eternl' }))).toBe(false);
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Google, encryptionMethod: 'mpc' }))).toBe(true);
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Google }))).toBe(false); // legacy contract wallet
     expect(canAddAccounts(record(2, 'x', { type: WalletType.Watch }))).toBe(false);
