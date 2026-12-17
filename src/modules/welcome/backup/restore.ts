@@ -1,5 +1,5 @@
 import Dexie from 'dexie';
-import { Theme, type Wallet } from '@/models/types';
+import { Network, Theme, type Wallet } from '@/models/types';
 import { getAllWallets, getDb, initializeImportedWallets } from '@/db/gero-db';
 import { findDuplicateWallet } from '@/db/walletIdentity';
 import networks from '@/utils/networks';
@@ -39,7 +39,8 @@ function conflict(rows: Wallet[], existing: Wallet[], databases: Set<string>): I
   }
   const network = networks.resolveNetwork(rows[0].chain, rows[0].network);
   if (!network) return 'unsupported';
-  if (!networkAvailable(network)) return 'unavailable';
+  // An archive supplies its own network, independent of the network in the picker.
+  if (network.network === Network.MUSASHI || !networkAvailable(network)) return 'unavailable';
   if (rows.some(row => !!findDuplicateWallet(row, existing))) return 'duplicate';
   const root = rows[0];
   if (

@@ -1686,6 +1686,7 @@ export default {
   'dashboard.backupStripCta': 'Back up',
   'dashboard.emptyWelcomeTitle': 'Welcome to Gero.',
   'dashboard.emptyWelcomeSub': 'Add {ticker} to bring your wallet to life.',
+  'dashboard.musashiWatch': 'This address is watch-only. It shows test ADA on Musashi. Never send real ADA to this address.',
   'dashboard.fundWaysTitle': 'Fund it',
   'dashboard.fundBuyTitle': 'Buy with card',
   'dashboard.fundBuyDesc': 'Debit or credit card. {ticker} lands in minutes.',

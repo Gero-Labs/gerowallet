@@ -1771,6 +1771,7 @@ export default {
   'dashboard.backupStripCta': 'Jetzt sichern',
   'dashboard.emptyWelcomeTitle': 'Willkommen bei Gero.',
   'dashboard.emptyWelcomeSub': 'Füge {ticker} hinzu und erwecke deine Wallet zum Leben.',
+  'dashboard.musashiWatch': 'Diese Adresse dient nur zur Beobachtung. Sie zeigt Test-ADA auf Musashi an. Sende niemals echte ADA an diese Adresse.',
   'dashboard.fundWaysTitle': 'Aufladen',
   'dashboard.fundBuyTitle': 'Mit Karte kaufen',
   'dashboard.fundBuyDesc': 'Debit- oder Kreditkarte. {ticker} ist in Minuten da.',

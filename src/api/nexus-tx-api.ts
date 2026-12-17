@@ -586,11 +586,19 @@ export async function postWithRateLimitRetry<T>(send: () => Promise<T>, options:
  */
 export function toNexusNetwork(
   network: string | undefined,
-): 'cardano-mainnet' | 'cardano-preprod' | 'cardano-preview' | undefined {
+): 'cardano-mainnet' | 'cardano-preprod' | 'cardano-preview' | 'cardano-musashi' | undefined {
   if (network === Network.MAINNET) return 'cardano-mainnet';
   if (network === Network.PREPROD) return 'cardano-preprod';
   if (network === Network.PREVIEW) return 'cardano-preview';
+  if (network === Network.MUSASHI) return 'cardano-musashi';
   return undefined;
+}
+
+function writableNetwork(network: string | undefined) {
+  if (network && ['musashi', 'cardano-musashi', 'cardano_musashi'].includes(network.toLowerCase())) {
+    throw new Error('Musashi watch wallets cannot build transactions');
+  }
+  return toNexusNetwork(network);
 }
 
 /**
@@ -798,7 +806,7 @@ async function postNftMarketBuild(
   request: object,
   network: string,
 ): Promise<NftMarketBuildResponse> {
-  const nexusNetwork = toNexusNetwork(network);
+  const nexusNetwork = writableNetwork(network);
   if (!nexusNetwork) throw new Error(`NFT market transactions are not supported on ${network}`);
   const route = `/api/tx/build/nft-market/${action}`;
   // The body's network wins over the query's in Nexus; send the slug in both, as above.
@@ -820,7 +828,7 @@ export const nexusTxApi = {
     network?: string,
     options?: NexusCallOptions,
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork ? `/api/tx/build?network=${nexusNetwork}` : '/api/tx/build';
     // The body's `network` must be Nexus's enum keyName ('cardano-mainnet'), NOT the
     // wallet's 'MAINNET'/'PREPROD' — the Network @JsonCreator rejects the latter and
@@ -847,7 +855,7 @@ export const nexusTxApi = {
     network?: string,
     options?: NexusCallOptions,
   ): Promise<MaxAdaResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork ? `/api/tx/max-ada?network=${nexusNetwork}` : '/api/tx/max-ada';
     // Body `network` must be the slug ('cardano-mainnet'), not 'MAINNET' — see buildTransferTx.
     const { data } = await postWithRateLimitRetry(
@@ -867,7 +875,7 @@ export const nexusTxApi = {
     request: BuildWithdrawalTxRequest,
     network?: string
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork ? `/api/tx/build/withdrawal?network=${nexusNetwork}` : '/api/tx/build/withdrawal';
     const { data } = await nexusTxClient.post<BuildTxResponse>(url, request);
     return verifyBuilt(data, () => ({
@@ -888,7 +896,7 @@ export const nexusTxApi = {
     request: BuildStakeRegistrationTxRequest,
     network?: string
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork
       ? `/api/tx/build/stake-registration?network=${nexusNetwork}`
       : '/api/tx/build/stake-registration';
@@ -914,7 +922,7 @@ export const nexusTxApi = {
     request: BuildDelegationTxRequest,
     network?: string
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork
       ? `/api/tx/build/delegation?network=${nexusNetwork}`
       : '/api/tx/build/delegation';
@@ -944,7 +952,7 @@ export const nexusTxApi = {
     request: BuildVoteDelegationTxRequest,
     network?: string
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork
       ? `/api/tx/build/vote-delegation?network=${nexusNetwork}`
       : '/api/tx/build/vote-delegation';
@@ -974,7 +982,7 @@ export const nexusTxApi = {
     request: BuildDRepRegistrationTxRequest,
     network?: string
   ): Promise<BuildTxResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     const url = nexusNetwork
       ? `/api/tx/build/drep-registration?network=${nexusNetwork}`
       : '/api/tx/build/drep-registration';
@@ -1006,7 +1014,7 @@ export const nexusTxApi = {
     request: Cip113TransferBuildRequest,
     network: string,
   ): Promise<Cip113TransferBuildResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     if (!nexusNetwork) throw new Error(`CIP-113 transfers are not supported on ${network}`);
     // The body's network wins over the query's in Nexus; send the slug in both, as above.
     const { data } = await nexusTxClient.post<Cip113TransferBuildResponse>(
@@ -1028,7 +1036,7 @@ export const nexusTxApi = {
     request: LegacyCancelBuildRequest,
     network: string,
   ): Promise<LegacyCancelBuildResponse> {
-    const nexusNetwork = toNexusNetwork(network);
+    const nexusNetwork = writableNetwork(network);
     if (!nexusNetwork) throw new Error(`Legacy listing cancels are not supported on ${network}`);
     // The body's network wins over the query's in Nexus; send the slug in both, as above.
     const { data } = await nexusTxClient.post<LegacyCancelBuildResponse>(
