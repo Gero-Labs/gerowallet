@@ -2,6 +2,7 @@
   <BaseDialog
     :is-open="true"
     :width="520"
+    :min-height="0"
     icon="mdi-swap-horizontal"
     icon-color="var(--g-accent)"
     :title="t('walletImport.otherTitle')"
