@@ -20,6 +20,7 @@ import { VAULT_CHAIN_READER_KEY } from './chainReader';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession } from './spendSession';
 import { buildVaultSpend } from './buildSpend';
 import { createUnsignedBundle } from './bundle';
+import SpendApprovalSheet from './components/SpendApprovalSheet.vue';
 import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
 import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
@@ -331,6 +332,27 @@ describe('GeroVault spend screens', () => {
     expect(reader.submit).toHaveBeenCalledTimes(1);
     expect(submitted).toHaveLength(1);
     expect(collect.get('[data-test="submitted"]').text()).toContain(proposerSession!.bundle.txId);
+  });
+
+  it('signs nothing while a handle on the sheet points elsewhere now and its owner has not checked it (GV-102)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('25');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    const sheet = spend.findComponent(SpendApprovalSheet);
+
+    // The sheet says a handle changed: the proposal dialog's rule holds here too.
+    sheet.vm.$emit('handles-blocked', true);
+    await settle();
+    await signWith(spend, 'right');
+    expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":0');
+
+    // Once the owner says they checked the address, signing goes on.
+    sheet.vm.$emit('handles-blocked', false);
+    await settle();
+    await signWith(spend, 'right');
+    expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":1');
   });
 
   it('shows and signs only the transaction the session holds, when another replaces it while the screen is open', async () => {
