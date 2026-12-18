@@ -69,8 +69,8 @@ Security fixes are provided for the latest released version. Please reproduce is
 
 | Version | Supported |
 |---------|-----------|
-| 2.7.x   | ✅        |
-| < 2.7   | ❌        |
+| 2.8.x   | ✅        |
+| < 2.8   | ❌        |
 
 ## Security Model (at a glance)
 
