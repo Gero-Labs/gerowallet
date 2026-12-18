@@ -1,6 +1,6 @@
 <template>
   <BaseDialog
-    size="sm"
+    size="md"
     :isOpen="props.modelValue"
     :title="t('send.sendBitcoin')"
     :subtitle="t('bitcoin.sendSubtitle', { currency: ticker })"
@@ -489,15 +489,14 @@ function validateAddress() {
  * v-model casts it, so a point could not be typed after a zero.
  */
 function cleanAmount(raw: string): string {
-  // With both a comma and a point, the one that comes last is the decimal point and the other
-  // separates thousands ("1,000.5" and "1.000,5" are both 1000.5); a comma alone is a decimal
-  // point ("0,0005").
-  const lastComma = raw.lastIndexOf(',');
-  const lastPoint = raw.lastIndexOf('.');
-  const unified = lastComma === -1 ? raw
-    : lastPoint === -1 ? raw.replace(/,/g, '.')
-    : lastComma > lastPoint ? raw.replace(/\./g, '').replace(/,/g, '.')
-    : raw.replace(/,/g, '');
+  // A comma alone is a decimal point ("0,0005"). With a point too, commas separate thousands
+  // ("1,000.5" is 1000.5), except in a whole European number, points grouping thousands before
+  // one comma ("1.000,5" is 1000.5). Only that exact shape swaps them: the rule runs on every
+  // keystroke, and a comma typed after "1.5" must be dropped, not turn it into "15.".
+  const european = /^\d{1,3}(\.\d{3})+,\d*$/.test(raw.trim());
+  const unified = european ? raw.replace(/\./g, '').replace(',', '.')
+    : raw.includes('.') ? raw.replace(/,/g, '')
+    : raw.replace(/,/g, '.');
   const digits = unified.replace(/[^0-9.]/g, '');
   const point = digits.indexOf('.');
   if (point === -1) return digits;
