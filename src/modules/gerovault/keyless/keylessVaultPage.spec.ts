@@ -527,6 +527,90 @@ describe('a proposer\'s new request', () => {
     expect(third.propose).not.toHaveBeenCalled();
   });
 
+  describe('tokens and NFTs (GV-156)', () => {
+    const TOKEN = `${'cc'.repeat(28)}534e454b`;
+    const NFT = `${'dd'.repeat(28)}4b6579`;
+    let held: VaultChainReader;
+    beforeAll(() => {
+      held = testReader([fundingTransaction([lovelaceOutput(context.baseAddress, 40_000_000n, new Map([[TOKEN as never, 1_000n], [NFT as never, 1n]]))])]).reader;
+    });
+
+    const click = async (selector: string) => {
+      const element = q(selector);
+      if (!element) throw new Error(`nothing matches ${selector}`);
+      element.click();
+      await flushPromises();
+    };
+    const setLine = async (value: string) => {
+      const input = q('[data-test="keyless-request-asset-amount"] input') as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await flushPromises();
+    };
+    async function addToken(): Promise<void> {
+      await click('[data-test="keyless-request-add-assets"]');
+      await click('[data-test="asset-picker-token"] input');
+      await click('[data-test="asset-picker-add"]');
+    }
+
+    it('pays the vault\'s token and NFT with the minimum ADA, and the owners\' bundle carries exactly those', async () => {
+      const { w, propose } = await mountRequest({ utxos: await held.utxos(context.baseAddress), txCbor: held.txCbor });
+      await fill(payeeAddress(), '');
+      await addToken();
+      await click('[data-test="keyless-request-add-assets"]');
+      await click('[data-test="asset-picker-view-nfts"]');
+      await click('[data-test="asset-picker-nft"]');
+      await click('[data-test="asset-picker-add"]');
+      expect(document.body.querySelectorAll('[data-test="keyless-request-asset"]')).toHaveLength(2);
+      await setLine('250');
+      await click('[data-test="keyless-request-review-button"]');
+      expect(q('[data-test="keyless-request-problem"]')).toBeNull();
+      // The review is read back from the bundle, as each owner's sheet reads it.
+      expect(document.body.querySelectorAll('[data-test="keyless-request-leaves"] [data-test="vault-asset-line"]')).toHaveLength(2);
+      await click('[data-test="keyless-request-send"]');
+      expect(propose).toHaveBeenCalledTimes(1);
+      const body = Serialization.TransactionBody.fromCbor(propose.mock.calls[0][0].bundle.bodyCbor as never);
+      const paid = body.outputs().find(o => String(o.address().toBech32()) === payeeAddress())!;
+      const assets = paid.amount().multiasset();
+      expect(assets?.get(TOKEN as never)).toBe(250n);
+      expect(assets?.get(NFT as never)).toBe(1n);
+      expect(paid.amount().coin()).toBeGreaterThan(0n);
+      w.unmount();
+    });
+
+    it('more of a token than the vault holds, or a token it no longer holds, is refused before anything is built', async () => {
+      const { w, propose } = await mountRequest({ utxos: await held.utxos(context.baseAddress), txCbor: held.txCbor });
+      await fill(payeeAddress(), '2');
+      await addToken();
+      await setLine('1001');
+      await click('[data-test="keyless-request-review-button"]');
+      expect(q('[data-test="keyless-request-asset-amount"]')!.classList.contains('v-input--error')).toBe(true);
+      expect(q('[data-test="keyless-request-review"]')).toBeNull();
+
+      // The coins move on after the line was added: the vault holds none of the token any more.
+      await w.setProps({ utxos: await reader.utxos(context.baseAddress), txCbor: reader.txCbor });
+      await click('[data-test="keyless-request-review-button"]');
+      expect(q('[data-test="keyless-request-asset-error"]')!.textContent).toContain('The vault only holds 0');
+      expect(q('[data-test="keyless-request-review"]')).toBeNull();
+      expect(propose).not.toHaveBeenCalled();
+      w.unmount();
+    });
+
+    it('holds a token request to the release cap on its ADA', async () => {
+      const capCheck = vi.fn(async (_bundle: UnsignedTxBundle) => 'Over the cap');
+      const { w, propose } = await mountRequest({ capCheck, utxos: await held.utxos(context.baseAddress), txCbor: held.txCbor });
+      await fill(payeeAddress(), '30');
+      await addToken();
+      await setLine('5');
+      await click('[data-test="keyless-request-review-button"]');
+      expect(capCheck).toHaveBeenCalledTimes(1);
+      expect(Serialization.TransactionBody.fromCbor(capCheck.mock.calls[0][0].bodyCbor as never).outputs().some(o => o.amount().multiasset()?.get(TOKEN as never) === 5n)).toBe(true);
+      expect(q('[data-test="keyless-request-problem"]')!.textContent).toContain('Over the cap');
+      expect(propose).not.toHaveBeenCalled();
+      w.unmount();
+    });
+  });
+
   it('a refused send keeps the review and says why', async () => {
     const propose = vi.fn(async () => { throw Object.assign(new Error('limit'), { code: 'PROPOSER_LIMIT' }); });
     const { w } = await mountRequest({ propose });
