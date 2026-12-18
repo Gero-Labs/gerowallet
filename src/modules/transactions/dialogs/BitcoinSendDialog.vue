@@ -148,18 +148,24 @@
             <dl class="btc-summary">
               <div class="btc-summary__row">
                 <dt>{{ $t('send.amount') }}</dt>
-                <dd class="g-num">{{ formatBtc(amountInSats) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(amountInSats) }} {{ ticker }}
+                  <span v-if="fiatOf(amountInSats)" class="btc-summary__sub">≈ {{ fiatOf(amountInSats) }}</span>
+                </dd>
               </div>
               <div class="btc-summary__row">
                 <dt>{{ $t('send.estimatedFee') }}</dt>
                 <dd class="g-num">
                   {{ formatBtc(estimatedFeeSats) }} {{ ticker }}
-                  <span class="btc-summary__sub">{{ $t('bitcoin.satsValue', { value: formatSats(estimatedFeeSats) }) }}</span>
+                  <span class="btc-summary__sub">{{ amountLine(estimatedFeeSats) }}</span>
                 </dd>
               </div>
               <div class="btc-summary__row btc-summary__row--total">
                 <dt>{{ $t('send.total') }}</dt>
-                <dd class="g-num">{{ formatBtc(totalAmount) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(totalAmount) }} {{ ticker }}
+                  <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
+                </dd>
               </div>
             </dl>
 
@@ -187,11 +193,17 @@
             <dl class="btc-summary btc-review__meta">
               <div class="btc-summary__row">
                 <dt>{{ $t('send.fee') }}</dt>
-                <dd class="g-num">{{ formatBtc(estimatedFeeSats) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(estimatedFeeSats) }} {{ ticker }}
+                  <span v-if="fiatOf(estimatedFeeSats)" class="btc-summary__sub">≈ {{ fiatOf(estimatedFeeSats) }}</span>
+                </dd>
               </div>
               <div class="btc-summary__row btc-summary__row--total">
                 <dt>{{ $t('send.total') }}</dt>
-                <dd class="g-num">{{ formatBtc(totalAmount) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(totalAmount) }} {{ ticker }}
+                  <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
+                </dd>
               </div>
             </dl>
           </div>
@@ -380,7 +392,8 @@ const amountError = ref('');
 const btcPrice = computed(() => priceStore.btcUsd?.lastPrice ?? 0);
 
 // Fiat at the live BTC price, in the wallet's chosen currency ('' without a price)
-function fiatOf(sats: number): string {
+function fiatOf(amount: number | bigint): string {
+  const sats = Number(amount);
   if (!btcPrice.value || !sats) return '';
   // Sats × USD price is the value in 1e-8 USD, hence the 8 decimals.
   return filters.toCurrency(convertFiat(sats * btcPrice.value), false, 0, getCurrencySymbol(), '', false, 8);

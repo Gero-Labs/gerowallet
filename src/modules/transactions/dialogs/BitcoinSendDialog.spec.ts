@@ -32,7 +32,8 @@ vi.mock('@/stores/walletStore', async () => {
     }),
   };
 });
-vi.mock('@/stores/priceStore', () => ({ priceStore: { btcUsd: null } }));
+const prices = vi.hoisted(() => ({ btcUsd: null as null | { lastPrice: number } }));
+vi.mock('@/stores/priceStore', () => ({ priceStore: prices }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ convertFiat: (value: number) => value, getCurrencySymbol: () => '$' }),
 }));
@@ -290,5 +291,32 @@ describe('BitcoinSendDialog amount field', () => {
     await amountInput().setValue('0.0005');
     await settle();
     expect(button('common.continue').attributes('disabled')).toBeUndefined();
+  });
+});
+
+describe('BitcoinSendDialog fiat values', () => {
+  afterEach(() => { prices.btcUsd = null; });
+
+  it('shows the amount, the fee and the total in the chosen currency on the fee step', async () => {
+    prices.btcUsd = { lastPrice: 100_000 };
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    const subs = wrapper.findAll('.btc-summary__sub').map((sub) => sub.text());
+    expect(subs).toHaveLength(3);
+    for (const sub of subs) expect(sub).toContain('$');
+  });
+
+  it('shows no fiat line without a price', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    const subs = wrapper.findAll('.btc-summary__sub').map((sub) => sub.text());
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).not.toContain('$');
   });
 });
