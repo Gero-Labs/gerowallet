@@ -69,6 +69,8 @@ export type SearchGates = Record<SearchGate, boolean>;
 export interface SearchFlags {
   isBitcoinEnabled(): boolean;
   isRealFiEnabled(): boolean;
+  /** FluidTokens lending on the Earn page (Cardano mainnet only). */
+  isFluidLendingEnabled?(): boolean;
   isGeroCardEnabled(): boolean;
   isGoMiningEnabled(): boolean;
   isBlogEnabled(): boolean;
@@ -130,7 +132,10 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    realfi: !!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled(),
+    // The Earn page: RealFi, or FluidTokens lending (earnAvailability.ts; the sample-data
+    // development build is left out of search).
+    realfi: (!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled())
+      || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     babylon: !!networks.resolveBabylonSupport(chain, network) && bitcoin,
@@ -221,7 +226,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/transactions?tab=utxos', titleKey: 'transactions.utxos', subtitleKey: 'navigation.transactions', icon: 'mdi-cube-outline', requires: 'utxos', keywords: ['utxos', 'utxo', 'unspent outputs', 'coin control', 'unverbrauchte ausgaben', 'salidas no gastadas'] },
   { route: '/proof-server', titleKey: 'navigation.midnightProofServer', subtitleKey: 'navigation.financialHub', icon: 'mdi-server-security', requires: 'midnight', keywords: ['proof server', 'zk proofs', 'proving', 'zkpaas', 'beweisserver', 'servidor de pruebas', 'pruebas zk', '証明サーバー', '証明', 'ゼロ知識証明'] },
   { route: '/staking', titleKey: 'navigation.staking', subtitleKey: 'navigation.financialHub', icon: 'mdi-cash-multiple', requires: 'staking', keywords: ['staking', 'stake', 'stake pool', 'delegate stake', 'staking rewards', 'staken', 'delegieren', 'belohnungen', 'delegar', 'recompensas', 'pool de staking', 'ステーキング', 'ステーク', '委任', '報酬', 'ステークプール'] },
-  { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses'] },
+  { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses', 'lending', 'borrow', 'loan', 'fluidtokens', 'kredit', 'préstamo'] },
   { route: '/card', titleKey: 'navigation.geroCard', subtitleKey: 'navigation.financialHub', icon: 'mdi-credit-card-outline', requires: 'card', keywords: ['card', 'gero card', 'debit card', 'zione', 'karte', 'debitkarte', 'tarjeta', 'tarjeta de débito', 'カード', 'バーチャルカード', 'チャージ'] },
   { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
   { route: '/babylon', titleKey: 'babylon.title', subtitleKey: 'navigation.financialHub', icon: 'mdi-bitcoin', requires: 'babylon', keywords: ['babylon', 'staking', 'btc staking', 'bitcoin staking', 'finality provider', 'staken', 'ビットコインステーキング'] },

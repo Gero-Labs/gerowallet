@@ -1,0 +1,37 @@
+import { SAMPLE_SNAPSHOT } from './sampleData';
+import type { FluidLendingSnapshot } from './types';
+
+/**
+ * Reads FluidTokens lending for the Earn page.
+ *
+ * FluidTokens' partner API does not exist yet (they are building it; Gero will read it
+ * through gero-backend, which holds the partner key, as RealFi goes through Nexus). Until
+ * then a development build shows sample data so the screens can be reviewed, and every
+ * other build answers `api-not-ready`: never sample figures in front of a real user.
+ */
+
+/** A development build only: `npm run dev`, never a beta or production build. */
+export const FLUID_LENDING_SAMPLE_MODE: boolean = import.meta.env.MODE === 'development';
+
+export type FluidLendingUnavailable = 'api-not-ready' | 'request-failed';
+
+export class FluidLendingUnavailableError extends Error {
+  constructor(readonly reason: FluidLendingUnavailable) {
+    super(`FluidTokens lending unavailable: ${reason}`);
+    this.name = 'FluidLendingUnavailableError';
+  }
+}
+
+export interface LoadOptions {
+  /** Defaults to `FLUID_LENDING_SAMPLE_MODE`; specs pass it explicitly. */
+  sample?: boolean;
+}
+
+export async function loadFluidLending(stakeAddress: string, opts: LoadOptions = {}): Promise<FluidLendingSnapshot> {
+  if (!stakeAddress) throw new FluidLendingUnavailableError('request-failed');
+  if (opts.sample ?? FLUID_LENDING_SAMPLE_MODE) {
+    // A copy, so a screen that sorts or edits never changes the shared sample.
+    return structuredClone(SAMPLE_SNAPSHOT);
+  }
+  throw new FluidLendingUnavailableError('api-not-ready');
+}

@@ -51,7 +51,9 @@ const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue'
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
 const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator.vue'));
-const RealFi = lazyPage(() => import('@/modules/realfi/RealFi.vue'));
+// The Earn page: RealFi and FluidTokens lending as tabs (`?tab=`). The route keeps its
+// `/realfi` path and name so existing links and the usage counters stay valid.
+const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
@@ -66,6 +68,7 @@ const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/vie
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
+import { earnAvailable, earnFlagsAllOff } from '@/modules/earn/earnAvailability';
 import {
   GEROVAULT_CREATE_ROUTE,
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
@@ -566,9 +569,9 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
       return !featureFlagsStore.isPoolOperatorEnabled();
 
     case 'realfi':
-      // RealFi Earn ships dark — it is a value-moving surface, so it is enabled
-      // deliberately via gero-sync rather than by default.
-      return !featureFlagsStore.isRealFiEnabled();
+      // Earn ships dark — every product on it moves value, so each is enabled
+      // deliberately via gero-sync. Under maintenance only while all are off.
+      return earnFlagsAllOff();
 
     case 'governance':
     case 'governanceMe':
@@ -706,7 +709,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // flag, same AND-the-flag shape as poolOperator above. Both are live reads so
       // gero-sync can turn it on without a release; falsy => redirect to '/', which
       // also closes the direct-URL gap for a mainnet wallet visiting #/realfi.
-      realfi: (c, n) => networks.resolveRealFiSupport(c, n) && featureFlagsStore.isRealFiEnabled(),
+      // FluidTokens lending joins it (earnAvailability.ts): either product opens the page.
+      realfi: (c, n) => earnAvailable(c, n),
       // Copilot feed — closes the cold-refresh window before flags init. Returns
       // the live flag (not a hard false) so the maintenance case can turn it ON
       // once gero-sync enables it. Falsy => redirect to '/'.

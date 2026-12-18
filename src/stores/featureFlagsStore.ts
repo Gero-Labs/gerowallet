@@ -69,6 +69,11 @@ export interface FeatureFlags {
   // SundaeSwap V4 pool, which the aggregator serves only once V4 is promoted. Until then
   // the swap would open with no route.
   isRealFiUsdrfSwapEnabled: boolean;
+  // FluidTokens lending and borrowing on the Earn page. Default OFF and ships dark:
+  // a value-moving surface, enabled deliberately once FluidTokens' partner API and
+  // the transaction checks are in. `fluidLendingAvailable()` (earnAvailability.ts)
+  // ANDs it with Cardano mainnet.
+  isFluidLendingEnabled: boolean;
   isNexusWithdrawalEnabled: boolean;
   isNexusUnstakeEnabled: boolean;
   isNexusDelegateEnabled: boolean;
@@ -229,6 +234,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isRealFiEnabled: false,
     isRealFiStakingEnabled: false,
     isRealFiUsdrfSwapEnabled: false,
+    isFluidLendingEnabled: false,
     isNexusWithdrawalEnabled: false,
     isNexusUnstakeEnabled: false,
     isNexusDelegateEnabled: false,
@@ -333,6 +339,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isRealFiEnabled = featureFlagService.getFlag('isRealFiEnabled', false);
     featureFlagsState.flags.isRealFiStakingEnabled = featureFlagService.getFlag('isRealFiStakingEnabled', false);
     featureFlagsState.flags.isRealFiUsdrfSwapEnabled = featureFlagService.getFlag('isRealFiUsdrfSwapEnabled', false);
+    featureFlagsState.flags.isFluidLendingEnabled = featureFlagService.getFlag('isFluidLendingEnabled', false);
     featureFlagsState.flags.isNexusWithdrawalEnabled = featureFlagService.getFlag('isNexusWithdrawalEnabled', false);
     featureFlagsState.flags.isNexusUnstakeEnabled = featureFlagService.getFlag('isNexusUnstakeEnabled', false);
     featureFlagsState.flags.isNexusDelegateEnabled = featureFlagService.getFlag('isNexusDelegateEnabled', false);
@@ -451,6 +458,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isRealFiUsdrfSwapEnabled', (newValue) => {
       featureFlagsState.flags['isRealFiUsdrfSwapEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isFluidLendingEnabled', (newValue) => {
+      featureFlagsState.flags['isFluidLendingEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isNexusWithdrawalEnabled', (newValue) => {
       featureFlagsState.flags['isNexusWithdrawalEnabled'] = newValue === true;
@@ -693,6 +703,11 @@ export const featureFlagsStore = {
   /** In-wallet USDCx → USDrf swap on the Earn page; off until SundaeSwap V4 is promoted. */
   isRealFiUsdrfSwapEnabled(): boolean {
     return featureFlagsState.flags.isRealFiUsdrfSwapEnabled;
+  },
+
+  /** FluidTokens lending on the Earn page. Callers go through `fluidLendingAvailable()`. */
+  isFluidLendingEnabled(): boolean {
+    return featureFlagsState.flags.isFluidLendingEnabled;
   },
 
   /**
@@ -989,6 +1004,7 @@ export const featureFlagsStore = {
       isRealFiEnabled: false,
       isRealFiStakingEnabled: false,
       isRealFiUsdrfSwapEnabled: false,
+      isFluidLendingEnabled: false,
       isNexusWithdrawalEnabled: false,
       isNexusUnstakeEnabled: false,
       isNexusDelegateEnabled: false,
