@@ -287,7 +287,10 @@ describe('a Bitcoin login, whose store every login empties', () => {
     }
   });
 
-  it('does not restart the sync check when the catch-up lands after a logout', async () => {
+  it.each([
+    ['a logout', null],
+    ['a switch to another wallet', { id: 2 }],
+  ])('does not restart the sync check when the catch-up lands after %s', async (_case, next) => {
     vi.useFakeTimers();
     try {
       const { instance } = await manager();
@@ -299,7 +302,7 @@ describe('a Bitcoin login, whose store every login empties', () => {
       await vi.waitFor(() => expect(env.waitForSync).toHaveBeenCalledTimes(1));
       await vi.advanceTimersByTimeAsync(BTC_LOGIN_CATCH_UP_WAIT_MS);
       await login;
-      (instance as unknown as { walletBg: unknown }).walletBg = null;
+      (instance as unknown as { walletBg: unknown }).walletBg = next;
       caughtUp.resolve();
       await vi.advanceTimersByTimeAsync(0);
       expect(socket.resumeSyncCheck).not.toHaveBeenCalled();
