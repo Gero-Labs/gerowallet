@@ -6,7 +6,7 @@
       fontSize: props.fontSize,
     }">
       {{ props.textLeft }}
-      <v-icon :color="props.modelValue ? 'var(--g-text-0)' : 'primary'" size="small" v-if="props.iconLeft">
+      <v-icon :color="props.modelValue ? 'var(--g-text-0)' : 'var(--g-accent)'" size="small" v-if="props.iconLeft">
         {{ props.iconLeft }}
       </v-icon>
     </p>
@@ -17,7 +17,7 @@
       size="small"
       density="compact"
       v-model="model"
-      color="primary"
+      color="var(--g-accent)"
       hide-details
       style="margin-top: 0; align-items: center;"
       class="toggleSwitch"
@@ -30,7 +30,7 @@
       color: props.modelValue ? 'var(--g-text-0)' : '',
       fontSize: props.fontSize,
     }">
-      <v-icon :color="props.modelValue ? 'primary' : 'var(--g-text-0)'" size="small" v-if="props.iconRight">
+      <v-icon :color="props.modelValue ? 'var(--g-accent)' : 'var(--g-text-0)'" size="small" v-if="props.iconRight">
         {{ props.iconRight }}
       </v-icon>
       {{ props.textRight }}
@@ -125,6 +125,6 @@ const model = computed<boolean>({
 }
 
 .toggleSwitch .v-switch__thumb {
-  background-color: var(--v-primary-base)!important;
+  background-color: var(--g-accent) !important; /* the chain accent: Vuetify's primary is not the chain colour on every page */
 }
 </style>
