@@ -119,7 +119,7 @@
         <GButton
           tier="secondary"
           :loading="watchLoading"
-          :disabled="!watchAddress.trim()"
+          :disabled="!watchSubmittable"
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
@@ -282,13 +282,19 @@ const watchVisible = computed(
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
+// Watch stays disabled until the text could be watched: on Solana, a valid address.
+const watchSubmittable = computed(() => {
+  const address = watchAddress.value.trim();
+  if (!address) return false;
+  return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
+});
+
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!address) return;
+  if (!watchSubmittable.value) return;
   const chain = localNetwork.value?.blockchain;
   // A Solana record's publicKey is its base58 address (walletBg reads baseAddress from it).
   const isSolana = chain === Blockchain.SOLANA;
-  if (isSolana && !isValidSolanaAddress(address)) return;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record

@@ -14,8 +14,9 @@
     :items-per-page="PAGE_SIZE"
     :hide-default-footer="rows.length <= PAGE_SIZE"
   >
-    <template v-slot:[`item.rank`]="{ index }">
-      <span class="text--secondary cell-small">{{ index + 1 }}</span>
+    <!-- The row's own position: the slot's index restarts on every page. -->
+    <template v-slot:[`item.rank`]="{ item }">
+      <span class="text--secondary cell-small">{{ item.rank }}</span>
     </template>
 
     <template v-slot:[`item.name`]="{ item }">
@@ -63,6 +64,8 @@ import solanaLogo from '@/assets/svg/solana.svg';
 const PAGE_SIZE = 25;
 
 interface Row {
+  /** 1-based position over every page. */
+  rank: number;
   mint: string;
   native: boolean;
   holding: SolanaHoldingRow | null;
@@ -102,6 +105,7 @@ function holdingPriceUsd(row: SolanaHoldingRow): number | null {
 const rows = computed<Row[]>(() => {
   const lamports = walletStore.solana?.lamports;
   const sol: Row = {
+    rank: 1,
     mint: 'native-sol',
     native: true,
     holding: null,
@@ -109,7 +113,8 @@ const rows = computed<Row[]>(() => {
     price: priceLabel(solPriceUsd.value),
     value: formatValue(solValueUsd.value) || '—',
   };
-  return [sol, ...holdings.value.map((holding): Row => ({
+  return [sol, ...holdings.value.map((holding, i): Row => ({
+    rank: i + 2,
     mint: holding.mint,
     native: false,
     holding,
