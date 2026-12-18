@@ -1,6 +1,6 @@
 /**
  * Solana holdings with names, logos and USD values: the Solana counterpart of useMarketData +
- * useHoldingsValuation, read by the dashboard (SolanaDashboard) and mini-Gero (SolanaHome), so both
+ * useHoldingsValuation, read by the dashboard (SolanaPortfolioCard, SolanaHoldingsTable) and mini-Gero (SolanaHome), so both
  * show the same rows and the same value.
  *
  * Token info comes from Nexus `POST /api/sol/tokens/info` (Gero's Solana market engine), read in the

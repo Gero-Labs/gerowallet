@@ -167,7 +167,7 @@ const selectedTx = shallowRef<StoredTransaction | null>(null);
 const loading = computed(() => !walletStore.transactions);
 
 // ── Solana branch ─────────────────────────────────────────────────────────────
-/** Rows shown; the rest is on Solscan (as the dashboard's SolanaDashboard). */
+/** Rows shown; the rest is on Solscan (as on the dashboard's History). */
 const SOLANA_ACTIVITY_LIMIT = 50;
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
 const solanaNetwork = computed(() => walletStore.loggedWallet?.network ?? '');
