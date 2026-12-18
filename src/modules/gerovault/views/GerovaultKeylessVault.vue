@@ -269,6 +269,7 @@ const ownRequests = computed(() => (listing.value?.proposals ?? []).filter(p => 
 /** What each of this device's requests asks for (GV-156), read from its bundle as the owners' inbox reads it. */
 const ownSummaries = shallowRef<ReadonlyMap<string, RowSummary>>(new Map());
 const SUMMARY_READS = 2 * MAX_OPEN_PER_PROPOSER;
+const summaryReads = new Set<string>();
 const leavesText = (summary: RowSummary): string => {
   const ada = t('gerovault.spend.ada', { amount: adaText(summary.leaves.lovelace) });
   return summary.leaves.tokens.length > 0 ? t('gerovault.proposals.row.withTokens', { amount: ada, count: summary.leaves.tokens.length }) : ada;
@@ -276,7 +277,9 @@ const leavesText = (summary: RowSummary): string => {
 async function readOwnSummaries(mine: number): Promise<void> {
   const r = ready.value;
   if (!r) return;
-  const wanted = ownRequests.value.filter(p => !p.archived && !ownSummaries.value.has(p.proposalId)).slice(0, SUMMARY_READS);
+  // A read still running for a request is not started again by the next refresh.
+  const wanted = ownRequests.value.filter(p => !p.archived && !ownSummaries.value.has(p.proposalId) && !summaryReads.has(p.proposalId)).slice(0, SUMMARY_READS);
+  for (const p of wanted) summaryReads.add(p.proposalId);
   for (const p of wanted) {
     try {
       const detail = await client.get(r.walletId, r.record.vaultId, p.proposalId);
@@ -286,6 +289,8 @@ async function readOwnSummaries(mine: number): Promise<void> {
       if (summary && mine === generation) ownSummaries.value = new Map(ownSummaries.value).set(p.proposalId, summary);
     } catch {
       // A request whose bundle cannot be read here keeps its row without the amount line.
+    } finally {
+      summaryReads.delete(p.proposalId);
     }
   }
 }

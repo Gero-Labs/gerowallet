@@ -253,8 +253,9 @@ async function prepare(): Promise<void> {
     }
     // What leaves, read back from the bundle as each owner's sheet reads it (min-ADA with tokens included).
     const read = await reviewBundle(bundle, props.context, { currentSlot: props.currentSlot, knownVaults: [] });
-    const leaves: ValueView = read.status === 'ready' ? read.leaves : { lovelace, tokens: [] };
-    review.value = { bundle, leaves, fee: built.fee };
+    // A bundle this device cannot read back is never put in front of the owners, nor shown with a guessed amount.
+    if (read.status !== 'ready') throw new VaultSpendError('BUNDLE_INVALID', `The built request reads as ${read.status}`);
+    review.value = { bundle, leaves: read.leaves, fee: built.fee };
   } catch (error) {
     problem.value = props.errorText(error);
   } finally {
