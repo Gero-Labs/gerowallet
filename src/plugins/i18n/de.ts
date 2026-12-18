@@ -9534,6 +9534,7 @@ export default {
   'gomining.connectPointPrivacy': 'GoMining erhält eine private ID für diese Wallet, nicht Ihren Namen oder Ihre E-Mail-Adresse.',
   'gomining.connectPointPayout': 'Mining-Erträge werden an die Adresse {address} dieser Wallet ausgezahlt.',
   'gomining.connectPointSignature': 'Sie signieren eine Nachricht, um zu belegen, dass die Wallet Ihnen gehört. Dabei wird kein Guthaben bewegt.',
+  'gomining.connectPointDevice': 'Sie bestätigen eine Nachricht auf Ihrem {device}, um zu belegen, dass die Wallet Ihnen gehört. Dabei wird kein Guthaben bewegt.',
   'gomining.connectTitle': 'GoMining verbinden',
   'gomining.discount': 'Rabatt',
   'gomining.energyEfficiencyValue': '{value} W/TH',

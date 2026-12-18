@@ -9295,6 +9295,7 @@ export default {
   "gomining.connectPointPrivacy": "GoMiningが受け取るのはこのウォレット用の非公開IDで、名前やメールアドレスではありません。",
   "gomining.connectPointPayout": "マイニング報酬は、このウォレットのアドレス（{address}）に支払われます。",
   "gomining.connectPointSignature": "このウォレットの所有者であることを証明するために、メッセージに署名します。署名で資金が動くことはありません。",
+  "gomining.connectPointDevice": "このウォレットの所有者であることを証明するために、{device}でメッセージを承認します。署名で資金が動くことはありません。",
   "gomining.connectTitle": "GoMiningに接続",
   "gomining.discount": "割引",
   "gomining.energyEfficiencyValue": "{value} W/TH",

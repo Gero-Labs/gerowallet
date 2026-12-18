@@ -21,22 +21,19 @@
         </li>
       </ul>
 
-      <!-- Ledger / Trezor: the device signs; a Nano X can do it over Bluetooth -->
+      <!-- Ledger / Trezor: the device signs (its line is in the list above); a Nano X can do it over Bluetooth -->
       <template v-if="device">
-        <div class="t-body-sm gm-notice" role="status">
-          <v-icon size="small">{{ useBluetooth ? 'mdi-bluetooth' : 'mdi-usb-flash-drive' }}</v-icon>
-          <span class="gm-notice__text">{{ $t('gomining.connectOnDevice', { device }) }}</span>
+        <div v-if="canUseBluetooth" class="gm-connect__transport">
+          <ToggleSwitch
+            :text-left="t('wallet.usb')"
+            icon-left="mdi-usb"
+            :text-right="t('wallet.bluetooth')"
+            icon-right="mdi-bluetooth"
+            :model-value="useBluetooth"
+            :disabled="submitting"
+            @update:model-value="useBluetooth = $event"
+          />
         </div>
-        <ToggleSwitch
-          v-if="canUseBluetooth"
-          :text-left="t('wallet.usb')"
-          icon-left="mdi-usb"
-          :text-right="t('wallet.bluetooth')"
-          icon-right="mdi-bluetooth"
-          :model-value="useBluetooth"
-          :disabled="submitting"
-          @update:model-value="useBluetooth = $event"
-        />
       </template>
 
       <!-- Password wallet -->
@@ -134,7 +131,9 @@ const points = computed(() => [
   { key: 'account', icon: 'mdi-account-plus-outline', text: t('gomining.connectPointAccount') },
   { key: 'privacy', icon: 'mdi-shield-account-outline', text: t('gomining.connectPointPrivacy') },
   { key: 'payout', icon: 'mdi-bitcoin', text: t('gomining.connectPointPayout', { address: shortAddress(props.address) }) },
-  { key: 'signature', icon: 'mdi-draw-pen', text: t('gomining.connectPointSignature') },
+  device.value
+    ? { key: 'signature', icon: useBluetooth.value ? 'mdi-bluetooth' : 'mdi-usb-flash-drive', text: t('gomining.connectPointDevice', { device: device.value }) }
+    : { key: 'signature', icon: 'mdi-draw-pen', text: t('gomining.connectPointSignature') },
 ]);
 
 function shortAddress(addr: string): string {
@@ -233,6 +232,15 @@ function close() {
   flex: 0 0 auto;
   margin-top: 2px;
   color: var(--g-accent);
+}
+
+/* The USB / Bluetooth choice, framed so it reads as a control and not a list line. */
+.gm-connect__transport {
+  display: flex;
+  justify-content: center;
+  padding: var(--g-s-2) var(--g-s-3);
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-control);
 }
 
 .gm-notice {

@@ -9409,6 +9409,7 @@ export default {
   'gomining.connectPointPrivacy': 'GoMining recibe un ID privado para esta billetera, no tu nombre ni tu correo.',
   'gomining.connectPointPayout': 'Las recompensas de minería se pagan a la dirección {address} de esta billetera.',
   'gomining.connectPointSignature': 'Firmas un mensaje para demostrar que la billetera es tuya. Firmar no mueve fondos.',
+  'gomining.connectPointDevice': 'Apruebas un mensaje en tu {device} para demostrar que la billetera es tuya. Firmar no mueve fondos.',
   'gomining.connectTitle': 'Conectar GoMining',
   'gomining.discount': 'Descuento',
   'gomining.energyEfficiencyValue': '{value} W/TH',

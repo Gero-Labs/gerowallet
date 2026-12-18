@@ -9641,6 +9641,7 @@ export default {
   'gomining.connectPointPrivacy': 'GoMining gets a private ID for this wallet, not your name or email.',
   'gomining.connectPointPayout': "Mining rewards are paid out to this wallet's address {address}.",
   'gomining.connectPointSignature': 'You sign a message to prove the wallet is yours. Signing moves no funds.',
+  'gomining.connectPointDevice': 'You approve a message on your {device} to prove the wallet is yours. Signing moves no funds.',
   'gomining.connectTitle': 'Connect GoMining',
   'gomining.discount': 'Discount',
   'gomining.energyEfficiencyValue': '{value} W/TH',
