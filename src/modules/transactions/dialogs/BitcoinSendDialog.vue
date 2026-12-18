@@ -1,6 +1,6 @@
 <template>
   <BaseDialog
-    size="sm"
+    size="md"
     :isOpen="props.modelValue"
     :title="t('send.sendBitcoin')"
     :subtitle="t('bitcoin.sendSubtitle', { currency: ticker })"
@@ -89,13 +89,14 @@
             <span :class="['btc-input', { 'btc-input--error': !!amountError }]">
               <span class="btc-input__unit g-mono">{{ ticker }}</span>
               <input
-                v-model="amountBtc"
+                :value="amountBtc"
                 class="btc-input__control btc-input__control--amount g-num"
-                type="number"
-                step="0.00000001"
-                min="0"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
                 placeholder="0.00000000"
-                @input="validateAmount"
+                @input="onAmountInput"
               />
               <GButton tier="tertiary" compact :disabled="!feeRates" @click="setMaxAmount()">{{ $t('common.max') }}</GButton>
             </span>
@@ -147,18 +148,24 @@
             <dl class="btc-summary">
               <div class="btc-summary__row">
                 <dt>{{ $t('send.amount') }}</dt>
-                <dd class="g-num">{{ formatBtc(amountInSats) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(amountInSats) }} {{ ticker }}
+                  <span v-if="fiatOf(amountInSats)" class="btc-summary__sub">≈ {{ fiatOf(amountInSats) }}</span>
+                </dd>
               </div>
               <div class="btc-summary__row">
                 <dt>{{ $t('send.estimatedFee') }}</dt>
                 <dd class="g-num">
                   {{ formatBtc(estimatedFeeSats) }} {{ ticker }}
-                  <span class="btc-summary__sub">{{ $t('bitcoin.satsValue', { value: formatSats(estimatedFeeSats) }) }}</span>
+                  <span class="btc-summary__sub">{{ amountLine(estimatedFeeSats) }}</span>
                 </dd>
               </div>
               <div class="btc-summary__row btc-summary__row--total">
                 <dt>{{ $t('send.total') }}</dt>
-                <dd class="g-num">{{ formatBtc(totalAmount) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(totalAmount) }} {{ ticker }}
+                  <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
+                </dd>
               </div>
             </dl>
 
@@ -186,11 +193,17 @@
             <dl class="btc-summary btc-review__meta">
               <div class="btc-summary__row">
                 <dt>{{ $t('send.fee') }}</dt>
-                <dd class="g-num">{{ formatBtc(estimatedFeeSats) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(estimatedFeeSats) }} {{ ticker }}
+                  <span v-if="fiatOf(estimatedFeeSats)" class="btc-summary__sub">≈ {{ fiatOf(estimatedFeeSats) }}</span>
+                </dd>
               </div>
               <div class="btc-summary__row btc-summary__row--total">
                 <dt>{{ $t('send.total') }}</dt>
-                <dd class="g-num">{{ formatBtc(totalAmount) }} {{ ticker }}</dd>
+                <dd class="g-num">
+                  {{ formatBtc(totalAmount) }} {{ ticker }}
+                  <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
+                </dd>
               </div>
             </dl>
           </div>
@@ -379,7 +392,8 @@ const amountError = ref('');
 const btcPrice = computed(() => priceStore.btcUsd?.lastPrice ?? 0);
 
 // Fiat at the live BTC price, in the wallet's chosen currency ('' without a price)
-function fiatOf(sats: number): string {
+function fiatOf(amount: number | bigint): string {
+  const sats = Number(amount);
   if (!btcPrice.value || !sats) return '';
   // Sats × USD price is the value in 1e-8 USD, hence the 8 decimals.
   return filters.toCurrency(convertFiat(sats * btcPrice.value), false, 0, getCurrencySymbol(), '', false, 8);
@@ -463,7 +477,7 @@ const privateKeyBytes = ref<Uint8Array | null>(null);
 // Step validation
 const isStepValid = computed(() => {
   switch (currentStep.value) {
-    case 1: return !!recipientAddress.value && !!amountBtc.value && !addressError.value && !amountError.value;
+    case 1: return !!recipientAddress.value && amountInSats.value > 0 && !addressError.value && !amountError.value;
     case 2: return !!feeRates.value && totalAmount.value <= availableBalance.value;
     case 3:
       if (isHardwareWallet.value) return true;
@@ -482,10 +496,46 @@ function validateAddress() {
   });
 }
 
+/**
+ * The amount as typed, kept to a decimal number: digits and one point (a comma counts as one),
+ * at most 8 decimals. A text field, not type="number": a number field reports "0." as empty and
+ * v-model casts it, so a point could not be typed after a zero.
+ */
+function cleanAmount(raw: string): string {
+  // A comma alone is a decimal point ("0,0005"). With a point too, commas separate thousands
+  // ("1,000.5" is 1000.5), except in a whole European number, points grouping thousands before
+  // one comma ("1.000,5" is 1000.5). Only that exact shape swaps them: the rule runs on every
+  // keystroke, and a comma typed after "1.5" must be dropped, not turn it into "15.".
+  const european = /^\d{1,3}(\.\d{3})+,\d*$/.test(raw.trim());
+  const unified = european ? raw.replace(/\./g, '').replace(',', '.')
+    : raw.includes('.') ? raw.replace(/,/g, '')
+    : raw.replace(/,/g, '.');
+  const digits = unified.replace(/[^0-9.]/g, '');
+  const point = digits.indexOf('.');
+  if (point === -1) return digits;
+  const whole = digits.slice(0, point) || '0';
+  return `${whole}.${digits.slice(point + 1).replace(/\./g, '').slice(0, 8)}`;
+}
+
+function onAmountInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const clean = cleanAmount(input.value);
+  if (clean !== input.value) {
+    // Keep the caret where it was, less what was removed before it, rather than at the end.
+    const caret = input.selectionStart ?? input.value.length;
+    const kept = cleanAmount(input.value.slice(0, caret)).length;
+    input.value = clean;
+    input.setSelectionRange?.(Math.min(kept, clean.length), Math.min(kept, clean.length));
+  }
+  amountBtc.value = clean;
+  validateAmount();
+}
+
 function validateAmount() {
   amountError.value = '';
   const amount = parseFloat(amountBtc.value);
-  if (isNaN(amount) || amount <= 0) { amountError.value = t('send.invalidAmount'); return; }
+  // Zero is an amount still being typed ("0", "0.0"): no error, and Continue stays off.
+  if (isNaN(amount) || amount <= 0) return;
   if (totalAmount.value > availableBalance.value) amountError.value = t('send.insufficientBalance');
 }
 
@@ -877,17 +927,6 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 .btc-input__control--amount {
   font-size: 16px;
   font-weight: 600;
-}
-
-/* A number field without the browser's spin buttons */
-.btc-input__control--amount::-webkit-outer-spin-button,
-.btc-input__control--amount::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.btc-input__control--amount[type='number'] {
-  -moz-appearance: textfield;
 }
 
 .btc-input__unit {
