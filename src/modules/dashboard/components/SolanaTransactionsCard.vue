@@ -1,7 +1,8 @@
 <template>
   <!-- Visual mirror of RecentTransactionsCard.vue (Cardano) and MidnightTransactionsCard.vue:
-       same DOM hierarchy and class names. A Solana record carries no amounts (they are on
-       Solscan), so a row names the transaction, when it landed and whether it failed. -->
+       same DOM hierarchy and class names. A Solana record carries no amounts, so a row names
+       the transaction, when it landed and whether it failed; a click opens its details (the
+       History page's panel, with the Solscan link) in a dialog, as Cardano's rows do. -->
   <v-card variant="outlined" class="fill-height d-flex flex-column glass-panel recent-tx-card" data-test="sol-activity">
     <div class="recent-tx-header flex-grow-0">
       <span class="recent-tx-heading">{{ $t('dashboard.recentTransactions') }}</span>
@@ -15,38 +16,46 @@
       </div>
 
       <div v-else class="recent-tx-list flex-grow-1">
-        <a
+        <button
           v-for="tx in recent"
           :key="tx.signature"
-          :href="solscanUrl('tx', tx.signature, networkName) || undefined"
-          target="_blank"
-          rel="noopener noreferrer"
+          type="button"
           class="recent-tx-row"
           :title="tx.signature"
+          data-test="sol-recent-tx"
+          @click="openDetails(tx)"
         >
           <div class="recent-tx-meta">
             <div class="recent-tx-status g-mono">{{ shortId(tx.signature) }}</div>
             <div class="recent-tx-time">{{ tx.blockTime ? formatTime(tx.blockTime) : $t('solana.pending') }}</div>
           </div>
           <span v-if="!tx.success" class="recent-tx-failed">{{ $t('transactions.failed') }}</span>
-          <v-icon v-else size="x-small" class="recent-tx-open">mdi-open-in-new</v-icon>
-        </a>
+          <v-icon v-else size="x-small" class="recent-tx-open">mdi-chevron-right</v-icon>
+        </button>
       </div>
     </v-card-text>
+
+    <SolanaTransactionDetailsDialog :transaction-info="selected" @close="selected = null" />
   </v-card>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { walletStore } from '@/stores/walletStore';
-import { solscanUrl } from '@/chains/solana/solanaExplorer';
+import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
+import SolanaTransactionDetailsDialog from '@/modules/dashboard/dialogs/SolanaTransactionDetailsDialog.vue';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 
 /** Rows the hero card has room for; the rest is under View all. */
 const RECENT_LIMIT = 6;
 
-const networkName = computed(() => walletStore.loggedWallet?.network ?? '');
 const recent = computed(() => (walletStore.solanaTransactions ?? []).slice(0, RECENT_LIMIT));
+
+const selected = shallowRef<SolanaTransaction | null>(null);
+
+function openDetails(tx: SolanaTransaction): void {
+  selected.value = tx;
+}
 
 function shortId(id: string): string {
   return id.length > 20 ? `${id.slice(0, 8)}…${id.slice(-8)}` : id;
@@ -111,8 +120,13 @@ function formatTime(seconds: number): string {
   padding: 4px 8px;
   border-radius: 6px;
   min-height: 30px;
+  width: 100%;
+  border: 0;
+  background: transparent;
   color: inherit;
-  text-decoration: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .recent-tx-row:hover {
