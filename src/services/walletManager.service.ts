@@ -523,7 +523,9 @@ export class WalletManager {
         } else if (waitsForBitcoinCatchUp && this.pendingSyncPromise) {
           const caughtUp = this.pendingSyncPromise;
           this.pendingSyncPromise = null;
-          void caughtUp.then(() => webSocketService.resumeSyncCheck());
+          // Resumed only while this wallet is still the logged one: a logout or a switch in the
+          // meantime has its own sync check, which a late catch-up must not restart.
+          void caughtUp.then(() => { if (this.walletBg === walletBg) webSocketService.resumeSyncCheck(); });
           let timer: ReturnType<typeof setTimeout> | undefined;
           await Promise.race([
             caughtUp,
