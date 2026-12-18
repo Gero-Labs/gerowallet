@@ -816,11 +816,13 @@ export default {
     await this.init();
 
     const addressType = account.addressType || 'segwit';
+    // A message signature (BIP-137) cannot prove a Taproot address, so none is asked for.
+    if (addressType === 'taproot') throw new Error('A Taproot address cannot be proven with a message signature');
     const result = await TrezorConnect.signMessage({
       path: bitcoinAddressPath(account.network, addressType, account.accountIndex, false, 0),
       coin: trezorCoin(account.network),
       message,
-      scriptType: addressType === 'legacy' ? 'SPENDADDRESS' : addressType === 'taproot' ? 'SPENDTAPROOT' : 'SPENDWITNESS',
+      scriptType: addressType === 'legacy' ? 'SPENDADDRESS' : 'SPENDWITNESS',
     });
 
     if (!result.success) {

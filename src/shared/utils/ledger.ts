@@ -927,9 +927,7 @@ export default {
       const path = bitcoinAddressPath(account.network, account.addressType || 'segwit', account.accountIndex, false, 0);
       const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
       const btc = new AppBtc({ transport });
-
-      hardwareLoading.setText('Please Confirm the Message on Your Ledger Device.');
-
+      // The caller's hardwareLoading.begin() already shows the translated prompt.
       const { v, r, s } = await btc.signMessage(path, Buffer.from(message, 'utf8').toString('hex'));
       hardwareLoading.setLoading(false);
       return bip137Signature(v, Buffer.from(r.padStart(64, '0') + s.padStart(64, '0'), 'hex'));
