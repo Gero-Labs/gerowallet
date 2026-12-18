@@ -16,6 +16,7 @@ import {
   decodeFrame,
   encodeFrame,
   openFreeze,
+  ROOM_NETWORKS,
   encodeHead,
   decodeHead,
   frameDigest,
@@ -165,7 +166,9 @@ describe('proposal vectors (provisional)', () => {
   });
 
   it('reads a Midnight network name and refuses an unknown one (GV-140)', async () => {
-    const stored = JSON.parse(readFileSync(FILE, 'utf8')) as { networks: { midnightFrame: string; unknownNetworkFrame: string } };
+    const stored = JSON.parse(readFileSync(FILE, 'utf8')) as { networks: { names: string[]; midnightFrame: string; unknownNetworkFrame: string } };
+    // The vector's list is the contract other clients reproduce; the code's list never drifts from it.
+    expect(stored.networks.names).toEqual([...ROOM_NETWORKS]);
     const midnight = decodeFrame(hexToBytes(stored.networks.midnightFrame) as Uint8Array);
     if (!midnight.ok) throw new Error('the stored Midnight frame does not read');
     expect(midnight.value.network).toBe('midnight-preprod');
