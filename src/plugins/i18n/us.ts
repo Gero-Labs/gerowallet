@@ -9601,7 +9601,7 @@ export default {
   'bitcoin.dataOutput': 'Data output (OP_RETURN)',
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Bitcoin ecosystem',
-  'bitcoin.unconfirmedAmount': '+{amount} unconfirmed',
+  'bitcoin.unconfirmedSpendLater': '{amount} not confirmed yet, you can send it once it is',
   'wallet.unconfirmedFunds.confirming': 'Confirming {amount}',
   'wallet.unconfirmedFunds.confirmingShort': 'Confirming',
   'wallet.unconfirmedFunds.confirmingHint': 'Gero is checking {amount} against the blockchain. It is already in your balance and you can use it.',

@@ -9369,7 +9369,7 @@ export default {
   'bitcoin.dataOutput': 'Salida de datos (OP_RETURN)',
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Ecosistema Bitcoin',
-  'bitcoin.unconfirmedAmount': '+{amount} sin confirmar',
+  'bitcoin.unconfirmedSpendLater': '{amount} aún sin confirmar; podrás enviarlo cuando se confirme',
   'wallet.unconfirmedFunds.confirming': 'Confirmando {amount}',
   'wallet.unconfirmedFunds.confirmingShort': 'Confirmando',
   'wallet.unconfirmedFunds.confirmingHint': 'Gero está comprobando {amount} en la blockchain. Ya está en tu saldo y puedes usarlo.',

@@ -26,13 +26,15 @@
 
     <template v-if="loggedWallet">
       <div class="btc-balance__amount">
-        <span class="t-label">{{ $t('common.available') }}</span>
+        <!-- Everything the wallet holds, unconfirmed coins included: they are the user's,
+             only not spendable yet, which the line below says. -->
+        <span class="t-label">{{ $t('common.balance') }}</span>
         <div class="btc-balance__primary">
-          <span class="t-display g-num">{{ hideBalances ? '••••••' : formatBtc(availableBalance) }}</span>
+          <span class="t-display g-num">{{ hideBalances ? '••••••' : formatBtc(totalBalance) }}</span>
           <span class="btc-balance__unit g-mono">{{ ticker }}</span>
         </div>
         <span class="t-caption g-num">
-          {{ hideBalances ? '••••' : $t('bitcoin.satsValue', { value: formatSats(availableBalance) }) }}
+          {{ hideBalances ? '••••' : $t('bitcoin.satsValue', { value: formatSats(totalBalance) }) }}
         </span>
         <span v-if="fiatValue" class="btc-balance__fiat g-num">
           {{ hideBalances ? `${getCurrencySymbol()}•••` : fiatValue }}
@@ -44,7 +46,7 @@
 
       <div v-if="unconfirmedBalance > 0" class="btc-balance__pending">
         <v-icon size="x-small">mdi-clock-outline</v-icon>
-        <span class="g-num">{{ $t('bitcoin.unconfirmedAmount', { amount: `${formatBtc(unconfirmedBalance)} ${ticker}` }) }}</span>
+        <span class="g-num">{{ hideBalances ? '••••' : $t('bitcoin.unconfirmedSpendLater', { amount: `${formatBtc(unconfirmedBalance)} ${ticker}` }) }}</span>
       </div>
 
       <div class="btc-balance__address">
@@ -90,7 +92,7 @@ const networkLabel = computed(() => {
   return network === Network.TESTNET ? 'Testnet4' : (network || Network.MAINNET);
 });
 
-const availableBalance = computed<bigint>(() => bitcoinBalance.value?.available ?? BigInt(0));
+const totalBalance = computed<bigint>(() => bitcoinBalance.value?.total ?? BigInt(0));
 
 const unconfirmedBalance = computed<bigint>(() => {
   if (!bitcoinBalance.value) return BigInt(0);
@@ -104,7 +106,7 @@ const fiatValue = computed(() => {
   const price = priceStore.btcUsd?.lastPrice;
   if (!price) return '';
   // Sats × USD price is the value in 1e-8 USD, hence the 8 decimals.
-  return filters.toCurrency(convertFiat(Number(availableBalance.value) * price), false, 0, getCurrencySymbol(), '', false, 8);
+  return filters.toCurrency(convertFiat(Number(totalBalance.value) * price), false, 0, getCurrencySymbol(), '', false, 8);
 });
 
 async function refreshBalance(): Promise<void> {
