@@ -66,7 +66,7 @@ describe('BitcoinBalanceCard', () => {
     const wrapper = mountCard({ available: 0n, total: 301_433n }, true);
     expect(wrapper.text()).not.toContain('0.00301433');
     expect(wrapper.text()).not.toContain('bitcoin.unconfirmedSpendLater');
-    expect(wrapper.find('.btc-balance__pending').text()).toBe('••••');
+    expect(wrapper.find('.btc-balance__pending .g-num').text()).toBe('••••');
     wrapper.unmount();
   });
 });
