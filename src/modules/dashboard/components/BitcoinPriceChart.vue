@@ -12,19 +12,24 @@
     chart-min-height="160px"
   >
     <template #stats>
-      <dl v-if="ticker" class="btc-stats">
+      <!-- Always laid out, the values shimmering until the ticker arrives: rendering the row only
+           then made the card grow under the user's eyes. -->
+      <dl class="btc-stats" :aria-busy="!ticker">
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourHigh') }}</dt>
-          <dd class="g-num">{{ formatUsd(ticker.high24h) }}</dd>
+          <dd v-if="ticker" class="g-num">{{ formatUsd(ticker.high24h) }}</dd>
+          <dd v-else class="g-skeleton btc-stats__pending" aria-hidden="true">&nbsp;</dd>
         </div>
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourLow') }}</dt>
-          <dd class="g-num">{{ formatUsd(ticker.low24h) }}</dd>
+          <dd v-if="ticker" class="g-num">{{ formatUsd(ticker.low24h) }}</dd>
+          <dd v-else class="g-skeleton btc-stats__pending" aria-hidden="true">&nbsp;</dd>
         </div>
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourVolume') }}</dt>
           <!-- Kraken reports 24h volume in BTC, not dollars -->
-          <dd class="g-num">{{ formatCompact(ticker.volume24h) }} BTC</dd>
+          <dd v-if="ticker" class="g-num">{{ formatCompact(ticker.volume24h) }} BTC</dd>
+          <dd v-else class="g-skeleton btc-stats__pending" aria-hidden="true">&nbsp;</dd>
         </div>
       </dl>
     </template>
@@ -110,5 +115,9 @@ onUnmounted(() => {
   margin: 0;
   color: var(--g-text-1);
   font-size: 13px;
+}
+
+.btc-stats__pending {
+  min-width: 80px;
 }
 </style>

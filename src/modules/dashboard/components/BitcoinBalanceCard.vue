@@ -37,6 +37,8 @@
         <span v-if="fiatValue" class="btc-balance__fiat g-num">
           {{ hideBalances ? `${getCurrencySymbol()}•••` : fiatValue }}
         </span>
+        <!-- Its line is held while the price loads, so the card does not grow when it arrives -->
+        <span v-else class="btc-balance__fiat btc-balance__fiat--pending g-skeleton" aria-hidden="true">&nbsp;</span>
       </div>
 
       <div v-if="unconfirmedBalance > 0" class="btc-balance__pending">
@@ -174,6 +176,11 @@ async function refreshBalance(): Promise<void> {
   font-size: 20px;
   font-weight: 600;
   color: var(--g-text-1);
+}
+
+.btc-balance__fiat--pending {
+  align-self: flex-start;
+  width: 96px;
 }
 
 .btc-balance__pending {
