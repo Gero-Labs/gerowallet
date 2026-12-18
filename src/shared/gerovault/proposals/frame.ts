@@ -12,12 +12,13 @@ import { verifyEd25519 } from '../attestation';
 import { bytesToHex, hexToBytes, type CborValue } from '../cbor';
 import { encodeCanonicalCbor, type CborWritable, type CborWritableMap } from '../canonicalCbor';
 import { taggedHash } from '../manifest';
-import { INVITE_NETWORKS, type InviteNetwork } from '../invite/constants';
 import { Fields, InviteRefusal, decodeStrict, sameBytes } from '../invite/codec';
 import {
   CHUNK_BYTES,
   DEVICE_ID_BYTES,
   FRAME_NONCE_BYTES,
+  ROOM_NETWORKS,
+  type RoomNetwork,
   FRAME_TAG,
   FRAME_TYPES,
   FRAME_VERSION,
@@ -102,8 +103,8 @@ export interface AnnounceBody {
 }
 
 export interface FrameBase {
-  /** The wire name of the vault's network. */
-  readonly network: InviteNetwork;
+  /** The wire name of the vault's network: Cardano's or Midnight's (GV-140). */
+  readonly network: RoomNetwork;
   readonly vaultId: Uint8Array;
   /** Of the manifest the sender holds and accepted. */
   readonly manifestHash: Uint8Array;
@@ -201,7 +202,7 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
 /** The shape rules of a frame, shared by the writer (a caller error throws) and the reader (`BAD_FRAME`). */
 function shapeProblem(frame: UnsignedFrame): string | null {
   if (!(FRAME_TYPES as readonly string[]).includes(frame.type)) return 'type';
-  if (!(INVITE_NETWORKS as readonly string[]).includes(frame.network)) return 'network';
+  if (!(ROOM_NETWORKS as readonly string[]).includes(frame.network)) return 'network';
   if (!isBytes(frame.vaultId, VAULT_ID_BYTES)) return 'vaultId';
   if (!isBytes(frame.manifestHash, HASH_BYTES)) return 'manifestHash';
   if (!isBytes(frame.proposalId, PROPOSAL_ID_BYTES)) return 'proposalId';
@@ -335,8 +336,8 @@ export function decodeFrame(bytes: Uint8Array): ProposalResult<Frame> {
       if (f.uint('v') !== FRAME_VERSION) refuseProposal('BAD_FRAME', 'v');
       const type = f.text('type') as FrameType;
       if (!(FRAME_TYPES as readonly string[]).includes(type)) refuseProposal('BAD_FRAME', 'type');
-      const network = f.text('network') as InviteNetwork;
-      if (!(INVITE_NETWORKS as readonly string[]).includes(network)) refuseProposal('BAD_FRAME', 'network');
+      const network = f.text('network') as RoomNetwork;
+      if (!(ROOM_NETWORKS as readonly string[]).includes(network)) refuseProposal('BAD_FRAME', 'network');
       const frame = {
         network,
         vaultId: f.bytes('vaultId', VAULT_ID_BYTES),
