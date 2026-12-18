@@ -132,7 +132,7 @@ const points = computed(() => [
   { key: 'privacy', icon: 'mdi-shield-account-outline', text: t('gomining.connectPointPrivacy') },
   { key: 'payout', icon: 'mdi-bitcoin', text: t('gomining.connectPointPayout', { address: shortAddress(props.address) }) },
   device.value
-    ? { key: 'signature', icon: useBluetooth.value ? 'mdi-bluetooth' : 'mdi-usb-flash-drive', text: t('gomining.connectPointDevice', { device: device.value }) }
+    ? { key: 'signature', icon: 'mdi-usb-flash-drive', text: t('gomining.connectPointDevice', { device: device.value }) }
     : { key: 'signature', icon: 'mdi-draw-pen', text: t('gomining.connectPointSignature') },
 ]);
 
