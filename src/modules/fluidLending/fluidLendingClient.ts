@@ -1,4 +1,3 @@
-import { SAMPLE_SNAPSHOT } from './sampleData';
 import type { FluidLendingSnapshot } from './types';
 
 /**
@@ -22,6 +21,12 @@ export class FluidLendingUnavailableError extends Error {
   }
 }
 
+/**
+ * Folds to `false` in a production or beta build, so the sample branch and its dynamic
+ * import are dropped and no sample figure ships. `test` keeps it reachable for specs.
+ */
+const SAMPLE_ALLOWED: boolean = import.meta.env.MODE === 'development' || import.meta.env.MODE === 'test';
+
 export interface LoadOptions {
   /** Defaults to `FLUID_LENDING_SAMPLE_MODE`; specs pass it explicitly. */
   sample?: boolean;
@@ -29,7 +34,8 @@ export interface LoadOptions {
 
 export async function loadFluidLending(stakeAddress: string, opts: LoadOptions = {}): Promise<FluidLendingSnapshot> {
   if (!stakeAddress) throw new FluidLendingUnavailableError('request-failed');
-  if (opts.sample ?? FLUID_LENDING_SAMPLE_MODE) {
+  if (SAMPLE_ALLOWED && (opts.sample ?? FLUID_LENDING_SAMPLE_MODE)) {
+    const { SAMPLE_SNAPSHOT } = await import('./sampleData');
     // A copy, so a screen that sorts or edits never changes the shared sample.
     return structuredClone(SAMPLE_SNAPSHOT);
   }

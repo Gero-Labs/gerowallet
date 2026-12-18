@@ -177,7 +177,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { walletStore } from '@/stores/walletStore';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import FluidSupplyDialog from './components/FluidSupplyDialog.vue';
 import FluidBorrowDialog from './components/FluidBorrowDialog.vue';
@@ -189,7 +190,8 @@ import type { FluidMarket, FluidMarketStatus } from './types';
 defineOptions({ name: 'FluidLending' });
 
 const { snapshot, totals, isLoading, unavailable, load } = useFluidLending();
-onMounted(() => { void load(); });
+// Read again when another wallet logs in while the tab is open.
+watch(() => walletStore.loggedWallet?.stakeAddress, () => { void load(); }, { immediate: true });
 
 const supplyMarket = ref<FluidMarket | null>(null);
 const borrowMarket = ref<FluidMarket | null>(null);
