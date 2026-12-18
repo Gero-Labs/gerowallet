@@ -9494,7 +9494,7 @@ export default {
   'bitcoin.dataOutput': 'Datenausgabe (OP_RETURN)',
   'assets.bitcoin': 'Bitcoin',
   'bitcoin.ecosystem': 'Bitcoin-Ökosystem',
-  'bitcoin.unconfirmedAmount': '+{amount} unbestätigt',
+  'bitcoin.unconfirmedSpendLater': '{amount} noch nicht bestätigt, nach der Bestätigung versendbar',
   'wallet.unconfirmedFunds.confirming': '{amount} wird bestätigt',
   'wallet.unconfirmedFunds.confirmingShort': 'Wird bestätigt',
   'wallet.unconfirmedFunds.confirmingHint': 'Gero gleicht {amount} mit der Blockchain ab. Der Betrag ist bereits in deinem Guthaben und du kannst ihn verwenden.',

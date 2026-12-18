@@ -9255,7 +9255,7 @@ export default {
   "bitcoin.dataOutput": "データアウトプット（OP_RETURN）",
   "assets.bitcoin": "Bitcoin",
   "bitcoin.ecosystem": "Bitcoinエコシステム",
-  "bitcoin.unconfirmedAmount": "+{amount}（ブロックに未記録）",
+  "bitcoin.unconfirmedSpendLater": "{amount}はまだブロックに未記録です。記録後に送金できます。",
   "wallet.unconfirmedFunds.confirming": "{amount}を確認中",
   "wallet.unconfirmedFunds.confirmingShort": "確認中",
   "wallet.unconfirmedFunds.confirmingHint": "ジェロが{amount}をブロックチェーンと照合しています。すでに残高に含まれており、使用できます。",
