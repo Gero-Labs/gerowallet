@@ -489,7 +489,10 @@ function validateAddress() {
  * v-model casts it, so a point could not be typed after a zero.
  */
 function cleanAmount(raw: string): string {
-  const digits = raw.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+  // With both a comma and a point the commas are thousands separators ("1,000.5" is 1000.5);
+  // a comma alone is a decimal point ("0,0005").
+  const unified = raw.includes('.') ? raw.replace(/,/g, '') : raw.replace(/,/g, '.');
+  const digits = unified.replace(/[^0-9.]/g, '');
   const point = digits.indexOf('.');
   if (point === -1) return digits;
   const whole = digits.slice(0, point) || '0';
@@ -499,7 +502,13 @@ function cleanAmount(raw: string): string {
 function onAmountInput(event: Event) {
   const input = event.target as HTMLInputElement;
   const clean = cleanAmount(input.value);
-  if (clean !== input.value) input.value = clean;
+  if (clean !== input.value) {
+    // Keep the caret where it was, less what was removed before it, rather than at the end.
+    const caret = input.selectionStart ?? input.value.length;
+    const kept = cleanAmount(input.value.slice(0, caret)).length;
+    input.value = clean;
+    input.setSelectionRange?.(Math.min(kept, clean.length), Math.min(kept, clean.length));
+  }
   amountBtc.value = clean;
   validateAmount();
 }
