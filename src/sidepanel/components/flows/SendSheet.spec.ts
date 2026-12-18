@@ -41,6 +41,14 @@ vi.mock('@/shared/utils/filters', () => ({ default: { toCurrency: String } }));
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { begin: vi.fn(), end: vi.fn() } }));
 vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: mocks.success } }));
 vi.mock('@/plugins/i18n', () => ({ default: { t: (key: string) => key } }));
+// The SDK is stubbed here, so the payment-link reader is too: its own spec reads real addresses.
+vi.mock('@/shared/utils/cip13', () => ({
+  CIP13_REFUSAL_KEYS: { amountComma: 'paymentLink.error.amountComma' },
+  isCip13Link: (text: string) => text.startsWith('web+cardano:'),
+  parseCip13: (text: string) => (text.includes(',')
+    ? { ok: false, refusal: 'amountComma' }
+    : { ok: true, payment: { address: 'addr1payee', lovelace: 12_500_000n, amountAda: '12.5', ignored: ['memo'] } }),
+}));
 vi.mock('../../composables/useChainContext', async () => {
   const { ref } = await import('vue');
   return { useChainContext: () => ({ themeColors: ref({ primary: 'green' }) }) };
@@ -65,6 +73,8 @@ interface View {
   signKeystone(): Promise<void>; onKeystoneScan(ur: UR): Promise<void>; onClose(open: boolean): void;
   goToStep(step: number): Promise<void>;
   setAdaMax(): void; setTokenMax(index: number): void; fillMinAda(): void;
+  addressError: string; linkNote: { amount?: string; ignored: string } | null;
+  onAddressInput(value: string): void; onQRScan(address: string, payment?: { address: string; amountAda?: string; ignored: string[] }): void;
 }
 const transaction = (id = 'original') => ({ body: { id, fee: 1 } }) as unknown as Cardano.Tx;
 const methods = () => mocks.send.mock.calls.map(([message]) => message.method);
@@ -519,5 +529,48 @@ describe('side-panel Cardano approval', () => {
     await running;
     expect(view.txBuilt).toBe(false);
     expect(view.step).toBe(2);
+  });
+});
+
+describe('side-panel payment links (#1875)', () => {
+  it('fills the address and the ADA amount from a pasted link, and builds nothing', () => {
+    const { view } = render();
+    Object.assign(view, { step: 1, tx: undefined, adaAmount: '' });
+    view.onAddressInput('web+cardano:addr1payee?amount=12.5&memo=inv-7');
+    expect(view.address).toBe('addr1payee');
+    expect(view.paymentAddress).toBe('addr1payee');
+    expect(view.adaAmount).toBe('12.5');
+    expect(view.linkNote).toEqual({ amount: '12.5 ADA', ignored: 'memo' });
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.send).not.toHaveBeenCalled();
+  });
+
+  it('says why a link is refused and takes no address from it', () => {
+    const { view } = render();
+    Object.assign(view, { step: 1, tx: undefined, adaAmount: '' });
+    view.onAddressInput('web+cardano:addr1payee?amount=12,5');
+    expect(view.addressError).toBe('paymentLink.error.amountComma');
+    expect(view.paymentAddress).toBe('');
+    expect(view.adaAmount).toBe('');
+  });
+
+  it('takes the amount of a scanned link, and only the address of a plain scan', () => {
+    const { view } = render();
+    Object.assign(view, { step: 1, tx: undefined, adaAmount: '' });
+    view.onQRScan('addr1payee', { address: 'addr1payee', amountAda: '3', ignored: [] });
+    expect(view.adaAmount).toBe('3');
+    expect(view.linkNote).toEqual({ amount: '3 ADA', ignored: '' });
+    view.onQRScan('addr1other');
+    expect(view.paymentAddress).toBe('addr1other');
+    expect(view.linkNote).toBeNull();
+  });
+
+  it('reads a link only for a Cardano wallet', () => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.BITCOIN, network: Network.MAINNET, type: WalletType.Normal } as never;
+    const { view } = render();
+    Object.assign(view, { step: 1, tx: undefined, adaAmount: '' });
+    view.onAddressInput('web+cardano:addr1payee?amount=12.5');
+    expect(view.adaAmount).toBe('');
+    expect(view.linkNote).toBeNull();
   });
 });
