@@ -158,7 +158,7 @@
       :balance="balance"
       @close="removeOpen = false"
       @removed="onRemoved()"
-      @close-out="removeOpen = false; openWindDown('closeOut')"
+      @close-out="closeOutFromRemove()"
     />
   </div>
 </template>
@@ -213,6 +213,11 @@ const preferVaultId = ref<string | undefined>(undefined);
 function openWindDown(mode: 'closeOut' | 'migrate'): void {
   windDownMode.value = mode;
   closeOutOpen.value = true;
+}
+/** Remove offered Close out first (GV-90): this dialog closes and Close out opens. */
+function closeOutFromRemove(): void {
+  removeOpen.value = false;
+  openWindDown('closeOut');
 }
 watch(() => route?.query, query => {
   // A sweep resumes what the vault started: a migration stays one.
