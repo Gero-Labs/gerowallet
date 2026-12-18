@@ -19,6 +19,7 @@ vi.mock('@/modules/portfolio/components/PriceHeroCard.vue', () => ({
 
 // @ts-ignore — tsconfig ships no `*.vue` shim; vite resolves this fine.
 import BitcoinPriceChart from './BitcoinPriceChart.vue';
+import { BTC_PRICE_WAIT_MS } from './btcPriceWait';
 
 function mountChart() {
   return mount(BitcoinPriceChart, {
@@ -38,5 +39,22 @@ describe('BitcoinPriceChart 24h row', () => {
     expect(wrapper.findAll('dd.btc-stats__pending')).toHaveLength(0);
     expect(wrapper.text()).toContain('BTC');
     wrapper.unmount();
+  });
+
+  it('shows a dash in place of the values when no price came in time', async () => {
+    vi.useFakeTimers();
+    try {
+      prices.store!.btcUsd = null;
+      const wrapper = mountChart();
+      expect(wrapper.findAll('dd.g-skeleton')).toHaveLength(3);
+      vi.advanceTimersByTime(BTC_PRICE_WAIT_MS);
+      await Vue.nextTick();
+      expect(wrapper.findAll('dd.g-skeleton')).toHaveLength(0);
+      expect(wrapper.findAll('dd.btc-stats__pending').map((dd) => dd.text())).toEqual(['—', '—', '—']);
+      expect(wrapper.find('dl').attributes('aria-busy')).toBe('false');
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
