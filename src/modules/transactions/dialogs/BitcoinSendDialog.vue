@@ -257,10 +257,25 @@
           </label>
 
           <!-- Hardware wallet -->
-          <div v-else class="btc-notice">
-            <v-icon size="small">mdi-usb-flash-drive</v-icon>
-            {{ $t('send.hardwareWalletInstructions') }}
-          </div>
+          <template v-else>
+            <div class="btc-notice">
+              <v-icon size="small">{{ useBluetooth ? 'mdi-bluetooth' : 'mdi-usb-flash-drive' }}</v-icon>
+              {{ $t('send.hardwareWalletInstructions') }}
+            </div>
+            <!-- `btSupported` says the Ledger CAN use Bluetooth (a Nano X), not that it is
+                 connected that way, so USB stays the default and the user picks. -->
+            <ToggleSwitch
+              v-if="canUseBluetooth"
+              class="btc-send__transport"
+              :text-left="t('wallet.usb')"
+              icon-left="mdi-usb"
+              :text-right="t('wallet.bluetooth')"
+              icon-right="mdi-bluetooth"
+              :model-value="useBluetooth"
+              :disabled="loading"
+              @update:model-value="useBluetooth = $event"
+            />
+          </template>
 
           <div v-if="txStatus.message" :class="['btc-notice', `btc-notice--${txStatus.type}`]" role="status">
             <v-icon size="small">{{ STATUS_ICONS[txStatus.type] }}</v-icon>
@@ -315,6 +330,7 @@ import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
@@ -464,6 +480,12 @@ const isHardwareWallet = computed(() => {
   const type = loggedWallet.value?.type;
   return type === WalletType.Ledger || type === WalletType.Trezor || type === WalletType.Keystone;
 });
+
+// A Ledger that can use Bluetooth (a Nano X) is offered the choice; USB stays the default.
+const canUseBluetooth = computed(() =>
+  loggedWallet.value?.type === WalletType.Ledger && !!loggedWallet.value?.btSupported
+);
+const useBluetooth = ref(false);
 
 // PRF wallet
 const isPrfWallet = computed(() =>
@@ -708,7 +730,7 @@ async function sendWithHardware() {
       hardwareLoading.begin('Ledger', t('wallet.ledgerPleaseConfirmDevice') as string);
       try {
         const { default: ledger } = await import('@/shared/utils/ledger');
-        signedPsbtHex = await ledger.signBitcoinTransaction(preparedPsbtHex, hardwareAccount());
+        signedPsbtHex = await ledger.signBitcoinTransaction(preparedPsbtHex, hardwareAccount(), !(canUseBluetooth.value && useBluetooth.value));
       } finally {
         hardwareLoading.end();
       }
@@ -792,6 +814,8 @@ function closeDialog() {
 // Immediate: the quick-action state outlives this dialog, so it can mount already open
 watch(() => props.modelValue, (val) => {
   if (!val) return;
+  // Each Send starts on USB, the default, whatever the previous one used.
+  useBluetooth.value = false;
   trackUsage({ type: 'feature_open', subject: 'send' });
   updateFeeEstimate();
 }, { immediate: true });

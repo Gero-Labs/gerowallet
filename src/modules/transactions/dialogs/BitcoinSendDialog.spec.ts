@@ -17,6 +17,8 @@ vi.mock('@/api/bitcoin-api', () => ({
     constructor(wallet: { network: string }) { apiNetworks.push(wallet.network); }
   },
 }));
+const ledgerSign = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/utils/ledger', () => ({ default: { signBitcoinTransaction: ledgerSign } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
@@ -318,5 +320,64 @@ describe('BitcoinSendDialog fiat values', () => {
     const subs = wrapper.findAll('.btc-summary__sub').map((sub) => sub.text());
     expect(subs).toHaveLength(1);
     expect(subs[0]).not.toContain('$');
+  });
+});
+
+describe('BitcoinSendDialog Ledger transport', () => {
+  type StoreWallet = { type: string; btSupported?: boolean };
+  let store: { loggedWallet: StoreWallet };
+  let saved: StoreWallet;
+  beforeEach(async () => {
+    store = (await import('@/stores/walletStore')).walletStore as unknown as { loggedWallet: StoreWallet };
+    saved = { ...store.loggedWallet };
+  });
+  afterEach(() => { store.loggedWallet = saved as never; });
+
+  async function toConfirm() {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    await button('common.continue').trigger('click');
+    await settle();
+  }
+  const transportSwitch = () => wrapper.findComponent({ name: 'ToggleSwitch' });
+
+  it('offers USB or Bluetooth for a Ledger that has Bluetooth, and signs over the one picked', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger', btSupported: true } as never;
+    await toConfirm();
+    expect(transportSwitch().exists()).toBe(true);
+    expect(transportSwitch().props('modelValue')).toBe(false);
+
+    transportSwitch().vm.$emit('update:modelValue', true);
+    await settle();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    ledgerSign.mockRejectedValue(new Error('stop here'));
+    await button('send.send').trigger('click');
+    await settle();
+    await vi.waitFor(() => expect(ledgerSign).toHaveBeenCalled());
+    expect(ledgerSign).toHaveBeenCalledTimes(1);
+    expect(ledgerSign.mock.calls[0][2]).toBe(false); // isUsb: false, so Bluetooth
+  });
+
+  it('starts each Send on USB again', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger', btSupported: true } as never;
+    await toConfirm();
+    transportSwitch().vm.$emit('update:modelValue', true);
+    await settle();
+    await wrapper.setProps({ modelValue: false });
+    await wrapper.setProps({ modelValue: true });
+    await settle();
+    expect(transportSwitch().props('modelValue')).toBe(false);
+  });
+
+  it.each([
+    ['a Ledger without Bluetooth (Nano S)', { type: 'Ledger', btSupported: false }],
+    ['a Trezor', { type: 'Trezor', btSupported: true }],
+  ])('offers no choice for %s', async (_case, wallet) => {
+    store.loggedWallet = { ...saved, ...wallet } as never;
+    await toConfirm();
+    expect(transportSwitch().exists()).toBe(false);
   });
 });
