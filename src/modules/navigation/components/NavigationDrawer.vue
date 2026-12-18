@@ -444,11 +444,10 @@ const items = computed((): NavigationItemUnion[] => {
     { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network) },
     { title: t('navigation.midnightProofServer'), icon: 'mdi-server-security', link: '/proof-server', enabled: isMidnight.value },
     { title: t('navigation.staking'), icon: assts.coinsStacked, link: '/staking', enabled: isStakingEnabled },
-    // RealFi Earn — a yield product, so it sits beside Staking in Financial Hub.
-    // Mirrors the router's `realfi` guard exactly (network support AND the master
-    // flag). Keep the two in step: an item visible here that the guard redirects
-    // away from is worse than no item at all.
-    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled() },
+    // Earn (RealFi, FluidTokens lending) — yield products, so it sits beside Staking.
+    // Mirrors the router's `realfi` guard exactly (`earnAvailable`). Keep the two in
+    // step: an item visible here that the guard redirects away from is worse than none.
+    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network) },
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
     // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
     // A row's `new: true` is a NEW chip that never expires on its own: it goes on the rows
@@ -774,6 +773,7 @@ onMounted(() => {
 // Cleanup on unmount
 import { onUnmounted } from 'vue'
 import featureFlagsStore from '@/stores/featureFlagsStore';
+import { earnAvailable } from '@/modules/earn/earnAvailability';
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('security-settings-updated', handleSecuritySettingsUpdate)
