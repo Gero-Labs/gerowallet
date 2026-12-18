@@ -4,13 +4,18 @@
 // Regenerate with `UPDATE_PROPOSAL_VECTORS=1 npx vitest run src/shared/gerovault/proposals/proposalVectors.spec.ts`.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+// From node:process: the test build's browser polyfill gives `process.env` nothing of the shell's.
+import { env } from 'node:process';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { bytesToHex, hexToBytes } from '../cbor';
 import { encodeCanonicalCbor } from '../canonicalCbor';
 import { encodeManifest, manifestHash, proposerAdmissionDigest } from '../manifest';
 import {
   cancelFrameOf,
+  checkSender,
+  decodeFrame,
   encodeFrame,
+  openFreeze,
   encodeHead,
   decodeHead,
   frameDigest,
@@ -26,6 +31,7 @@ import {
   wrapContentKey,
   wrapRecipientsOf,
   type ProposalHead,
+  type UnsignedFrame,
 } from './index';
 import { fixedBytes, fixedRandom, testRoom, type TestRoom } from './__fixtures__/room';
 
@@ -88,6 +94,19 @@ function compute(): Record<string, unknown> {
       note: 'GV-114: a note on a vault transaction, sealed to every owner device; posted under the item kind announce (PROTOCOL 5.4).',
       frame: hex(encodeFrame(signFrame(noteFrameOf(room.origin(adam, fixedBytes('vector note id', 16)), wrapRecipientsOf(room.manifest), { txId: '33'.repeat(32), text: 'Vector note', ref: 'RMA-7' }, fixedBytes('vector note key'), fixedRandom('vector note')), adam.sign))),
     },
+    requestKind: {
+      note: 'GV-140: the kind of request a head carries. Absent: a Cardano transaction, so every head above is unchanged. Any other kind is refused UNKNOWN_KIND (detail head.requestKind), and the default named explicitly BAD_FRAME (the default is written by leaving the field out).',
+      unknownKindHead: kindHead('midnight-contract-call'),
+      defaultKindHead: kindHead('cardano-tx'),
+      // A whole freeze from Adam whose sealed head names an unknown kind: Dana's device opens it and refuses UNKNOWN_KIND.
+      unknownKindFreeze: hex(encodeFrame(signFrame(withHead(freeze, kindHeadBytes('midnight-contract-call'), ref, contentKey), adam.sign))),
+    },
+    networks: {
+      note: 'GV-140: frames carry Cardano or Midnight network names. A Midnight name reads (and a Cardano vault then refuses it WRONG_NETWORK); any other name is BAD_FRAME (detail network). The unknown-network frame is the Midnight one with its network bytes replaced, so its signature does not verify: the name is refused first.',
+      names: ['cardano-mainnet', 'cardano-preprod', 'cardano-preview', 'midnight-mainnet', 'midnight-preprod', 'midnight-preview'],
+      midnightFrame: hex(encodeFrame(signFrame({ ...cancel, network: 'midnight-preprod' }, adam.sign))),
+      unknownNetworkFrame: hex(replaceText(encodeFrame(signFrame({ ...cancel, network: 'midnight-preprod' }, adam.sign)), 'midnight-preprod', 'solana-devnet-01')),
+    },
     proposer: {
       note: 'GV-111: a manifest with a proposer. A client written before the role refuses it whole (roles and bindings are read with exact key sets); a client with the role accepts the freeze below from the proposer device and refuses a sign, reject, submitted or announce from it.',
       manifest: encodeManifest(withProposer.manifest),
@@ -100,6 +119,27 @@ function compute(): Record<string, unknown> {
   };
 }
 
+const VECTOR_HEAD = { txId: '11'.repeat(32), bundleHash: '22'.repeat(32), expiresAt: 1_800_000_000, memo: 'Vector memo' };
+
+/** A head that names a request kind, written by hand (this client writes none). */
+function kindHeadBytes(requestKind: string): Uint8Array {
+  return encodeCanonicalCbor({ ...VECTOR_HEAD, txId: hexToBytes(VECTOR_HEAD.txId) as Uint8Array, bundleHash: hexToBytes(VECTOR_HEAD.bundleHash) as Uint8Array, requestKind });
+}
+const kindHead = (requestKind: string) => hex(kindHeadBytes(requestKind));
+
+/** `freeze` with its sealed head replaced by `headBytes`, sealed under the same content key. */
+function withHead(freeze: UnsignedFrame, headBytes: Uint8Array, ref: Parameters<typeof sealPart>[1], contentKey: Uint8Array): UnsignedFrame {
+  const { sig: _sig, ...unsigned } = freeze as UnsignedFrame & { sig?: Uint8Array };
+  const body = (unsigned as { body: Record<string, unknown> }).body;
+  return { ...unsigned, body: { ...body, head: sealPart('freeze', ref, contentKey, fixedBytes('vector kind head nonce', 24), headBytes) } } as UnsignedFrame;
+}
+
+/** `bytes` with one ASCII text replaced by another of the same length (CBOR lengths unchanged). */
+function replaceText(bytes: Uint8Array, from: string, to: string): Uint8Array {
+  if (from.length !== to.length) throw new TypeError('same length only');
+  return hexToBytes(hex(bytes).replace(hex(utf8(from)), hex(utf8(to)))) as Uint8Array;
+}
+
 /** A head that carries `ref` as given, written by hand (this client would not write it). */
 function refusedHead(ref: string): string {
   return hex(encodeCanonicalCbor({ txId: hexToBytes('11'.repeat(32)) as Uint8Array, bundleHash: hexToBytes('22'.repeat(32)) as Uint8Array, expiresAt: 1_800_000_000, memo: 'Vector memo', ref }));
@@ -108,8 +148,31 @@ function refusedHead(ref: string): string {
 describe('proposal vectors (provisional)', () => {
   it('reproduces the stored vectors byte for byte', () => {
     const computed = JSON.parse(JSON.stringify(compute())) as Record<string, unknown>;
-    if (process.env['UPDATE_PROPOSAL_VECTORS'] === '1' || !existsSync(FILE)) writeFileSync(FILE, `${JSON.stringify(computed, null, 2)}\n`);
+    if (env['UPDATE_PROPOSAL_VECTORS'] === '1' || !existsSync(FILE)) writeFileSync(FILE, `${JSON.stringify(computed, null, 2)}\n`);
     expect(computed).toEqual(JSON.parse(readFileSync(FILE, 'utf8')));
+  });
+
+  it('refuses a head that names a request kind as every client must (GV-140)', async () => {
+    const stored = JSON.parse(readFileSync(FILE, 'utf8')) as { requestKind: { unknownKindHead: string; defaultKindHead: string; unknownKindFreeze: string } };
+    expect(() => decodeHead(hexToBytes(stored.requestKind.unknownKindHead) as Uint8Array)).toThrow(/^UNKNOWN_KIND: head\.requestKind$/);
+    expect(() => decodeHead(hexToBytes(stored.requestKind.defaultKindHead) as Uint8Array)).toThrow(/^BAD_FRAME: head\.requestKind$/);
+    // The whole freeze: it reads and its sender checks out; opening its head refuses it by name, never as a Cardano request.
+    const frame = decodeFrame(hexToBytes(stored.requestKind.unknownKindFreeze) as Uint8Array);
+    if (!frame.ok) throw new Error('the stored freeze does not read');
+    await checkSender(frame.value, room.ctx);
+    const [, dana] = room.devices;
+    expect(() => openFreeze(frame.value as Parameters<typeof openFreeze>[0], room.ctx, dana.own)).toThrow(/^UNKNOWN_KIND/);
+  });
+
+  it('reads a Midnight network name and refuses an unknown one (GV-140)', async () => {
+    const stored = JSON.parse(readFileSync(FILE, 'utf8')) as { networks: { midnightFrame: string; unknownNetworkFrame: string } };
+    const midnight = decodeFrame(hexToBytes(stored.networks.midnightFrame) as Uint8Array);
+    if (!midnight.ok) throw new Error('the stored Midnight frame does not read');
+    expect(midnight.value.network).toBe('midnight-preprod');
+    // A Cardano vault's room refuses it on its network, before anything else.
+    await expect(checkSender(midnight.value, room.ctx)).rejects.toThrow(/^WRONG_NETWORK/);
+    const unknown = decodeFrame(hexToBytes(stored.networks.unknownNetworkFrame) as Uint8Array);
+    expect(unknown).toMatchObject({ ok: false, code: 'BAD_FRAME', detail: 'network' });
   });
 
   it('refuses the stored malformed references as every client must (GV-114)', () => {
