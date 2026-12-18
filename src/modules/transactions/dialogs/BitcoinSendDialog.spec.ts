@@ -105,7 +105,7 @@ const button = (label: string) => wrapper.findAll('button').find((b) => b.text()
 async function openWithRecipient() {
   await wrapper.setProps({ modelValue: true });
   await wrapper.find('input.g-mono').setValue('bc1qrecipient');
-  await wrapper.find('input[type="number"]').setValue('0.001');
+  await wrapper.find('input.btc-input__control--amount').setValue('0.001');
   await settle();
 }
 
@@ -184,7 +184,7 @@ describe('BitcoinSendDialog fee rates (issue 1440)', () => {
 describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
   // The mocked wallet's one 1,000,000-sat UTxO, less the medium (17 sat/vB) fee for 1 input, 2 outputs
   const MAX_AT_17 = ((1_000_000 - Math.ceil(calculateTxSize(1, 2) * 17)) / 1e8).toFixed(8);
-  const amountInput = () => wrapper.find<HTMLInputElement>('input[type="number"]');
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
 
   it('keeps Max off until the rates arrive, then leaves room for the fee', async () => {
     const rates = deferred<BitcoinFeeEstimates>();
@@ -251,5 +251,39 @@ describe('BitcoinSendDialog contacts book', () => {
     await settle();
     expect((wrapper.find('input.g-mono').element as HTMLInputElement).value).toBe('bc1qzed');
     expect(wrapper.find('.btc-field__error').exists()).toBe(false);
+  });
+});
+
+describe('BitcoinSendDialog amount field', () => {
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
+
+  it.each([
+    ['0.', '0.'],
+    ['0.0005', '0.0005'],
+    ['0,0005', '0.0005'],
+    ['.5', '0.5'],
+    ['1.2.3', '1.23'],
+    ['0.123456789', '0.12345678'],
+    ['12abc', '12'],
+  ])('keeps %s as %s', async (typed, kept) => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+    await amountInput().setValue(typed);
+    expect(amountInput().element.value).toBe(kept);
+  });
+
+  it('shows no error while a zero is being typed, and keeps Continue off', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+    await wrapper.find('input.g-mono').setValue('bc1qrecipient');
+    await amountInput().setValue('0.');
+    await settle();
+    expect(wrapper.find('.btc-field__error').exists()).toBe(false);
+    expect(button('common.continue').attributes('disabled')).toBeDefined();
+    await amountInput().setValue('0.0005');
+    await settle();
+    expect(button('common.continue').attributes('disabled')).toBeUndefined();
   });
 });

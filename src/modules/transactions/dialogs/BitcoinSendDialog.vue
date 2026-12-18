@@ -89,13 +89,14 @@
             <span :class="['btc-input', { 'btc-input--error': !!amountError }]">
               <span class="btc-input__unit g-mono">{{ ticker }}</span>
               <input
-                v-model="amountBtc"
+                :value="amountBtc"
                 class="btc-input__control btc-input__control--amount g-num"
-                type="number"
-                step="0.00000001"
-                min="0"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
                 placeholder="0.00000000"
-                @input="validateAmount"
+                @input="onAmountInput"
               />
               <GButton tier="tertiary" compact :disabled="!feeRates" @click="setMaxAmount()">{{ $t('common.max') }}</GButton>
             </span>
@@ -463,7 +464,7 @@ const privateKeyBytes = ref<Uint8Array | null>(null);
 // Step validation
 const isStepValid = computed(() => {
   switch (currentStep.value) {
-    case 1: return !!recipientAddress.value && !!amountBtc.value && !addressError.value && !amountError.value;
+    case 1: return !!recipientAddress.value && amountInSats.value > 0 && !addressError.value && !amountError.value;
     case 2: return !!feeRates.value && totalAmount.value <= availableBalance.value;
     case 3:
       if (isHardwareWallet.value) return true;
@@ -482,10 +483,32 @@ function validateAddress() {
   });
 }
 
+/**
+ * The amount as typed, kept to a decimal number: digits and one point (a comma counts as one),
+ * at most 8 decimals. A text field, not type="number": a number field reports "0." as empty and
+ * v-model casts it, so a point could not be typed after a zero.
+ */
+function cleanAmount(raw: string): string {
+  const digits = raw.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+  const point = digits.indexOf('.');
+  if (point === -1) return digits;
+  const whole = digits.slice(0, point) || '0';
+  return `${whole}.${digits.slice(point + 1).replace(/\./g, '').slice(0, 8)}`;
+}
+
+function onAmountInput(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const clean = cleanAmount(input.value);
+  if (clean !== input.value) input.value = clean;
+  amountBtc.value = clean;
+  validateAmount();
+}
+
 function validateAmount() {
   amountError.value = '';
   const amount = parseFloat(amountBtc.value);
-  if (isNaN(amount) || amount <= 0) { amountError.value = t('send.invalidAmount'); return; }
+  // Zero is an amount still being typed ("0", "0.0"): no error, and Continue stays off.
+  if (isNaN(amount) || amount <= 0) return;
   if (totalAmount.value > availableBalance.value) amountError.value = t('send.insufficientBalance');
 }
 
@@ -877,17 +900,6 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 .btc-input__control--amount {
   font-size: 16px;
   font-weight: 600;
-}
-
-/* A number field without the browser's spin buttons */
-.btc-input__control--amount::-webkit-outer-spin-button,
-.btc-input__control--amount::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-.btc-input__control--amount[type='number'] {
-  -moz-appearance: textfield;
 }
 
 .btc-input__unit {
