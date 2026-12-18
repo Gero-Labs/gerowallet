@@ -247,6 +247,7 @@ import {
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
 import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
@@ -4486,7 +4487,8 @@ async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
 
 async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
   const txId = await broadcastBitcoinTx(walletBg, txHex);
-  await refreshBitcoinAfterSend(walletBg);
+  // Sent: the page is answered now, the balance catches up on its own
+  startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
   return txId;
 }
 
@@ -4539,9 +4541,9 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
       releasePreparedSend(signedTx.psbtHex);
       throw error;
     }
-    // Out: used up before the refresh, which must not turn a sent payment into an error
+    // Out: used up before the refresh, which neither delays the answer nor turns it into an error
     completePreparedSend(signedTx.psbtHex);
-    await refreshBitcoinAfterSend(walletBg).catch((error) => console.warn('Bitcoin refresh after send failed:', getErrorMessage(error)));
+    startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
     sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
     console.error('Error sending Bitcoin transaction:', getErrorMessage(error));
@@ -4582,7 +4584,7 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       prfSecret
     );
 
-    // Steps 4-5: broadcast, then refresh wallet data
+    // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
 
     sendResponse({
