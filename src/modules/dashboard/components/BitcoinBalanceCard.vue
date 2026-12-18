@@ -37,6 +37,9 @@
         <span v-if="fiatValue" class="btc-balance__fiat g-num">
           {{ hideBalances ? `${getCurrencySymbol()}•••` : fiatValue }}
         </span>
+        <!-- Its line is held while the price loads, so the card does not grow when it arrives;
+             a dash if it has not come in time. Never a value, so hidden balances show nothing. -->
+        <span v-else :class="['btc-balance__fiat', 'btc-balance__fiat--pending', { 'g-skeleton': priceWaiting }]" aria-hidden="true">{{ priceWaiting ? '\u00a0' : '—' }}</span>
       </div>
 
       <div v-if="unconfirmedBalance > 0" class="btc-balance__pending">
@@ -66,9 +69,11 @@ import { formatBtc, formatSats } from '@/shared/utils/format';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import bitcoinLogo from '@/assets/bitcoin-logo.svg';
+import { useBtcPriceWait } from './btcPriceWait';
 
 const { loggedWallet, bitcoinBalance } = toRefs(walletStore);
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
+const { waiting: priceWaiting } = useBtcPriceWait();
 
 const refreshing = ref(false);
 
@@ -174,6 +179,11 @@ async function refreshBalance(): Promise<void> {
   font-size: 20px;
   font-weight: 600;
   color: var(--g-text-1);
+}
+
+.btc-balance__fiat--pending {
+  align-self: flex-start;
+  width: 96px;
 }
 
 .btc-balance__pending {
