@@ -15,16 +15,23 @@ export function useFluidLending() {
     return s ? lendingTotals(s.lending, s.loans, s.markets) : null;
   });
 
+  /** Each load's number: an answer that is not the latest (another wallet, a second Refresh) is dropped. */
+  let request = 0;
+
   async function load(): Promise<void> {
+    const mine = ++request;
     isLoading.value = true;
     try {
-      snapshot.value = await loadFluidLending(walletStore.loggedWallet?.stakeAddress ?? '');
+      const next = await loadFluidLending(walletStore.loggedWallet?.stakeAddress ?? '');
+      if (mine !== request) return;
+      snapshot.value = next;
       unavailable.value = null;
     } catch (e) {
+      if (mine !== request) return;
       snapshot.value = null;
       unavailable.value = e instanceof FluidLendingUnavailableError ? e.reason : 'request-failed';
     } finally {
-      isLoading.value = false;
+      if (mine === request) isLoading.value = false;
     }
   }
 

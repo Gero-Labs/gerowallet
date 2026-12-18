@@ -20,7 +20,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 ## Summary
 
 - 59 routes: 50 options, 9 sidepanel.
-- By owner: V04 5, V08 11, V09 9, V10 5, V11 29.
+- By owner: V04 5, V08 11, V09 9, V10 4, V11 30.
 - 54 routes render a view; 5 are redirects or catch-alls, covered by the guard spec or a manual step.
 - 40 of the 54 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
 - 14 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/mempool`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
@@ -47,7 +47,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/governance/dreps` | `governanceDReps` | V11 | auth, `isGovernanceEnabled`, network | unit: `modules/governance/views/DRepDirectory.spec.ts`<br>unit: `modules/governance/views/drepDirectory.sort.spec.ts`<br>e2e: `08-post-v27/drep-directory.spec.ts` | - |
 | `/governance/dreps/:drepId` | `governanceDRep` | V11 | auth, `isGovernanceEnabled`, network | - | Delegate voting power to a DRep from its profile on preprod. |
 | `/pool-operator` | `poolOperator` | V11 | auth, `isPoolOperatorEnabled`, network | unit: `modules/pool-operator/components/PoolRegistrationForm.contract.spec.ts`<br>unit: `modules/pool-operator/composables/useColdKeyImport.spec.ts`<br>e2e: `08-post-v27/cold-key.spec.ts`<br>e2e: `08-post-v27/spo-auth.spec.ts`<br>e2e: `08-post-v27/spo-transport.spec.ts` | Pool update signed with the cold key on Ledger (SPO node). |
-| `/realfi` | `realfi` | V10 | auth, `isRealFiEnabled`, network | unit: `modules/realfi/RealFi.spec.ts`<br>unit: `modules/realfi/RealFi.staking.spec.ts`<br>e2e: `08-post-v27/feature-gates.spec.ts` | Mainnet only: stake and unstake once with the live widget. |
+| `/realfi` | `realfi` | V11 | auth, network | unit: `modules/realfi/RealFi.spec.ts`<br>unit: `modules/realfi/RealFi.staking.spec.ts`<br>e2e: `08-post-v27/feature-gates.spec.ts` | Mainnet only: stake and unstake once with the live widget. |
 | `/proof-server` | `proofServer` | V11 | auth, network | unit: `modules/midnight/ProofServerPage.consent.spec.ts`<br>unit: `modules/midnight/ProofServerRestartNotice.spec.ts` | Midnight wallet: switch between the local and remote prover and prove one shielded send. |
 | `/midnight-swap` | `midnightSwap` | V11 | auth, network | unit: `modules/midnight/swap/MidnightSwapDeskPage.spec.ts`<br>unit: `chrome/midnightSwapHandlers.spec.ts` | Midnight preprod wallet: make an offer on one account, take it on another, check both balances moved and the maker's offer reads Taken; withdraw an open offer. |
 | `/vaults` | - | V04 | auth | guards: `modules/navigation/router.guards.spec.ts`<br>unit: `modules/gerovault/views/gerovaultViews.spec.ts`<br>unit: `modules/gerovault/views/gerovaultSpendViews.spec.ts`<br>_GeroVault parent route with no view of its own, behind isVaultsEnabled (off) and Cardano wallets only. Its children (the overview, create, :vaultId with the proposals, policy, history and settings tabs, and the :vaultId/spend and :vaultId/import-signatures pages) are placeholders: the guard spec pushes every child path with the flag off and on, and gerovaultViews.spec.ts and gerovaultSpendViews.spec.ts render each placeholder._ | - |
