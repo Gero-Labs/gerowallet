@@ -45,8 +45,11 @@ export function goMiningUnsupportedReason(wallet: GoMiningWalletFacts | null | u
   if (!wallet || wallet.chain !== Blockchain.BITCOIN) return 'chain';
   const device = isGoMiningDevice(wallet.type);
   if ((wallet.type !== WalletType.Normal && !device) || !wallet.baseAddress) return 'walletType';
-  if (wallet.addressType !== 'segwit' && wallet.addressType !== 'taproot') return 'addressType';
-  if (device && wallet.addressType !== 'segwit') return 'deviceAddressType';
+  // A paired Ledger or Trezor record carries no addressType: Bitcoin hardware pairs native
+  // SegWit only, and every signer reads a missing type as 'segwit' (ledgerPsbt, trezorPsbt).
+  const addressType = wallet.addressType || 'segwit';
+  if (addressType !== 'segwit' && addressType !== 'taproot') return 'addressType';
+  if (device && addressType !== 'segwit') return 'deviceAddressType';
   if (wallet.network !== config.bitcoinNetwork) return 'network';
   return null;
 }
