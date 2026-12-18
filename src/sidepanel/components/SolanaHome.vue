@@ -1,6 +1,6 @@
 <template>
   <!-- The panel's Solana home, from Gero Sync (walletStore.solana), as the dashboard's
-       SolanaDashboard shows it: SOL balance, Send and Receive, SPL tokens, then native staking. -->
+       the dashboard shows it: SOL balance, Send and Receive, SPL tokens, then native staking. -->
   <div class="sol-home">
     <section class="sol-home__balance" data-test="sol-home-balance">
       <span class="t-label">{{ $t('common.available') }}</span>

@@ -119,7 +119,7 @@
         <GButton
           tier="secondary"
           :loading="watchLoading"
-          :disabled="!watchAddress.trim()"
+          :disabled="!watchSubmittable"
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
@@ -149,6 +149,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
+import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 
 type Method = 'create' | 'restore' | 'pair' | 'google' | 'googleRestore';
 // The funnel step each method starts; pairing counts once a device is picked (StepDevice).
@@ -268,7 +269,7 @@ const onContinue = (): void => {
 // user sees given their address. `import.meta.env.DEV` is baked at build
 // time, so the whole block is compiled out of production builds; the runtime
 // devMode toggle additionally hides it behind the "Developer networks"
-// switch. Cardano-family chains only (Shelley address model).
+// switch. Cardano-family chains and Solana (where the address is the public key).
 const vmProxy = getCurrentInstance()?.proxy;
 const router = vmProxy?.$router;
 const watchAddress = ref('');
@@ -281,9 +282,19 @@ const watchVisible = computed(
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
+// Watch stays disabled until the text could be watched: on Solana, a valid address.
+const watchSubmittable = computed(() => {
+  const address = watchAddress.value.trim();
+  if (!address) return false;
+  return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
+});
+
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!address) return;
+  if (!watchSubmittable.value) return;
+  const chain = localNetwork.value?.blockchain;
+  // A Solana record's publicKey is its base58 address (walletBg reads baseAddress from it).
+  const isSolana = chain === Blockchain.SOLANA;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record
@@ -292,9 +303,9 @@ const onWatchSubmit = async (): Promise<void> => {
       name: `Watch ${address.slice(0, 14)}…`,
       type: WalletType.Watch,
       watchAddress: address,
-      publicKey: '',
+      publicKey: isSolana ? address : '',
       theme: Theme.GERO,
-      chain: localNetwork.value?.blockchain,
+      chain,
       network: localNetwork.value?.network,
       icon: networks.resolveIconColor(localNetwork.value?.blockchain || '', localNetwork.value?.network || ''),
     });
