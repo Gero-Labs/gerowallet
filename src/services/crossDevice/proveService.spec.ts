@@ -238,9 +238,11 @@ describe('createProveService — happy path', () => {
     t.deliver(phone.init);
     phone.onAccept(await t.waitUntilSent('PROVE_ACCEPT'));
     for (const c of phone.chunks()) t.deliver(c);
-    await settle();
-    const states = t.sent.filter((m) => m.type === 'PROVE_STATUS').map((m) => (m as { state: string }).state);
-    expect(states).toEqual(['queued', 'proving']);
+    // Each status is signed with WebCrypto first, which a busy CI runner can take longer than a
+    // fixed number of ticks to finish: wait for both frames rather than settle().
+    const statuses = () => t.sent.filter((m) => m.type === 'PROVE_STATUS').map((m) => (m as { state: string }).state);
+    await waitFor(() => statuses().length >= 2 || undefined);
+    expect(statuses()).toEqual(['queued', 'proving']);
     svc.dispose();
   });
 
