@@ -4584,7 +4584,7 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       prfSecret
     );
 
-    // Steps 4-5: broadcast, then refresh wallet data
+    // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
 
     sendResponse({
