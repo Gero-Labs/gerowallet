@@ -35,7 +35,8 @@ function mountTab(shown: VaultRecord = record) {
       stubs: {
         RecoveryPackagePanel: { template: '<div data-test="recovery-panel" />' },
         VaultLookDialog: { name: 'VaultLookDialog', props: ['isOpen', 'record', 'walletId', 'store'], emits: ['saved', 'close'], template: '<div data-test="look-dialog" />' },
-        VaultRemoveDialog: { name: 'VaultRemoveDialog', props: ['isOpen', 'record', 'walletId', 'balance'], template: '<div data-test="remove-dialog" :data-open="String(isOpen)" />' },
+        VaultRemoveDialog: { name: 'VaultRemoveDialog', props: ['isOpen', 'record', 'walletId', 'balance'], emits: ['closeOut', 'close', 'removed'], template: '<div data-test="remove-dialog" :data-open="String(isOpen)" />' },
+        VaultCloseOutDialog: { name: 'VaultCloseOutDialog', props: ['isOpen', 'vaultId', 'mode'], template: '<div data-test="close-out-dialog" />' },
       },
       config: { globalProperties: mockGlobalProperties({ $t }) },
     },
@@ -95,6 +96,16 @@ describe('the vault Settings tab', () => {
     expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('false');
     await wrapper.get('[data-test="vault-settings-remove"]').trigger('click');
     expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('true');
+  });
+
+  it('opens Close out from Remove when the vault still holds something (GV-90)', async () => {
+    const { wrapper } = mountTab();
+    await wrapper.get('[data-test="vault-settings-remove"]').trigger('click');
+    expect(wrapper.find('[data-test="close-out-dialog"]').exists()).toBe(false);
+    wrapper.getComponent({ name: 'VaultRemoveDialog' }).vm.$emit('closeOut');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.get('[data-test="remove-dialog"]').attributes('data-open')).toBe('false');
+    expect(wrapper.find('[data-test="close-out-dialog"]').exists()).toBe(true);
   });
 
   it('shows the vault\u2019s look in small, and opens Customize from there', async () => {

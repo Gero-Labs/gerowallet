@@ -205,6 +205,7 @@
           :collateral-provider="collateralProvider"
           :details="detailsVisible"
           :hints="ownHints"
+          @handles-blocked="handlesBlocked = $event"
         />
         <SpendSignersCard :progress="progress" :details="detailsVisible" :self-label="selfLabel" />
 
@@ -214,7 +215,7 @@
             :vault-id="vaultId"
             :body-cbor="session?.bundle.bodyCbor"
             :signed="ownSigned"
-            :disabled="review.status !== 'ready'"
+            :disabled="review.status !== 'ready' || handlesBlocked"
             :busy="signing"
             :error="signError"
             :password-too="passwordToo"
@@ -749,6 +750,8 @@ const phase = computed<'form' | 'review'>(() => (session.value && review.value ?
 const progress = computed(() => (session.value && ready.value ? signingProgress(session.value.collection, ready.value.context, plan.value) : null));
 const ownSigned = computed(() => !!progress.value?.owners.some(o => o.participant.self && o.signed));
 const signing = ref(false);
+/** A handle on the sheet points elsewhere now and the owner has not said they checked the address (GV-102). */
+const handlesBlocked = ref(false);
 const signError = ref<string | null>(null);
 /** A PassKey wallet that also set a spending password: the background said so, and the panel then asks for it. */
 const passwordToo = ref(false);
@@ -822,8 +825,8 @@ async function sign(password: string, rootKeyBytes?: Uint8Array): Promise<void> 
     const key = sessionKey.value;
     const current = ready.value;
     const active = session.value;
-    // Signs only the transaction the sheet on screen describes.
-    if (!key || !current || !active || signing.value || review.value?.status !== 'ready' || review.value.txId !== active.bundle.txId) return;
+    // Signs only the transaction the sheet on screen describes, and not while a changed handle waits (GV-102).
+    if (!key || !current || !active || signing.value || handlesBlocked.value || review.value?.status !== 'ready' || review.value.txId !== active.bundle.txId) return;
     signing.value = true;
     signError.value = null;
     try {

@@ -158,6 +158,7 @@
       :balance="balance"
       @close="removeOpen = false"
       @removed="onRemoved()"
+      @close-out="removeOpen = false; openWindDown('closeOut')"
     />
   </div>
 </template>
