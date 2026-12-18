@@ -913,6 +913,34 @@ export default {
   },
 
   /**
+   * Sign a message (BIP-137) with the key of the account's first receiving address,
+   * m/purpose'/coin'/account'/0/0. The device shows the message, or its hash when the
+   * text has characters it cannot display, and asks to confirm.
+   * @param message - UTF-8 text
+   * @param account - The wallet's account: its network, address type and index
+   * @param isUsb - Use USB or Bluetooth
+   * @returns Base64: header byte (31 + recovery id, compressed key), then r and s
+   */
+  async signBitcoinMessage(message: string, account: BitcoinHardwareAccount, isUsb: boolean = true): Promise<string> {
+    try {
+      const { bip137Signature } = await import('@/chains/bitcoin/bip137');
+      const path = bitcoinAddressPath(account.network, account.addressType || 'segwit', account.accountIndex, false, 0);
+      const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
+      const btc = new AppBtc({ transport });
+
+      hardwareLoading.setText('Please Confirm the Message on Your Ledger Device.');
+
+      const { v, r, s } = await btc.signMessage(path, Buffer.from(message, 'utf8').toString('hex'));
+      hardwareLoading.setLoading(false);
+      return bip137Signature(v, Buffer.from(r.padStart(64, '0') + s.padStart(64, '0'), 'hex'));
+    } catch (error: unknown) {
+      console.error('[LEDGER] Error signing Bitcoin message:', error);
+      hardwareLoading.setLoading(false);
+      throw this.bitcoinLedgerError(error, account.network);
+    }
+  },
+
+  /**
    * Verify Bitcoin address on Ledger device screen
    * @param addressType - Bitcoin address type
    * @param accountIndex - Account index

@@ -21,9 +21,27 @@
         </li>
       </ul>
 
+      <!-- Ledger / Trezor: the device signs; a Nano X can do it over Bluetooth -->
+      <template v-if="device">
+        <div class="t-body-sm gm-notice" role="status">
+          <v-icon size="small">{{ useBluetooth ? 'mdi-bluetooth' : 'mdi-usb-flash-drive' }}</v-icon>
+          <span class="gm-notice__text">{{ $t('gomining.connectOnDevice', { device }) }}</span>
+        </div>
+        <ToggleSwitch
+          v-if="canUseBluetooth"
+          :text-left="t('wallet.usb')"
+          icon-left="mdi-usb"
+          :text-right="t('wallet.bluetooth')"
+          icon-right="mdi-bluetooth"
+          :model-value="useBluetooth"
+          :disabled="submitting"
+          @update:model-value="useBluetooth = $event"
+        />
+      </template>
+
       <!-- Password wallet -->
       <PassKeyPasswordField
-        v-if="!isPrfWallet"
+        v-else-if="!isPrfWallet"
         :model-value="password"
         dense
         outlined
@@ -43,8 +61,12 @@
 
       <div class="gm-connect__nav">
         <GButton tier="secondary" :disabled="submitting" @click="close()">{{ $t('common.cancel') }}</GButton>
+        <GButton v-if="device" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithDevice()">
+          <v-icon size="small" start>mdi-link-variant</v-icon>
+          {{ $t('common.connect') }}
+        </GButton>
         <!-- PassKey wallet: the PassKey both unlocks and confirms -->
-        <GButton v-if="isPrfWallet" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithPassKey()">
+        <GButton v-else-if="isPrfWallet" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithPassKey()">
           <v-icon size="small" start>mdi-fingerprint</v-icon>
           {{ $t('common.connect') }}
         </GButton>
@@ -58,14 +80,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { WalletType } from '@/models/types';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import assts from '@/utils/assets';
 import { goMiningErrorMessage, type GoMiningCredentials } from '../useGoMiningAccount';
+import { isGoMiningDevice } from '../goMiningSession';
+import { goMiningDeviceName } from '../goMiningHardware';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -89,6 +115,20 @@ const isPrfWallet = computed(() => {
   const wallet = walletStore.loggedWallet;
   return wallet?.encryptionMethod === 'prf' || (!!wallet?.prfEncryptedPrivateKey && !!wallet?.webAuthnCredentialId);
 });
+
+/** 'Ledger' or 'Trezor' when the device signs the link, null for a software wallet. */
+const device = computed(() => {
+  const type = walletStore.loggedWallet?.type;
+  return isGoMiningDevice(type) ? goMiningDeviceName(type) : null;
+});
+
+// `btSupported` says the Ledger CAN use Bluetooth (a Nano X), not that it is
+// connected that way, so USB stays the default and the user picks.
+const canUseBluetooth = computed(() =>
+  walletStore.loggedWallet?.type === WalletType.Ledger && !!walletStore.loggedWallet?.btSupported
+);
+const useBluetooth = ref(false);
+watch(() => props.modelValue, (open) => { if (open) useBluetooth.value = false; });
 
 const points = computed(() => [
   { key: 'account', icon: 'mdi-account-plus-outline', text: t('gomining.connectPointAccount') },
@@ -121,6 +161,10 @@ async function run(credentials: GoMiningCredentials) {
 function submit() {
   if (!password.value) return;
   void run({ password: password.value });
+}
+
+function connectWithDevice() {
+  void run({ device: { bluetooth: canUseBluetooth.value && useBluetooth.value } });
 }
 
 /**

@@ -317,6 +317,7 @@ const unsupportedText = computed(() => {
   switch (unsupportedReason.value) {
     case 'walletType': return t('gomining.unsupportedWalletType');
     case 'addressType': return t('gomining.unsupportedAddressType');
+    case 'deviceAddressType': return t('gomining.unsupportedDeviceAddressType');
     case 'network': return config.value?.bitcoinNetwork === 'Testnet' ? t('gomining.unsupportedNetworkTestnet') : t('gomining.unsupportedNetworkMainnet');
     default: return t('gomining.unsupportedChain');
   }
