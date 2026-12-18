@@ -814,6 +814,8 @@ function closeDialog() {
 // Immediate: the quick-action state outlives this dialog, so it can mount already open
 watch(() => props.modelValue, (val) => {
   if (!val) return;
+  // Each Send starts on USB, the default, whatever the previous one used.
+  useBluetooth.value = false;
   trackUsage({ type: 'feature_open', subject: 'send' });
   updateFeeEstimate();
 }, { immediate: true });

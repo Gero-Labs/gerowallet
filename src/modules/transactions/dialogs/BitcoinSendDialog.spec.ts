@@ -361,6 +361,17 @@ describe('BitcoinSendDialog Ledger transport', () => {
     expect(ledgerSign.mock.calls[0][2]).toBe(false); // isUsb: false, so Bluetooth
   });
 
+  it('starts each Send on USB again', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger', btSupported: true } as never;
+    await toConfirm();
+    transportSwitch().vm.$emit('update:modelValue', true);
+    await settle();
+    await wrapper.setProps({ modelValue: false });
+    await wrapper.setProps({ modelValue: true });
+    await settle();
+    expect(transportSwitch().props('modelValue')).toBe(false);
+  });
+
   it.each([
     ['a Ledger without Bluetooth (Nano S)', { type: 'Ledger', btSupported: false }],
     ['a Trezor', { type: 'Trezor', btSupported: true }],
