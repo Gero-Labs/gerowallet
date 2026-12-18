@@ -4,7 +4,10 @@
 // prepares requests. Neither signs or speaks for an owner. Test keys only.
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ready } from '@cardano-sdk/crypto';
-import { signingFileText } from '@/modules/gerovault/spend/bundle';
+import type { Cardano } from '@cardano-sdk/core';
+import { parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
+import { reviewBundle } from '@/modules/gerovault/spend/review';
+import { spendContextOf } from '@/modules/gerovault/spend/vaultSpendContext';
 import { payeeAddress } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { nextRevisionRemovingDevice, verificationDigest } from '@/shared/gerovault';
 import { VECTOR_REVISED_AT, removalBy } from '@/shared/gerovault/__fixtures__/manifest';
@@ -12,7 +15,7 @@ import { cancelFrameOf, encodeFrame, envelopeKeyOfFirstManifest, newProposalFram
 import { toBase64Url } from '@/shared/gerovault/invite/codec';
 import { fixedBytes, fixedRandom, testRoom, type RoomDevice, type TestRoom } from '@/shared/gerovault/proposals/__fixtures__/room';
 import { FakeRooms } from './__fixtures__/fakeRooms';
-import { RIGHT, TIP_MS, keylessRecordFor, makeDevice, makeKeylessDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type KeylessHarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
+import { RIGHT, TIP, TIP_MS, keylessRecordFor, makeDevice, makeKeylessDevice, recordFor, testSpend, witnessBy, type HarnessDevice, type KeylessHarnessDevice, type TestSpend } from './__fixtures__/proposalHarness';
 import { memoryInviteKv } from '@/services/vaultInvites/inviteRecords';
 import { actsAsScriptDRep } from '@/modules/gerovault/spend/stakeWitness';
 import { MAX_SEALED_PER_PROPOSER, MAX_SEALED_PER_VAULT, ROOM_PREFIX, SEALED_GONE_PREFIX, SEALED_PREFIX, createProposalRecords, type StoredSealed } from './proposalRecords';
@@ -390,5 +393,28 @@ describe('a proposer device with a keyless record (GV-153)', () => {
     const followed = (await bookkeeper.service.sync(ids(bookkeeper))).proposals[0];
     expect([...followed.signed].sort()).toEqual(room.people.map(p => p.credential).sort());
     expect(bookkeeper.signs).toBe(0);
+  });
+
+  it('prepares a request that pays a token and an NFT, and each owner reviews exactly those (GV-156)', async () => {
+    const TOKEN = `${'cc'.repeat(28)}534e454b` as Cardano.AssetId;
+    const NFT = `${'dd'.repeat(28)}4b6579` as Cardano.AssetId;
+    const tokens = await testSpend(room, { seed: 3, held: new Map([[TOKEN, 1_000n], [NFT, 1n]]), assets: new Map([[TOKEN, 250n], [NFT, 1n]]), lovelace: 0n });
+    const { adam, dana, bookkeeper } = await setup();
+    const made = await bookkeeper.service.propose({ ...ids(bookkeeper), bundle: JSON.parse(tokens.text) as unknown, memo: 'Tokens to the supplier' });
+    expect(made).toMatchObject({ status: 'open', preparedBy: { label: 'Proposer 9' } });
+
+    // The owners' devices read the bundle the worker accepted, and review what it pays.
+    for (const owner of [adam, dana]) {
+      await owner.service.sync(ids(owner));
+      const shown = await owner.service.get({ ...ids(owner), proposalId: made.proposalId });
+      expect(shown.txId).toBe(tokens.bundle.txId);
+      const review = await reviewBundle(parseUnsignedBundle(shown.bundleText!), await spendContextOf(await recordFor(room, 0)), { currentSlot: TIP, knownVaults: [] });
+      if (review.status !== 'ready') throw new Error(`review ${review.status}`);
+      const paid = review.leaves.tokens.map(t => [`${t.policyId}${t.assetNameHex}`, t.quantity] as const);
+      expect(new Map(paid)).toEqual(new Map([[TOKEN, 250n], [NFT, 1n]]));
+    }
+    await signIn(dana, made.proposalId);
+    await signIn(adam, made.proposalId);
+    expect((await bookkeeper.service.sync(ids(bookkeeper))).proposals[0].signed).toHaveLength(2);
   });
 });

@@ -310,10 +310,9 @@ import { movesNothing, proposalLabel, sharingInputs } from '@/modules/gerovault/
 import { proposalErrorText, summarySlot } from '@/modules/gerovault/proposals/proposalModel';
 import { InputSelectionFailure } from '@cardano-sdk/input-selection';
 import { SPEND_SIZE_WARN_SHARE, buildVaultSpend, parseAdaAmount, readRecipientAddress, spendSizeShare, utxoTotal, vaultUtxos, type SpendRecipient } from '@/modules/gerovault/spend/buildSpend';
-import { baseUnitsToDecimalString, decimalToBaseUnits, exceedsDecimals } from '@/shared/utils/amount';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { summarizeVaultUtxos } from '@/modules/gerovault/detail/balance';
 import { useVaultHoldings } from '@/modules/gerovault/assets/useVaultHoldings';
-import { isVaultNft } from '@/modules/gerovault/assets/vaultHoldings';
 import { assetsInOpenProposals } from '@/modules/gerovault/assets/openProposalAssets';
 import { useVaultProposals } from '@/modules/gerovault/proposals/useVaultProposals';
 import { exactQuantityText, moneyText, type FiatFormat } from '@/modules/gerovault/assets/assetDisplay';
@@ -324,7 +323,8 @@ import VaultNftImage from '@/modules/gerovault/assets/VaultNftImage.vue';
 import { bundleFileName, createUnsignedBundle, parseUnsignedBundle, signingFileText } from '@/modules/gerovault/spend/bundle';
 import { isUntouchedForm, rebuildRecipients, type RebuildRecipient } from '@/modules/gerovault/proposals/proposalDisplay';
 import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
-import { adaText, participantName, errorText, needsPasswordToo, ownLabelOf, tokenName, unavailableKey } from '@/modules/gerovault/spend/display';
+import { adaText, participantName, errorText, needsPasswordToo, ownLabelOf, unavailableKey } from '@/modules/gerovault/spend/display';
+import { assetInfoOf, lineDecimals, lineErrorText, lineUnits as unitsOfLine, moreThanHeldErrors, newTokenLine, type AssetInfo, type TokenDraft } from '@/modules/gerovault/spend/assetLines';
 import { VaultSpendError } from '@/modules/gerovault/spend/errors';
 import { saveTextFile } from '@/modules/gerovault/spend/files';
 import { reviewBundle, type SpendReview } from '@/modules/gerovault/spend/review';
@@ -351,11 +351,6 @@ defineOptions({ name: 'GerovaultSpend' });
 // A route page in the router's <keep-alive>: every visit is an activation, the first one included.
 onActivated(() => trackUsage({ type: 'feature_open', subject: 'vault_sign' }));
 
-/**
- * One token or NFT line. `quantity` is typed in display units with `decimals` (fixed when the line
- * was added, from the signed asset row), or in base units when `base` (no row, or a rebuilt proposal).
- */
-interface TokenDraft { id: number; unit: string; quantity: string; decimals: number; base: boolean }
 /** `address` is the picked recipient's address, '' until one is picked (GV-99). */
 interface RecipientDraft { id: number; recipient: RecipientValue; address: string; ada: string; tokens: TokenDraft[] }
 
@@ -403,21 +398,11 @@ const fiat: FiatFormat = { convert: usd => convertFiat(usd), get symbol() { retu
 /** Tokens and NFTs the vault can send (ADA has its own field). */
 const assetCount = computed(() => (holdings.value?.tokens.filter(row => !row.isNative).length ?? 0) + (holdings.value?.nftCount ?? 0));
 
-interface AssetInfo { name: string; ticker: string; image?: string; nft: boolean; held: bigint }
 const heldByUnit = computed(() => new Map((spendBalance.value?.assets ?? []).map(asset => [asset.assetId, asset.quantity])));
 function assetOf(unit: string): AssetInfo {
-  const info = meta.value.get(unit);
-  const held = heldByUnit.value.get(unit) ?? 0n;
-  const row = holdings.value?.tokens.find(r => r.unit === unit);
-  return {
-    name: displayLabel(info?.name ?? (tokenName({ assetNameHex: unit.slice(56) }) || unit.slice(0, 16))),
-    ticker: info?.ticker ? displayLabel(info.ticker) : '',
-    ...(info?.image || row?.img ? { image: info?.image || row?.img } : {}),
-    nft: isVaultNft(held, info),
-    held,
-  };
+  return assetInfoOf(unit, meta.value.get(unit), heldByUnit.value.get(unit) ?? 0n, holdings.value?.tokens.find(r => r.unit === unit)?.img);
 }
-const decimalsOf = (token: TokenDraft) => (token.base ? 0 : token.decimals);
+const decimalsOf = lineDecimals;
 const heldText = (token: TokenDraft) => exactQuantityText(assetOf(token.unit).held, decimalsOf(token));
 
 // Assets another open proposal already spends a coin of (GV-100): allowed, and said, since whichever
@@ -504,21 +489,13 @@ const pickerElsewhere = computed(() => {
 function addAssets(recipient: RecipientDraft, units: readonly string[]): void {
   for (const unit of units) {
     if (recipient.tokens.some(token => token.unit === unit)) continue;
-    const decimals = meta.value.get(unit)?.decimals;
-    const nft = assetOf(unit).nft;
-    recipient.tokens.push({ id: nextId++, unit, quantity: nft ? '1' : '', decimals: decimals ?? 0, base: !nft && decimals === undefined });
+    recipient.tokens.push(newTokenLine(nextId++, unit, meta.value.get(unit), assetOf(unit).nft));
   }
   pickerFor.value = null;
 }
 
 /** Base units a line asks for, or null when its amount does not read. */
-function lineUnits(token: TokenDraft): bigint | null {
-  if (assetOf(token.unit).nft) return 1n;
-  const text = token.quantity.trim().replace(/,/g, '');
-  if (!/^[0-9]+(\.[0-9]+)?$/.test(text) || exceedsDecimals(text, decimalsOf(token))) return null;
-  const units = decimalToBaseUnits(text, decimalsOf(token));
-  return units > 0n ? units : null;
-}
+const lineUnits = (token: TokenDraft): bigint | null => unitsOfLine(token, assetOf(token.unit).nft);
 
 /** Max: what the vault holds of the asset, less what the other lines of this proposal already send. */
 function fillMax(recipient: RecipientDraft, token: TokenDraft): void {
@@ -686,9 +663,7 @@ function readForm(show = true): SpendRecipient[] | null {
       const key = `${draft.id}.${token.id}`;
       const units = lineUnits(token);
       if (units === null) {
-        errors[key] = exceedsDecimals(token.quantity.trim().replace(/,/g, ''), decimalsOf(token))
-          ? t('gerovault.send.error.decimals', { decimals: decimalsOf(token) })
-          : t('gerovault.send.error.amount');
+        errors[key] = lineErrorText(token, t);
         continue;
       }
       const unit = token.unit as Cardano.AssetId;
@@ -698,13 +673,7 @@ function readForm(show = true): SpendRecipient[] | null {
     }
     read.push({ address, lovelace, assets });
   }
-  for (const [unit, { units, lines }] of asked) {
-    const info = assetOf(unit);
-    if (units <= info.held) continue;
-    const token = recipients.flatMap(r => r.tokens).find(line => line.unit === unit);
-    const message = t('gerovault.send.error.moreThanHeld', { amount: exactQuantityText(info.held, token ? decimalsOf(token) : 0), name: info.ticker || info.name });
-    for (const key of lines) errors[key] = message;
-  }
+  Object.assign(errors, moreThanHeldErrors(asked, recipients.flatMap(r => r.tokens), assetOf, t));
   if (show) fieldErrors.value = errors;
   return Object.keys(errors).length === 0 ? read : null;
 }
