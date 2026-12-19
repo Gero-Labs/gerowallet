@@ -14,6 +14,11 @@
       </div>
       <ChunkedAddress :address="modelValue.choice.address" />
       <p v-if="modelValue.choice.source.kind === 'handle'" class="t-caption recipient-field__muted">{{ $t('gerovault.recipient.handleFixed') }}</p>
+      <!-- From a CIP-13 payment link (issue 1875): a claim, so the owner checks it. -->
+      <p v-if="linkNote" class="t-caption recipient-field__muted" role="status" data-test="recipient-link-note">
+        {{ linkNote.amountAda ? $t('paymentLink.filled', { amount: $t('gerovault.spend.ada', { amount: linkNote.amountAda }) }) : $t('paymentLink.filledAddress') }}
+        <span v-if="linkNote.ignored.length > 0" class="recipient-field__ignored" data-test="recipient-link-ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored.join(', ') }) }}</span>
+      </p>
       <GNote v-if="modelValue.choice.scriptWarning" role="status" data-test="recipient-script-warning">{{ $t('gerovault.recipient.scriptWarning') }}</GNote>
       <template v-if="canSave">
         <div v-if="saving" class="recipient-field__save">
@@ -59,9 +64,19 @@
             <button v-if="canPaste" type="button" class="t-caption recipient-field__action" :disabled="disabled" data-test="recipient-paste" @click="paste()">
               {{ $t('gerovault.recipient.paste') }}
             </button>
+            <button type="button" class="t-caption recipient-field__action" :disabled="disabled" data-test="recipient-scan" @click="scanning = true">
+              {{ $t('gerovault.recipient.scan') }}
+            </button>
           </span>
         </template>
       </v-text-field>
+      <QRAddressScannerDialog
+        :is-open="scanning"
+        :chain="Blockchain.CARDANO"
+        :network="mainnet ? Network.MAINNET : Network.PREPROD"
+        @close="scanning = false"
+        @scan="onScan"
+      />
       <p v-if="resolving" class="t-body-sm recipient-field__muted" role="status" data-test="recipient-resolving">{{ $t('gerovault.recipient.resolving', { handle: modelValue.entry.trim() }) }}</p>
 
       <div v-if="matches.length > 0" class="glass-popover recipient-field__matches" role="listbox" :aria-label="$t('gerovault.recipient.matches')" data-test="recipient-matches">
@@ -96,6 +111,9 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { displayLabel } from '@/shared/gerovault';
 import { shortAddress } from '@/modules/gerovault/proposals/proposalDisplay';
 import ChunkedAddress from '@/modules/gerovault/spend/components/ChunkedAddress.vue';
+import QRAddressScannerDialog from '@/modules/dashboard/dialogs/QRAddressScannerDialog.vue';
+import { Blockchain, Network } from '@/models/types';
+import { CIP13_REFUSAL_KEYS, isCip13Link, parseCip13, type Cip13Payment } from '@/shared/utils/cip13';
 import {
   RECIPIENT_REFUSAL_KEYS,
   RecipientRefused,
@@ -133,6 +151,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: RecipientValue): void;
   (e: 'save-contact', contact: ContactRecord): void;
+  /** A payment link filled this field (issue 1875): its ADA amount, for the amount field beside it. */
+  (e: 'payment-link', payment: Cip13Payment): void;
 }>();
 
 const { t } = useTranslation();
@@ -141,12 +161,19 @@ const resolving = ref(false);
 const browsing = ref(false);
 const saving = ref(false);
 const saveName = ref('');
+const scanning = ref(false);
+/** Why a payment link was not taken (an i18n key), and the link that filled the field. */
+const linkRefusal = ref('');
+const linkNote = ref<Cip13Payment | null>(null);
 const canPaste = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Bumped by every new entry: a lookup that answers for an older one is dropped. */
 let generation = 0;
 
-const fieldError = computed(() => (refusal.value ? t(RECIPIENT_REFUSAL_KEYS[refusal.value]) : props.error));
+const fieldError = computed(() => {
+  if (refusal.value) return t(RECIPIENT_REFUSAL_KEYS[refusal.value]);
+  return linkRefusal.value ? t(linkRefusal.value) : props.error;
+});
 
 const matches = computed<RecipientMatch[]>(() => {
   const entry = props.modelValue.entry.trim();
@@ -189,10 +216,21 @@ function update(value: Partial<RecipientValue>): void {
 function onInput(entry: string): void {
   generation++;
   refusal.value = null;
+  linkRefusal.value = '';
+  linkNote.value = null;
   resolving.value = false;
   if (timer) clearTimeout(timer);
-  update({ entry, choice: null });
   const text = entry.trim();
+  if (isCip13Link(text)) {
+    const read = parseCip13(text, props.mainnet);
+    if (read.ok) applyLink(read.payment);
+    else {
+      linkRefusal.value = CIP13_REFUSAL_KEYS[read.refusal];
+      update({ entry, choice: null });
+    }
+    return;
+  }
+  update({ entry, choice: null });
   if (looksLikeHandle(text) && text.length > 1) timer = setTimeout(() => { void lookUp(text); }, 700);
   else if (looksLikeAddress(text)) choose(text, { kind: 'address' });
 }
@@ -220,6 +258,34 @@ function choose(address: string, source: RecipientChoice['source']): void {
   }
 }
 
+/**
+ * A CIP-13 payment link: its address checked as a pasted one, and its ADA amount handed to the form.
+ * Nothing is built or sent from a link; the owner still presses the button.
+ */
+function applyLink(payment: Cip13Payment): void {
+  try {
+    const choice = checkRecipient(payment.address, props.context, { kind: 'address' });
+    refusal.value = null;
+    browsing.value = false;
+    linkNote.value = payment;
+    update({ entry: payment.address, choice });
+    emit('payment-link', payment);
+  } catch (error) {
+    refusal.value = error instanceof RecipientRefused ? error.refusal : 'unreadable';
+    update({ entry: payment.address, choice: null });
+  }
+}
+
+function onScan(address: string, payment?: Cip13Payment): void {
+  scanning.value = false;
+  generation++;
+  refusal.value = null;
+  linkRefusal.value = '';
+  linkNote.value = null;
+  if (payment) applyLink(payment);
+  else onInput(address);
+}
+
 async function lookUp(handle: string): Promise<void> {
   const mine = ++generation;
   resolving.value = true;
@@ -245,6 +311,7 @@ function pick(match: RecipientMatch): void {
 function change(): void {
   generation++;
   saving.value = false;
+  linkNote.value = null;
   update({ choice: null });
 }
 
@@ -287,6 +354,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 .recipient-field__source { color: var(--g-text-2); }
 .recipient-field__strong { color: var(--g-text-1); }
 .recipient-field__muted { color: var(--g-text-3); margin: 0; }
+.recipient-field__ignored { display: block; }
 .recipient-field__ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-field__save { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--g-s-2); align-items: center; }
 .recipient-field__save-open { align-self: flex-start; }

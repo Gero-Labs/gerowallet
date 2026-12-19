@@ -459,6 +459,31 @@ describe('GeroVault spend screens', () => {
     expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
   });
 
+  it('fills the recipient and its ADA amount from a pasted payment link, and builds nothing (#1875)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue(`web+cardano:${payeeAddress()}?amount=12.5&memo=inv-7`);
+    await settle();
+    expect(spend.get('[data-test="recipient-chosen"]').text()).toContain('Pasted address');
+    expect(spend.get('[data-test="chunked-address"]').attributes('aria-label')).toBe(payeeAddress());
+    expect((spend.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('12.5');
+    expect(spend.get('[data-test="recipient-link-note"]').text()).toContain('paymentLink.filled');
+    expect(spend.get('[data-test="recipient-link-ignored"]').text()).toContain('memo');
+    // A link only fills the form: nothing is built, signed, saved or proposed until the owner presses the button.
+    expect(reader.txCbor).not.toHaveBeenCalled();
+    expect(spend.find('[data-test="sign-panel"]').exists()).toBe(false);
+    expect(spendSession(spendSessionKey(10, records[0].vaultId))).toBeFalsy();
+    expect(files.saved).toEqual([]);
+  });
+
+  it('refuses a payment link for another network, with its reason, and fills nothing', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue('web+cardano:addr1q8l7hny7x96fadvq8cukyqkcfca5xmkrvfrrkt7hp76v3qvssm7fz9ajmtd58ksljgkyvqu6gl23hlcfgv7um5v0rn8qtnzlfk?amount=12.5');
+    await settle();
+    expect(spend.get('[data-test="recipient"]').text()).toContain('This payment link is for another network.');
+    expect(spend.find('[data-test="recipient-chosen"]').exists()).toBe(false);
+    expect((spend.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('');
+  });
+
   it('shows a form error for an address on another network', async () => {
     const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
     await spend.get('[data-test="recipient-address"] input').setValue('addr1vxs6pcvhlmf0wjgcuy0slzyrywl7wqv6nsytu3wu6h9vr0q4cxgrh');

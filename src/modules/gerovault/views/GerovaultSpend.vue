@@ -60,6 +60,7 @@
                 :error="fieldErrors[`${recipient.id}.address`]"
                 @update:model-value="setRecipient(recipient, $event)"
                 @save-contact="saveContact"
+                @payment-link="onPaymentLink(recipient, $event)"
               />
               <v-text-field
                 v-model="recipient.ada"
@@ -292,6 +293,7 @@ import { HexBlob } from '@cardano-sdk/util';
 import { addOrUpdateContact } from '@/db/wallet-db';
 import { walletStore } from '@/stores/walletStore';
 import VaultRecipientField from '@/modules/gerovault/spend/recipient/VaultRecipientField.vue';
+import type { Cip13Payment } from '@/shared/utils/cip13';
 import { checkRecipient, type ContactRecord, type RecipientContext, type RecipientValue } from '@/modules/gerovault/spend/recipient/recipientModel';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
@@ -436,6 +438,13 @@ function setRecipient(draft: RecipientDraft, value: RecipientValue): void {
   draft.recipient = value;
   draft.address = value.choice?.address ?? '';
   delete fieldErrors.value[`${draft.id}.address`];
+}
+
+/** A payment link filled the recipient (issue 1875): its ADA amount goes in this recipient's amount field. */
+function onPaymentLink(draft: RecipientDraft, payment: Cip13Payment): void {
+  if (!payment.amountAda) return;
+  draft.ada = payment.amountAda;
+  delete fieldErrors.value[`${draft.id}.ada`];
 }
 
 /** A rebuilt proposal's address, picked again as a pasted address (it was checked when first proposed). */
