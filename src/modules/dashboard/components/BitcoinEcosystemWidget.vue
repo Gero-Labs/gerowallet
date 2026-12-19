@@ -46,7 +46,6 @@ interface EcosystemItem {
 const ITEMS: EcosystemItem[] = [
   { route: '/ordinals', icon: 'mdi-image-multiple-outline', titleKey: 'navigation.ordinals', descKey: 'ordinals.subtitle', supported: networks.resolveOrdinalsSupport },
   { route: '/lightning', icon: 'mdi-lightning-bolt', titleKey: 'navigation.lightning', descKey: 'lightning.subtitle', supported: networks.resolveLightningSupport },
-  { route: '/babylon', icon: 'mdi-lock-clock', titleKey: 'navigation.babylon', descKey: 'babylon.subtitle', supported: networks.resolveBabylonSupport },
   { route: '/thorchain', icon: 'mdi-swap-horizontal', titleKey: 'navigation.thorchain', descKey: 'thorchain.subtitle', supported: networks.resolveThorchainSupport },
   {
     route: '/gomining',
