@@ -1,0 +1,54 @@
+import { Blockchain, Network } from '@/models/types';
+import { fluidLendingAvailable, realFiAvailable } from './earnAvailability';
+import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingClient';
+
+/** A product the Earn hub lists. `tab` products open inside Gero; `url` ones open a partner's site. */
+export type EarnProductId = 'realfi' | 'fluid' | 'drip';
+export type EarnTab = 'realfi' | 'lending';
+
+export type EarnProductState =
+  | { kind: 'open'; tab: EarnTab }
+  | { kind: 'external'; url: string; site: string }
+  | { kind: 'comingSoon' }
+  | { kind: 'unavailable'; reason: 'network' | 'mainnetOnly' };
+
+export interface EarnProduct {
+  id: EarnProductId;
+  name: string;
+  state: EarnProductState;
+  /** Shown on screens that use sample figures (development builds). */
+  preview: boolean;
+}
+
+/**
+ * DripDropz has no wallet API or widget: the card opens its own site, where the user
+ * pastes an address and claims. Fixed here, never taken from a request or a page.
+ */
+export const DRIPDROPZ_URL = 'https://dripdropz.io';
+
+export function earnProducts(chain: string | undefined, network: string | undefined): EarnProduct[] {
+  const cardano = chain === Blockchain.CARDANO;
+  const mainnet = cardano && network === Network.MAINNET;
+  return [
+    {
+      id: 'realfi',
+      name: 'RealFi',
+      state: realFiAvailable(chain, network) ? { kind: 'open', tab: 'realfi' } : { kind: 'unavailable', reason: 'network' },
+      preview: false,
+    },
+    {
+      id: 'fluid',
+      name: 'FluidTokens',
+      state: fluidLendingAvailable(chain, network)
+        ? { kind: 'open', tab: 'lending' }
+        : cardano ? { kind: 'comingSoon' } : { kind: 'unavailable', reason: 'network' },
+      preview: FLUID_LENDING_SAMPLE_MODE && fluidLendingAvailable(chain, network),
+    },
+    {
+      id: 'drip',
+      name: 'DripDropz',
+      state: mainnet ? { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' } : { kind: 'unavailable', reason: 'mainnetOnly' },
+      preview: false,
+    },
+  ];
+}

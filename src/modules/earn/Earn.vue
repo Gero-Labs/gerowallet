@@ -2,23 +2,18 @@
   <div class="d-flex flex-wrap flex-grow-1">
     <v-row no-gutters>
       <v-col cols="12" class="earn-page">
-        <!-- One Earn page for every yield product; tabs only when the wallet can reach more than one. -->
-        <div v-if="tabs.length > 1" class="earn-tabs" role="tablist" :aria-label="$t('earn.tabsLabel')">
-          <button
-            v-for="t in tabs"
-            :key="t"
-            type="button"
-            role="tab"
-            class="t-body-sm earn-tabs__tab"
-            :class="{ 'earn-tabs__tab--on': active === t }"
-            :aria-selected="active === t"
-            :data-test="`earn-tab-${t}`"
-            @click="select(t)"
-          >{{ $t(`earn.tab.${t}`) }}</button>
-        </div>
-
-        <RealFi v-if="active === 'realfi'" />
-        <FluidLending v-else-if="active === 'lending'" />
+        <!-- Earn opens on the hub; a product screen opens from its card (`?tab=`) and goes back to it. -->
+        <EarnHub v-if="!active" @open="select" />
+        <template v-else>
+          <div>
+            <GButton tier="tertiary" compact data-test="earn-back" @click="back()">
+              <v-icon size="small" start aria-hidden="true">mdi-arrow-left</v-icon>
+              {{ $t('earn.hub.back') }}
+            </GButton>
+          </div>
+          <RealFi v-if="active === 'realfi'" />
+          <FluidLending v-else-if="active === 'lending'" />
+        </template>
       </v-col>
     </v-row>
   </div>
@@ -29,10 +24,11 @@ import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import RealFi from '@/modules/realfi/RealFi.vue';
 import FluidLending from '@/modules/fluidLending/FluidLending.vue';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import { walletStore } from '@/stores/walletStore';
+import EarnHub from './EarnHub.vue';
 import { fluidLendingAvailable, realFiAvailable } from './earnAvailability';
-
-type EarnTab = 'realfi' | 'lending';
+import type { EarnTab } from './earnProducts';
 
 defineOptions({ name: 'EarnPage' });
 
@@ -47,15 +43,19 @@ const tabs = computed<EarnTab[]>(() => {
   return list;
 });
 
-/** `?tab=lending` deep-links the tab; an unknown or unavailable one falls back to the first. */
+/** `?tab=realfi|lending` opens that screen; no tab, or one this wallet cannot reach, shows the hub. */
 const active = computed<EarnTab | undefined>(() => {
   const asked = route.query['tab'];
-  const found = tabs.value.find((t) => t === asked);
-  return found ?? tabs.value[0];
+  return tabs.value.find((t) => t === asked);
 });
 
 function select(tab: EarnTab): void {
   void router.replace({ query: { ...route.query, tab } });
+}
+
+function back(): void {
+  const { tab: _tab, ...rest } = route.query;
+  void router.replace({ query: rest });
 }
 </script>
 
@@ -64,27 +64,5 @@ function select(tab: EarnTab): void {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
-}
-/* A control, so a solid fill (no glass), as History's view switch. */
-.earn-tabs {
-  display: inline-flex;
-  align-self: flex-start;
-  gap: 2px;
-  padding: var(--g-s-1);
-  border-radius: var(--g-r-control);
-  border: 1px solid var(--g-hairline-2);
-  background: var(--g-raised);
-}
-.earn-tabs__tab {
-  padding: var(--g-s-1) var(--g-s-4);
-  border: 0;
-  border-radius: var(--g-r-chip);
-  background: transparent;
-  color: var(--g-text-2);
-  cursor: pointer;
-}
-.earn-tabs__tab--on {
-  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
-  color: var(--g-accent);
 }
 </style>
