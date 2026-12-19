@@ -471,12 +471,6 @@ const items = computed((): NavigationItemUnion[] => {
       loading: loadingFFs.value
     },
     {
-      title: t('navigation.staking'),
-      icon: assts.coinsStacked,
-      link: '/babylon',
-      enabled: networks.resolveBabylonSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
       title: t('navigation.ordinals'),
       icon: 'mdi-image-multiple-outline',
       link: '/ordinals',

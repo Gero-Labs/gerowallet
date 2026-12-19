@@ -67,7 +67,6 @@ describe('sentences that templates used to join', () => {
 describe('a number and its unit or label', () => {
   it('reads in English exactly as the joined fragments did', () => {
     expect(en('miniGero.volValue', { value: '1.2M' })).toBe('1.2M vol');
-    expect(en('babylon.blocksCount', { count: '10,000' })).toBe('10,000 blocks');
     expect(en('gerovault.assets.change24hValue', { change: '▲ 1.2%' })).toBe('▲ 1.2% 24h');
     expect(en('blog.minReadCount', { minutes: 4 })).toBe('4 min read');
     expect(en('gerovault.assets.baseUnits', { quantity: '1000' })).toBe('1000 base units');
@@ -80,7 +79,6 @@ describe('a number and its unit or label', () => {
 
   it('lets Japanese attach the unit, or put the label first', () => {
     expect(ja('miniGero.volValue', { value: '1.2M' })).toBe('出来高：1.2M');
-    expect(ja('babylon.blocksCount', { count: '10,000' })).toBe('10,000ブロック');
     expect(ja('gerovault.assets.change24hValue', { change: '▲ 1.2%' })).toBe('▲ 1.2%（24時間）');
     expect(ja('blog.minReadCount', { minutes: 4 })).toBe('4分で読めます');
     expect(ja('wallet.amountLockedForTokens', { amount: '1.50', ticker: 'ADA' })).toBe('1.50 ADAはウォレット内のネイティブトークン用にロック中');
@@ -109,9 +107,6 @@ describe('a label and its value', () => {
     expect(en('perpetuals.quoteExpiresIn', { time: '0:45' })).toBe('Quote expires in 0:45');
     expect(en('signTx.networkFeeAmount', { fee: '0.17 ADA' })).toBe('Network Fee 0.17 ADA');
     expect(en('navigation.selectedFileName', { name: 'shot.png' })).toBe('Selected File: shot.png');
-    expect(en('babylon.stakingParamsVersion', { version: 2 })).toBe('Parameters v2');
-    expect(en('babylon.stakeAmountRange', { min: '0.005', max: '500' })).toBe('Min Stake 0.005 · Max Stake 500 BTC');
-    expect(en('babylon.stakeDialog.stakeSuccessTx', { txId: 'abcdef0123456789…' })).toBe('Staking transaction broadcast! abcdef0123456789…');
     expect(en('common.connectToSite', { site: 'app.example' })).toBe('Connect to app.example');
     expect(en('solana.dapp.unknownProgramId', { id: 'Abcd…wxyz' })).toBe('Unknown program Abcd…wxyz');
     expect(en('midnight.common.publicPrivateAmounts', { public: '1.00', private: '2.00' })).toBe('Public 1.00 / Private 2.00');
@@ -129,7 +124,6 @@ describe('a label and its value', () => {
     expect(ja('perpetuals.quoteExpiresIn', { time: '0:45' })).toBe('見積もりの残り時間：0:45');
     expect(ja('signTx.networkFeeAmount', { fee: '0.17 ADA' })).toBe('ネットワーク手数料：0.17 ADA');
     expect(ja('navigation.selectedFileName', { name: 'shot.png' })).toBe('選択したファイル：shot.png');
-    expect(ja('babylon.stakeAmountRange', { min: '0.005', max: '500' })).toBe('最小ステーク：0.005 · 最大ステーク：500 BTC');
     expect(ja('common.connectToSite', { site: 'app.example' })).toBe('接続先：app.example');
     expect(ja('solana.dapp.unknownProgramId', { id: 'Abcd…wxyz' })).toBe('不明なプログラム（Abcd…wxyz）');
     expect(ja('midnight.common.publicPrivateAmounts', { public: '1.00', private: '2.00' })).toBe('パブリック：1.00 / プライベート：2.00');
@@ -194,7 +188,7 @@ describe('templates', () => {
     expect(offenders).toEqual([]);
   });
 
-  // `{{ n }} {{ $t('babylon.blocks') }}` is the unit join above. The two files left are not units:
+  // The two files left are not units:
   // a year before the company's name, and two sentences side by side.
   it('never put a bare translation after a value', () => {
     const joined = /\}\} ?\{\{ ?\$?t\((['"`])[\w.]+\1\)(?:\.to(?:Lower|Upper)Case\(\))? ?\}\}/;
