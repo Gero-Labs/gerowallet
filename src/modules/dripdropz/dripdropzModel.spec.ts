@@ -127,6 +127,14 @@ describe('dripdropzModel', () => {
       termsUrl: 'https://dripdropz.io/downloads/terms.pdf', privacyUrl: null,
     });
 
+    for (const bad of ['javascript:alert(1)', 'http://dripdropz.io/t.pdf', 'https://dripdropz.io.evil.example/t',
+      'https://user:pw@dripdropz.io/t', 'data:text/html,<script>alert(1)</script>']) {
+      const legal = { data: { available_tokens: [], legal: { terms_and_conditions: bad, privacy_policy: bad } } };
+      expect(parseCheck(legal, 200, MAINNET), bad).toMatchObject({ termsUrl: null, privacyUrl: null });
+    }
+    expect(parseCheck({ data: { legal: { privacy_policy: 'https://www.dripdropz.io/p.pdf' } } }, 200, MAINNET).privacyUrl)
+      .toBe('https://www.dripdropz.io/p.pdf');
+
     const open = parseCheck(claimBody(), 202, MAINNET);
     expect(open.openClaim?.uuid).toBe('9a1260ec-b32b-4e60-949f-79fabe44a5bc');
     expect(open.drops).toEqual([]);

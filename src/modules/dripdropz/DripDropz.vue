@@ -72,10 +72,11 @@
           <input v-model="agreed" type="checkbox" class="drip__check" data-test="drip-agree" />
           <i18n-t keypath="earn.drip.agree" tag="span" class="t-caption">
             <template #terms>
-              <a href="#" @click.prevent="openLegal(result.termsUrl)">{{ $t('earn.drip.terms') }}</a>
+              <!-- OX Agent: [javascript-xss-prevention] both hrefs are https URLs on dripdropz.io (parseCheck/httpsUrl) or the fixed site; javascript: and other schemes never reach them -->
+              <a :href="result.termsUrl ?? DRIPDROPZ_SITE" target="_blank" rel="noopener noreferrer">{{ $t('earn.drip.terms') }}</a>
             </template>
             <template #privacy>
-              <a href="#" @click.prevent="openLegal(result.privacyUrl)">{{ $t('earn.drip.privacy') }}</a>
+              <a :href="result.privacyUrl ?? DRIPDROPZ_SITE" target="_blank" rel="noopener noreferrer">{{ $t('earn.drip.privacy') }}</a>
             </template>
           </i18n-t>
         </label>
@@ -180,13 +181,12 @@ function problemText(code: ClaimProblem): string {
   return t(`earn.drip.problem.${code}`);
 }
 
-/** Only the fixed site and DripDropz's own legal pages (checked in the model) ever open. */
+/**
+ * Only the fixed site opens here; the legal links are DripDropz's own pages, held to https on
+ * dripdropz.io by the model.
+ */
 function openSite(): void {
   window.open(DRIPDROPZ_SITE, '_blank', 'noopener,noreferrer');
-}
-
-function openLegal(url: string | null): void {
-  window.open(url ?? DRIPDROPZ_SITE, '_blank', 'noopener,noreferrer');
 }
 
 function expiry(seconds: number): string {

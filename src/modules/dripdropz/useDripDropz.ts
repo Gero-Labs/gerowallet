@@ -3,6 +3,7 @@ import { Cardano } from '@cardano-sdk/core';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 import { dripdropzApi } from './dripdropzApi';
+import { paidTxIdFor, rememberPaid } from './paidClaims';
 import {
   MAX_CLAIM_TOKENS,
   claimRefusal,
@@ -102,8 +103,16 @@ export function useDripDropz() {
       result.value = checked;
       if (checked.openClaim) {
         claim.value = checked.openClaim;
-        view.value = checked.openClaim.status === 'pending' ? 'review' : 'paid';
-        if (view.value === 'paid') watchClaim();
+        // A claim this browser already paid stays on its progress, never back on the review,
+        // while DripDropz has not seen the payment yet: paying it again would pay twice.
+        const alreadyPaid = paidTxIdFor(checked.openClaim.uuid);
+        if (checked.openClaim.status === 'pending' && !alreadyPaid) {
+          view.value = 'review';
+        } else {
+          paidTxId.value = alreadyPaid;
+          view.value = 'paid';
+          watchClaim();
+        }
         return;
       }
       view.value = response.status === 202 ? 'error' : 'list';
@@ -168,6 +177,7 @@ export function useDripDropz() {
     const shown = claim.value;
     const network = networkId();
     if (!shown || network === null) throw new Error('INVALID');
+    if (paidTxIdFor(shown.uuid)) throw new Error('STATUS');
     const response = await dripdropzApi.status(shown.uuid);
     if (response.status !== 200) throw new Error('FAILED');
     const fresh = parseClaim(response.body, network);
@@ -184,6 +194,7 @@ export function useDripDropz() {
   }
 
   function paid(txId: string): void {
+    if (claim.value) rememberPaid(claim.value.uuid, txId);
     paidTxId.value = txId;
     view.value = 'paid';
     watchClaim();
@@ -194,7 +205,9 @@ export function useDripDropz() {
     stopPolling();
     const current = epoch;
     let polls = 0;
+    let inFlight = false;
     poll = setInterval(async () => {
+      if (inFlight) return;
       polls += 1;
       const shown = claim.value;
       const network = networkId();
@@ -202,6 +215,7 @@ export function useDripDropz() {
         stopPolling();
         return;
       }
+      inFlight = true;
       try {
         const response = await dripdropzApi.status(shown.uuid);
         if (current !== epoch || response.status !== 200) return;
@@ -212,6 +226,8 @@ export function useDripDropz() {
         }
       } catch {
         // Asked again on the next tick.
+      } finally {
+        inFlight = false;
       }
     }, STATUS_POLL_MS);
   }
