@@ -74,6 +74,9 @@ export interface FeatureFlags {
   // the transaction checks are in. `fluidLendingAvailable()` (earnAvailability.ts)
   // ANDs it with Cardano mainnet.
   isFluidLendingEnabled: boolean;
+  // DripDropz claims inside the wallet (Earn page). Default OFF: needs gero-backend's DripDropz
+  // proxy deployed with the partner credentials. Off, the Earn card links to dripdropz.io.
+  isDripDropzEnabled: boolean;
   isNexusWithdrawalEnabled: boolean;
   isNexusUnstakeEnabled: boolean;
   isNexusDelegateEnabled: boolean;
@@ -235,6 +238,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isRealFiStakingEnabled: false,
     isRealFiUsdrfSwapEnabled: false,
     isFluidLendingEnabled: false,
+    isDripDropzEnabled: false,
     isNexusWithdrawalEnabled: false,
     isNexusUnstakeEnabled: false,
     isNexusDelegateEnabled: false,
@@ -340,6 +344,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isRealFiStakingEnabled = featureFlagService.getFlag('isRealFiStakingEnabled', false);
     featureFlagsState.flags.isRealFiUsdrfSwapEnabled = featureFlagService.getFlag('isRealFiUsdrfSwapEnabled', false);
     featureFlagsState.flags.isFluidLendingEnabled = featureFlagService.getFlag('isFluidLendingEnabled', false);
+    featureFlagsState.flags.isDripDropzEnabled = featureFlagService.getFlag('isDripDropzEnabled', false);
     featureFlagsState.flags.isNexusWithdrawalEnabled = featureFlagService.getFlag('isNexusWithdrawalEnabled', false);
     featureFlagsState.flags.isNexusUnstakeEnabled = featureFlagService.getFlag('isNexusUnstakeEnabled', false);
     featureFlagsState.flags.isNexusDelegateEnabled = featureFlagService.getFlag('isNexusDelegateEnabled', false);
@@ -461,6 +466,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isFluidLendingEnabled', (newValue) => {
       featureFlagsState.flags['isFluidLendingEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isDripDropzEnabled', (newValue) => {
+      featureFlagsState.flags['isDripDropzEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isNexusWithdrawalEnabled', (newValue) => {
       featureFlagsState.flags['isNexusWithdrawalEnabled'] = newValue === true;
@@ -708,6 +716,11 @@ export const featureFlagsStore = {
   /** FluidTokens lending on the Earn page. Callers go through `fluidLendingAvailable()`. */
   isFluidLendingEnabled(): boolean {
     return featureFlagsState.flags.isFluidLendingEnabled;
+  },
+
+  /** DripDropz claims on the Earn page. Callers go through `dripDropzAvailable()`. */
+  isDripDropzEnabled(): boolean {
+    return featureFlagsState.flags.isDripDropzEnabled;
   },
 
   /**
@@ -1005,6 +1018,7 @@ export const featureFlagsStore = {
       isRealFiStakingEnabled: false,
       isRealFiUsdrfSwapEnabled: false,
       isFluidLendingEnabled: false,
+    isDripDropzEnabled: false,
       isNexusWithdrawalEnabled: false,
       isNexusUnstakeEnabled: false,
       isNexusDelegateEnabled: false,

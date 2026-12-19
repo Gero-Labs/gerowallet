@@ -25,11 +25,21 @@ export function fluidLendingAvailable(chain: string | undefined, network: string
   return network === Network.MAINNET && featureFlagsStore.isFluidLendingEnabled();
 }
 
+/**
+ * DripDropz claims inside the wallet: a Cardano mainnet wallet AND its flag (the claim goes through
+ * gero-backend's DripDropz proxy, which needs the partner credentials). Off, the Earn card links
+ * to dripdropz.io instead.
+ */
+export function dripDropzAvailable(chain: string | undefined, network: string | undefined): boolean {
+  return chain === Blockchain.CARDANO && network === Network.MAINNET && featureFlagsStore.isDripDropzEnabled();
+}
+
 export function earnAvailable(chain: string | undefined, network: string | undefined): boolean {
-  return realFiAvailable(chain, network) || fluidLendingAvailable(chain, network);
+  return realFiAvailable(chain, network) || fluidLendingAvailable(chain, network) || dripDropzAvailable(chain, network);
 }
 
 /** The route's maintenance switch: closed only when every product's flag is off. */
 export function earnFlagsAllOff(): boolean {
-  return !featureFlagsStore.isRealFiEnabled() && !featureFlagsStore.isFluidLendingEnabled() && !FLUID_LENDING_SAMPLE_MODE;
+  return !featureFlagsStore.isRealFiEnabled() && !featureFlagsStore.isFluidLendingEnabled()
+    && !featureFlagsStore.isDripDropzEnabled() && !FLUID_LENDING_SAMPLE_MODE;
 }
