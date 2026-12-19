@@ -10,6 +10,7 @@ vi.mock('@/stores/walletStore', () => ({
 vi.mock('./earnAvailability', () => ({
   realFiAvailable: () => true,
   fluidLendingAvailable: () => false,
+  dripDropzAvailable: () => false,
 }));
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 

@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const avail = { realfi: true, fluid: false };
+const avail = { realfi: true, fluid: false, drip: false };
 vi.mock('./earnAvailability', () => ({
   realFiAvailable: () => avail.realfi,
   fluidLendingAvailable: () => avail.fluid,
+  dripDropzAvailable: () => avail.drip,
 }));
 const sample = { on: false };
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({
@@ -22,6 +23,7 @@ describe('earnProducts', () => {
   beforeEach(() => {
     avail.realfi = true;
     avail.fluid = false;
+    avail.drip = false;
     sample.on = false;
   });
 
@@ -45,6 +47,11 @@ describe('earnProducts', () => {
     expect(byId('Cardano', 'Mainnet').fluid.preview).toBe(false);
     sample.on = true;
     expect(byId('Cardano', 'Mainnet').fluid.preview).toBe(true);
+  });
+
+  it('opens DripDropz inside the wallet when its claims are available', () => {
+    avail.drip = true;
+    expect(byId('Cardano', 'Mainnet').drip.state).toEqual({ kind: 'open', tab: 'drip' });
   });
 
   it('links DripDropz out on Cardano mainnet only, to its fixed site', () => {

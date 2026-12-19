@@ -1,10 +1,10 @@
 import { Blockchain, Network } from '@/models/types';
-import { fluidLendingAvailable, realFiAvailable } from './earnAvailability';
+import { dripDropzAvailable, fluidLendingAvailable, realFiAvailable } from './earnAvailability';
 import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingClient';
 
 /** A product the Earn hub lists. `tab` products open inside Gero; `url` ones open a partner's site. */
 export type EarnProductId = 'realfi' | 'fluid' | 'drip';
-export type EarnTab = 'realfi' | 'lending';
+export type EarnTab = 'realfi' | 'lending' | 'drip';
 
 export type EarnProductState =
   | { kind: 'open'; tab: EarnTab }
@@ -21,8 +21,8 @@ export interface EarnProduct {
 }
 
 /**
- * DripDropz has no wallet API or widget: the card opens its own site, where the user
- * pastes an address and claims. Fixed here, never taken from a request or a page.
+ * DripDropz's own site, opened while claims inside the wallet are off (`dripDropzAvailable`).
+ * Fixed here, never taken from a request or a page.
  */
 export const DRIPDROPZ_URL = 'https://dripdropz.io';
 
@@ -47,7 +47,9 @@ export function earnProducts(chain: string | undefined, network: string | undefi
     {
       id: 'drip',
       name: 'DripDropz',
-      state: mainnet ? { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' } : { kind: 'unavailable', reason: 'mainnetOnly' },
+      state: dripDropzAvailable(chain, network)
+        ? { kind: 'open', tab: 'drip' }
+        : mainnet ? { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' } : { kind: 'unavailable', reason: 'mainnetOnly' },
       preview: false,
     },
   ];
