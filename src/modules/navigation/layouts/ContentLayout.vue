@@ -926,7 +926,7 @@ onBeforeUnmount(() => {
    waves share the same composition (black sky, waves below), so it uses this too. */
 .bitcoin-background-dashboard {
   position: absolute;
-  top: calc(-50% + 20px);
+  top: calc(-50% + 160px); /* sits lower, like the Cardano waves: clear of the header actions */
   left: 50%;
   width: 100vw;
   height: 100vh;
