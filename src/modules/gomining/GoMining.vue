@@ -5,7 +5,7 @@
       <div class="gm__headline">
         <span class="t-label">{{ $t('bitcoin.ecosystem') }}</span>
         <h1 class="t-title gm__title">
-          <img :src="gominingLogo" class="gm__logo" alt="" />
+          <span class="gm__logo" :style="{ '--gm-logo': `url(${JSON.stringify(gominingLogo)})` }" aria-hidden="true"></span>
           {{ $t('navigation.goMining') }}
         </h1>
         <p class="t-body gm__subtitle">{{ $t('gomining.subtitle') }}</p>
@@ -317,6 +317,7 @@ const unsupportedText = computed(() => {
   switch (unsupportedReason.value) {
     case 'walletType': return t('gomining.unsupportedWalletType');
     case 'addressType': return t('gomining.unsupportedAddressType');
+    case 'deviceAddressType': return t('gomining.unsupportedDeviceAddressType');
     case 'network': return config.value?.bitcoinNetwork === 'Testnet' ? t('gomining.unsupportedNetworkTestnet') : t('gomining.unsupportedNetworkMainnet');
     default: return t('gomining.unsupportedChain');
   }
@@ -468,10 +469,14 @@ function barLabel(day: GoMiningDay): string {
   margin: 0;
 }
 
+/* The mark's SVG is black; drawn as a mask in the text colour, it is white in dark and dark in light. */
 .gm__logo {
+  flex: 0 0 auto;
   width: 32px;
   height: 32px;
-  object-fit: contain;
+  background-color: var(--g-text-1);
+  mask: var(--gm-logo) center / contain no-repeat;
+  -webkit-mask: var(--gm-logo) center / contain no-repeat;
 }
 
 .gm__subtitle {

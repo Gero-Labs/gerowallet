@@ -72,9 +72,27 @@
           </span>
         </div>
 
+        <!-- Ledger / Trezor: the device signs; a Nano X can do it over Bluetooth -->
+        <template v-if="device">
+          <div class="t-body-sm gm-notice" role="status">
+            <v-icon size="small">{{ useBluetooth ? 'mdi-bluetooth' : 'mdi-usb-flash-drive' }}</v-icon>
+            <span class="gm-notice__text">{{ $t('gomining.payOnDevice', { device }) }}</span>
+          </div>
+          <ToggleSwitch
+            v-if="canUseBluetooth"
+            :text-left="t('wallet.usb')"
+            icon-left="mdi-usb"
+            :text-right="t('wallet.bluetooth')"
+            icon-right="mdi-bluetooth"
+            :model-value="useBluetooth"
+            :disabled="busy"
+            @update:model-value="useBluetooth = $event"
+          />
+        </template>
+
         <!-- Password wallet -->
         <PassKeyPasswordField
-          v-if="!isPrfWallet"
+          v-else-if="!isPrfWallet"
           :model-value="password"
           dense
           outlined
@@ -131,7 +149,7 @@
             {{ $t('gomining.newQuote') }}
           </GButton>
           <GButton v-else tier="primary" :loading="busy" :disabled="!canPay" @click="pay()">
-            <v-icon size="small" start>{{ isPrfWallet ? 'mdi-fingerprint' : 'mdi-send' }}</v-icon>
+            <v-icon size="small" start>{{ isPrfWallet && !device ? 'mdi-fingerprint' : 'mdi-send' }}</v-icon>
             {{ $t('gomining.payNow') }}
           </GButton>
         </template>
@@ -152,6 +170,9 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
+import { WalletType } from '@/models/types';
+import { assertApprovedPsbt } from '@/chains/bitcoin/psbtApproval';
 import assts from '@/utils/assets';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import {
@@ -162,6 +183,8 @@ import {
   orderStatusKey,
 } from '../goMiningPayment';
 import { goMiningErrorMessage } from '../useGoMiningAccount';
+import { isGoMiningDevice } from '../goMiningSession';
+import { goMiningDeviceName, GoMiningDeviceError, signGoMiningPaymentOnDevice } from '../goMiningHardware';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -203,6 +226,20 @@ const isPrfWallet = computed(() =>
   || (!!loggedWallet.value?.prfEncryptedPrivateKey && !!loggedWallet.value?.webAuthnCredentialId),
 );
 
+/** 'Ledger' or 'Trezor' when the device signs the payment, null for a software wallet. */
+const device = computed(() => {
+  const type = loggedWallet.value?.type;
+  return isGoMiningDevice(type) ? goMiningDeviceName(type) : null;
+});
+
+// `btSupported` says the Ledger CAN use Bluetooth (a Nano X), not that it is
+// connected that way, so USB stays the default and the user picks.
+const canUseBluetooth = computed(() => loggedWallet.value?.type === WalletType.Ledger && !!loggedWallet.value?.btSupported);
+const useBluetooth = ref(false);
+
+/** Never broadcast a device-signed payment this close to the quote's end: it could land after it. */
+const DEVICE_SUBMIT_MARGIN_MS = 30_000;
+
 const utxoValues = computed(() =>
   utxos.value
     .filter((utxo): utxo is IUnifiedUtxo => !Array.isArray(utxo))
@@ -222,7 +259,7 @@ const countdown = computed(() => {
 
 const canPay = computed(() =>
   !busy.value && !paidTxid.value && feeSats.value !== null && quoteLeftMs.value > QUOTE_MARGIN_MS
-  && (isPrfWallet.value || !!password.value),
+  && (!!device.value || isPrfWallet.value || !!password.value),
 );
 
 const statusTone = computed(() => {
@@ -332,33 +369,82 @@ async function pay() {
       errorMessage.value = t('errors.insufficientBalance');
       return;
     }
-    secret = await credentials();
-    if (!secret || current !== generation) return;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
-    const response: any = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SEND_BITCOIN,
-      data: { recipientAddress: quoted.payment.address, amount: quoted.payment.amountSats, feeRate: feeRate.value, ...secret },
-    });
-    if (!response?.data?.success || typeof response.data.txId !== 'string') {
-      const reason = typeof response?.data?.error === 'string' ? response.data.error : '';
-      errorMessage.value = /password/i.test(reason) ? t('errors.wrongPassword') : t('gomining.errorPaymentFailed');
-      return;
+    const payment = { recipientAddress: quoted.payment.address, amount: quoted.payment.amountSats, feeRate: feeRate.value };
+    let txId: string | null;
+    if (device.value) {
+      txId = await payWithDevice(quoted, payment, current);
+    } else {
+      secret = await credentials();
+      if (!secret || current !== generation) return;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+      const response: any = await Messaging.sendToBackgroundFromOptions({
+        method: MessageTypes.SEND_BITCOIN,
+        data: { ...payment, ...secret },
+      });
+      txId = paymentTxId(response);
     }
+    if (!txId) return;
     // From here on the payment is out: nothing may offer to pay this order again.
-    paidTxid.value = response.data.txId;
+    paidTxid.value = txId;
     password.value = '';
     step.value = 'status';
     stopClock();
-    order.value = { ...quoted, status: 'payment_detected', txid: response.data.txId };
+    order.value = { ...quoted, status: 'payment_detected', txid: txId };
     emit('changed');
-    await reportPayment(quoted.id, response.data.txId, current);
+    await reportPayment(quoted.id, txId, current);
   } catch (error) {
     if (current === generation && !paidTxid.value) errorMessage.value = goMiningErrorMessage(error, t);
   } finally {
     if (Array.isArray(secret?.['privateKeyBytes'])) (secret['privateKeyBytes'] as number[]).fill(0);
     if (current === generation) busy.value = false;
   }
+}
+
+/** The broadcast transaction's id, or null with the error shown. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+function paymentTxId(response: any): string | null {
+  if (response?.data?.success && typeof response.data.txId === 'string') return response.data.txId;
+  const reason = typeof response?.data?.error === 'string' ? response.data.error : '';
+  errorMessage.value = /password/i.test(reason) ? t('errors.wrongPassword') : t('gomining.errorPaymentFailed');
+  return null;
+}
+
+/**
+ * The hardware Send's three steps (chains/bitcoin/bitcoinHardwareSend.ts): the worker
+ * builds the PSBT as SEND_BITCOIN would and remembers it, the device signs it here,
+ * and the worker broadcasts it only if it is that same transaction.
+ */
+async function payWithDevice(
+  quoted: GoMiningOrder,
+  payment: { recipientAddress: string; amount: number; feeRate: number },
+  current: number,
+): Promise<string | null> {
+  const wallet = loggedWallet.value;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+  const prepared: any = await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.BITCOIN_PREPARE_SEND, data: payment });
+  if (!prepared?.data?.success || typeof prepared.data.psbtHex !== 'string') return paymentTxId(prepared);
+  if (current !== generation || !wallet) return null;
+
+  let signed: string;
+  try {
+    signed = await signGoMiningPaymentOnDevice(wallet, prepared.data.psbtHex, { bluetooth: canUseBluetooth.value && useBluetooth.value });
+  } catch (error) {
+    if (current === generation) {
+      errorMessage.value = error instanceof GoMiningDeviceError && error.kind === 'rejected'
+        ? t('gomining.errorPaymentRejected')
+        : error instanceof Error ? error.message : t('gomining.errorPaymentFailed');
+    }
+    return null;
+  }
+  if (current !== generation) return null;
+  // The device took its time: a payment that could land after the quote ends is not sent.
+  if (quoted.payment.expiresAt - DEVICE_SUBMIT_MARGIN_MS <= Date.now()) {
+    errorMessage.value = t('gomining.errorQuoteExpired');
+    return null;
+  }
+  // The device may only add signatures; the worker checks the same again.
+  assertApprovedPsbt(prepared.data.psbtHex, signed);
+  return paymentTxId(await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.BITCOIN_SUBMIT_SEND, data: { signedPsbt: signed } }));
 }
 
 /** Best effort: the backend also finds the payment by watching the deposit address. */
@@ -399,6 +485,7 @@ function reset() {
   order.value = null;
   feeRate.value = null;
   password.value = '';
+  useBluetooth.value = false;
   busy.value = false;
   errorMessage.value = '';
   paidTxid.value = null;
