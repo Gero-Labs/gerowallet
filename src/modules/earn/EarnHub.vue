@@ -28,24 +28,16 @@
 
         <div class="earn-hub__action">
           <GButton
-            v-if="p.state.kind === 'open'"
+            v-if="p.state.kind === 'open' || p.state.kind === 'external'"
             tier="primary"
             block
+            :title="p.state.kind === 'external' ? $t('earn.hub.external', { site: p.state.site }) : undefined"
             :data-test="`earn-hub-open-${p.id}`"
-            @click="emit('open', (p.state as { tab: EarnTab }).tab)"
-          >{{ $t('earn.hub.open', { name: p.name }) }}</GButton>
-          <template v-else-if="p.state.kind === 'external'">
-            <GButton
-              tier="secondary"
-              block
-              :data-test="`earn-hub-open-${p.id}`"
-              @click="openExternal(p.state.url)"
-            >
-              <v-icon size="small" start aria-hidden="true">mdi-open-in-new</v-icon>
-              {{ $t('earn.hub.open', { name: p.name }) }}
-            </GButton>
-            <p class="t-caption earn-hub__muted earn-hub__hint">{{ $t('earn.hub.external', { site: p.state.site }) }}</p>
-          </template>
+            @click="act(p.state)"
+          >
+            {{ $t('earn.hub.open', { name: p.name }) }}
+            <v-icon v-if="p.state.kind === 'external'" size="small" end aria-hidden="true">mdi-open-in-new</v-icon>
+          </GButton>
           <p v-else class="t-body-sm earn-hub__muted earn-hub__status">
             {{ p.state.kind === 'comingSoon' ? $t('common.comingSoon') : $t(`earn.hub.unavailable.${p.state.reason}`) }}
           </p>
@@ -59,7 +51,7 @@
 import { computed } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { walletStore } from '@/stores/walletStore';
-import { earnProducts, type EarnProductId, type EarnTab } from './earnProducts';
+import { earnProducts, type EarnProductId, type EarnProductState, type EarnTab } from './earnProducts';
 import realfiLogo from '@/assets/partners/realfi.svg';
 import fluidLogo from '@/assets/partners/fluidtokens.svg';
 import dripLogo from '@/assets/partners/dripdropz.svg';
@@ -76,9 +68,10 @@ const products = computed(() => {
   return earnProducts(w?.chain, w?.network);
 });
 
-/** Only the fixed partner URLs from `earnProducts` reach here, so there is nothing to inject. */
-function openExternal(url: string): void {
-  window.open(url, '_blank', 'noopener,noreferrer');
+/** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */
+function act(state: EarnProductState): void {
+  if (state.kind === 'open') emit('open', state.tab);
+  else if (state.kind === 'external') window.open(state.url, '_blank', 'noopener,noreferrer');
 }
 </script>
 
@@ -86,15 +79,21 @@ function openExternal(url: string): void {
 .earn-hub {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-4);
+  align-items: center;
+  gap: var(--g-s-5);
+}
+.earn-hub > header {
+  text-align: center;
 }
 .earn-hub__muted {
   color: var(--g-text-2);
 }
 .earn-hub__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: var(--g-s-4);
+  width: 100%;
+  max-width: 1080px;
 }
 .earn-hub__card {
   @include g-glass-panel(false);
@@ -117,10 +116,11 @@ function openExternal(url: string): void {
 /* A logo tile, a control-sized solid so every partner's mark reads on the same ground. */
 .earn-hub__logo {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
+  width: 48px;
   height: 48px;
-  min-width: 48px;
   padding: var(--g-s-2);
   border-radius: var(--g-r-control);
   border: 1px solid var(--g-hairline-2);
@@ -128,16 +128,9 @@ function openExternal(url: string): void {
 }
 .earn-hub__logo img {
   display: block;
+  width: 100%;
   height: 100%;
-  width: auto;
-  max-width: 132px;
-}
-.earn-hub__logo--realfi {
-  padding: 0;
-  overflow: hidden;
-}
-.earn-hub__logo--realfi img {
-  height: 48px;
+  object-fit: contain;
 }
 .earn-hub__chips {
   display: flex;
@@ -147,6 +140,7 @@ function openExternal(url: string): void {
 }
 .earn-hub__chip {
   padding: 2px var(--g-s-2);
+  white-space: nowrap;
   border-radius: var(--g-r-pill);
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-2);
@@ -164,10 +158,6 @@ function openExternal(url: string): void {
 }
 .earn-hub__action {
   margin-top: var(--g-s-2);
-}
-.earn-hub__hint {
-  margin-top: var(--g-s-1);
-  text-align: center;
 }
 .earn-hub__status {
   padding: var(--g-s-2) 0;
