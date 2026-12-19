@@ -71,6 +71,11 @@
                   <v-icon v-else-if="handleResolved === true" color="success" size="small">mdi-check-circle</v-icon>
                 </template>
               </v-textarea>
+              <!-- Filled from a CIP-13 payment link (issue 1875): a claim, so the user checks it. -->
+              <p v-if="linkNote" class="t-caption link-note mt-1" role="status" data-test="payment-link-note">
+                {{ linkNote.amount ? $t('paymentLink.filled', { amount: linkNote.amount }) : $t('paymentLink.filledAddress') }}
+                <span v-if="linkNote.ignored" class="link-note__ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored }) }}</span>
+              </p>
 
               <!-- Handle resolution display -->
               <div v-if="handleResolved && handleAsset" class="handle-display mt-2">
@@ -592,6 +597,7 @@ import rules from '@/utils/rules';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import i18n from '@/plugins/i18n';
+import { CIP13_REFUSAL_KEYS, isCip13Link, parseCip13, type Cip13Payment } from '@/shared/utils/cip13';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { remoteSigningStore } from '@/stores/remoteSigningStore';
 import { useChainContext } from '../../composables/useChainContext';
@@ -670,6 +676,8 @@ const paymentAddress = ref('');
 const publicMessage = ref('');
 const builtMessage = computed(() => readPublicMessage(tx.value?.auxiliaryData?.blob));
 const addressError = ref('');
+/** Set when the address came from a payment link: the amount it filled and what it ignored. */
+const linkNote = ref<{ amount?: string; ignored: string } | null>(null);
 const handleLoading = ref(false);
 const handleResolved = ref<boolean | undefined>(undefined);
 const handleAsset = ref<HandleAsset | null>(null);
@@ -1002,9 +1010,21 @@ const txFeeDisplay = computed(() => {
 });
 
 // ── Step 1: Recipient logic ──
+/** A CIP-13 payment link pasted, typed or scanned (issue 1875): fills the address and the ADA amount. */
+function applyPaymentLink(payment: Cip13Payment) {
+  address.value = payment.address;
+  paymentAddress.value = payment.address;
+  if (payment.amountAda) adaAmount.value = payment.amountAda;
+  linkNote.value = {
+    ...(payment.amountAda ? { amount: `${payment.amountAda} ${nativeTicker.value}` } : {}),
+    ignored: payment.ignored.join(', '),
+  };
+}
+
 function onAddressInput(val: string) {
   const addr = val || '';
   addressError.value = '';
+  linkNote.value = null;
   handleResolved.value = undefined;
   handleAsset.value = null;
   handleName.value = '';
@@ -1012,7 +1032,11 @@ function onAddressInput(val: string) {
   paymentAddress.value = '';
   resolveAdaHandle.cancel();
 
-  if (addr.startsWith('$') && isMainnet.value) {
+  if (loggedWallet.value?.chain === Blockchain.CARDANO && isCip13Link(addr)) {
+    const read = parseCip13(addr, loggedWallet.value?.network === Network.MAINNET);
+    if (read.ok) applyPaymentLink(read.payment);
+    else addressError.value = i18n.t(CIP13_REFUSAL_KEYS[read.refusal]) as string;
+  } else if (addr.startsWith('$') && isMainnet.value) {
     resolveAdaHandle(addr);
   } else {
     paymentAddress.value = addr.trim();
@@ -1054,9 +1078,11 @@ function selectContact(contact: { address: string }) {
   onAddressInput(contact.address);
 }
 
-function onQRScan(addr: string) {
+function onQRScan(addr: string, payment?: Cip13Payment) {
+  onAddressInput('');
   address.value = addr;
   paymentAddress.value = addr;
+  if (payment) applyPaymentLink(payment);
   showQR.value = false;
 }
 
@@ -2034,5 +2060,14 @@ input::-webkit-inner-spin-button {
 }
 input[type='number'] {
   -moz-appearance: textfield;
+}
+
+.link-note {
+  color: var(--g-text-2);
+}
+
+.link-note__ignored {
+  display: block;
+  color: var(--g-text-3);
 }
 </style>
