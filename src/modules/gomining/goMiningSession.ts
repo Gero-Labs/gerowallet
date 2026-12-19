@@ -1,9 +1,10 @@
 /**
  * Linking a Gero Bitcoin wallet to its GoMining account.
  *
- * The wallet signs `goMiningLinkMessage` with BIP-322 at its first receive address
- * (`m/purpose'/coin'/account'/0/0`, the record's `baseAddress`), the key
- * `WalletBg.signBitcoinDappMessage` signs with. gero-backend checks the signature,
+ * The wallet signs `goMiningLinkMessage` at its first receive address
+ * (`m/purpose'/coin'/account'/0/0`, the record's `baseAddress`): a software wallet
+ * with BIP-322 (`WalletBg.signBitcoinDappMessage`), a Ledger or Trezor with its own
+ * message signing (BIP-137, `goMiningHardware.ts`). gero-backend checks the signature,
  * derives the GoMining partner user id from that address and returns a session
  * token, which is kept here in `chrome.storage.session`: memory only, gone when
  * the browser closes, unreadable from content scripts. Outside the extension (the
@@ -14,7 +15,15 @@ import { Blockchain, WalletType } from '@/models/types';
 import type { GoMiningConfig, GoMiningSession } from '@/api/gomining-api';
 
 /** Why a wallet cannot use GoMining; null when it can. */
-export type GoMiningUnsupportedReason = 'chain' | 'walletType' | 'addressType' | 'network';
+export type GoMiningUnsupportedReason = 'chain' | 'walletType' | 'addressType' | 'deviceAddressType' | 'network';
+
+/** Hardware wallets that sign GoMining's link message on the device. */
+const LINKING_DEVICES: readonly string[] = [WalletType.Ledger, WalletType.Trezor];
+
+/** Whether the wallet signs GoMining's link message and payments on a Ledger or Trezor. */
+export function isGoMiningDevice(type: string | undefined): boolean {
+  return !!type && LINKING_DEVICES.includes(type);
+}
 
 export interface GoMiningWalletFacts {
   chain?: string;
@@ -25,15 +34,22 @@ export interface GoMiningWalletFacts {
 }
 
 /**
- * Only software Bitcoin wallets sign messages in Gero, and the BIP-322 signer
- * proves a P2WPKH or P2TR output, so legacy addresses cannot link. The backend
+ * Software Bitcoin wallets sign BIP-322, which proves a P2WPKH or P2TR output, so
+ * legacy addresses cannot link. A Ledger or Trezor signs BIP-137, which proves only
+ * P2WPKH, so a hardware Taproot wallet cannot link either. A Keystone has no message
+ * signing here, and a watch wallet no key. The backend
  * links and takes payments on one Bitcoin network; any other is refused before
  * anything is signed, so a testnet address is never bound to a production account.
  */
 export function goMiningUnsupportedReason(wallet: GoMiningWalletFacts | null | undefined, config: Pick<GoMiningConfig, 'bitcoinNetwork'>): GoMiningUnsupportedReason | null {
   if (!wallet || wallet.chain !== Blockchain.BITCOIN) return 'chain';
-  if (wallet.type !== WalletType.Normal || !wallet.baseAddress) return 'walletType';
-  if (wallet.addressType !== 'segwit' && wallet.addressType !== 'taproot') return 'addressType';
+  const device = isGoMiningDevice(wallet.type);
+  if ((wallet.type !== WalletType.Normal && !device) || !wallet.baseAddress) return 'walletType';
+  // A paired Ledger or Trezor record carries no addressType: Bitcoin hardware pairs native
+  // SegWit only, and every signer reads a missing type as 'segwit' (ledgerPsbt, trezorPsbt).
+  const addressType = wallet.addressType || 'segwit';
+  if (addressType !== 'segwit' && addressType !== 'taproot') return 'addressType';
+  if (device && addressType !== 'segwit') return 'deviceAddressType';
   if (wallet.network !== config.bitcoinNetwork) return 'network';
   return null;
 }

@@ -20,11 +20,18 @@ import {
   writeGoMiningSession,
   type GoMiningUnsupportedReason,
 } from './goMiningSession';
+import { GoMiningDeviceError, signGoMiningLinkOnDevice } from './goMiningHardware';
 
 export type GoMiningPhase = 'loading' | 'unavailable' | 'unsupported' | 'unlinked' | 'linked';
 
-/** What unlocks the wallet's signing key: its spending password, or a PassKey's PRF output. */
-export type GoMiningCredentials = { password: string } | { privateKeyBytes: Uint8Array };
+/**
+ * What signs the link: the spending password or a PassKey's PRF output (software
+ * wallets, signed in the worker), or the Ledger / Trezor itself (`device`).
+ */
+export type GoMiningCredentials =
+  | { password: string }
+  | { privateKeyBytes: Uint8Array }
+  | { device: { bluetooth: boolean } };
 
 /** The wallet refused to sign the link message (wrong password, cancelled PassKey, …). */
 export class GoMiningSignError extends Error {
@@ -64,6 +71,8 @@ export function goMiningUnavailableReason(error: unknown): GoMiningUnavailableRe
 export function goMiningErrorMessage(error: unknown, t: (key: string) => string): string {
   if (error instanceof GoMiningApiError) return t(ERROR_KEYS[error.code] ?? 'common.somethingWentWrong');
   if (error instanceof GoMiningSignError) return /password/i.test(error.message) ? t('errors.wrongPassword') : t('gomining.errorSignFailed');
+  // Already worded for the user (ledger.ts, the device's own text, or gomining.errorDeviceKey).
+  if (error instanceof GoMiningDeviceError) return error.kind === 'rejected' ? t('gomining.errorDeviceRejected') : error.message;
   return t('common.somethingWentWrong');
 }
 
@@ -108,16 +117,8 @@ export function useGoMiningAccount() {
     phase.value = token.value ? 'linked' : 'unlinked';
   }
 
-  /** Proves the wallet owns its address and opens a GoMining session. Throws on failure. */
-  async function connect(credentials: GoMiningCredentials): Promise<void> {
-    const current = generation;
-    const linked = wallet.value;
-    if (phase.value !== 'unlinked' || !linked) return;
-    const linkedAddress = address.value;
-    const network = linked.network;
-
-    const challenge = await goMiningApi.createChallenge(linkedAddress, network);
-    const message = goMiningLinkMessage(linkedAddress, challenge.nonce);
+  /** BIP-322 by the worker, with the software wallet's password or PassKey output. */
+  async function signInWorker(message: string, credentials: { password: string } | { privateKeyBytes: Uint8Array }): Promise<string> {
     const secret = 'password' in credentials
       ? { password: credentials.password }
       : { privateKeyBytes: Array.from(credentials.privateKeyBytes) };
@@ -129,7 +130,24 @@ export function useGoMiningAccount() {
     if (!response?.data?.success || typeof response.data.signature !== 'string') {
       throw new GoMiningSignError(typeof response?.data?.error === 'string' ? response.data.error : '');
     }
-    const session = await goMiningApi.createSession({ address: linkedAddress, network, nonce: challenge.nonce, signature: response.data.signature });
+    return response.data.signature;
+  }
+
+  /** Proves the wallet owns its address and opens a GoMining session. Throws on failure. */
+  async function connect(credentials: GoMiningCredentials): Promise<void> {
+    const current = generation;
+    const linked = wallet.value;
+    if (phase.value !== 'unlinked' || !linked) return;
+    const linkedAddress = address.value;
+    const network = linked.network;
+
+    const challenge = await goMiningApi.createChallenge(linkedAddress, network);
+    const message = goMiningLinkMessage(linkedAddress, challenge.nonce);
+    const signature = 'device' in credentials
+      ? await signGoMiningLinkOnDevice(linked, message, linkedAddress, credentials.device)
+      : await signInWorker(message, credentials);
+    if (current !== generation || wallet.value?.id !== linked.id) return;
+    const session = await goMiningApi.createSession({ address: linkedAddress, network, nonce: challenge.nonce, signature });
     if (current !== generation || wallet.value?.id !== linked.id) return;
 
     await writeGoMiningSession(linked.id, session, linkedAddress, network);
