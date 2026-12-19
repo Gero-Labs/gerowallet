@@ -5,7 +5,7 @@
       <div class="gm__headline">
         <span class="t-label">{{ $t('bitcoin.ecosystem') }}</span>
         <h1 class="t-title gm__title">
-          <span class="gm__logo" :style="{ '--gm-logo': `url(${gominingLogo})` }" aria-hidden="true"></span>
+          <span class="gm__logo" :style="{ '--gm-logo': `url(${JSON.stringify(gominingLogo)})` }" aria-hidden="true"></span>
           {{ $t('navigation.goMining') }}
         </h1>
         <p class="t-body gm__subtitle">{{ $t('gomining.subtitle') }}</p>
