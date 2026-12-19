@@ -13,6 +13,7 @@ import {
 import { estimateMaxSendable } from './bitcoinCoinSelection';
 import networks from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
+import { MessageTypes } from '@/models/MessageTypes';
 
 const coin = (value: number) => ({ value: BigInt(value), confirmed: true });
 
@@ -56,18 +57,14 @@ describe('fee limits', () => {
 });
 
 describe('Bitcoin mainnet features', () => {
-  it('Babylon staking and the Ordinals page are closed on mainnet, open where they were on testnet', () => {
-    expect(networks.resolveBabylonSupport(Blockchain.BITCOIN, Network.MAINNET)).toBe(false);
+  it('the Ordinals page is closed on mainnet', () => {
     expect(networks.resolveOrdinalsSupport(Blockchain.BITCOIN, Network.MAINNET)).toBe(false);
-    expect(networks.resolveBabylonSupport(Blockchain.BITCOIN, Network.TESTNET)).toBe(true);
   });
 
-  it('the worker refuses BABYLON_STAKE where the network table closes it', () => {
+  it('Babylon staking is gone: no handler, no message type, no gate', () => {
     const bg = readFileSync(join(__dirname, '../../chrome/background.ts'), 'utf8');
-    const start = bg.indexOf('app.addToOptions(MessageTypes.BABYLON_STAKE,');
-    const body = bg.slice(start, bg.indexOf('\napp.', start + 10));
-    const gate = body.indexOf('networks.resolveBabylonSupport(walletBg.chain, walletBg.network)');
-    expect(gate).toBeGreaterThan(-1);
-    expect(gate).toBeLessThan(body.indexOf('signBitcoinTransaction('));
+    expect(bg).not.toContain('BABYLON_STAKE');
+    expect(Object.keys(MessageTypes)).not.toContain('BABYLON_STAKE');
+    expect('resolveBabylonSupport' in networks).toBe(false);
   });
 });

@@ -36,7 +36,6 @@ export enum MessageTypes {
   SIGN_SOLANA_MESSAGE = 'SIGN_SOLANA_MESSAGE',
   /** Side panel only: sign a dApp transaction the worker previewed (consumes its allowance). */
   SIGN_SOLANA_TRANSACTION = 'SIGN_SOLANA_TRANSACTION',
-  BABYLON_STAKE = 'BABYLON_STAKE',
   SUBMIT_TX = 'SUBMIT_TX',
   REQUEST_CROSS_DEVICE_SIGNATURE = 'REQUEST_CROSS_DEVICE_SIGNATURE',
   // Remote-signing settings (trusted devices + policy) — Security tab
