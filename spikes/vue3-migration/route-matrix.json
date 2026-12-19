@@ -659,11 +659,11 @@
     "options:/babylon": {
       "checks": [
         {
-          "kind": "unit",
-          "ref": "src/modules/babylon/dialogs/BabylonStakeDialog.spec.ts"
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "manual": "Stake a small amount on Babylon testnet."
+      "note": "Babylon staking was removed: redirect to the dashboard (/)."
     },
     "options:/ordinals": {
       "checks": [],

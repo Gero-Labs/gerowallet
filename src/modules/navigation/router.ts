@@ -42,7 +42,6 @@ const PassKeyAuth = () => import('@/modules/authentication/views/PassKeyAuth.vue
 const LedgerBleSign = () => import('@/modules/authentication/views/LedgerBleSign.vue');
 const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue');
 const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
-const BabylonStaking = lazyPage(() => import('@/modules/babylon/BabylonStaking.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
 const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
 const MempoolExplorer = lazyPage(() => import('@/modules/mempool/MempoolExplorer.vue'));
@@ -489,14 +488,10 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // Babylon staking was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/babylon',
-    name: 'babylon',
-    component: BabylonStaking,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   {
     path: '/ordinals',
@@ -695,7 +690,6 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // existing BTC wallet created while it was ON, closing the direct-URL gap for
       // #/thorchain etc. (Same AND-the-flag pattern as poolOperator below.)
       gomining: (c, n) => networks.resolveGoMiningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      babylon: (c, n) => networks.resolveBabylonSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       mempool: (c, n) => networks.resolveMempoolSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),

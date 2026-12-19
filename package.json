@@ -39,7 +39,6 @@
     "prepare": "simple-git-hooks"
   },
   "dependencies": {
-    "@babylonlabs-io/btc-staking-ts": "^2.8.6",
     "@bringweb3/chrome-extension-kit": "1.11.0",
     "@cardano-foundation/ledgerjs-hw-app-cardano": "^8.2.0",
     "@cardano-sdk/core": "^0.47.1",
@@ -215,7 +214,6 @@
       "sortablejs": "1.15.7"
     },
     "bitcoinjs-lib": "6.1.10",
-    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.5",
     "@stellar/stellar-sdk": {
       "axios": "$axios"
     },

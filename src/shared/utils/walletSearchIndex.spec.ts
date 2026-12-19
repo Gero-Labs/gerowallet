@@ -172,7 +172,6 @@ describe('chain isolation', () => {
   const cardanoPreprod = gatesFor('Cardano', 'Preprod', { stakeAddress: 'stake_test1uqxyz0abc' });
   const bitcoinMainnet = gatesFor('Bitcoin', 'Mainnet');
   const bitcoinLedger = gatesFor('Bitcoin', 'Mainnet', { type: 'Ledger' });
-  // Babylon staking and Ordinals are closed on Bitcoin mainnet (networks.ts), open on testnet.
   const bitcoinTestnet = gatesFor('Bitcoin', 'Testnet');
   const midnightMainnet = gatesFor('Midnight', 'Mainnet', {}, 3);
 
@@ -201,7 +200,7 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/babylon', '/ordinals', '/thorchain', '/mempool', '/lightning'];
+  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/mempool', '/lightning'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
     '/swap', '/cashback', '/media-player', '/pool-operator',
@@ -249,11 +248,10 @@ describe('chain isolation', () => {
     expect(preprod).toContain('/staking');
   });
 
-  it('sends a "staking" search on Bitcoin to Babylon, never to Cardano staking', () => {
-    const routes = pageResults('staking', { t, can: canFor(bitcoinTestnet) }).map(result => result.route);
-    expect(routes).toEqual(['/babylon']);
-    // Closed on mainnet: no Babylon, and still never Cardano staking.
-    expect(pageResults('staking', { t, can: canFor(bitcoinMainnet) }).map(result => result.route)).toEqual([]);
+  it('a "staking" search on Bitcoin finds nothing, never Cardano staking', () => {
+    for (const gates of [bitcoinTestnet, bitcoinMainnet]) {
+      expect(pageResults('staking', { t, can: canFor(gates) }).map(result => result.route)).toEqual([]);
+    }
   });
 
   it('keeps the media player to the chains whose NFTs fill it', () => {

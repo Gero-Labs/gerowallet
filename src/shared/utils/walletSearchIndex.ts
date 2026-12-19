@@ -38,7 +38,6 @@ export type SearchGate =
   | 'realfi'
   | 'card'
   | 'goMining'
-  | 'babylon'
   | 'ordinals'
   | 'thorchain'
   | 'mempool'
@@ -138,7 +137,6 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
       || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
-    babylon: !!networks.resolveBabylonSupport(chain, network) && bitcoin,
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
     thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
     mempool: !!networks.resolveMempoolSupport(chain, network) && bitcoin,
@@ -229,7 +227,6 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses', 'lending', 'borrow', 'loan', 'fluidtokens', 'kredit', 'préstamo'] },
   { route: '/card', titleKey: 'navigation.geroCard', subtitleKey: 'navigation.financialHub', icon: 'mdi-credit-card-outline', requires: 'card', keywords: ['card', 'gero card', 'debit card', 'zione', 'karte', 'debitkarte', 'tarjeta', 'tarjeta de débito', 'カード', 'バーチャルカード', 'チャージ'] },
   { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
-  { route: '/babylon', titleKey: 'babylon.title', subtitleKey: 'navigation.financialHub', icon: 'mdi-bitcoin', requires: 'babylon', keywords: ['babylon', 'staking', 'btc staking', 'bitcoin staking', 'finality provider', 'staken', 'ビットコインステーキング'] },
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
   { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
   { route: '/mempool', titleKey: 'navigation.mempool', subtitleKey: 'navigation.financialHub', icon: 'mdi-database-clock', requires: 'mempool', keywords: ['mempool', 'fee rates', 'network fees', 'blocks', 'explorer', 'gebühren', 'blöcke', 'comisiones', 'bloques', 'explorador', 'メモリープール', '手数料率'] },

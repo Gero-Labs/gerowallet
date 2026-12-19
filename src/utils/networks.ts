@@ -77,7 +77,6 @@ function solanaNetwork(network: string, title: string, networkId: number, ticker
     perpetualsSupport: false,
     geroCardSupport: false,
     goMiningSupport: false,
-    babylonSupport: false,
     ordinalsSupport: false,
     thorchainSupport: false,
     mempoolSupport: false,
@@ -126,7 +125,6 @@ export interface NetworkInfo {
   perpetualsSupport: boolean;
   geroCardSupport: boolean;
   goMiningSupport: boolean;
-  babylonSupport: boolean;
   ordinalsSupport: boolean;
   thorchainSupport: boolean;
   mempoolSupport: boolean;
@@ -277,7 +275,6 @@ export default {
       perpetualsSupport: true,
       geroCardSupport: true,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -332,7 +329,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -387,7 +383,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -448,11 +443,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: true,
-      // Off on mainnet until Babylon's mainnet registration flow is built and
-      // checked: the worker signs a page-built staking PSBT with no review, and a
-      // stake without registration would lock BTC for the timelock. BABYLON_STAKE
-      // refuses wherever this is false.
-      babylonSupport: false,
       // Off: the ordinals indexer (Hiro) refuses unauthenticated requests, so the
       // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
       ordinalsSupport: false,
@@ -507,7 +497,6 @@ export default {
       // GoMining's sandbox takes order payments in testnet BTC. The page asks
       // gero-backend which network it serves and refuses any other.
       goMiningSupport: true,
-      babylonSupport: true,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: true,
@@ -560,7 +549,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -608,7 +596,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -655,7 +642,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -754,12 +740,6 @@ export default {
       return false
     }
     return this.resolveNetwork(chain, network)?.goMiningSupport ?? false
-  },
-  resolveBabylonSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.babylonSupport ?? false
   },
   resolveOrdinalsSupport(chain: string, network: string): boolean {
     if (!chain || !network) {
