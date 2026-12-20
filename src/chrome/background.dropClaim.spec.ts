@@ -376,7 +376,7 @@ describe('the DROPS_PREPARE_CLAIM handler: refusals', () => {
     const { run, sendResponse, deps } = setup({ build: nexusBuild({ leak: 1_000_000n }) });
     await run();
     const data = replyData(sendResponse);
-    expect(data).toMatchObject({ success: false, errorCode: 'ADA' });
+    expect(data).toMatchObject({ success: false, errorCode: 'OUTPUTS' });
     expect(data.error).not.toContain('addr');
     expect(deps.registerSigning).not.toHaveBeenCalled();
   });

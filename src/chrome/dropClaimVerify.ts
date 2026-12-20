@@ -224,7 +224,7 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
     const foreign = wallet.foreign.get(ref);
     if (own && foreign) refuse('INPUTS', `${ref} is resolved both as the wallet's and as foreign`);
     if (own) {
-      // OX Agent: Authorization prevented by ownership check - a wallet input must sit at one of the wallet's key addresses
+      // OX Agent: [javascript-authorization-security] Refuses a wallet input that is not at one of the wallet's own key addresses
       if (!wallet.addresses.has(normaliseAddress(own.address)) || !paysOwnKey(own.address, wallet.paymentKeys)) {
         refuse('INPUTS', `${ref} is not at a key address of the wallet`);
       }
@@ -265,7 +265,7 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
     const address = String(output.address);
     totalOut += output.value.coins;
     forEachAsset(output, (unit, quantity) => add(tokensOut, unit.toLowerCase(), quantity));
-    // OX Agent: Authorization prevented by ownership check - only outputs at the wallet's own key addresses count as returned
+    // OX Agent: [javascript-authorization-security] Counts an output as returned to the wallet only at one of the wallet's own key addresses
     if (wallet.addresses.has(normaliseAddress(address)) && paysOwnKey(address, wallet.paymentKeys)) {
       if (output.datum !== undefined || output.datumHash !== undefined || output.scriptReference !== undefined) {
         refuse('OUTPUTS', 'an output to the wallet carries a datum or a reference script');
@@ -274,12 +274,7 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
       forEachAsset(output, (unit, quantity) => add(walletTokensBack, unit.toLowerCase(), quantity));
       continue;
     }
-    if (feeAddress === null) {
-      // OX Agent: Authorization prevented by recipient check - with no Gero fee, only the treasury's own addresses may receive besides the wallet
-      if (!foreignAddresses.has(normaliseAddress(address))) refuse('OUTPUTS', 'pays an address that is neither the wallet nor the treasury');
-      continue;
-    }
-    if (address === feeAddress) {
+    if (feeAddress !== null && address === feeAddress) {
       let assets = 0;
       forEachAsset(output, () => assets++);
       if (
@@ -293,7 +288,10 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
         refuse('FEE_OUTPUT', 'the fee output is not exactly the quoted Gero fee');
       }
       feeOutputs++;
+      continue;
     }
+    // OX Agent: [javascript-authorization-security] Refuses any output that is not the wallet, Gero's fee or a spent treasury output's own address (the treasury's change)
+    if (!foreignAddresses.has(normaliseAddress(address))) refuse('OUTPUTS', 'pays an address that is neither the wallet, the Gero fee nor the treasury');
   }
   if (feeOutputs !== (claimFee > 0n ? 1 : 0)) refuse('FEE_OUTPUT', 'needs exactly one fee output when a Gero fee is due, none otherwise');
 
@@ -471,7 +469,7 @@ function checkForeignInput(ref: string, input: ResolvedOutput, wallet: WalletCon
   if (!credential) return refuse('INPUTS', `${ref} has no payment credential`);
   if (credential.type !== Cardano.CredentialType.KeyHash) refuse('INPUTS', `${ref} is at a script`);
   const hash = String(credential.hash).toLowerCase();
-  // OX Agent: Authorization prevented by ownership check - a foreign input is never at one of the wallet's own keys
+  // OX Agent: [javascript-authorization-security] Refuses a treasury input at any key the wallet can sign with, so one witness cannot also spend an unlisted wallet UTxO
   if (wallet.addresses.has(normaliseAddress(input.address)) || wallet.signableKeys.has(hash) || hash === wallet.stake) {
     refuse('INPUTS', `${ref} is at one of the wallet's keys but not one of its listed UTxOs`);
   }

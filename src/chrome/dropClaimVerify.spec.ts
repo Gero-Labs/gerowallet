@@ -525,14 +525,21 @@ describe('verifyDropClaim: outputs to the wallet', () => {
 
 describe('verifyDropClaim: conservation of the wallet', () => {
   it('refuses ADA leaking to a stranger beyond the fees', () => {
-    refusedBy('ADA', () => verify(claimTx((tx) => {
+    refusedBy('OUTPUTS', () => verify(claimTx((tx) => {
       tx.body.outputs[1] = out(CHANGE, 1_800_000n, { [OWN_TOKEN]: 10n });
       tx.body.outputs.push(out(STRANGER, 1_000_000n));
     })));
   });
 
-  it('refuses ADA paid to a script payment part under the own stake key', () => {
+  it('refuses ADA leaking beyond the fees, even to the treasury', () => {
     refusedBy('ADA', () => verify(claimTx((tx) => {
+      tx.body.outputs[1] = out(CHANGE, 1_800_000n, { [OWN_TOKEN]: 10n });
+      tx.body.outputs.push(out(TREASURY, 1_000_000n));
+    })));
+  });
+
+  it('refuses ADA paid to a script payment part under the own stake key', () => {
+    refusedBy('OUTPUTS', () => verify(claimTx((tx) => {
       tx.body.outputs[1] = out(CHANGE, 1_800_000n, { [OWN_TOKEN]: 10n });
       tx.body.outputs.push(out(SCRIPT_OWN_STAKE, 1_000_000n));
     })));
@@ -598,11 +605,18 @@ describe('verifyDropClaim: conservation of the wallet', () => {
     }));
   });
 
-  it("allows the treasury's own value to go to a stranger", () => {
-    // A stranger output inside the allowance is not a leak: conservation bounds the wallet only.
-    const tx = claimTx((t) => {
+  it("refuses the treasury's own value going to a stranger, as with no Gero fee", () => {
+    // Only the wallet, Gero's fee and the spent treasury outputs' addresses may receive.
+    refusedBy('OUTPUTS', () => verify(claimTx((t) => {
       t.body.outputs[3] = out(TREASURY, 9_000_000n, { [GERO]: 49_000n });
       t.body.outputs.push(out(STRANGER, 1_000_000n));
+    })));
+  });
+
+  it("allows the treasury's change to go back to its own address in more than one output", () => {
+    const tx = claimTx((t) => {
+      t.body.outputs[3] = out(TREASURY, 9_000_000n, { [GERO]: 49_000n });
+      t.body.outputs.push(out(TREASURY, 1_000_000n));
     });
     expect(verify(tx).walletLovelaceOut).toBe(NETWORK_FEE + CLAIM_FEE);
   });
