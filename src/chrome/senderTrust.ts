@@ -20,6 +20,9 @@ import { VAULT_PROPOSAL_MESSAGES } from './vaultProposalMessages';
  * senderTrust.spec.ts and services/cip45/authorization.spec.ts).
  */
 export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
+  // Bitcoin hardware Send: builds and broadcasts the wallet's own payment.
+  'BITCOIN_PREPARE_SEND',
+  'BITCOIN_SUBMIT_SEND',
   'CIP45_BEGIN_SESSION',
   'CIP45_END_SESSION',
   'CIP45_VALIDATE_SESSION',

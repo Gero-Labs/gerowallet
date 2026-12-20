@@ -21,7 +21,6 @@ import trezorLogoSvg from '@/assets/svg/trezor-logo.svg'
 import keystoneLogoSvg from '@/assets/svg/keystone-logo.svg'
 import connectLedgerSvg from '@/assets/svg/connect_ledger.svg'
 import connectTrezorSvg from '@/assets/svg/connect_trezor.svg'
-import connectKeystoneSvg from '@/assets/svg/connect_keystone.svg'
 import loadingAnimation from '@/assets/webm/loading.webm'
 import errorImage from '@/assets/img/1x1.png'
 import geroDashboard from '@/assets/svg/gero_dashboard.svg'
@@ -129,7 +128,6 @@ import mediumSvg from '@/assets/svg/medium.svg'
 import adLabsLogo from '@/assets/svg/ad-labs_black.svg'
 import adLabsLogoWhite from '@/assets/svg/ad-labs_white.svg'
 import gominingIcon from '@/assets/svg/gomining.svg'
-import babylonStakingIcon from '@/assets/svg/babylon-staking.svg';
 import mempoolSvg from '@/assets/svg/mempool.svg';
 import miniModeSvg from '@/assets/svg/mini-mode.svg'
 
@@ -157,7 +155,6 @@ export default {
   keystoneLogoSvg,
   connectLedgerSvg,
   connectTrezorSvg,
-  connectKeystoneSvg,
   loadingAnimation,
   errorImage,
   geroDashboard,
@@ -296,7 +293,6 @@ export default {
   adLabsLogo,
   adLabsLogoWhite,
   gominingIcon,
-  babylonStakingIcon,
   mempoolSvg,
   miniModeSvg,
 }

@@ -89,7 +89,7 @@ import {
 import WalletStore, { spendableControlledAmount, totalAfterRewardsOnlyUpdate, type Account } from '@/stores/walletStore';
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { backendSource, historySource } from '@/shared/utils/provenInputs';
-import { UtxoProofGate, proofRetryDelayMs, summarizeUnconfirmed } from '@/chrome/utxoProofGate';
+import { UtxoProofGate, proofRetryDelayMs, unconfirmedFundsOf } from '@/chrome/utxoProofGate';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import {
   analyzeTransactionForSignatures,
@@ -185,6 +185,9 @@ import {
  * partial) form of the store's Account record.
  */
 export type AccountInfoRow = Partial<Account>;
+
+/** Runs synchronously inside the account transaction. Return undefined to skip the write. */
+type AccountInfoUpdater = (stored: Readonly<AccountInfoRow> | undefined) => AccountInfoRow | undefined;
 
 /**
  * Most `programmableAddresses` one SUBSCRIBE sends. gero-sync keeps the first this many and
@@ -589,12 +592,12 @@ export class WalletBg {
     }
 
     await this.syncService.syncAssets(Array.from(uniqueAssets));
-    // Only outputs proven to exist on chain become spendable (issue 1515); the rest wait,
-    // unconfirmed, while the proofs run in the background.
+    // Every reported output is shown and spendable while its proof runs in the background
+    // (issue 1515). Only one its own transaction contradicts is left out.
     this.reportedSpendable = utxos;
     await this.publishSpendable();
     void this.utxoProofGate.retainOnly(utxos);
-    // A push that brings new unconfirmed outputs proves them now and starts the backoff again.
+    // A push that brings new unproven outputs proves them now and starts the backoff again.
     // A push with the same ones (each new block while gero-backend's CBOR writer lags) leaves
     // a scheduled retry alone, so the backoff can reach its cap; it only checks the wallet's own
     // records, which cost nothing and may now hold the transaction (a send's change).
@@ -713,9 +716,7 @@ export class WalletBg {
 
   /** The reported outputs still waiting for a proof that could still come, as one key. */
   private openProofKey(): string {
-    const gate = this.utxoProofGate;
-    return gate.partition(this.reportedSpendable).pending
-      .filter((utxo) => !gate.isContradicted(utxo))
+    return this.utxoProofGate.unproven(this.reportedSpendable)
       .map(([txIn]) => `${txIn.txId}#${txIn.index}`)
       .sort()
       .join(',');
@@ -728,10 +729,20 @@ export class WalletBg {
       load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
       save: (entries) => setPrivate(this.utxoProofKey(), entries),
     },
+    // When each unproven output was first reported, so the pages can say when a check has
+    // stayed unanswered for long. Kept across restarts: this worker rarely lives five minutes.
+    seenStore: {
+      load: async () => (await getPrivate<string[]>(this.utxoSeenKey())) ?? [],
+      save: (entries) => setPrivate(this.utxoSeenKey(), entries),
+    },
   });
 
   private utxoProofKey(): string {
     return `utxoProofs:${this.id}`;
+  }
+
+  private utxoSeenKey(): string {
+    return `utxoUnprovenSince:${this.id}`;
   }
 
   /**
@@ -743,15 +754,26 @@ export class WalletBg {
     return !!logged && logged.id === this.id && !WalletStore.state.isLocked;
   }
 
-  /** Put the proven part of the reported set in the store, and summarize the rest. */
+  /**
+   * Put the reported set in the store: every output but the ones their own transaction
+   * contradicts. The ones still being confirmed are in it, shown and spendable, and the pages
+   * are told which they are (`unconfirmedFunds.confirming`). A user's funds never leave their
+   * balance or their token table for want of an answer from a server.
+   */
   private async publishSpendable(): Promise<void> {
-    await this.utxoProofGate.ready();
-    const { proven, pending } = this.utxoProofGate.partition(this.reportedSpendable);
-    this.setAssets(proven);
-    WalletStore.setUtxos(proven);
-    // setUtxos keeps the old collateral for an empty set; an empty proven set has none.
-    if (proven.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
-    WalletStore.setUnconfirmedFunds(summarizeUnconfirmed(pending));
+    const gate = this.utxoProofGate;
+    await gate.ready();
+    const reported = this.reportedSpendable;
+    const { confirming, refused } = gate.partition(reported);
+    const left = new Set(refused);
+    const spendable = refused.length === 0 ? reported : reported.filter((utxo) => !left.has(utxo));
+    // Resolves in the same turn once the gate is ready: nothing else runs before the store is set.
+    const since = await gate.noteConfirming(confirming);
+    this.setAssets(spendable);
+    WalletStore.setUtxos(spendable);
+    // setUtxos keeps the old collateral for an empty set; an empty spendable set has none.
+    if (spendable.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
+    WalletStore.setUnconfirmedFunds(unconfirmedFundsOf(refused, confirming, since));
   }
 
   /** The proof sources that read only what the wallet already holds. */
@@ -762,10 +784,10 @@ export class WalletBg {
   /** Prove what the wallet's own records can, without asking gero-backend or touching the retry. */
   private proveFromOwnRecords(): void {
     const gate = this.utxoProofGate;
-    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    const open = gate.unproven(this.reportedSpendable);
     if (open.length === 0) return;
-    void gate.prove(open, this.ownRecordSources()).then(async (added) => {
-      if (added && this.servesLoggedWallet()) await this.publishSpendable();
+    void gate.prove(open, this.ownRecordSources()).then(async (changed) => {
+      if (changed && this.servesLoggedWallet()) await this.publishSpendable();
     }).catch((e) => debugLog('UTxO proofs: could not publish', e));
   }
 
@@ -776,17 +798,17 @@ export class WalletBg {
       this.proofTimer = null;
     }
     const gate = this.utxoProofGate;
-    const open = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+    const open = gate.unproven(this.reportedSpendable);
     if (open.length === 0) return;
     this.proofRounds++;
     const round = ++this.proofRoundSeq;
-    void gate.prove(open).then(async (added) => {
+    void gate.prove(open).then(async (changed) => {
       if (!this.servesLoggedWallet()) return;
-      if (added) await this.publishSpendable();
+      if (changed) await this.publishSpendable();
       // An older round that settles after a newer one started leaves the retry to that one,
       // so the backoff takes one step per scheduled retry.
       if (round !== this.proofRoundSeq) return;
-      const still = gate.partition(this.reportedSpendable).pending.filter((utxo) => !gate.isContradicted(utxo));
+      const still = gate.unproven(this.reportedSpendable);
       if (this.proofTimer) clearTimeout(this.proofTimer);
       this.proofTimer = null;
       if (still.length === 0) return;
@@ -1334,10 +1356,9 @@ export class WalletBg {
       if (!acc || acc.controlled_amount == null) return;
       debugLog(`👤 Loading persisted account from DB (controlled=${acc.controlled_amount})`);
       WalletStore.setAccount(acc as Account);
-      // Synthesize the lovelace balance token when no UTxOs are cached yet
-      // (setAccountInfo skips the synth once UTxOs exist, so this is a no-op
-      // when loadCachedUtxos has already populated them).
-      await this.setAccountInfo(acc);
+      // Login only needs a display balance. Writing the cached row back here can
+      // undo a stake refresh that committed while the cache was loading.
+      this.synthesizeLovelace(acc);
     } catch (e) {
       debugLog('Failed to load cached account:', e);
     }
@@ -1574,8 +1595,72 @@ export class WalletBg {
       });
   }
 
-  async setAccountInfo(accountInfo): Promise<unknown> {
-    const resAccount = await this.getAccountInfo();
+  /**
+   * Merges `update` over the stored account row. `update` is either the fields to merge, or an
+   * updater that derives them from the row as stored at write time (see AccountInfoUpdater).
+   * The read, the merge and the `put` run in one read/write transaction on `account`, so a
+   * concurrent write of the row lands entirely before (and is what the merge reads) or after.
+   */
+  async setAccountInfo(update: AccountInfoRow | AccountInfoUpdater): Promise<unknown> {
+    let accountInfo: AccountInfoRow | undefined;
+    let acc: AccountInfoRow | undefined;
+    let accountInfoId: unknown;
+    try {
+      // Resolved before the transaction: inside it, only Dexie operations are awaited.
+      const db = await this.getDb();
+      const accountTable = db.table('account');
+      await db.transaction('rw', accountTable, async () => {
+        const resAccount: AccountInfoRow | undefined = await accountTable.where({ walletId: this.id }).first();
+        accountInfo = typeof update === 'function' ? update(resAccount) : update;
+        if (accountInfo === undefined) return; // the updater found nothing to change
+        acc = this.mergeAccountInfo(resAccount, accountInfo);
+        accountInfoId = await accountTable.put(acc);
+      });
+    } catch (err) {
+      console.error(`${(err as Error)?.stack || err}`);
+      // As before: an object update still synthesizes and returns its merge when the row could
+      // not be read or written. An updater that never ran has nothing to apply.
+      if (accountInfo === undefined && typeof update !== 'function') accountInfo = update;
+      if (accountInfo !== undefined && acc === undefined) acc = this.mergeAccountInfo(undefined, accountInfo);
+    }
+    if (accountInfo === undefined || acc === undefined) return undefined;
+
+    if (accountInfo.controlled_amount != null) this.synthesizeLovelace(acc);
+    return { id: accountInfoId, ...acc };
+  }
+
+  private synthesizeLovelace(acc: AccountInfoRow): void {
+    if (WalletStore.state.utxos.length > 0) return;
+    // The account total covers the whole stake address, CIP-113 UTxOs included, so the
+    // synthesized balance uses the spendable share — otherwise it would count the locked
+    // lovelace a second time alongside the locked row in useHoldingsValuation. The total
+    // counts the withdrawable rewards too, which are in no UTxO and come off the same way.
+    const spendable = spendableControlledAmount(acc.controlled_amount, acc.withdrawable_amount);
+    if (spendable !== '0') {
+      const network = networks.resolveNetwork(this.chain, this.network);
+      WalletStore.setTokens({
+        lovelace: {
+          unit: 'lovelace',
+          name: network?.currencyName,
+          policy_id: '',
+          img: network?.currencyImage,
+          quantity: spendable,
+          metadata: {
+            name: network?.currencyName,
+            ticker: network?.currencyTicker,
+            description: network?.currencyDescription,
+            logo: network?.currencyImage,
+            decimals: 6,
+          },
+          risk: 'AAA',
+          verified: true,
+          onchain_metadata: null,
+        },
+      });
+    }
+  }
+
+  private mergeAccountInfo(resAccount: AccountInfoRow | undefined, accountInfo: AccountInfoRow): AccountInfoRow {
     // MERGE over the stored row, never replace it. `put` writes a whole record,
     // and gero-sync's pushed account is a PARTIAL projection — the zero-filled
     // balance guard in sync.service is the same lesson learned once already. A
@@ -1600,55 +1685,8 @@ export class WalletBg {
     // names, and the balance would gain them until the next push.
     const movedTotal = totalAfterRewardsOnlyUpdate(resAccount, accountInfo);
     if (movedTotal !== undefined) acc.controlled_amount = movedTotal;
-    const accountInfoId = await this.getDb()
-      .then(db => {
-        const accountTable = db.table('account');
-        if (accountTable) {
-          if (resAccount) {
-            acc.id = resAccount.id;
-          }
-          return accountTable.put(acc);
-        }
-        return null;
-      })
-      .catch(err => {
-        console.error(`${err.stack || err}`);
-      });
-
-    // Synthesize lovelace token from account when UTxOs aren't available (e.g. preprod/testnet).
-    // The account total covers the whole stake address, CIP-113 UTxOs included, so the
-    // synthesized balance uses the spendable share — otherwise it would count the locked
-    // lovelace a second time alongside the locked row in useHoldingsValuation. The total
-    // counts the withdrawable rewards too, which are in no UTxO and come off the same way.
-    const spendable = spendableControlledAmount(accountInfo.controlled_amount, acc.withdrawable_amount);
-    const controlled = Number(spendable);
-    if (controlled > 0 && WalletStore.state.utxos.length === 0) {
-      const network = networks.resolveNetwork(this.chain, this.network);
-      WalletStore.setTokens({
-        lovelace: {
-          unit: 'lovelace',
-          name: network?.currencyName,
-          policy_id: '',
-          img: network?.currencyImage,
-          quantity: spendable,
-          metadata: {
-            name: network?.currencyName,
-            ticker: network?.currencyTicker,
-            description: network?.currencyDescription,
-            logo: network?.currencyImage,
-            decimals: 6,
-          },
-          risk: 'AAA',
-          verified: true,
-          onchain_metadata: null,
-        },
-      });
-    }
-
-    return {
-      id: accountInfoId,
-      ...acc,
-    };
+    if (resAccount) acc.id = resAccount.id;
+    return acc;
   }
 
   async setAssets2(assets): Promise<void> {

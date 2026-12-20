@@ -5,8 +5,29 @@
  * PROVISIONAL: the formats may change until GV-07 freezes the transcript with iOS.
  */
 
+import { INVITE_NETWORKS, type InviteNetwork } from '../invite/constants';
+
 export const PROPOSAL_PROTOCOL = 'gero-vault/v1';
 export const FRAME_VERSION = 1;
+
+/**
+ * Midnight network names a frame may carry (GV-140, PROTOCOL 4): the wallet's own Midnight slugs.
+ * No Midnight request is defined yet (#1916): a frame naming one reads, then meets the vault's own
+ * network check, so a Cardano vault refuses it `WRONG_NETWORK`.
+ */
+export const MIDNIGHT_ROOM_NETWORKS = ['midnight-mainnet', 'midnight-preprod', 'midnight-preview'] as const;
+export type MidnightRoomNetwork = (typeof MIDNIGHT_ROOM_NETWORKS)[number];
+/** Every network name a frame may carry: Cardano's (`WIRE_NETWORK`) and Midnight's. Anything else is `BAD_FRAME`. */
+export const ROOM_NETWORKS: readonly RoomNetwork[] = Object.freeze([...INVITE_NETWORKS, ...MIDNIGHT_ROOM_NETWORKS]);
+export type RoomNetwork = InviteNetwork | MidnightRoomNetwork;
+
+/**
+ * The kind of request a proposal carries (GV-140, PROTOCOL 4.2), named in its sealed head. The
+ * Cardano transaction bundle is the default and is written by leaving the field out, so every head
+ * written before the field keeps its bytes. No other kind is defined yet: a head naming one is
+ * refused `UNKNOWN_KIND` and never read as a Cardano request.
+ */
+export const DEFAULT_REQUEST_KIND = 'cardano-tx';
 
 /** Tags, prefixed to the bytes they hash (PROTOCOL 2). */
 export const ROOM_TOKEN_TAG = `${PROPOSAL_PROTOCOL}|room-token|`;
@@ -97,6 +118,8 @@ export type ProposalRefusalCode =
   | 'DIGEST_MISMATCH'
   | 'NOT_OWN_WITNESS'
   | 'CONFLICT'
+  /** A head names a request kind this client does not read (GV-140). */
+  | 'UNKNOWN_KIND'
   | 'REPLAY'
   | 'RATE_LIMITED';
 

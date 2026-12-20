@@ -9,10 +9,8 @@
  * ₳22,411 in mini-Gero). House rule: mini-Gero must mirror the dashboard's
  * exact logic — so both now consume THIS composable.
  *
- * Each row comes from holdingRow() (shared with a vault's Assets tab, GV-96). The valuation logic was extracted verbatim from PortfolioPage.myHoldings /
- * currentPortfolioValues (including their two deliberately-different ADA
- * price expressions). P&L enrichment stays with consumers — it's a
- * mainnet-Cardano page concern, not part of valuation.
+ * Each row comes from holdingRow() (shared with a vault's Assets tab, GV-96).
+ * P&L enrichment stays with consumers.
  */
 import { computed, toRefs } from 'vue';
 import { holdingRow, sortHoldings, type HoldingContext, type HoldingInput, type RegistryToken } from '@/shared/utils/holdingRow';
@@ -39,21 +37,14 @@ export function useHoldingsValuation() {
   const lastKnownHeldRows = computed(() =>
     heldPricesWhileLoading(allTokens.value, walletStore.loggedWallet?.stakeAddress));
 
-  /** ADA (or native) balance from the UTxO set, in whole coins. */
-  const adaBalance = computed(() => {
-    // walletStore.utxos is a Cardano/Bitcoin union; this valuation only runs
-    // for Cardano-family chains (Midnight/Bitcoin render their own views).
-    return Number(getBalance(utxos.value as Cardano.Utxo[], collateral.value as Cardano.Utxo).coin().toString()) / 1000000;
-  });
+  const availableLovelace = computed(() =>
+    Number(getBalance(utxos.value as Cardano.Utxo[], collateral.value).coin()));
+  const adaBalance = computed(() => availableLovelace.value / 1_000_000);
 
-  /**
-   * Native price used for the USD→ADA conversion of TOTALS
-   * (market-API lovelace price first — same source as holdings rows).
-   */
-  const nativePriceUsd = computed(() => {
-    const marketAdaPrice = getTokenByUnit('lovelace')?.price;
-    return marketAdaPrice || lastKnownHeldRows.value?.get('lovelace')?.price || 0;
-  });
+  // Price ADA and convert the portfolio back with the same quote. The worker's
+  // ticker can be empty on reconnect or several ticks behind the market feed.
+  const nativePriceUsd = computed(() =>
+    getTokenByUnit('lovelace')?.price || lastKnownHeldRows.value?.get('lovelace')?.price || priceStore.adaUsd?.lastPrice || 0);
 
   /**
    * Holdings rows: wallet tokens enriched with market data. Valuation only —
@@ -61,7 +52,7 @@ export function useHoldingsValuation() {
    */
   const holdings = computed<MarketToken[]>(() => {
     const tokens = walletTokens.value || {};
-    const adaPriceUsd = priceStore.adaUsd?.lastPrice || 0;
+    const adaPriceUsd = nativePriceUsd.value;
     const dhTokens = tokenMetadataStore.tokens || {};
     const rows: MarketToken[] = [];
 
@@ -78,6 +69,16 @@ export function useHoldingsValuation() {
       name: nativeCurrencyName.value,
       metadata: { name: nativeCurrencyName.value, ticker: nativeCurrencyTicker.value, decimals: 6 },
     });
+
+    // The raw token map includes collateral and can arrive after the UTxOs.
+    // Use the same spendable amount as the pinned ADA row and leave the store
+    // untouched. Listed, locked and staked ADA are folded in separately below.
+    if (Array.isArray(utxos.value?.[0])) {
+      const native = entries.find(entry => entry.unit === 'lovelace' && !entry.isProgrammable);
+      const quantity = availableLovelace.value;
+      if (native) native.token = { ...native.token, quantity };
+      else if (quantity > 0) entries.push({ unit: 'lovelace', token: nativeHolding(quantity) });
+    }
 
     // Tokens and ADA staked in an allowlisted dApp are the user's but sit at the dApp's script: they
     // fold into the unit's spendable row (one row, available + staked, the parts kept apart; Send
@@ -138,7 +139,9 @@ export function useHoldingsValuation() {
   const totals = computed(() => {
     const totalUsd = holdings.value.reduce((sum, t) => sum + (t.value || 0), 0);
     const adaPriceUsd = nativePriceUsd.value;
-    const totalAda = adaPriceUsd > 0 ? totalUsd / adaPriceUsd : adaBalance.value;
+    const totalAda = adaPriceUsd > 0
+      ? totalUsd / adaPriceUsd
+      : holdings.value.reduce((sum, row) => row.unit === 'lovelace' ? sum + row.balance : sum, 0);
     const totalEur = totalUsd * usdToEurRate.value;
     return { ada: totalAda, usd: totalUsd, eur: totalEur };
   });

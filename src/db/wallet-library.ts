@@ -32,8 +32,13 @@ export function createWalletLibraryRepository(provideDb: () => Promise<Dexie>) {
         const record = await db.table('config').where('key').equals(LIBRARY_CONFIG_KEY).first();
         const wallets = await db.table<Wallet>('wallets').toArray();
         return { preferences: normalizePreferences(record?.value),
-          wallets: wallets.map(({ id, order, isFavorite, categoryId }) => ({ id, order, isFavorite, categoryId })) };
+          wallets: wallets.map(({ id, order, isFavorite, categoryId, newlyAdded }) => ({ id, order, isFavorite, categoryId, newlyAdded })) };
       });
+    },
+    /** The wallet was pointed at in the list: drop its new-wallet dot. */
+    async markSeen(id: number) {
+      const db = await provideDb();
+      await db.table('wallets').update(id, { newlyAdded: undefined });
     },
     async setFavorite(id: number, favorite: boolean) {
       const db = await provideDb();

@@ -1,23 +1,27 @@
 <template>
-  <div class="step-connect" style="text-align: -webkit-center;">
+  <div class="step-connect" :class="{ 'step-connect--guided': reconnectKey }" style="text-align: -webkit-center;">
     <div class="step-scroll" :class="{ 'step-scroll--center': isKeystone }">
-    <img
-      style="width: 400px; align-self: center;"
+    <!-- Drawn inline (bundled art, no outside input) so the cable takes the
+         chain accent: an <img> cannot read the page's CSS variables. -->
+    <div
       v-if="walletType === WalletType.Ledger"
-      :src="assets.connectLedgerSvg"
-      :alt="t('wallet.connectLedger')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectLedger')"
+      v-html="connectLedgerArt"
     />
-    <img
-      style="width: 400px; align-self: center;"
+    <div
       v-if="walletType === WalletType.Trezor"
-      :src="assets.connectTrezorSvg"
-      :alt="t('wallet.connectTrezor')"
+      class="connect-art"
+      role="img"
+      :aria-label="t('wallet.connectTrezor')"
+      v-html="connectTrezorArt"
     />
     <!-- Keystone, both stages: the device and its steps beside the QR it scans,
          then beside the camera that scans its answer. -->
     <div v-if="isKeystone" class="keystone-pair">
       <div class="keystone-pair__guide">
-        <img class="keystone-pair__device" :src="assets.connectKeystoneSvg" :alt="t('wallet.connectKeystone')" />
+        <div class="keystone-pair__device" role="img" :aria-label="t('wallet.connectKeystone')" v-html="connectKeystoneArt" />
         <NumberedSteps :steps="keystoneScan ? keystoneScanSteps : keystoneShowSteps" />
       </div>
       <div v-if="!keystoneScan" id="qr-code" ref="qrCodeRef" class="keystone-pair__qr" />
@@ -42,7 +46,7 @@
     <v-alert color="primary" density="compact" variant="outlined" type="info" border="start" class="connect-info text-left">
       <div v-if="walletType === WalletType.Ledger">
         <ul class="connect-steps t-body">
-          <li>{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
+          <li v-if="!reconnectKey">{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
           <li v-if="isBitcoin">{{ $t('welcome.installBitcoinApp', { walletType }) }}</li>
           <li v-else-if="isSolana">{{ $t('welcome.installSolanaApp', { walletType }) }}</li>
           <li v-else>{{ $t('welcome.installCardanoApp', { walletType }) }}</li>
@@ -54,13 +58,13 @@
       </div>
       <div v-if="walletType === WalletType.Trezor">
         <ul class="connect-steps t-body">
-          <li>{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
+          <li v-if="!reconnectKey">{{ $t('welcome.setupHardwareWallet', { walletType }) }}</li>
           <li>{{ $t('welcome.unlockHardwareWallet') }}</li>
         </ul>
       </div>
     </v-alert>
 
-    <div style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
+    <div class="mt-4" style="display: flex; justify-content: center;" v-if="walletType === WalletType.Ledger">
       <ToggleSwitch
         :text-left="$t('dashboard.usb')"
         icon-left="mdi-usb"
@@ -73,7 +77,7 @@
     </div>
 
     <!-- Navigation buttons -->
-    <div class="onboarding-actions d-flex" style="text-align: initial;">
+    <div v-if="!reconnectKey" class="onboarding-actions d-flex" style="text-align: initial;">
       <GButton tier="tertiary" @click="$emit('back')">{{ $t('common.back') }}</GButton>
       <v-spacer />
       <GButton
@@ -101,7 +105,8 @@ import {
 import type { AccountXpub } from '@/shared/utils/walletAccount';
 import { getKeystoneSolanaAccountsUR, parseKeystoneSolanaAccounts } from '@/shared/utils/solanaKeystone';
 import QRCodeStyling from 'qr-code-styling';
-import assets from '@/utils/assets';
+import { connectKeystoneArt, connectLedgerArt, connectTrezorArt } from './connectArt';
+import { chainQrLogo } from '@/shared/utils/chainQrLogo';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import NumberedSteps, { type NumberedStep } from '@/shared/components/NumberedSteps.vue';
@@ -140,10 +145,11 @@ interface ConnectionPayload {
 }
 
 const { t } = useTranslation();
-
 const props = defineProps<{
   network: NetworkInfo;
   walletType: string | undefined;
+  /** A backup's expected public account zero. Never use this as a device response. */
+  reconnectKey?: string;
   /** Accounts to ask the device for. Set only for multi-account pairing (Cardano and Solana). */
   accountIndices?: number[];
   /**
@@ -183,6 +189,8 @@ const accountsPayload = (accounts: AccountXpub[], btSupported: boolean, xfp?: st
 
 const emit = defineEmits<{
   (e: 'connected', payload: ConnectionPayload): void;
+  (e: 'mismatch'): void;
+  (e: 'interrupted'): void;
   (e: 'back'): void;
 }>();
 
@@ -227,6 +235,8 @@ const initKeystoneQR = (): void => {
   if (qrOptions) {
     qrCode.value = new QRCodeStyling({
       ...qrOptions,
+      // The chain's own Gero mark in the middle, as on Receive.
+      image: chainQrLogo(props.network?.blockchain) ?? qrOptions.image,
       width: PAIRING_QR_SIZE,
       height: PAIRING_QR_SIZE,
       // Rounded down to whole pixels, ~80 modules came out 2 px each at 190 and at 230 alike,
@@ -249,7 +259,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
 
     if (isSolana.value) {
       const { xfp, accounts, firmwareVersion } = parseKeystoneSolanaAccounts(Buffer.from(ur.cbor, 'hex'), solanaIndices());
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', solanaPayload(accounts, false, xfp, firmwareVersion));
       return;
@@ -273,7 +283,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
         ...(bitcoinAccount.firmwareVersion ? { firmwareVersion: bitcoinAccount.firmwareVersion } : {}),
       };
 
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', payload);
       return;
@@ -281,7 +291,7 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
 
     if (multiAccount.value) {
       const { xfp, accounts, firmwareVersion } = parseKeystoneAccounts(Buffer.from(ur.cbor, 'hex'), props.accountIndices!);
-      snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
+      if (!props.reconnectKey) snackbar.fireSuccess(t('wallet.keystoneQRScannedSuccess') as string);
       keystoneScan.value = false;
       emit('connected', accountsPayload(accounts, false, xfp, firmwareVersion));
       return;
@@ -302,12 +312,14 @@ const onKeystoneScan = async (ur: { type: string; cbor: string }): Promise<void>
     keystoneScan.value = false;
     emit('connected', payload);
   } catch (error) {
+    if (props.reconnectKey) { emit('interrupted'); return; }
     console.error('[Keystone] Error processing QR code:', error);
     snackbar.setError(t('wallet.keystoneQRScanError') as string);
   }
 };
 
 const onKeystoneError = (error: string): void => {
+  if (props.reconnectKey) { emit('interrupted'); return; }
   console.error('[Keystone] Scanner error:', error);
   snackbar.setError(t('wallet.keystoneQRScanError') as string);
 };
@@ -357,6 +369,14 @@ async function accountZeroActivity(entries: TrezorDerivationAccounts[]): Promise
 async function pairCardanoTrezor(derivations: TrezorDerivationAccounts[], btSupported: boolean): Promise<void> {
   const entries = distinctTrezorDerivations((derivations ?? []).filter((entry) => isTrezorDerivationType(entry?.derivationType)));
   if (entries.length === 0) throw new Error('Trezor returned no Cardano account');
+  if (props.reconnectKey) {
+    // The archived key disambiguates derivations locally, without querying
+    // the chain about any other accounts the device may have returned.
+    const match = entries.find(entry => accountZero(entry).publicKey.toLowerCase() === props.reconnectKey!.toLowerCase());
+    if (!match) { emit('mismatch'); return; }
+    emitTrezor(match, btSupported);
+    return;
+  }
   if (entries.length === 1) {
     emitTrezor(entries[0], btSupported);
     return;
@@ -433,8 +453,11 @@ const walletCreationStep2 = async (): Promise<void> => {
           btSupported: coldWalletProps.btSupported,
         };
         emit('connected', payload);
+      } else if (props.reconnectKey) {
+        emit('interrupted');
       }
     } catch (e) {
+      if (props.reconnectKey) { emit('interrupted'); return; }
       console.error(e);
       snackbar.setError((e as Error)?.message || (t('welcome.hardwareConnectionFailed') as string));
     } finally {
@@ -482,6 +505,7 @@ const walletCreationStep2 = async (): Promise<void> => {
       };
       emit('connected', payload);
     } catch (e) {
+      if (props.reconnectKey) { emit('interrupted'); return; }
       console.error(e);
       snackbar.setError((e as Error)?.message || (t('welcome.hardwareConnectionFailed') as string));
     } finally {
@@ -495,9 +519,55 @@ const walletCreationStep2 = async (): Promise<void> => {
     }
   }
 };
+
+// The guided restore dialog supplies its own fixed action bar.
+defineExpose({ connect: walletCreationStep2, scanning: keystoneScan });
 </script>
 
 <style scoped lang="scss">
+/* Drawn inline like .connect-art, so its cable takes the chain accent. */
+.keystone-pair__device {
+  width: 230px;
+  max-width: 100%;
+  color: var(--g-accent);
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
+.connect-art {
+  width: 400px;
+  max-width: 100%;
+  margin-inline: auto;
+  color: var(--g-accent);
+
+  :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+}
+
+// In the guided restore dialog the art is small: the dialog has its own header,
+// note and fixed action bar, and must not scroll inside itself.
+.step-connect--guided {
+  .step-scroll { overflow: visible; }
+
+  .step-scroll > .connect-art {
+    width: auto;
+
+    :deep(svg) {
+      width: auto;
+      max-width: 100%;
+      height: 110px;
+      margin-inline: auto;
+    }
+  }
+}
+
 // Type comes from the ramp class in the markup; the alert sets the tone.
 .connect-steps {
   text-align: left;

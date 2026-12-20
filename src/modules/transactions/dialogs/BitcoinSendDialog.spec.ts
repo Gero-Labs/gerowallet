@@ -17,6 +17,8 @@ vi.mock('@/api/bitcoin-api', () => ({
     constructor(wallet: { network: string }) { apiNetworks.push(wallet.network); }
   },
 }));
+const ledgerSign = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/utils/ledger', () => ({ default: { signBitcoinTransaction: ledgerSign } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
@@ -24,14 +26,21 @@ vi.mock('@/stores/walletStore', async () => {
     walletStore: reactive({
       loggedWallet: { id: 1, chain: 'Bitcoin', network: 'Mainnet', type: 'Normal', encryptionMethod: 'password' },
       utxos: [{ txHash: 'aa'.repeat(32), outputIndex: 0, value: 1_000_000n, confirmed: true }] as unknown[],
+      contacts: {
+        bc1qzed: { name: 'Zed', address: 'bc1qzed' },
+        tb1qtestnet: { name: 'Testnet friend', address: 'tb1qtestnet' },
+        bc1qamy: { name: 'Amy', address: 'bc1qamy' },
+      },
     }),
   };
 });
-vi.mock('@/stores/priceStore', () => ({ priceStore: { btcUsd: null } }));
+const prices = vi.hoisted(() => ({ btcUsd: null as null | { lastPrice: number } }));
+vi.mock('@/stores/priceStore', () => ({ priceStore: prices }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ convertFiat: (value: number) => value, getCurrencySymbol: () => '$' }),
 }));
-vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ validateBitcoinAddress: () => true }));
+// A mainnet wallet: a bc1 address is its own network's, anything else is not.
+vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ validateBitcoinAddress: (address: string) => address.startsWith('bc1') }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 // `<script setup>` imports are not registered by name, so they are mocked as modules.
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
@@ -80,6 +89,8 @@ function mountDialog(modelValue = false) {
         'v-icon': true,
         'v-btn': true,
         'v-progress-circular': true,
+        // The menu renders its activator and its list in place, so the rows can be clicked.
+        'v-menu': { setup: (_p: unknown, { slots }: { slots: Vue.Slots }) => () => Vue.h('div', [slots['activator']?.({ props: {} }), slots['default']?.()]) },
         'v-card-text': { setup: (_p: unknown, { slots }: { slots: Vue.Slots }) => () => Vue.h('div', slots['default']?.()) },
       },
     },
@@ -97,7 +108,7 @@ const button = (label: string) => wrapper.findAll('button').find((b) => b.text()
 async function openWithRecipient() {
   await wrapper.setProps({ modelValue: true });
   await wrapper.find('input.g-mono').setValue('bc1qrecipient');
-  await wrapper.find('input[type="number"]').setValue('0.001');
+  await wrapper.find('input.btc-input__control--amount').setValue('0.001');
   await settle();
 }
 
@@ -176,7 +187,7 @@ describe('BitcoinSendDialog fee rates (issue 1440)', () => {
 describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
   // The mocked wallet's one 1,000,000-sat UTxO, less the medium (17 sat/vB) fee for 1 input, 2 outputs
   const MAX_AT_17 = ((1_000_000 - Math.ceil(calculateTxSize(1, 2) * 17)) / 1e8).toFixed(8);
-  const amountInput = () => wrapper.find<HTMLInputElement>('input[type="number"]');
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
 
   it('keeps Max off until the rates arrive, then leaves room for the fee', async () => {
     const rates = deferred<BitcoinFeeEstimates>();
@@ -227,5 +238,146 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     await vi.waitFor(() => expect(getFeeEstimates).toHaveBeenCalled());
     await settle();
     expect(button('common.max').attributes('disabled')).toBeUndefined();
+  });
+});
+
+describe('BitcoinSendDialog contacts book', () => {
+  it("lists only contacts on the wallet's network, by name, and fills the recipient", async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+
+    const rows = wrapper.findAll('.btc-contacts__item');
+    expect(rows.map((row) => row.find('.btc-contacts__name').text())).toEqual(['Amy', 'Zed']);
+
+    await rows[1].trigger('click');
+    await settle();
+    expect((wrapper.find('input.g-mono').element as HTMLInputElement).value).toBe('bc1qzed');
+    expect(wrapper.find('.btc-field__error').exists()).toBe(false);
+  });
+});
+
+describe('BitcoinSendDialog amount field', () => {
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
+
+  it.each([
+    ['0.', '0.'],
+    ['0.0005', '0.0005'],
+    ['0,0005', '0.0005'],
+    ['1,000.5', '1000.5'],
+    ['1.000,5', '1000.5'],
+    ['12.345.678,9', '12345678.9'],
+    ['1.5,', '1.5'],
+    ['0.5,', '0.5'],
+    ['.5', '0.5'],
+    ['1.2.3', '1.23'],
+    ['0.123456789', '0.12345678'],
+    ['12abc', '12'],
+  ])('keeps %s as %s', async (typed, kept) => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+    await amountInput().setValue(typed);
+    expect(amountInput().element.value).toBe(kept);
+  });
+
+  it('shows no error while a zero is being typed, and keeps Continue off', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+    await wrapper.find('input.g-mono').setValue('bc1qrecipient');
+    await amountInput().setValue('0.');
+    await settle();
+    expect(wrapper.find('.btc-field__error').exists()).toBe(false);
+    expect(button('common.continue').attributes('disabled')).toBeDefined();
+    await amountInput().setValue('0.0005');
+    await settle();
+    expect(button('common.continue').attributes('disabled')).toBeUndefined();
+  });
+});
+
+describe('BitcoinSendDialog fiat values', () => {
+  afterEach(() => { prices.btcUsd = null; });
+
+  it('shows the amount, the fee and the total in the chosen currency on the fee step', async () => {
+    prices.btcUsd = { lastPrice: 100_000 };
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    const subs = wrapper.findAll('.btc-summary__sub').map((sub) => sub.text());
+    expect(subs).toHaveLength(3);
+    for (const sub of subs) expect(sub).toContain('$');
+  });
+
+  it('shows no fiat line without a price', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    const subs = wrapper.findAll('.btc-summary__sub').map((sub) => sub.text());
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).not.toContain('$');
+  });
+});
+
+describe('BitcoinSendDialog Ledger transport', () => {
+  type StoreWallet = { type: string; btSupported?: boolean };
+  let store: { loggedWallet: StoreWallet };
+  let saved: StoreWallet;
+  beforeEach(async () => {
+    store = (await import('@/stores/walletStore')).walletStore as unknown as { loggedWallet: StoreWallet };
+    saved = { ...store.loggedWallet };
+  });
+  afterEach(() => { store.loggedWallet = saved as never; });
+
+  async function toConfirm() {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await openWithRecipient();
+    await button('common.continue').trigger('click');
+    await settle();
+    await button('common.continue').trigger('click');
+    await settle();
+  }
+  const transportSwitch = () => wrapper.findComponent({ name: 'ToggleSwitch' });
+
+  it('offers USB or Bluetooth for a Ledger that has Bluetooth, and signs over the one picked', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger', btSupported: true } as never;
+    await toConfirm();
+    expect(transportSwitch().exists()).toBe(true);
+    expect(transportSwitch().props('modelValue')).toBe(false);
+
+    transportSwitch().vm.$emit('update:modelValue', true);
+    await settle();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    ledgerSign.mockRejectedValue(new Error('stop here'));
+    await button('send.send').trigger('click');
+    await settle();
+    await vi.waitFor(() => expect(ledgerSign).toHaveBeenCalled());
+    expect(ledgerSign).toHaveBeenCalledTimes(1);
+    expect(ledgerSign.mock.calls[0][2]).toBe(false); // isUsb: false, so Bluetooth
+  });
+
+  it('starts each Send on USB again', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger', btSupported: true } as never;
+    await toConfirm();
+    transportSwitch().vm.$emit('update:modelValue', true);
+    await settle();
+    await wrapper.setProps({ modelValue: false });
+    await wrapper.setProps({ modelValue: true });
+    await settle();
+    expect(transportSwitch().props('modelValue')).toBe(false);
+  });
+
+  it.each([
+    ['a Ledger without Bluetooth (Nano S)', { type: 'Ledger', btSupported: false }],
+    ['a Trezor', { type: 'Trezor', btSupported: true }],
+  ])('offers no choice for %s', async (_case, wallet) => {
+    store.loggedWallet = { ...saved, ...wallet } as never;
+    await toConfirm();
+    expect(transportSwitch().exists()).toBe(false);
   });
 });

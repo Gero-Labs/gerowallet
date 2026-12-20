@@ -2,7 +2,7 @@
   <div class="onboarding-wrapper">
     <!-- Single content card — only the active step is rendered -->
     <v-card class="liquid-glass transparent-override onboarding-content" flat>
-      <div class="content-header">
+      <div v-if="!previewOpen" class="content-header">
         <div class="content-header-row">
           <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>
           <v-switch
@@ -23,8 +23,18 @@
         <div class="content-desc t-body">{{ $t(currentStep.descKey) }}</div>
       </div>
       <div class="content-body">
+        <EternlStep v-if="previewOpen && EternlStep" class="onboarding-step"
+          :key="network.network"
+          :network="network"
+          @back="leavePreview"
+          @finish="$emit('exit-eternl-preview')"
+        />
         <StepStart class="onboarding-step"
-          v-if="currentStep.key === 'start'"
+          v-else-if="currentStep.key === 'start'"
+          :import-only="importOnly"
+          @exit-import="$emit('exit-import')"
+          :allow-eternl-preview="allowPreview"
+          @preview-eternl="previewRequested = true"
           :network="network"
           :dev-mode="devMode"
           @change="onNetworkChange"
@@ -163,11 +173,11 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { restoreChainAccent } from '@/shared/composables/restoreChainAccent';
 import { generateWalletName } from '@/shared/utils/walletNameGenerator';
-import { Blockchain, WalletType, type Wallet, type WalletTypeValue } from '@/models/types';
+import { Blockchain, Network, WalletType, type Wallet, type WalletTypeValue } from '@/models/types';
 import { trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import snackbar from '@/plugins/snackbar';
@@ -221,11 +231,34 @@ const props = defineProps<{
    * device, the add-account step for a recovery-phrase, PassKey or Google wallet.
    */
   addAccountTo?: Wallet | null;
+  allowEternlPreview?: boolean;
+  startEternlPreview?: boolean;
+  importOnly?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'network-change', n: NetworkInfo): void;
   (e: 'update:dev-mode', val: boolean): void;
+  (e: 'exit-eternl-preview'): void;
+  (e: 'exit-import'): void;
 }>();
+
+// The live import is packaged only in an explicit offline test build. Hot
+// reload remains a sample-only walkthrough, and release bundles get neither.
+const EternlStep = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./steps/StepEternlPreview.vue'))
+  : import.meta.env.MODE === 'eternl-storage'
+    ? defineAsyncComponent(() => import('./steps/StepEternlImport.vue'))
+    : null;
+const previewRequested = ref(!!props.startEternlPreview);
+const allowPreview = computed(() =>
+  !!EternlStep && !!props.allowEternlPreview && !props.addAccountTo && props.network.blockchain === Blockchain.CARDANO &&
+  [Network.MAINNET, Network.PREPROD, Network.PREVIEW].some(n => n === props.network.network)
+);
+const previewOpen = computed(() => allowPreview.value && previewRequested.value);
+function leavePreview(): void {
+  if (props.startEternlPreview) emit('exit-eternl-preview');
+  else previewRequested.value = false;
+}
 
 const onDevToggle = (val: boolean | null): void => {
   emit('update:dev-mode', !!val);
@@ -297,7 +330,7 @@ const googleRecoveryPassword = ref<string>('');
 
 const steps = computed<StepDef[]>(() => {
   const base: StepDef[] = [
-    { key: 'start', titleKey: 'welcome.onboardingStepStart', subtitleKey: 'welcome.onboardingSubStart', descKey: 'welcome.onboardingDescStart' },
+    { key: 'start', titleKey: props.importOnly ? 'walletImport.title' : 'welcome.onboardingStepStart', subtitleKey: 'welcome.onboardingSubStart', descKey: props.importOnly ? 'walletImport.subtitle' : 'welcome.onboardingDescStart' },
   ];
   if (selectedMethod.value === 'create') {
     return [

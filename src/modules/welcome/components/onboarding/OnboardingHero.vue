@@ -23,10 +23,16 @@
       </template>
       <h1 v-else class="onb-hero__title t-display">{{ $t('welcome.slideMultichainTitle') }}</h1>
       <p class="onb-hero__note t-body">{{ $t('welcome.slideMultichainSubtitle') }}</p>
-      <GButton tier="primary" class="onb-hero__cta" @click="$emit('get-started')">
-        {{ variant === 'first-run' ? $t('welcome.createFirstWallet') : $t('welcome.getStarted') }}
-        <v-icon end>mdi-arrow-right</v-icon>
-      </GButton>
+      <div class="onb-hero__actions">
+        <GButton tier="primary" class="onb-hero__cta" @click="$emit('get-started')">
+          {{ variant === 'first-run' ? $t('welcome.createFirstWallet') : $t('welcome.getStarted') }}
+          <v-icon end>mdi-arrow-right</v-icon>
+        </GButton>
+        <GButton v-if="showEternlPreview" tier="secondary" @click="$emit('preview-eternl')">
+          <v-icon start>mdi-file-import-outline</v-icon>
+          {{ $t('welcome.eternl.title') }}
+        </GButton>
+      </div>
     </div>
 
     <IsoMultichainScene class="onb-hero__scene onb-rise" style="--onb-d: 120ms" />
@@ -63,11 +69,11 @@ import { geroDashboard } from '@/utils/assets';
 import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
-withDefaults(defineProps<{ variant?: 'first-run' | 'storefront' }>(), {
+withDefaults(defineProps<{ variant?: 'first-run' | 'storefront'; showEternlPreview?: boolean }>(), {
   variant: 'first-run',
 });
 
-defineEmits<{ (e: 'get-started'): void }>();
+defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 </script>
 <style scoped>
 /* The hero sits directly on the chain imagery: the glass-liquid material,
@@ -135,8 +141,15 @@ defineEmits<{ (e: 'get-started'): void }>();
   max-width: 460px;
 }
 
-.onb-hero__head :deep(.onb-hero__cta) {
+.onb-hero__actions {
   margin-top: clamp(var(--g-s-1), 1.5vh, var(--g-s-3));
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+
+.onb-hero__head :deep(.onb-hero__cta) {
   min-width: 230px;
 }
 

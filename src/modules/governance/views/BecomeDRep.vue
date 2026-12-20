@@ -548,6 +548,8 @@
       @error="onKeystoneError"
       @progress="onKeystoneProgress"
     />
+    <!-- A vault DRep signature on a Ledger, Trezor or Keystone shows what the device should show (GV-62). -->
+    <VaultDevicePrompts v-if="vaultMode" />
   </div>
 </template>
 
@@ -594,6 +596,7 @@ import { useVaultGovProposal } from '@/modules/gerovault/governance/useVaultGovP
 import { drepDepositOf, vaultDRepStatusOf } from '@/modules/gerovault/governance/drepModel';
 import { koiosDRepSource } from '@/modules/gerovault/governance/vaultDRepSource';
 import VaultGovSignStep from '@/modules/gerovault/governance/VaultGovSignStep.vue';
+import VaultDevicePrompts from '@/modules/gerovault/governance/VaultDevicePrompts.vue';
 
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';

@@ -3,6 +3,7 @@
  * keys, its vault record and the proposal service, all against one fake gero-sync. Test keys only
  * (the manifest specs' participants).
  */
+import type { Cardano } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import type { KeylessRole, KeylessVaultRecord, UnsignedTxBundle, VaultRecord, VaultWitnessFile } from '@/modules/gerovault/contracts';
 import { buildVaultSpend } from '@/modules/gerovault/spend/buildSpend';
@@ -234,15 +235,16 @@ export interface TestSpend {
  * `padding` adds that many small outputs to the funding transaction, to make the bundle file large
  * enough for several chunks. `seed` gives another funding transaction, so another bundle.
  */
-export async function testSpend(room: TestRoom, options: { lovelace?: bigint; padding?: number; seed?: number } = {}): Promise<TestSpend> {
+/** `held`: tokens the vault's funding output carries; `assets`: those the payment sends (GV-156). */
+export async function testSpend(room: TestRoom, options: { lovelace?: bigint; padding?: number; seed?: number; held?: Map<Cardano.AssetId, bigint>; assets?: Map<Cardano.AssetId, bigint> } = {}): Promise<TestSpend> {
   const context = await spendContextOf(await recordFor(room, 0));
   const pad = Array.from({ length: options.padding ?? 0 }, () => lovelaceOutput(payeeAddress('b2'), 1_000_000n));
-  const funding = fundingTransaction([lovelaceOutput(context.baseAddress, 60_000_000n), ...pad], options.seed ?? 0);
+  const funding = fundingTransaction([lovelaceOutput(context.baseAddress, 60_000_000n, options.held), ...pad], options.seed ?? 0);
   const { reader } = testReader([funding]);
   const built = await buildVaultSpend({
     context,
     utxos: (await reader.utxos(context.baseAddress)).filter(([, out]) => String(out.address) === context.baseAddress),
-    recipients: [{ address: payeeAddress(), lovelace: options.lovelace ?? 12_000_000n }],
+    recipients: [{ address: payeeAddress(), lovelace: options.lovelace ?? 12_000_000n, ...(options.assets ? { assets: options.assets } : {}) }],
     protocolParameters: TEST_PARAMS,
     currentSlot: TIP,
     random: seededRandom(7),

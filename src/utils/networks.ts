@@ -77,7 +77,6 @@ function solanaNetwork(network: string, title: string, networkId: number, ticker
     perpetualsSupport: false,
     geroCardSupport: false,
     goMiningSupport: false,
-    babylonSupport: false,
     ordinalsSupport: false,
     thorchainSupport: false,
     mempoolSupport: false,
@@ -126,7 +125,6 @@ export interface NetworkInfo {
   perpetualsSupport: boolean;
   geroCardSupport: boolean;
   goMiningSupport: boolean;
-  babylonSupport: boolean;
   ordinalsSupport: boolean;
   thorchainSupport: boolean;
   mempoolSupport: boolean;
@@ -277,7 +275,6 @@ export default {
       perpetualsSupport: true,
       geroCardSupport: true,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -332,7 +329,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -387,7 +383,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -408,7 +403,7 @@ export default {
     // reveal it without a client release. (Replaces the old BITCOIN_REMOVED_2_7
     // comment-out; mainnet stays comingSoon until validated — testnet is live.)
     // The isBitcoinMainnetEnabled flag (gero-sync, default off) lifts Mainnet's comingSoon
-    // in NetworkSelector without a release; nothing else reads comingSoon.
+    // through networkAvailable() without a release; nothing else reads comingSoon.
     // Bitcoin Mainnet
     {
       icon: bitcoinLogo,
@@ -448,8 +443,9 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: true,
-      babylonSupport: true,
-      ordinalsSupport: true,
+      // Off: the ordinals indexer (Hiro) refuses unauthenticated requests, so the
+      // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
+      ordinalsSupport: false,
       thorchainSupport: true,
       mempoolSupport: true,
       lightningSupport: true,
@@ -501,7 +497,6 @@ export default {
       // GoMining's sandbox takes order payments in testnet BTC. The page asks
       // gero-backend which network it serves and refuses any other.
       goMiningSupport: true,
-      babylonSupport: true,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: true,
@@ -554,7 +549,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -602,7 +596,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -649,7 +642,6 @@ export default {
       perpetualsSupport: false,
       geroCardSupport: false,
       goMiningSupport: false,
-      babylonSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
       mempoolSupport: false,
@@ -660,8 +652,9 @@ export default {
     },
     // Solana: behind isSolanaEnabled. While it is off, NetworkSelector leaves the family
     // out entirely (no "Soon" tile). Nexus and Gero Sync serve mainnet and devnet only.
-    // Mainnet stays comingSoon until sync and send ship; Devnet is pickable in dev mode only
-    // (NetworkSelector needs a live mainnet for regular users).
+    // Mainnet ships comingSoon; the isSolanaMainnetEnabled flag (gero-sync, default off) lifts it
+    // through networkAvailable() without a release. While it is off, Devnet is pickable in dev mode
+    // only (NetworkSelector needs a live mainnet for regular users).
     { ...solanaNetwork(Network.MAINNET, 'Solana Mainnet', 0, 'SOL'), comingSoon: true },
     solanaNetwork(Network.DEVNET, 'Solana Devnet', 1, 'SOL'),
   ]  as NetworkInfo[],
@@ -747,12 +740,6 @@ export default {
       return false
     }
     return this.resolveNetwork(chain, network)?.goMiningSupport ?? false
-  },
-  resolveBabylonSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.babylonSupport ?? false
   },
   resolveOrdinalsSupport(chain: string, network: string): boolean {
     if (!chain || !network) {

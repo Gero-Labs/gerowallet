@@ -214,24 +214,6 @@ export function validateBitcoinAddress(address: string, network: string): boolea
 }
 
 /**
- * Derive x-only public key (32 bytes = 64 hex chars) from an account-level xpub.
- * Used for Babylon staking — the API requires the raw x-only pubkey of the
- * first external (receive) child key, not the xpub itself.
- *
- * @param xpub  Account xpub (base58 encoded, e.g. from m/84'/0'/0')
- * @param chain 0 = external (receive), 1 = internal (change)
- * @param index Child address index (0 = first address)
- * @returns 64-character hex string (x-only pubkey, no 02/03 prefix)
- */
-export function deriveXOnlyPubKeyFromXpub(xpub: string, chain = 0, index = 0): string {
-  const accountNode = HDKey.fromExtendedKey(xpub);
-  const child = accountNode.derive(`m/${chain}/${index}`);
-  if (!child.publicKey) throw new Error('Failed to derive public key from xpub');
-  // Drop the 0x02/0x03 compression prefix → x-only 32 bytes → 64 hex chars
-  return Buffer.from(child.publicKey.slice(1)).toString('hex');
-}
-
-/**
  * Derive multiple addresses for gap limit scanning
  *
  * @param xpub Extended public key

@@ -47,9 +47,6 @@ function buildCSP(dev: boolean): string {
     'https://blockstream.info',
     'https://mempool.space',
     'https://api.hiro.so',
-    // Babylon staking
-    'https://*.babylonchain.io',
-    'https://*.babylonlabs.io',
     // Kraken (price feed)
     'wss://ws.kraken.com',
     'https://api.kraken.com',
@@ -62,8 +59,12 @@ function buildCSP(dev: boolean): string {
     'https://analytics-snekfun.splash.trade',
     'https://www.googleapis.com',
     'https://api.handle.me/',
+    // Bring cashback: bringweb3.io is moving to bring.network; both are allowed
+    // until the old domain is retired.
     'https://media.bringweb3.io/',
     'https://api.bringweb3.io/',
+    'https://media.bring.network/',
+    'https://api.bring.network/',
     'https://api.cardanoshield.com/api/',
     // Strike Finance (perpetuals)
     'https://api.strikefinance.org',
@@ -166,6 +167,7 @@ function buildCSP(dev: boolean): string {
     'https://zione.com/',
     'https://forms.zohopublic.eu/',
     'https://*.bringweb3.io/',
+    'https://*.bring.network/',
   ];
 
   const mediaSrc = [

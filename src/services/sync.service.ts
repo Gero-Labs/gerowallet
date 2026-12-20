@@ -786,25 +786,35 @@ export class SyncService {
         const coins = u?.[1]?.value?.coins;
         if (coins != null) sum += BigInt(coins);
       }
-      const prev = (await this.walletBg.getAccountInfo()) || {};
-      const controlled = (
+      // Snapshot all UTxO partitions together. Rewards come from the account transaction.
+      const base = (
         sum
         + BigInt(WalletStore.state.programmableLockedLovelace || '0')
         + totalListedLockedLovelace()
         + totalUnconfirmedLovelace()
         + dappStakedLockedLovelace()
-        + withdrawableRewards(prev.withdrawable_amount)
-      ).toString();
-      if (prev.controlled_amount === controlled) return; // no change — skip a redundant write
-      // Only the fields this rebuild owns. setAccountInfo() merges over the stored row, so
-      // nothing else needs repeating, and repeating the row read above would write it back
-      // over an account read that landed since (the REST repair is not under the sync mutex):
-      // the registration, pool and DRep it had just stored.
-      await this.walletBg.setAccountInfo({
-        controlled_amount: controlled,
-        rewards_sum: prev.rewards_sum ?? '0',
-        withdrawable_amount: prev.withdrawable_amount ?? '0',
+      );
+      const totalWith = (row: { withdrawable_amount?: string | null } | undefined) =>
+        (base + withdrawableRewards(row?.withdrawable_amount)).toString();
+      // A cheap look first, so a keep-alive that changes nothing opens no write transaction.
+      // Skipping on this read is safe even when it is stale: it is the same as the rebuild
+      // having run before the write that made it stale.
+      const prev = await this.walletBg.getAccountInfo();
+      if (prev?.controlled_amount === totalWith(prev)) return; // no change — skip a redundant write
+      // A REST refresh can commit after the cheap read above. Recompute from the
+      // latest rewards inside the write transaction, preserving all delegation fields.
+      let controlled: string | undefined;
+      await this.walletBg.setAccountInfo((stored) => {
+        const total = totalWith(stored);
+        if (stored?.controlled_amount === total) return undefined;
+        controlled = total;
+        return {
+          controlled_amount: total,
+          rewards_sum: stored?.rewards_sum ?? '0',
+          withdrawable_amount: stored?.withdrawable_amount ?? '0',
+        };
       });
+      if (controlled === undefined) return;
       debugLog('🧮 Recomputed controlled_amount from UTxOs (push account was null):', controlled);
     } catch (e) {
       debugLog('reconcileControlledAmountFromUtxos failed:', e);

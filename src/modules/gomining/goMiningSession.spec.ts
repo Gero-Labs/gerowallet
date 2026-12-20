@@ -32,8 +32,20 @@ describe('goMiningUnsupportedReason', () => {
     expect(goMiningUnsupportedReason(null, TESTNET)).toBe('chain');
   });
 
+  it('lets a Ledger or Trezor link from a native segwit address only', () => {
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Ledger }), TESTNET)).toBeNull();
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Trezor }), TESTNET)).toBeNull();
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Ledger, addressType: 'taproot' }), TESTNET)).toBe('deviceAddressType');
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Trezor, addressType: 'legacy' }), TESTNET)).toBe('addressType');
+  });
+
+  it('reads a paired device record with no addressType as native segwit', () => {
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Ledger, addressType: undefined }), TESTNET)).toBeNull();
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Trezor, addressType: undefined }), TESTNET)).toBeNull();
+  });
+
   it('refuses wallets that cannot sign a message here', () => {
-    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Ledger }), TESTNET)).toBe('walletType');
+    expect(goMiningUnsupportedReason(wallet({ type: WalletType.Keystone }), TESTNET)).toBe('walletType');
     expect(goMiningUnsupportedReason(wallet({ type: 'Watch' }), TESTNET)).toBe('walletType');
     expect(goMiningUnsupportedReason(wallet({ baseAddress: '' }), TESTNET)).toBe('walletType');
   });

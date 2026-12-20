@@ -79,6 +79,8 @@
         <GButton v-if="gov.phase.value === 'ready'" tier="tertiary" compact class="vault-vote__back" data-test="vault-vote-back" @click="gov.reset()">{{ $t('governance.back') }}</GButton>
       </template>
     </template>
+    <!-- The device prompts for a hardware signature (GV-62): the vault screens host their own, this page does not. -->
+    <VaultDevicePrompts />
   </section>
 </template>
 
@@ -105,6 +107,7 @@ import { pendingGovProposals, pendingVoteOn, type PendingGovProposal } from './g
 import { useVaultGovProposal } from './useVaultGovProposal';
 import { koiosDRepSource, type DRepSource } from './vaultDRepSource';
 import VaultGovSignStep from './VaultGovSignStep.vue';
+import VaultDevicePrompts from './VaultDevicePrompts.vue';
 
 defineOptions({ name: 'VaultVoteCard' });
 

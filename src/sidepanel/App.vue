@@ -100,8 +100,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import i18n, { updateI18nLocale } from '@/plugins/i18n';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
-import { Messaging } from '@/chrome/messaging';
-import { MessageTypes } from '@/models/MessageTypes';
+import { loginFromPanel } from './services/panelLogin';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import { useRoute } from 'vue-router';
@@ -214,16 +213,9 @@ async function doLogin(wallet: Wallet): Promise<boolean> {
   loggingInWalletId.value = wallet.id;
   loginError.value = '';
   try {
-    const response = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.LOGIN,
-      data: { wallet },
-    });
-    if (!response['data'].success) {
-      console.error('Login failed:', response['data'].error);
-      loginError.value = t('miniGero.loginFailed');
-      return false;
-    }
-    return true;
+    const success = await loginFromPanel(wallet);
+    if (!success) loginError.value = t('miniGero.loginFailed');
+    return success;
   } catch (e) {
     console.error('Login error:', e);
     loginError.value = t('miniGero.loginFailed');

@@ -249,6 +249,20 @@ export function totalActiveLamports(accounts: readonly SolanaStakeAccount[]): bi
   return accounts.reduce((sum, account) => sum + account.activeStake, 0n);
 }
 
+/** A stake or vote account shortened for display: its first and last six characters. */
+export function shortStakeId(id: string): string {
+  return `${id.slice(0, 6)}…${id.slice(-6)}`;
+}
+
+/**
+ * How a stake account's validator is named on screen: the name it published (self-declared), else
+ * its vote account shortened; an em dash for an account that is not delegated.
+ */
+export function stakeValidatorName(account: SolanaStakeAccount, byVote: ReadonlyMap<string, SolanaValidator>): string {
+  if (!account.voter) return '—';
+  return byVote.get(account.voter)?.name ?? shortStakeId(account.voter);
+}
+
 /** The i18n key of a stake account's state. */
 export function stakeStateKey(state: SolanaStakeState): string {
   return `solana.staking.state.${state}`;

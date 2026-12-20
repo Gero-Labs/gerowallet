@@ -371,6 +371,27 @@ describe('TokenDetailPanel market insights', () => {
         expect(wrapper.get('[data-test="token-about-news-host"]').text()).toBe('fixture.example');
       });
 
+      it('asks for news only when About is opened, for a token that has a profile', async () => {
+        mocks.terminal.getTokenMetadata.mockResolvedValue({ state: 'ready', data: profileMeta });
+        mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: newsFeed });
+        const wrapper = render(token('01', { verified: true }));
+        await flushPromises();
+        expect(tabNames(wrapper)).toContain('tokenInsights.aboutTab');
+        expect(mocks.news.getTokenNews).not.toHaveBeenCalled();
+        await aboutTab(wrapper)!.trigger('click');
+        await flushPromises();
+        expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(1);
+        expect(wrapper.find('[data-test="token-about-news"]').exists()).toBe(true);
+      });
+
+      it('asks at once for a token without a profile: news alone decides whether it has an About tab', async () => {
+        mocks.news.getTokenNews.mockResolvedValue({ state: 'ready', data: newsFeed });
+        const wrapper = render(token('01', { verified: false }));
+        await flushPromises();
+        expect(mocks.news.getTokenNews).toHaveBeenCalledTimes(1);
+        expect(tabNames(wrapper)).toContain('tokenInsights.aboutTab');
+      });
+
       it('asks no news for ADA', async () => {
         render(token('01', { unit: 'lovelace', ticker: 'ADA', verified: true }));
         await flushPromises();

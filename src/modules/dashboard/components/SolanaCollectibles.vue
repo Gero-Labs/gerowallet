@@ -1,9 +1,11 @@
 <template>
   <!-- The Solana NFTs the account holds, as collections (solanaNfts.ts): a VERIFIED collection
        groups its NFTs, every other NFT stands alone with an "Unverified" chip. Names and images
-       are the NFTs' own metadata: text only, images through Gero's image proxy. -->
-  <section class="glass-panel sol-nfts" data-test="sol-collectibles">
-    <div class="sol-nfts__header">
+       are the NFTs' own metadata: text only, images through Gero's image proxy. `embedded` drops
+       the card's own panel and heading, for a host card that carries them (the dashboard's
+       Holdings / Collectibles card). -->
+  <section :class="['sol-nfts', embedded ? 'sol-nfts--embedded' : 'glass-panel']" data-test="sol-collectibles">
+    <div v-if="!embedded" class="sol-nfts__header">
       <span class="t-heading">{{ $t('assets.collectibles') }}</span>
       <span v-if="count" class="t-caption g-num">{{ count }}</span>
     </div>
@@ -47,23 +49,15 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { walletStore } from '@/stores/walletStore';
 import assets from '@/utils/assets';
-import { solanaNftCandidates, solanaNftCollections, type SolanaNft, type SolanaNftCollection } from '@/chains/solana/solanaNfts';
+import type { SolanaNftCollection } from '@/chains/solana/solanaNfts';
+import { useSolanaNfts } from '@/shared/composables/useSolanaNfts';
 import SolanaNftDialog from '@/modules/dashboard/dialogs/SolanaNftDialog.vue';
 import SolanaSendDialog from '@/modules/transactions/dialogs/SolanaSendDialog.vue';
 
-/**
- * The NFTs still held: token NFTs (Gero Sync's tokens) whose metadata Nexus confirmed, and the
- * compressed and Core NFTs Nexus's DAS index lists for the account.
- */
-const nfts = computed<SolanaNft[]>(() => {
-  const known = walletStore.solanaNfts ?? {};
-  const tokenNfts = solanaNftCandidates(walletStore.solana?.tokens).flatMap((mint) => (known[mint] ? [known[mint] as SolanaNft] : []));
-  return [...tokenNfts, ...(walletStore.solanaAssets ?? [])];
-});
-const collections = computed(() => solanaNftCollections(nfts.value));
-const count = computed(() => nfts.value.length);
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
+
+const { collections, count } = useSolanaNfts();
 
 const dialogOpen = ref(false);
 const openedId = ref<string | null>(null);
@@ -92,6 +86,10 @@ function sendNft(mint: string): void {
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
+}
+
+.sol-nfts--embedded {
+  padding: var(--g-s-3);
 }
 
 .sol-nfts__header {

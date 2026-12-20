@@ -1,7 +1,7 @@
 {
   "name": "gero-wallet",
   "displayName": "Gero Wallet: Multichain Crypto Wallet",
-  "version": "2.8.3",
+  "version": "2.8.4",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "Non-custodial wallet for Cardano, Bitcoin and Midnight. Stake, swap, vote and connect to dApps, with Ledger, Trezor or Keystone.",
@@ -39,8 +39,7 @@
     "prepare": "simple-git-hooks"
   },
   "dependencies": {
-    "@babylonlabs-io/btc-staking-ts": "^2.8.6",
-    "@bringweb3/chrome-extension-kit": "1.8.0",
+    "@bringweb3/chrome-extension-kit": "1.11.0",
     "@cardano-foundation/ledgerjs-hw-app-cardano": "^8.2.0",
     "@cardano-sdk/core": "^0.47.1",
     "@cardano-sdk/crypto": "^0.4.7",
@@ -215,7 +214,6 @@
       "sortablejs": "1.15.7"
     },
     "bitcoinjs-lib": "6.1.10",
-    "@bitcoin-js/tiny-secp256k1-asmjs": "2.2.5",
     "@stellar/stellar-sdk": {
       "axios": "$axios"
     },
@@ -224,7 +222,11 @@
     },
     "editorconfig@^3": {
       "minimatch": "^11.0.11"
-    }
+    },
+    "semver@^7": "^7.8.6",
+    "semver@^6": "^6.3.2",
+    "semver@^5": "^5.7.3",
+    "ws@^8": "^8.23.3"
   },
   "engines": {
     "node": ">=24.19.0 <25",

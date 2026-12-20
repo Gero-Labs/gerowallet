@@ -444,16 +444,16 @@ const items = computed((): NavigationItemUnion[] => {
     { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network) },
     { title: t('navigation.midnightProofServer'), icon: 'mdi-server-security', link: '/proof-server', enabled: isMidnight.value },
     { title: t('navigation.staking'), icon: assts.coinsStacked, link: '/staking', enabled: isStakingEnabled },
-    // RealFi Earn — a yield product, so it sits beside Staking in Financial Hub.
-    // Mirrors the router's `realfi` guard exactly (network support AND the master
-    // flag). Keep the two in step: an item visible here that the guard redirects
-    // away from is worse than no item at all.
-    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled() },
+    // Earn (RealFi, FluidTokens lending) — yield products, so it sits beside Staking.
+    // Mirrors the router's `realfi` guard exactly (`earnAvailable`). Keep the two in
+    // step: an item visible here that the guard redirects away from is worse than none.
+    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network) },
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
     // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
-    // `new` is a NEW chip that never expires on its own: it is on the rows that are new in
-    // the release being prepared (2.8.2: Multisig) and comes off in the release after.
-    { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled(), new: true },
+    // A row's `new: true` is a NEW chip that never expires on its own: it goes on the rows
+    // that are new in the release being prepared and comes off in the release after
+    // (Multisig carried it in 2.8.2). No row carries it in 2.8.3.
+    { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled() },
     {
       title: t('navigation.geroCard'),
       icon: assts.cardIcon,
@@ -469,12 +469,6 @@ const items = computed((): NavigationItemUnion[] => {
       enabled: networks.resolveGoMiningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
       underMaintenance: !isGoMiningEnabledByFeatureFlag.value,
       loading: loadingFFs.value
-    },
-    {
-      title: t('navigation.staking'),
-      icon: assts.coinsStacked,
-      link: '/babylon',
-      enabled: networks.resolveBabylonSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
     },
     {
       title: t('navigation.ordinals'),
@@ -773,6 +767,7 @@ onMounted(() => {
 // Cleanup on unmount
 import { onUnmounted } from 'vue'
 import featureFlagsStore from '@/stores/featureFlagsStore';
+import { earnAvailable } from '@/modules/earn/earnAvailability';
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('security-settings-updated', handleSecuritySettingsUpdate)

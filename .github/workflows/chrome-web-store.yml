@@ -59,12 +59,13 @@ permissions:
 # upgrade-fixtures). Move all four together when a newer version reaches users, and keep
 # gerowallet-e2e-tests' tests/release/upgrade-recovery.spec.ts on the same version.
 env:
-  OLD_RELEASE_VERSION: '2.8.1'
-  OLD_RELEASE_SHA: 9145d972d679c9ebbae7d36ad321d6c93a463dd9
+  OLD_RELEASE_VERSION: '2.8.2'
+  OLD_RELEASE_SHA: 805c53a7ddbd9f6f559ed8fd886bee25fafb7fbb
   OLD_RELEASE_NODE: '24.19.0'
   # SHA-256 of the store's own Gero-v<version>.zip attached to release v<version>.
   # Empty: no store package is retained, so the old package is rebuilt (with a warning).
-  OLD_RELEASE_ZIP_SHA256: ''
+  # 2.8.2: the ZIP its release run uploaded to the store and attached to the release.
+  OLD_RELEASE_ZIP_SHA256: d4d4505216d0d877cdcf680c317283ba8f1e9a239e164ff622661699adcfef35
 
 # One store operation per listing at a time; never cancel one halfway through.
 concurrency:

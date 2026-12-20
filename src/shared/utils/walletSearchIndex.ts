@@ -38,7 +38,6 @@ export type SearchGate =
   | 'realfi'
   | 'card'
   | 'goMining'
-  | 'babylon'
   | 'ordinals'
   | 'thorchain'
   | 'mempool'
@@ -69,6 +68,8 @@ export type SearchGates = Record<SearchGate, boolean>;
 export interface SearchFlags {
   isBitcoinEnabled(): boolean;
   isRealFiEnabled(): boolean;
+  /** FluidTokens lending on the Earn page (Cardano mainnet only). */
+  isFluidLendingEnabled?(): boolean;
   isGeroCardEnabled(): boolean;
   isGoMiningEnabled(): boolean;
   isBlogEnabled(): boolean;
@@ -130,10 +131,12 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    realfi: !!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled(),
+    // The Earn page: RealFi, or FluidTokens lending (earnAvailability.ts; the sample-data
+    // development build is left out of search).
+    realfi: (!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled())
+      || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
-    babylon: !!networks.resolveBabylonSupport(chain, network) && bitcoin,
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
     thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
     mempool: !!networks.resolveMempoolSupport(chain, network) && bitcoin,
@@ -221,10 +224,9 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/transactions?tab=utxos', titleKey: 'transactions.utxos', subtitleKey: 'navigation.transactions', icon: 'mdi-cube-outline', requires: 'utxos', keywords: ['utxos', 'utxo', 'unspent outputs', 'coin control', 'unverbrauchte ausgaben', 'salidas no gastadas'] },
   { route: '/proof-server', titleKey: 'navigation.midnightProofServer', subtitleKey: 'navigation.financialHub', icon: 'mdi-server-security', requires: 'midnight', keywords: ['proof server', 'zk proofs', 'proving', 'zkpaas', 'beweisserver', 'servidor de pruebas', 'pruebas zk', '証明サーバー', '証明', 'ゼロ知識証明'] },
   { route: '/staking', titleKey: 'navigation.staking', subtitleKey: 'navigation.financialHub', icon: 'mdi-cash-multiple', requires: 'staking', keywords: ['staking', 'stake', 'stake pool', 'delegate stake', 'staking rewards', 'staken', 'delegieren', 'belohnungen', 'delegar', 'recompensas', 'pool de staking', 'ステーキング', 'ステーク', '委任', '報酬', 'ステークプール'] },
-  { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses'] },
+  { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses', 'lending', 'borrow', 'loan', 'fluidtokens', 'kredit', 'préstamo'] },
   { route: '/card', titleKey: 'navigation.geroCard', subtitleKey: 'navigation.financialHub', icon: 'mdi-credit-card-outline', requires: 'card', keywords: ['card', 'gero card', 'debit card', 'zione', 'karte', 'debitkarte', 'tarjeta', 'tarjeta de débito', 'カード', 'バーチャルカード', 'チャージ'] },
   { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
-  { route: '/babylon', titleKey: 'babylon.title', subtitleKey: 'navigation.financialHub', icon: 'mdi-bitcoin', requires: 'babylon', keywords: ['babylon', 'staking', 'btc staking', 'bitcoin staking', 'finality provider', 'staken', 'ビットコインステーキング'] },
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
   { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
   { route: '/mempool', titleKey: 'navigation.mempool', subtitleKey: 'navigation.financialHub', icon: 'mdi-database-clock', requires: 'mempool', keywords: ['mempool', 'fee rates', 'network fees', 'blocks', 'explorer', 'gebühren', 'blöcke', 'comisiones', 'bloques', 'explorador', 'メモリープール', '手数料率'] },
@@ -284,6 +286,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { keywords: ['remote signing', 'cross-device', 'cross device', 'paired devices', 'phone signing', 'fernsignierung', 'gekoppelte geräte', 'firma remota', 'dispositivos vinculados', 'リモート署名', 'ペアリング済みデバイス'], tab: 'security', titleKey: 'crossDevice.settings.title', subtitleKey: 'settings.security', icon: 'mdi-cellphone-link', requires: 'remoteSigning' },
   { keywords: ['verify address', 'verify on device', 'ledger', 'trezor', 'hardware wallet', 'adresse verifizieren', 'verificar dirección', 'アドレスを確認', 'ハードウェアウォレット'], tab: 'security', titleKey: 'settings.verifyAddress', subtitleKey: 'settings.security', icon: 'mdi-shield-check', requires: 'verifyAddress' },
   { keywords: ['website protection', 'malicious', 'cardano shield', 'phishing', 'webseiten-schutz', 'bösartig', 'protección de sitios web', 'protección contra sitios maliciosos', 'sitio malicioso', 'ウェブサイト保護', 'フィッシング', '詐欺'], tab: 'security', titleKey: 'settings.websiteProtection', subtitleKey: 'settings.security', icon: 'mdi-shield-check' },
+  { keywords: ['import wallets', 'restore wallets', 'import json', 'wallets importieren', 'importar billeteras', 'ウォレットをインポート', '復元', 'JSONを読み込む'], tab: 'security', titleKey: 'walletImport.title', subtitleKey: 'settings.security', icon: 'mdi-file-import-outline' },
+  { keywords: ['export wallets', 'back up wallets', 'wallet backup', 'export json', 'wallets sichern', 'exportar billeteras', 'ウォレットのバックアップ', 'エクスポート', 'JSONを保存'], tab: 'security', titleKey: 'walletBackup.title', subtitleKey: 'settings.security', icon: 'mdi-shield-lock-outline' },
   // Notifications
   { keywords: ['notifications', 'push', 'alerts', 'notify', 'benachrichtigungen', 'mitteilungen', 'notificaciones', 'alertas', '通知', 'プッシュ通知', 'アラート'], tab: 'notifications', titleKey: 'notify.browser.title', subtitleKey: 'settings.notifications', icon: 'mdi-bell-outline' },
   { keywords: ['show amounts', 'minimum amount', 'mute wallet', 'beträge anzeigen', 'mindestbetrag', 'stummschalten', 'mostrar montos', 'monto mínimo', 'silenciar billetera', '数量を表示', '最小数量', 'ミュート'], tab: 'notifications', titleKey: 'notify.wallet.title', subtitleKey: 'settings.notifications', icon: 'mdi-bell-ring-outline', requires: 'notify' },

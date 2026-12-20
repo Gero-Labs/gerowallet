@@ -13,7 +13,17 @@
         </div>
         <div v-for="trader in traders" :key="trader.ownerPkh" class="holders-row traders-grid" data-test="token-trader-row">
           <span class="holders-dim">{{ trader.rank }}</span>
-          <span class="holders-mono" :title="trader.walletAddress ?? trader.ownerPkh">{{ shortenAddress(trader.walletAddress ?? trader.ownerPkh) }}</span>
+          <!-- A wallet opens in the explorer the user chose. A bare key hash has no page there. -->
+          <a
+            v-if="walletUrl(trader.walletAddress)"
+            class="holders-mono holders-link"
+            :href="walletUrl(trader.walletAddress)"
+            target="_blank"
+            rel="noopener noreferrer"
+            :title="trader.walletAddress ?? ''"
+            data-test="token-trader-link"
+          >{{ shortenAddress(trader.walletAddress ?? '') }}</a>
+          <span v-else class="holders-mono" :title="trader.walletAddress ?? trader.ownerPkh">{{ shortenAddress(trader.walletAddress ?? trader.ownerPkh) }}</span>
           <span class="text-right delta-up">{{ formatInt(trader.buyCount) }}</span>
           <span class="text-right delta-down">{{ formatInt(trader.sellCount) }}</span>
         </div>
@@ -37,7 +47,17 @@
         </div>
         <div v-for="(holder, i) in holders" :key="holder.address" class="holders-row holders-grid" data-test="token-holder-row">
           <span class="holders-dim">{{ i + 1 }}</span>
-          <span :class="holder.handle ? '' : 'holders-mono'" :title="holder.address">{{ holder.handle || shortenAddress(holder.address) }}</span>
+          <a
+            v-if="walletUrl(holder.address)"
+            class="holders-link"
+            :class="{ 'holders-mono': !holder.handle }"
+            :href="walletUrl(holder.address)"
+            target="_blank"
+            rel="noopener noreferrer"
+            :title="holder.address"
+            data-test="token-holder-link"
+          >{{ holder.handle || shortenAddress(holder.address) }}</a>
+          <span v-else :class="holder.handle ? '' : 'holders-mono'" :title="holder.address">{{ holder.handle || shortenAddress(holder.address) }}</span>
           <span class="text-right">{{ holder.pct == null ? '—' : formatPercentOfFraction(holder.pct / 100) + '%' }}</span>
         </div>
       </template>
@@ -50,6 +70,8 @@ import type { TokenHolder, TopTrader } from '@/api/market-terminal-api';
 import type { HoldersState, ListState } from '@/modules/market/composables/useTokenHolders';
 import { shortenAddress } from '@/modules/market/composables/useTokenInsightFormat';
 import { formatInt, formatPercentOfFraction } from '@/shared/utils/format';
+import { useExplorer } from '@/shared/composables/useExplorer';
+import { Blockchain } from '@/models/types';
 
 defineProps<{
   traders: TopTrader[];
@@ -57,6 +79,19 @@ defineProps<{
   holders: TokenHolder[];
   holdersState: HoldersState;
 }>();
+
+const { explorerUrl } = useExplorer();
+
+/**
+ * The page of a holder or trader in the explorer chosen in Settings: a stake key or a payment
+ * address. Anything else (a trader known only by a key hash) has no page, so it stays text.
+ */
+function walletUrl(id: string | null | undefined): string {
+  if (!id) return '';
+  if (id.startsWith('stake')) return explorerUrl('stake', id, { chain: Blockchain.CARDANO });
+  if (id.startsWith('addr')) return explorerUrl('address', id, { chain: Blockchain.CARDANO });
+  return '';
+}
 </script>
 
 <style scoped>
@@ -91,5 +126,13 @@ defineProps<{
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.holders-link {
+  color: var(--g-text-1);
+  text-decoration: none;
+}
+.holders-link:hover,
+.holders-link:focus-visible {
+  text-decoration: underline;
 }
 </style>

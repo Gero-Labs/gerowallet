@@ -31,7 +31,7 @@ vi.mock('@/shared/composables/useChainAccent', () => ({ applyChainAccent: vi.fn(
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' } }));
 vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
-vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', () => ({ default: h.stubChild('WalletOnboarding', ['network', 'devMode', 'addAccountTo']) }));
+vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', () => ({ default: h.stubChild('WalletOnboarding', ['network', 'devMode', 'addAccountTo', 'importOnly']) }));
 vi.mock('@/modules/welcome/components/WalletCreation/WalletCreation.vue', () => ({ default: h.stubChild('WalletCreation') }));
 vi.mock('@/modules/welcome/components/LegalFooter/LegalFooter.vue', () => ({ default: h.stubChild('LegalFooter') }));
 vi.mock('@/modules/navigation/components/LanguageSelector.vue', () => ({ default: h.stubChild('LanguageSelector') }));
@@ -50,6 +50,18 @@ function render() {
 afterEach(() => {
   h.route.query = {};
   h.flags.multiAccount = false;
+});
+
+describe('opening wallet setup from Settings', () => {
+  it('skips the hero and opens import without targeting an existing account', async () => {
+    h.route.query = { addWallet: '1', importWallets: '1' };
+    const wrapper = render();
+    await flushPromises();
+    const flow = wrapper.findComponent({ name: 'WalletOnboarding' });
+    expect(flow.props('importOnly')).toBe(true);
+    expect(flow.props('addAccountTo')).toBeNull();
+    wrapper.unmount();
+  });
 });
 
 describe('opening "Add account" from a link', () => {

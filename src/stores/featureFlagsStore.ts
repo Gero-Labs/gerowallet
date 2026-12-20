@@ -33,6 +33,12 @@ export interface FeatureFlags {
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
+  // Solana Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
+  // only Devnet can be picked (dev mode). ON lifts that without a release; Solana still needs
+  // isSolanaEnabled. UI-only: read only through networkAvailable(), by the welcome NetworkSelector,
+  // restore, hardware pairing and the backup restore (walletBackup.ts). The worker never reads it,
+  // so a Solana Mainnet wallet made while it was on keeps working.
+  isSolanaMainnetEnabled: boolean;
   // Master gate for the daemon-free Trezor WebUSB signing path.
   isTrezorWebUsbEnabled: boolean;
   isPoolOperatorEnabled: boolean;
@@ -63,6 +69,14 @@ export interface FeatureFlags {
   // SundaeSwap V4 pool, which the aggregator serves only once V4 is promoted. Until then
   // the swap would open with no route.
   isRealFiUsdrfSwapEnabled: boolean;
+  // FluidTokens lending and borrowing on the Earn page. Default OFF and ships dark:
+  // a value-moving surface, enabled deliberately once FluidTokens' partner API and
+  // the transaction checks are in. `fluidLendingAvailable()` (earnAvailability.ts)
+  // ANDs it with Cardano mainnet.
+  isFluidLendingEnabled: boolean;
+  // DripDropz claims inside the wallet (Earn page). Default OFF: needs gero-backend's DripDropz
+  // proxy deployed with the partner credentials. Off, the Earn card links to dripdropz.io.
+  isDripDropzEnabled: boolean;
   isNexusWithdrawalEnabled: boolean;
   isNexusUnstakeEnabled: boolean;
   isNexusDelegateEnabled: boolean;
@@ -158,6 +172,10 @@ export interface FeatureFlags {
   // switch and `?view=tax` in the account's History and in an accepted vault's History (which the
   // vault screens' own gates hold too).
   isTaxViewEnabled: boolean;
+  // Import from Eternl on the wallet setup screen (hardware and software wallets from an Eternl
+  // backup). Default OFF, only an exact true shows it. Gates the UI only; nothing in the worker
+  // reads it. Added in 2.8.4 after 2.8.3 shipped the hardware part with no switch.
+  isEternlImportEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -215,6 +233,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isBitcoinEnabled: false,
     isBitcoinMainnetEnabled: false,
     isSolanaEnabled: false,
+    isSolanaMainnetEnabled: false,
     isTrezorWebUsbEnabled: false,
     isPoolOperatorEnabled: false,
     isGovernanceEnabled: false,
@@ -222,6 +241,8 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isRealFiEnabled: false,
     isRealFiStakingEnabled: false,
     isRealFiUsdrfSwapEnabled: false,
+    isFluidLendingEnabled: false,
+    isDripDropzEnabled: false,
     isNexusWithdrawalEnabled: false,
     isNexusUnstakeEnabled: false,
     isNexusDelegateEnabled: false,
@@ -249,6 +270,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsEnabled: true,
     isVaultsMainnetEnabled: false,
     isTaxViewEnabled: false,
+    isEternlImportEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -318,6 +340,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
     featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
+    featureFlagsState.flags.isSolanaMainnetEnabled = featureFlagService.getFlag('isSolanaMainnetEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
     featureFlagsState.flags.isPoolOperatorEnabled = featureFlagService.getFlag('isPoolOperatorEnabled', false);
     featureFlagsState.flags.isGovernanceEnabled = featureFlagService.getFlag('isGovernanceEnabled', false);
@@ -325,6 +348,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isRealFiEnabled = featureFlagService.getFlag('isRealFiEnabled', false);
     featureFlagsState.flags.isRealFiStakingEnabled = featureFlagService.getFlag('isRealFiStakingEnabled', false);
     featureFlagsState.flags.isRealFiUsdrfSwapEnabled = featureFlagService.getFlag('isRealFiUsdrfSwapEnabled', false);
+    featureFlagsState.flags.isFluidLendingEnabled = featureFlagService.getFlag('isFluidLendingEnabled', false);
+    featureFlagsState.flags.isDripDropzEnabled = featureFlagService.getFlag('isDripDropzEnabled', false);
     featureFlagsState.flags.isNexusWithdrawalEnabled = featureFlagService.getFlag('isNexusWithdrawalEnabled', false);
     featureFlagsState.flags.isNexusUnstakeEnabled = featureFlagService.getFlag('isNexusUnstakeEnabled', false);
     featureFlagsState.flags.isNexusDelegateEnabled = featureFlagService.getFlag('isNexusDelegateEnabled', false);
@@ -369,6 +394,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isVaultsMainnetEnabled = (featureFlagService.getFlag('isVaultsMainnetEnabled', false) as unknown) === true;
     // The account Tax view ships DARK (default false); UI-only gate.
     featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
+    // Import from Eternl stays HIDDEN until the service says true, exactly.
+    featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -423,6 +450,9 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
     });
+    featureFlagService.onFlagChange('isSolanaMainnetEnabled', (newValue) => {
+      featureFlagsState.flags['isSolanaMainnetEnabled'] = newValue === true;
+    });
     featureFlagService.onFlagChange('isPoolOperatorEnabled', (newValue) => {
       featureFlagsState.flags['isPoolOperatorEnabled'] = newValue === true;
     });
@@ -440,6 +470,12 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isRealFiUsdrfSwapEnabled', (newValue) => {
       featureFlagsState.flags['isRealFiUsdrfSwapEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isFluidLendingEnabled', (newValue) => {
+      featureFlagsState.flags['isFluidLendingEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isDripDropzEnabled', (newValue) => {
+      featureFlagsState.flags['isDripDropzEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isNexusWithdrawalEnabled', (newValue) => {
       featureFlagsState.flags['isNexusWithdrawalEnabled'] = newValue === true;
@@ -523,6 +559,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isTaxViewEnabled', (newValue) => {
       featureFlagsState.flags['isTaxViewEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isEternlImportEnabled', (newValue) => {
+      featureFlagsState.flags['isEternlImportEnabled'] = newValue === true;
     });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
@@ -622,6 +661,15 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Whether Solana Mainnet can be picked in onboarding and restored from a backup. Driven by
+   * the gero-sync `isSolanaMainnetEnabled` flag (default off); without it Mainnet stays the
+   * `comingSoon` entry networks.ts ships. Solana as a whole still needs `isSolanaEnabled`.
+   */
+  isSolanaMainnetEnabled(): boolean {
+    return featureFlagsState.flags.isSolanaMainnetEnabled;
+  },
+
+  /**
    * Check if Pool Operator dashboard is enabled
    */
   isPoolOperatorEnabled(): boolean {
@@ -673,6 +721,16 @@ export const featureFlagsStore = {
   /** In-wallet USDCx → USDrf swap on the Earn page; off until SundaeSwap V4 is promoted. */
   isRealFiUsdrfSwapEnabled(): boolean {
     return featureFlagsState.flags.isRealFiUsdrfSwapEnabled;
+  },
+
+  /** FluidTokens lending on the Earn page. Callers go through `fluidLendingAvailable()`. */
+  isFluidLendingEnabled(): boolean {
+    return featureFlagsState.flags.isFluidLendingEnabled;
+  },
+
+  /** DripDropz claims on the Earn page. Callers go through `dripDropzAvailable()`. */
+  isDripDropzEnabled(): boolean {
+    return featureFlagsState.flags.isDripDropzEnabled;
   },
 
   /**
@@ -933,6 +991,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * Import from Eternl on the wallet setup screen (default false, and false until the flags
+   * load; only an exact true shows it). Gates the UI only.
+   */
+  isEternlImportEnabled(): boolean {
+    return featureFlagsState.flags.isEternlImportEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -959,12 +1025,15 @@ export const featureFlagsStore = {
       isBitcoinEnabled: false,
       isBitcoinMainnetEnabled: false,
       isSolanaEnabled: false,
+      isSolanaMainnetEnabled: false,
       isPoolOperatorEnabled: false,
       isGovernanceEnabled: false,
       isGovernanceVotingEnabled: false,
       isRealFiEnabled: false,
       isRealFiStakingEnabled: false,
       isRealFiUsdrfSwapEnabled: false,
+      isFluidLendingEnabled: false,
+    isDripDropzEnabled: false,
       isNexusWithdrawalEnabled: false,
       isNexusUnstakeEnabled: false,
       isNexusDelegateEnabled: false,
@@ -990,6 +1059,7 @@ export const featureFlagsStore = {
       isVaultsEnabled: true,
       isVaultsMainnetEnabled: false,
       isTaxViewEnabled: false,
+    isEternlImportEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,

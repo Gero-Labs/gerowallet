@@ -86,10 +86,59 @@
       />
     </template>
 
-    <!-- Solana: its own view from Gero Sync (balance, SPL tokens, activity); never the
-         Cardano holdings table or empty-state checks, which read Cardano's account. -->
+    <!-- Solana: Cardano's layout grammar, from Gero Sync (balance, SPL tokens, activity) and
+         Nexus (token info, staking, NFTs); never the Cardano holdings table or empty-state checks,
+         which read Cardano's account. Hero row: portfolio metrics beside SOL's price (9 cols) and
+         recent transactions (3 cols); then staking; then the holdings card with its chip bar. -->
     <template v-else-if="isSolana">
-      <SolanaDashboard />
+      <v-row no-gutters class="hero-row">
+        <v-col cols="12" xl="9" lg="9" md="8" class="pa-2 hero-chart-col">
+          <SolanaPortfolioCard />
+        </v-col>
+        <!-- An empty wallet gets the FundingCard in the transactions slot (the header hides
+             its quick actions then), and keeps it on small screens: Receive is its one action. -->
+        <v-col v-if="isSolanaEmpty" cols="12" xl="3" lg="3" md="4" class="pa-2 hero-tx-col">
+          <FundingCard @buy="openBuyDialog()" @receive="openReceiveDialog()" />
+        </v-col>
+        <v-col v-else xl="3" lg="3" md="4" class="pa-2 hidden-sm-and-down hero-tx-col">
+          <SolanaTransactionsCard />
+        </v-col>
+      </v-row>
+
+      <v-row no-gutters>
+        <v-col cols="12" class="pa-2">
+          <SolanaStakingCard />
+        </v-col>
+      </v-row>
+
+      <v-row no-gutters>
+        <v-col cols="12" class="pa-2">
+          <v-card flat class="glass-panel holdings-table-card">
+            <!-- The chip bar of Cardano's card: Holdings and Collectibles, the two views
+                 Solana has (`?view=collectibles` opens the second, as on Cardano). -->
+            <div class="filter-toolbar d-flex align-center px-3 py-1" style="gap: 6px;">
+              <div class="filter-chip-bar d-flex align-center" style="gap: 4px;">
+                <v-chip
+                  v-for="chip in solanaChips"
+                  :key="chip.value"
+                  size="small"
+                  :variant="solanaView === chip.value ? undefined : 'outlined'"
+                  :class="['flex-shrink-0', { geroButton: solanaView === chip.value }]"
+                  :data-test="`sol-chip-${chip.value}`"
+                  @click="setActiveView(chip.value)"
+                >
+                  <v-icon size="x-small" class="mr-1" :color="solanaView === chip.value ? 'var(--g-accent)' : 'var(--g-text-2)'">{{ chip.icon }}</v-icon>
+                  {{ chip.label }}
+                  <span v-if="chip.count" class="ml-1 sol-chip-count g-num">({{ chip.count }})</span>
+                </v-chip>
+              </div>
+            </div>
+
+            <SolanaHoldingsTable v-if="solanaView === 'holdings'" />
+            <SolanaCollectibles v-else embedded />
+          </v-card>
+        </v-col>
+      </v-row>
     </template>
 
     <!-- Bitcoin: dedicated funded dashboard (balance card + price chart + ecosystem
@@ -136,10 +185,12 @@
 
     <!-- Main unified portfolio + market view -->
     <template v-else>
-      <!-- Funds the wallet has not yet proven exist on chain (issue 1515): not in the balance. -->
+      <!-- Funds left out because their own transaction contradicts what was reported (issue 1515).
+           Rare, and worth a line above the page. Funds still being confirmed are in the balance and
+           the table; the network status tooltip says so (ConfirmingFundsDot), and nothing here moves. -->
       <v-row v-if="walletStore.unconfirmedFunds?.count" no-gutters>
         <v-col cols="12" class="pa-2">
-          <UnconfirmedFundsNote />
+          <RefusedFundsNote />
         </v-col>
       </v-row>
       <!-- Empty mainnet wallet: market-first hero. The ADA price chart takes
@@ -494,7 +545,7 @@ import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation'
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
-import UnconfirmedFundsNote from '@/shared/components/UnconfirmedFundsNote.vue';
+import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
 import { isClickInsidePanel } from '@/shared/utils/outsideClick';
 import { Blockchain, Network } from '@/models/types';
 import { midnightStore } from '@/stores/midnightStore';
@@ -520,7 +571,14 @@ import MidnightHoldingsTable from '@/modules/dashboard/components/MidnightHoldin
 import MidnightNoticeSlot from '@/modules/dashboard/components/MidnightNoticeSlot.vue';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
 import BitcoinBalanceCard from '@/modules/dashboard/components/BitcoinBalanceCard.vue';
-import SolanaDashboard from '@/modules/dashboard/components/SolanaDashboard.vue';
+import SolanaPortfolioCard from '@/modules/dashboard/components/SolanaPortfolioCard.vue';
+import SolanaTransactionsCard from '@/modules/dashboard/components/SolanaTransactionsCard.vue';
+import SolanaStakingCard from '@/modules/dashboard/components/SolanaStakingCard.vue';
+import SolanaHoldingsTable from '@/modules/dashboard/components/SolanaHoldingsTable.vue';
+import SolanaCollectibles from '@/modules/dashboard/components/SolanaCollectibles.vue';
+import { isSolanaWalletEmpty } from '@/shared/utils/solanaWalletEmpty';
+import { useSolanaTokenInfo } from '@/shared/composables/useSolanaTokenInfo';
+import { useSolanaNfts } from '@/shared/composables/useSolanaNfts';
 import BitcoinPriceChart from '@/modules/dashboard/components/BitcoinPriceChart.vue';
 import BitcoinEcosystemWidget from '@/modules/dashboard/components/BitcoinEcosystemWidget.vue';
 import DustRegistrationDialog from '@/modules/dashboard/dialogs/DustRegistrationDialog.vue';
@@ -676,6 +734,17 @@ const dustRegistrationOpen = ref(false);
 // Midnight data is being rebuilt: the value containers show the last values the wallet knew, greyed.
 const { refreshing: midnightRefreshing } = useMidnightRefresh();
 const isMidnightEmpty = computed(() => isMidnightWalletEmpty(midnightStore.balances, midnightStore.utxos));
+
+// Solana's card: Holdings or Collectibles, kept in the page's own view (and `?view=`); any other
+// view a link names reads as Holdings, the views Cardano's market offers have no Solana data.
+const isSolanaEmpty = computed(() => isSolanaWalletEmpty(walletStore.solana));
+const solanaView = computed<'holdings' | 'collectibles'>(() => (activeView.value === 'collectibles' ? 'collectibles' : 'holdings'));
+const { holdings: solanaHoldings } = useSolanaTokenInfo();
+const { count: solanaNftCount } = useSolanaNfts();
+const solanaChips = computed(() => [
+  { value: 'holdings' as const, label: t('portfolio.holdings'), icon: 'mdi-wallet-outline', count: solanaHoldings.value.length + 1 },
+  { value: 'collectibles' as const, label: t('assets.collectibles'), icon: 'mdi-image-outline', count: solanaNftCount.value },
+]);
 
 // Midnight "reset sync cache" recovery action state. Forces a full re-sync from
 // block 0 in BG (clears WS cursor + store snapshot + persisted SDK wallet-state
@@ -1416,6 +1485,12 @@ function closeDustRegistration() {
    reads as the chain accent. The geroButton gradient doesn't apply to a v-chip
    (it rendered a dull grey), so we tint it here instead. The icon stays
    var(--g-accent) via its :color prop; the label stays readable white. */
+/* The Solana chips' counts, as the watchlist chip's. */
+.sol-chip-count {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
 .filter-chip-bar .v-chip.geroButton {
   background: color-mix(in srgb, var(--g-accent) 16%, transparent) !important;
   border: 1px solid color-mix(in srgb, var(--g-accent) 45%, transparent) !important;

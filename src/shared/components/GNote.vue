@@ -9,7 +9,7 @@
 
 <script setup lang="ts">
 withDefaults(defineProps<{
-  tone?: 'warning' | 'error' | 'success';
+  tone?: 'warning' | 'error' | 'success' | 'info';
   /** An mdi glyph, drawn in the tone colour. */
   icon?: string;
   /** `status` for a state the user should know about, `alert` for an error they just caused. */
@@ -26,6 +26,12 @@ withDefaults(defineProps<{
   border: 1px solid transparent;
   border-radius: var(--g-r-control);
   text-align: left;
+}
+
+.g-note--info {
+  color: var(--g-text-1);
+  background: var(--g-raised);
+  border-color: var(--g-hairline-2);
 }
 
 .g-note--warning {

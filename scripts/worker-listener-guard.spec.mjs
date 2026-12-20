@@ -92,6 +92,18 @@ describe('analyseWorkerListeners', () => {
     expect(wrongEvent.problems).toEqual([expect.stringMatching(/onConnect.*inside a function/)]);
   });
 
+  it('allows the Bring SDK onboarding listeners by their own strings, and only for their events', () => {
+    const onboarding = 'pn=e=>{chrome.runtime.onInstalled.addListener(({reason:t})=>{t==="install"&&log("[onboarding] First install")})};'
+      + 'Gr=e=>{chrome.runtime.onMessage.addListener((t,n,i)=>{log("[onboarding-bg] event received")})};';
+    const ok = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}${onboarding}`));
+    expect(ok.problems).toEqual([]);
+    expect(ok.allowed.map((a) => a.allowedAs)).toEqual([
+      '@bringweb3/chrome-extension-kit (onboarding, off)', '@bringweb3/chrome-extension-kit (onboarding, off)',
+    ]);
+    const wrongEvent = analyseWorkerListeners(tlaIife(`${listeners()}${wasmAwait}g=()=>{chrome.runtime.onInstalled.addListener(p=>log("[onboarding-bg]"))};`));
+    expect(wrongEvent.problems).toEqual([expect.stringMatching(/onInstalled.*inside a function/)]);
+  });
+
   it('reports a missing or late runtime.onInstalled listener (the install and update handlers never ran)', () => {
     const all = listeners().replace('chrome.runtime.onInstalled.addListener(i.listener);', '');
     const missing = analyseWorkerListeners(tlaIife(`${all}${wasmAwait}`));

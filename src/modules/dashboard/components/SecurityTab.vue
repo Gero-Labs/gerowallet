@@ -77,6 +77,38 @@
         </div>
       </v-list-item>
 
+      <!-- Import wallets and Back up wallets: new in 2.8.3, so each carries the new-feature dot
+           until it has been opened once. Built like the rows around them. -->
+      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-import-wallets" @click="openImportWallets">
+        <v-avatar class="my-0">
+          <NotificationDot :show="isFeatureNew(IMPORT_WALLETS_FEATURE)" color="error" overlap bordered>
+            <v-icon>mdi-file-import-outline</v-icon>
+          </NotificationDot>
+        </v-avatar>
+        <div class="py-0 g-list-content">
+          <v-list-item-title class="text-left">
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ t('walletImport.title') }}</h3>
+          </v-list-item-title>
+          <v-list-item-subtitle class="text-left text-wrap">{{ t('walletImport.subtitle') }}</v-list-item-subtitle>
+        </div>
+        <div class="my-0 g-list-icon" style="align-self: center"><v-icon size="large">mdi-chevron-right</v-icon></div>
+      </v-list-item>
+      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-back-up-wallets" @click="handleBackupExportClick">
+        <v-avatar class="my-0">
+          <NotificationDot :show="isFeatureNew(BACKUP_WALLETS_FEATURE)" color="error" overlap bordered>
+            <v-icon>mdi-shield-lock-outline</v-icon>
+          </NotificationDot>
+        </v-avatar>
+        <div class="py-0 g-list-content">
+          <v-list-item-title class="text-left">
+            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ t('walletBackup.title') }}</h3>
+          </v-list-item-title>
+          <v-list-item-subtitle class="text-left text-wrap">{{ t('walletBackup.subtitle') }}</v-list-item-subtitle>
+        </div>
+        <div class="my-0 g-list-icon" style="align-self: center"><v-icon size="large">mdi-chevron-right</v-icon></div>
+      </v-list-item>
+      <p v-if="backupConfigError" class="t-caption text-error" role="alert">{{ t('walletBackup.failed') }}</p>
+
       <!-- MPC "Sign in with Google": change recovery password -->
       <v-list-item v-if="isMpcWallet && !managedBy" class="px-2 py-1" @click="changeRecoveryPasswordDialog = true">
         <v-avatar class="my-0">
@@ -287,7 +319,7 @@
     </v-list>
 
     <OwnershipProofSettingsRow
-      v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
+      v-if="OWNERSHIP_ENABLED && active && !walletStore.isLocked && !backupWalletDialog && !exportOpen && !revealRecoveryPhraseDialog && isOwnershipWallet(loggedWallet)"
       :key="[loggedWallet.id, loggedWallet.publicKey, secretsWalletId(loggedWallet), loggedWallet.encryptionMethod, loggedWallet.webAuthnCredentialId].join(':')"
       :wallet-id="loggedWallet.id"
       :account-public-key="loggedWallet.publicKey"
@@ -435,6 +467,7 @@
       </v-card>
     </v-overlay>
 
+    <WalletBackupDialog v-if="exportOpen && active && loggedWallet && !walletStore.isLocked" @close="exportOpen = false" />
     <BackupWalletDialog :is-open="backupWalletDialog" @close="backupWalletDialog = false" />
     <ChangePasswordDialog :is-open="changePasswordDialog" @close="changePasswordDialog = false" />
     <RemoteSigningDialog :is-open="remoteSigningDialog" @close="remoteSigningDialog = false" />
@@ -486,7 +519,9 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import rules from '@/utils/rules';
 import NotificationDot from '@/shared/components/NotificationDot.vue';
-import { isFeatureNew } from '@/shared/composables/useFeatureNotifications';
+import {
+  BACKUP_WALLETS_FEATURE, IMPORT_WALLETS_FEATURE, isFeatureNew, markFeatureAsSeen,
+} from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
 import { accountGroup, parentWallet, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
@@ -495,7 +530,19 @@ import { isOwnershipWallet } from '@/chrome/ownershipProofEligibility';
 import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // The settings window keeps inactive tabs mounted. End the session on exit.
-defineProps<{ active?: boolean }>();
+const props = defineProps<{ active?: boolean }>();
+const emit = defineEmits<{ 'import-wallets': [] }>();
+
+function openImportWallets() {
+  markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
+  emit('import-wallets');
+}
+defineExpose({ openBackup: handleBackupExportClick });
+const WalletBackupDialog = defineAsyncComponent(() => import('@/modules/dashboard/dialogs/WalletBackupDialog.vue'));
+const exportOpen = ref(false);
+const loadingBackup = ref(false);
+const backupConfigError = ref(false);
+let verificationEpoch = 0;
 const { t } = useTranslation();
 const backupWalletDialog = ref<boolean>(false);
 const changePasswordDialog = ref<boolean>(false);
@@ -503,7 +550,7 @@ const remoteSigningDialog = ref<boolean>(false);
 const changeRecoveryPasswordDialog = ref<boolean>(false);
 const revealRecoveryPhraseDialog = ref<boolean>(false);
 // After the verification overlay succeeds, which dialog to open.
-const verificationTarget = ref<'lockSettings' | 'remoteSigning'>('lockSettings');
+const verificationTarget = ref<'lockSettings' | 'remoteSigning' | 'walletBackup'>('lockSettings');
 const securitySettingsDialog = ref<boolean>(false);
 const pinSetupDialog = ref<boolean>(false);
 const patternSetupDialog = ref<boolean>(false);
@@ -748,7 +795,7 @@ const verifyAddressOnDevice = async () => {
 // screen read them; the Remote Signing gate below verifies against the same.
 async function loadSecurityConfig() {
   try {
-    if (!loggedWallet.value) return;
+    if (!loggedWallet.value) return false;
 
     const { getDb } = await import('@/db/wallet-db');
     const db = await getDb(secretsWalletId(loggedWallet.value));
@@ -772,6 +819,7 @@ async function loadSecurityConfig() {
     window.dispatchEvent(new CustomEvent('security-settings-updated', {
       detail: { unlockMethod: unlockMethod.value }
     }));
+    return true;
   } catch (error) {
     console.error('Error loading security config:', error);
     unlockMethod.value = null;
@@ -780,6 +828,7 @@ async function loadSecurityConfig() {
     passKeyForUnlock.value = false;
     passKeyForPasswordAutofill.value = false;
     webAuthnCredentialId.value = null;
+    return false;
   }
 }
 
@@ -802,7 +851,9 @@ function handleSecuritySetupComplete() {
 
 // Open the dialog the verification was requested for.
 function openVerifiedTarget() {
-  if (verificationTarget.value === 'remoteSigning') {
+  if (verificationTarget.value === 'walletBackup') {
+    exportOpen.value = !!(props.active && loggedWallet.value && !walletStore.isLocked);
+  } else if (verificationTarget.value === 'remoteSigning') {
     remoteSigningDialog.value = true;
   } else {
     securitySettingsDialog.value = true;
@@ -812,7 +863,9 @@ function openVerifiedTarget() {
 // Shared "verify current unlock method, then open the target dialog" flow. When no
 // unlock method is configured, opens directly (nothing to verify against).
 async function startVerifiedOpen() {
-  if (!unlockMethod.value) {
+  const epoch = ++verificationEpoch;
+  const passkeyOnly = verificationTarget.value === 'walletBackup' && passKeyForUnlock.value;
+  if (!unlockMethod.value && !passkeyOnly) {
     openVerifiedTarget();
     return;
   }
@@ -832,11 +885,40 @@ async function startVerifiedOpen() {
     pinLength.value = 6;
   }
 
+  if (epoch !== verificationEpoch) return;
   // Show verification overlay
   showVerificationOverlay.value = true;
   verificationInput.value = '';
   verificationPattern.value = [];
 }
+
+// Verify the current wallet's configured lock, just as for Remote Signing.
+// A failed or pending settings read must never count as "no lock configured".
+async function handleBackupExportClick() {
+  if (!props.active || !loggedWallet.value || walletStore.isLocked || loadingBackup.value || showVerificationOverlay.value) return;
+  markFeatureAsSeen(BACKUP_WALLETS_FEATURE);
+  const epoch = ++verificationEpoch;
+  backupConfigError.value = false;
+  loadingBackup.value = true;
+  try {
+    const loaded = await loadSecurityConfig();
+    if (epoch !== verificationEpoch) return;
+    if (!loaded || (!unlockMethod.value && passKeyForUnlock.value && !webAuthnCredentialId.value)) {
+      backupConfigError.value = true;
+      return;
+    }
+    verificationTarget.value = 'walletBackup';
+    await startVerifiedOpen();
+  } finally {
+    loadingBackup.value = false;
+  }
+}
+
+watch([() => props.active, () => loggedWallet.value?.id, () => walletStore.isLocked], () => {
+  exportOpen.value = false;
+  backupConfigError.value = false;
+  cancelVerification();
+}, { flush: 'sync' });
 
 // Handle Lock Settings button click
 async function handleLockSettingsClick() {
@@ -866,6 +948,7 @@ async function handleVerificationPasswordSubmit() {
 }
 
 async function verifyCurrentMethod() {
+  const epoch = verificationEpoch;
   verifying.value = true;
   try {
     const wallet = loggedWallet.value;
@@ -936,6 +1019,7 @@ async function verifyCurrentMethod() {
         }
       }
     }
+    if (epoch !== verificationEpoch || !showVerificationOverlay.value) return;
     if (isValid) {
       // Verification successful, open the requested settings dialog
       showVerificationOverlay.value = false;
@@ -967,6 +1051,7 @@ const enableToolTip = () => {
 
 // Handle PassKey verification
 async function handleVerificationPassKeyAuth() {
+  const epoch = verificationEpoch;
   passKeyVerifying.value = true;
   try {
     console.log('🔐 Starting PassKey authentication for verification overlay');
@@ -979,6 +1064,7 @@ async function handleVerificationPassKeyAuth() {
     const { authenticateWebAuthn } = await import('@/shared/utils/security');
     const authenticated = await authenticateWebAuthn(webAuthnCredentialId.value);
 
+    if (epoch !== verificationEpoch || !showVerificationOverlay.value) return;
     if (authenticated) {
       console.log('✅ PassKey verification successful - opening settings');
       // Verification successful, open the requested settings dialog
@@ -1001,6 +1087,7 @@ async function handleVerificationPassKeyAuth() {
 }
 
 function cancelVerification() {
+  verificationEpoch++;
   showVerificationOverlay.value = false;
   verificationInput.value = '';
   verificationPattern.value = [];

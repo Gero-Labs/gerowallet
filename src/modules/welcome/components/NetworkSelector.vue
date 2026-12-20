@@ -55,7 +55,7 @@
 import { computed, watch } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
-import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { chainAvailable, networkAvailable } from '@/shared/utils/walletAvailability';
 import { Blockchain } from '@/models/types';
 import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
 
@@ -73,21 +73,17 @@ const emit = defineEmits<{ (e: 'change', n: NetworkInfo): void }>();
 // names (e.g. "Cardano", "Bitcoin", "Midnight").
 const familyName = (blockchain: string): string => blockchain;
 
-// A network that is shown but cannot be picked. Bitcoin Mainnet ships `comingSoon` in
-// networks.ts; the isBitcoinMainnetEnabled flag (gero-sync) lifts that without a release.
-const isComingSoon = (n: NetworkInfo): boolean => {
-  if (n.blockchain === Blockchain.BITCOIN && n.network === 'Mainnet' && featureFlagsStore.isBitcoinMainnetEnabled()) {
-    return false;
-  }
-  return !!n.comingSoon;
-};
+// A network that is shown but cannot be picked. Bitcoin and Solana Mainnet ship `comingSoon` in
+// networks.ts; the isBitcoinMainnetEnabled / isSolanaMainnetEnabled flags (gero-sync) lift that
+// without a release.
+const isComingSoon = (n: NetworkInfo): boolean => !networkAvailable(n);
 
 const families = computed<Family[]>(() => {
   const order: string[] = [];
   const map = new Map<string, Family>();
   for (const n of networks.networks) {
     // Solana is not announced: while isSolanaEnabled is off it has no tile at all.
-    if (n.blockchain === Blockchain.SOLANA && !featureFlagsStore.isSolanaEnabled()) continue;
+    if (n.blockchain === Blockchain.SOLANA && !chainAvailable(n.blockchain)) continue;
     const name = familyName(n.blockchain);
     if (!map.has(name)) {
       map.set(name, { name, icon: n.icon, nets: [], comingSoon: true });
@@ -113,7 +109,7 @@ const isFamilySelectable = (fam: Family): boolean => {
   // Bitcoin is gated behind the isBitcoinEnabled flag (gero-sync). While off it
   // stays a disabled "Soon" tile regardless of its net defs — this is the release
   // gate that replaces the old hardcoded hide in networks.ts.
-  if (fam.name === Blockchain.BITCOIN && !featureFlagsStore.isBitcoinEnabled()) return false;
+  if (!chainAvailable(fam.name)) return false;
   return props.devMode ? !fam.comingSoon : famHasLiveMainnet(fam);
 };
 

@@ -77,13 +77,17 @@
             <div v-if="!started" key="intro" class="right-panel right-panel--intro">
               <OnboardingHero
                 :variant="hasWallets ? 'storefront' : 'first-run'"
+                :show-eternl-preview="showEternlPreview"
+                @preview-eternl="startEternl"
                 @get-started="started = true"
               />
             </div>
 
             <!-- Onboarding flow -->
             <div v-else key="onboarding" class="right-panel">
-              <WalletOnboarding :key="addAccountTo?.id ?? 'new'" :network="selectedNetwork" :dev-mode="devMode" :add-account-to="addAccountTo"
+              <WalletOnboarding :key="addAccountTo?.id ?? (importOnly ? 'import' : 'new')" :network="selectedNetwork" :dev-mode="devMode" :add-account-to="addAccountTo"
+                :import-only="importOnly" @exit-import="started = false; $router.replace(walletStore.loggedWallet && !walletStore.isLocked ? '/' : '/welcome')"
+                :allow-eternl-preview="showEternlPreview" :start-eternl-preview="directImport" @exit-eternl-preview="exitEternl"
                 @network-change="onOnboardingNetwork" @update:dev-mode="devMode = $event" />
             </div>
           </transition>
@@ -98,7 +102,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { Wallet } from '@/models/types';
+import { Blockchain, Network, type Wallet } from '@/models/types';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
 import { canAddAccounts, parentWallet } from '@/shared/utils/walletAccount';
@@ -175,6 +179,34 @@ onUnmounted(() => {
 // and network. The wallet list can still be hydrating, so this also waits for it.
 const route = useRoute();
 const addAccountTo = ref<Wallet | null>(null);
+const directImport = ref(false);
+const importOnly = computed(() => route?.query['addWallet'] === '1' && route.query['importWallets'] === '1' && !route.query['addAccount']);
+watch(importOnly, requested => {
+  if (requested) {
+    addAccountTo.value = null;
+    directImport.value = false;
+    started.value = true;
+  }
+}, { immediate: true });
+const storageBuild = import.meta.env.MODE === 'eternl-storage' && !import.meta.env.DEV;
+const showEternlPreview = computed(() => (storageBuild || import.meta.env.DEV) && !route?.query['addAccount'] && !importOnly.value);
+
+// A hover in the sign-in list can preview another chain. The shortcut always
+// starts on Cardano. The method picker also allows explicit test networks.
+function startEternl(): void {
+  if (!showEternlPreview.value) return;
+  selectedNetwork.value = networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET);
+  directImport.value = true;
+  started.value = true;
+}
+
+if (storageBuild && route?.query['eternlCheck'] === '1') startEternl();
+
+function exitEternl(): void {
+  directImport.value = false;
+  started.value = false;
+}
+
 // Behind isMultiAccountEnabled, like every other way in; the flags load late too.
 watch(() => [route?.query['addAccount'], geroStore.wallets, featureFlagsStore.isMultiAccountEnabled()] as const, ([id, wallets, enabled]) => {
   const wallet = id ? wallets[Number(id)] : undefined;

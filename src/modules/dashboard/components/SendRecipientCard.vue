@@ -53,7 +53,7 @@
             density="compact"
             hide-details
             class="address-input"
-            :error="!!localAddress && !resolving && rules.recipientRules(loggedWallet.chain, loggedWallet.network)(localAddress) !== true"
+            :error="!!linkError || (!!localAddress && !resolving && rules.recipientRules(loggedWallet.chain, loggedWallet.network)(localAddress) !== true)"
             :loading="resolving"
             :suffix="resolvedSuffix"
             @update:model-value="resolveAddress"
@@ -185,6 +185,13 @@
           />
         </div>
 
+        <!-- A CIP-13 payment link (issue 1875): why it was refused, or that it filled the form. -->
+        <p v-if="linkError" class="t-caption link-note link-note--error" role="alert" data-test="payment-link-error">{{ linkError }}</p>
+        <p v-else-if="linkNote" class="t-caption link-note" role="status" data-test="payment-link-note">
+          {{ linkNote.amount ? $t('paymentLink.filled', { amount: linkNote.amount }) : $t('paymentLink.filledAddress') }}
+          <span v-if="linkNote.ignored" class="link-note__ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored }) }}</span>
+        </p>
+
         <!-- Duplicate address warning -->
         <div v-if="duplicateOfIndex !== undefined" class="duplicate-warning">
           <v-icon size="x-small" color="warning" class="mr-1">mdi-alert-outline</v-icon>
@@ -225,6 +232,8 @@ import debounce from 'lodash/debounce';
 import AssetsToSendStep from './AssetsToSendStep.vue';
 import SelectCollectiblesDialog from '@/modules/dashboard/dialogs/SelectCollectiblesDialog.vue';
 import QRAddressScannerDialog from '@/modules/dashboard/dialogs/QRAddressScannerDialog.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { CIP13_REFUSAL_KEYS, isCip13Link, parseCip13, type Cip13Payment } from '@/shared/utils/cip13';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
 import type { SendRecipient, Token } from '@/models/send-flow.types';
@@ -260,6 +269,7 @@ const emit = defineEmits<{
 }>();
 
 const { loggedWallet, contacts } = toRefs(walletStore);
+const { t } = useTranslation();
 
 const assetsStepRef = ref<InstanceType<typeof AssetsToSendStep> | null>(null);
 const collectiblesDialogOpen = ref<boolean>(false);
@@ -270,6 +280,10 @@ const resolvedFailed = ref<boolean>(false);
 const handleAsset = ref<{ name?: string; img?: string } | null>(null);
 const contactsDialog = ref<boolean>(false);
 const qrScanDialog = ref<boolean>(false);
+/** Set when the address came from a payment link: the amount it filled and what it ignored. */
+const linkNote = ref<{ amount?: string; ignored: string } | null>(null);
+/** Why a pasted or typed payment link was not taken. */
+const linkError = ref('');
 
 const isMainnetCardano = computed(() =>
   loggedWallet.value?.chain === Blockchain.CARDANO &&
@@ -361,10 +375,39 @@ const resolveAdaHandle = debounce(async (val: string) => {
   }
 }, 1000);
 
+/**
+ * A CIP-13 payment link (issue 1875): the address, and its ADA amount on this card's ADA line. The
+ * address is then checked like any typed one; nothing is sent from a link.
+ */
+function applyPaymentLink(payment: Cip13Payment) {
+  localAddress.value = payment.address;
+  const selectedTokens = payment.amountAda
+    ? props.recipient.selectedTokens.map(token => (token.ticker === nativeTicker.value ? { ...token, quantity: payment.amountAda! } : token))
+    : props.recipient.selectedTokens;
+  emit('update:recipient', {
+    ...props.recipient,
+    address: payment.address,
+    resolvedAddress: isPaymentAddress(payment.address) ? payment.address : null,
+    selectedTokens,
+  });
+  linkNote.value = {
+    ...(payment.amountAda ? { amount: `${payment.amountAda} ${nativeTicker.value}` } : {}),
+    ignored: payment.ignored.join(', '),
+  };
+}
+
 function resolveAddress(val: string | null) {
   const address = val || '';
   handleAsset.value = null;
   resolvedFailed.value = false;
+  linkNote.value = null;
+  linkError.value = '';
+  if (loggedWallet.value?.chain === Blockchain.CARDANO && isCip13Link(address)) {
+    const read = parseCip13(address, loggedWallet.value?.network === Network.MAINNET);
+    if (read.ok) applyPaymentLink(read.payment);
+    else linkError.value = t(CIP13_REFUSAL_KEYS[read.refusal]);
+    return;
+  }
   if (address.startsWith('$') && isMainnetCardano.value) {
     resolveAdaHandle(address);
   } else {
@@ -372,11 +415,14 @@ function resolveAddress(val: string | null) {
   }
 }
 
-function onQRScan(address: string) {
+function onQRScan(address: string, payment?: Cip13Payment) {
   localAddress.value = address;
   handleAsset.value = null;
   qrScanDialog.value = false;
-  emitAddress(address, address, false);
+  linkNote.value = null;
+  linkError.value = '';
+  if (payment) applyPaymentLink(payment);
+  else emitAddress(address, address, false);
 }
 
 function selectContact(item: { handle?: string; address: string; name?: string }) {
@@ -720,5 +766,19 @@ defineExpose({ cardTotalAmounts });
 
 .save-contact-icon:hover {
   color: var(--g-accent) !important;
+}
+
+.link-note {
+  margin: var(--g-s-1) 0 0;
+  color: var(--g-text-2);
+
+  &--error {
+    color: var(--g-error);
+  }
+}
+
+.link-note__ignored {
+  display: block;
+  color: var(--g-text-3);
 }
 </style>

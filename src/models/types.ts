@@ -20,6 +20,8 @@ export interface Wallet {
   order?: number;
   isFavorite?: boolean;
   categoryId?: string | null;
+  /** Added from an import and not yet pointed at in the wallet list (the list shows a dot). */
+  newlyAdded?: boolean;
   baseAddress?: string;
   stakeAddress?: string;
   id: number;
@@ -35,6 +37,10 @@ export interface Wallet {
   encryptionMethod?: 'password' | 'prf' | 'mpc'; // Encryption method for wallet keys
   prfEncryptedPrivateKey?: string; // Private key encrypted with PRF (hex)
   prfEncryptedMnemonic?: string; // Mnemonic encrypted with PRF (hex)
+  /** Recovery material stays with the source wallet. This parent has no mnemonic to display. */
+  recoverySource?: 'eternl';
+  /** Commit the identity before initializing its separate settings database. */
+  pendingWalletDefaults?: boolean;
   webAuthnCredentialId?: string; // WebAuthn credential ID (base64)
   /**
    * Where that credential lives, as the authenticator reported it at
