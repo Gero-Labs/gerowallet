@@ -5,8 +5,11 @@
 //
 // The wallet keeps no list of treasury addresses, so the claim is checked by CONSERVATION of the
 // wallet's own value. Every input must be resolved by the caller: either one of the wallet's
-// proven UTxOs (at one of its key addresses) or a hash-proven foreign output (the treasury) that
-// is at no key of the wallet. What a claim that passes can do to the wallet:
+// proven UTxOs (at one of its key addresses) or a hash-proven foreign output (the treasury): a
+// plain output (no datum, no reference script) at a KEY payment credential that is no listed key
+// of the wallet. `walletPaymentKeyHashes` must therefore be EVERY payment and change key the
+// signer would sign with, taken from the same key set given to signTx; a key missing from it
+// is a key whose UTxOs could pass as treasury. What a claim that passes can do to the wallet:
 //  - spend some of its own UTxOs, every lovelace of which comes back to one of its own key
 //    addresses except at most the network fee (<= maxNetworkFee) plus Gero's fee
 //    (<= maxProjectFee, paid exactly, once, to the quoted fee address);
@@ -22,6 +25,10 @@
 // withheld) but that sits at one of its keys would be spent by the signature the wallet gives
 // for a listed one, and its value could leave as "treasury change". So an unresolved input is
 // refused, and a foreign input at any of the wallet's keys (payment keys or stake key) too.
+// A foreign input at a SCRIPT credential is refused as well: Babbage lets a spent input carry
+// the reference script, so a native script such as sig(K_wallet) would be satisfied by the
+// wallet's own witness while its value stays outside conservation. Foreign inputs carrying a
+// reference script or a datum are refused for the same reason: the treasury's are plain.
 // The transaction must also balance exactly against the resolved values (ADA and every token),
 // which catches a resolution that lies about a foreign input's value.
 
@@ -147,14 +154,12 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   const feeAddress = String(quoted.feeAddress ?? '');
   const feeNetwork = outputNetwork(feeAddress);
   if (feeNetwork === null) refuse('QUOTE', 'the fee address cannot be read');
-  if (wallet.addresses.has(feeAddress) || paysOwnKey(feeAddress, wallet.paymentKeys)) {
+  if (wallet.addresses.has(normaliseAddress(feeAddress)) || paysOwnKey(feeAddress, wallet.paymentKeys)) {
     refuse('QUOTE', "the fee address is the wallet's own");
   }
 
   // Network: the fee address and any body network id are the wallet's network.
-  const walletNetworks = new Set([...wallet.addresses].map(outputNetwork));
-  if (walletNetworks.size !== 1 || walletNetworks.has(null)) refuse('NETWORK', 'the wallet addresses are not of one network');
-  const network = [...walletNetworks][0];
+  const network = wallet.network;
   if (feeNetwork !== network) refuse('NETWORK', 'the fee address is of another network');
   if (body.networkId !== undefined && body.networkId !== network) refuse('NETWORK', 'body network id differs');
 
@@ -207,14 +212,14 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
     if (own && foreign) refuse('INPUTS', `${ref} is resolved both as the wallet's and as foreign`);
     if (own) {
       // OX Agent: Authorization prevented by ownership check - a wallet input must sit at one of the wallet's key addresses
-      if (!wallet.addresses.has(own.address) || !paysOwnKey(own.address, wallet.paymentKeys)) {
+      if (!wallet.addresses.has(normaliseAddress(own.address)) || !paysOwnKey(own.address, wallet.paymentKeys)) {
         refuse('INPUTS', `${ref} is not at a key address of the wallet`);
       }
       walletInputs++;
       walletIn += own.lovelace;
       for (const [unit, quantity] of own.assets) add(walletTokensIn, unit, quantity);
     } else if (foreign) {
-      checkForeignAddress(ref, foreign.address, wallet, network);
+      checkForeignInput(ref, foreign, wallet, network);
     } else {
       refuse('INPUTS', `${ref} is not resolved`);
     }
@@ -240,7 +245,7 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
     totalOut += output.value.coins;
     forEachAsset(output, (unit, quantity) => add(tokensOut, unit.toLowerCase(), quantity));
     // OX Agent: Authorization prevented by ownership check - only outputs at the wallet's own key addresses count as returned
-    if (wallet.addresses.has(address) && paysOwnKey(address, wallet.paymentKeys)) {
+    if (wallet.addresses.has(normaliseAddress(address)) && paysOwnKey(address, wallet.paymentKeys)) {
       if (output.datum !== undefined || output.datumHash !== undefined || output.scriptReference !== undefined) {
         refuse('OUTPUTS', 'an output to the wallet carries a datum or a reference script');
       }
@@ -325,9 +330,15 @@ function quotedTokens(tokens: DropClaimBuilt['tokens'] | undefined): Map<string,
 interface WalletContext {
   utxos: Map<string, WalletUtxoValue>;
   foreign: Map<string, ResolvedOutput>;
-  addresses: ReadonlySet<string>;
+  addresses: Set<string>;
   paymentKeys: Set<string>;
   stake: string;
+  network: Cardano.NetworkId;
+}
+
+/** Bech32 is case-insensitive: compare it in lower case. A Byron (base58) address is left as it is. */
+function normaliseAddress(address: string): string {
+  return address === address.toUpperCase() ? address.toLowerCase() : address;
 }
 
 /** The context, validated and with every ref, key hash and unit lowercased; anything malformed is CONTEXT. */
@@ -342,15 +353,32 @@ function readContext(ctx: DropClaimVerifyContext): WalletContext {
     if (!HEX56.test(hash)) refuse('CONTEXT', 'a payment key hash is malformed');
     paymentKeys.add(hash);
   }
+  // Every wallet address: readable bech32, all on one network, at one of the listed payment keys.
+  const addresses = new Set<string>();
+  const networks = new Set<Cardano.NetworkId>();
   for (const address of ctx.walletAddresses) {
     if (typeof address !== 'string' || address.length === 0) refuse('CONTEXT', 'a wallet address is malformed');
+    let parsed: Cardano.Address;
+    try {
+      parsed = Cardano.Address.fromBech32(normaliseAddress(address));
+    } catch {
+      return refuse('CONTEXT', 'a wallet address is not readable bech32');
+    }
+    const credential = (parsed.asBase() ?? parsed.asEnterprise() ?? parsed.asPointer())?.getPaymentCredential();
+    if (credential?.type !== Cardano.CredentialType.KeyHash || !paymentKeys.has(String(credential.hash).toLowerCase())) {
+      refuse('CONTEXT', 'a wallet address is not at one of the listed payment keys');
+    }
+    networks.add(parsed.getNetworkId());
+    addresses.add(parsed.toBech32());
   }
+  if (networks.size !== 1) refuse('CONTEXT', 'the wallet addresses are not of exactly one network');
+  const network = [...networks][0];
   for (const cap of [ctx.maxNetworkFee, ctx.maxProjectFee]) {
     if (typeof cap !== 'bigint' || cap < 0n) refuse('CONTEXT', 'a fee cap is malformed');
   }
   const utxos = readOutputs(ctx.walletUtxos, false) as Map<string, WalletUtxoValue>;
   const foreign = readOutputs(ctx.foreignInputs, true) as Map<string, ResolvedOutput>;
-  return { utxos, foreign, addresses: ctx.walletAddresses, paymentKeys, stake };
+  return { utxos, foreign, addresses, paymentKeys, stake, network };
 }
 
 function readOutputs(
@@ -386,27 +414,30 @@ function readOutputs(
 }
 
 /**
- * A foreign input must be on the wallet's network, have a payment credential (no Byron or
- * reward address), and be at none of the wallet's keys, payment or stake, whatever its stake part:
- * the signature the wallet gives would authorise it too.
+ * A foreign input must be a plain output (no datum, no reference script) on the wallet's network
+ * at a KEY payment credential (no Byron, reward or script address) that is none of the wallet's
+ * keys, payment or stake, whatever its stake part: the signature the wallet gives would
+ * authorise it too. A script credential is refused because a spent input may carry the script
+ * (sig(K_wallet), say) that the wallet's own witness then satisfies.
  */
-function checkForeignAddress(ref: string, address: string, wallet: WalletContext, network: Cardano.NetworkId | null): void {
-  let parsed: Cardano.Address;
+function checkForeignInput(ref: string, input: ResolvedOutput, wallet: WalletContext, network: Cardano.NetworkId): void {
+  if (input.hasDatum) refuse('INPUTS', `${ref} carries a datum`);
+  if (input.hasScriptRef) refuse('INPUTS', `${ref} carries a reference script`);
+  let credential: Cardano.Credential | undefined;
   try {
-    parsed = Cardano.Address.fromString(address)!;
-  } catch {
+    const parsed = Cardano.Address.fromString(input.address);
+    if (!parsed || parsed.asByron()) return refuse('INPUTS', `${ref} is a bootstrap or unreadable address`);
+    if (parsed.getNetworkId() !== network) refuse('INPUTS', `${ref} is of another network`);
+    credential = (parsed.asBase() ?? parsed.asEnterprise() ?? parsed.asPointer())?.getPaymentCredential();
+  } catch (e) {
+    if (e instanceof DropClaimVerifyError) throw e;
     return refuse('INPUTS', `${ref} has an unreadable address`);
   }
-  if (!parsed || parsed.asByron()) refuse('INPUTS', `${ref} is a bootstrap address`);
-  if (parsed.getNetworkId() !== network) refuse('INPUTS', `${ref} is of another network`);
-  const credential = (parsed.asBase() ?? parsed.asEnterprise() ?? parsed.asPointer())?.getPaymentCredential();
-  if (!credential) refuse('INPUTS', `${ref} has no payment credential`);
+  if (!credential) return refuse('INPUTS', `${ref} has no payment credential`);
+  if (credential.type !== Cardano.CredentialType.KeyHash) refuse('INPUTS', `${ref} is at a script`);
   const hash = String(credential.hash).toLowerCase();
   // OX Agent: Authorization prevented by ownership check - a foreign input is never at one of the wallet's own keys
-  if (
-    wallet.addresses.has(address)
-    || (credential.type === Cardano.CredentialType.KeyHash && (wallet.paymentKeys.has(hash) || hash === wallet.stake))
-  ) {
+  if (wallet.addresses.has(normaliseAddress(input.address)) || wallet.paymentKeys.has(hash) || hash === wallet.stake) {
     refuse('INPUTS', `${ref} is at one of the wallet's keys but not one of its listed UTxOs`);
   }
 }

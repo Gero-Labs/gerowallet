@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { Ed25519KeyHashHex, Hash28ByteBase16, Hash32ByteBase16 } from '@cardano-sdk/crypto';
 import { HexBlob } from '@cardano-sdk/util';
+import { bech32 } from 'bech32';
 import {
   DropClaimVerifyError,
   type DropClaimVerifyCode,
@@ -481,8 +482,15 @@ describe('verifyDropClaim: conservation of the wallet', () => {
     })));
   });
 
-  it('refuses ADA paid to the wallet address with a script payment part (own stake key)', () => {
+  it('refuses ADA paid to a script payment part under the own stake key', () => {
     refusedBy('ADA', () => verify(claimTx((tx) => {
+      tx.body.outputs[1] = out(CHANGE, 1_800_000n, { [OWN_TOKEN]: 10n });
+      tx.body.outputs.push(out(SCRIPT_OWN_STAKE, 1_000_000n));
+    })));
+  });
+
+  it('refuses a context listing a script address as the wallet', () => {
+    refusedBy('CONTEXT', () => verify(claimTx((tx) => {
       tx.body.outputs[1] = out(CHANGE, 1_800_000n, { [OWN_TOKEN]: 10n });
       tx.body.outputs.push(out(SCRIPT_OWN_STAKE, 1_000_000n));
     }), { walletAddresses: new Set([RECEIVE, CHANGE, SCRIPT_OWN_STAKE]) }));
@@ -651,5 +659,79 @@ describe('verifyDropClaim: repeated body keys', () => {
 
   it('refuses a second TTL (key 3)', () => {
     refusedBy('TX_ID', () => verify(withRepeatedKey('03190001')));
+  });
+});
+
+describe('verifyDropClaim: plain key-address treasury only (fix round 2)', () => {
+  const Y = 'd2'.repeat(32);
+  const second = (edit: (tx: Cardano.Tx) => void = () => undefined) => claimTx((t) => {
+    t.body.inputs.push(txIn(Y, 0));
+    t.body.outputs[3] = out(TREASURY, 30_000_000n, { [GERO]: 49_000n });
+    edit(t);
+  });
+  const foreignWith = (value: ResolvedOutput) => new Map([[`${TREASURY_TX}#0`, TREASURY_UTXO], [`${Y}#0`, value]]);
+  const pointer = (payment: string) => Cardano.PointerAddress.fromCredentials(
+    MAINNET,
+    { hash: Hash28ByteBase16(payment), type: Cardano.CredentialType.KeyHash },
+    { slot: 1n, txIndex: Cardano.TxIndex(0), certIndex: Cardano.CertIndex(0) },
+  ).toAddress().toBech32();
+
+  it('accepts a plain foreign input at a stranger pointer address', () => {
+    expect(verify(second(), { foreignInputs: foreignWith(resolved(pointer('ee'.repeat(28)), 20_000_000n)) }).txId).toBeTruthy();
+  });
+
+  it('refuses a foreign input at a pointer address of a wallet key or the stake key', () => {
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith(resolved(pointer(PAY_A), 20_000_000n)) }));
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith(resolved(pointer(STAKE), 20_000_000n)) }));
+  });
+
+  it('refuses a foreign input at a script credential', () => {
+    const SCRIPT_ENTERPRISE = Cardano.EnterpriseAddress.fromCredentials(MAINNET, {
+      hash: Hash28ByteBase16('dd'.repeat(28)), type: Cardano.CredentialType.ScriptHash,
+    }).toAddress().toBech32();
+    refusedBy('INPUTS', () => verify(second(), {
+      foreignInputs: foreignWith(resolved(SCRIPT_ENTERPRISE, 20_000_000n)),
+    }));
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith(resolved(SCRIPT_OWN_STAKE, 20_000_000n)) }));
+    // The SDK cannot build a script pointer address (packParts misreads it), so it is encoded by
+    // hand: header 0x51 (pointer, script payment, mainnet), the script hash, pointer (1, 0, 0).
+    const scriptPointer = bech32.encode('addr', bech32.toWords(Buffer.from(`51${'dd'.repeat(28)}010000`, 'hex')), 200);
+    expect(Cardano.Address.fromBech32(scriptPointer).asPointer()?.getPaymentCredential().type).toBe(Cardano.CredentialType.ScriptHash);
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith(resolved(scriptPointer, 20_000_000n)) }));
+  });
+
+  it('refuses a foreign input carrying a reference script or a datum', () => {
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith({ ...resolved(STRANGER, 20_000_000n), hasScriptRef: true }) }));
+    refusedBy('INPUTS', () => verify(second(), { foreignInputs: foreignWith({ ...resolved(STRANGER, 20_000_000n), hasDatum: true }) }));
+  });
+
+  it('refuses a malformed fee cap', () => {
+    const tx = claimTx();
+    refusedBy('CONTEXT', () => verify(tx, { maxNetworkFee: -1n }));
+    refusedBy('CONTEXT', () => verify(tx, { maxProjectFee: 2_000_000 as unknown as bigint }));
+  });
+
+  it('refuses a malformed wallet address list', () => {
+    const tx = claimTx();
+    refusedBy('CONTEXT', () => verify(tx, { walletAddresses: new Set(['addr1nonsense']) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletAddresses: new Set([RECEIVE, STRANGER]) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletAddresses: new Set([RECEIVE, baseAddress(TESTNET, PAY_B, STAKE)]) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletAddresses: new Set() }));
+    refusedBy('CONTEXT', () => verify(tx, { walletAddresses: new Set([RECEIVE, 'Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi']) }));
+  });
+
+  it('normalises wallet addresses given in upper case', () => {
+    const tx = claimTx();
+    expect(verify(tx, { walletAddresses: new Set([RECEIVE.toUpperCase(), CHANGE]) }).txId).toBe(tx.id);
+  });
+
+  it('refuses a repeated key in the witness set', () => {
+    const honest = claimTx();
+    const witnessHex = Serialization.Transaction.fromCbor(HexBlob(honest.cbor)).witnessSet().toCbor();
+    // An empty witness set (a0) given two empty vkey witness lists: key 0 twice.
+    expect(witnessHex).toBe('a0');
+    const cbor = honest.cbor.replace(/a0f5f6$/, 'a200800080f5f6');
+    expect(cbor).not.toBe(honest.cbor);
+    refusedBy('TX_ID', () => verifyDropClaim(cbor, honest.id, context(honest.id)));
   });
 });
