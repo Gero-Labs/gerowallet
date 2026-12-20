@@ -482,6 +482,7 @@ describe('BitcoinSendDialog BIP-353 payment names', () => {
     await wrapper.setProps({ modelValue: true });
     await amountInput().setValue('0.001');
     await addressInput().setValue(name);
+    resolveBip353.mockClear();
     vi.advanceTimersByTime(800);
     expect(resolveBip353).not.toHaveBeenCalled(); // a typed name waits longer than a link
     vi.advanceTimersByTime(700);
@@ -506,6 +507,12 @@ describe('BitcoinSendDialog BIP-353 payment names', () => {
     expect(wrapper.text()).toContain('paymentName.error.unverified');
     expect(addressInput().element.value).toBe('alice@example.com');
     expect(button('common.continue').attributes('disabled')).toBeDefined();
+  });
+
+  it('refuses a name that cannot be valid without sending it to the resolver', async () => {
+    await typeName('alice@localhost');
+    expect(resolveBip353).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('paymentName.error.name');
   });
 
   it('refuses a name whose record is Lightning only', async () => {
