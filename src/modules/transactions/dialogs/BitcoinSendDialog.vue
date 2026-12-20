@@ -570,6 +570,7 @@ function validateAddress({ typed = false } = {}) {
   clearTimeout(typedLinkTimer);
   linkPending.value = false;
   if (!recipientAddress.value) return;
+  // Same test as isBip21Link (BIP21_SCHEME in bip21.ts), written out so the reader stays lazily loaded.
   if (recipientAddress.value.trim().toLowerCase().startsWith('bitcoin:')) {
     linkPending.value = true;
     const text = recipientAddress.value;
