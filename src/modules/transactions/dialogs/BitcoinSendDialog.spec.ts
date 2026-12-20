@@ -41,6 +41,12 @@ vi.mock('@/shared/composables/useCurrencyConverter', () => ({
 }));
 // A mainnet wallet: a bc1 address is its own network's, anything else is not.
 vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ validateBitcoinAddress: (address: string) => address.startsWith('bc1') }));
+// BIP-353 names: the DNSSEC lookup is bip353.spec's; here only what the dialog does with its answer.
+const resolveBip353 = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/utils/bip353', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/shared/utils/bip353')>()),
+  resolveBip353,
+}));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 // `<script setup>` imports are not registered by name, so they are mocked as modules.
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
@@ -457,5 +463,74 @@ describe('BitcoinSendDialog bitcoin: payment links (BIP-21/321)', () => {
     await addressInput().setValue('bc1qsomeoneelse');
     await settle();
     expect(note().exists()).toBe(false);
+  });
+});
+
+describe('BitcoinSendDialog BIP-353 payment names', () => {
+  const addressInput = () => wrapper.find<HTMLInputElement>('input.g-mono');
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    resolveBip353.mockReset();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function typeName(name: string) {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await amountInput().setValue('0.001');
+    await addressInput().setValue(name);
+    resolveBip353.mockClear();
+    vi.advanceTimersByTime(800);
+    expect(resolveBip353).not.toHaveBeenCalled(); // a typed name waits longer than a link
+    vi.advanceTimersByTime(700);
+    await import('@/shared/utils/bip353');
+    await import('@/shared/utils/bip21');
+    for (let i = 0; i < 4; i++) await settle();
+  }
+
+  it('fills the address from a verified name and says whom it pays', async () => {
+    resolveBip353.mockResolvedValue({ ok: true, uri: 'bitcoin:bc1qalice?lightning=lnbc1x', name: { display: '₿alice@example.com' } });
+    await typeName('₿alice@example.com');
+    expect(resolveBip353).toHaveBeenCalledWith('₿alice@example.com');
+    expect(addressInput().element.value).toBe('bc1qalice');
+    expect(wrapper.find('[data-test="payment-name-paying"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain('paymentLink.lightningSkipped');
+    expect(button('common.continue').attributes('disabled')).toBeUndefined();
+  });
+
+  it('shows the refusal and keeps Continue off when the name cannot be verified', async () => {
+    resolveBip353.mockResolvedValue({ ok: false, refusal: 'unverified' });
+    await typeName('alice@example.com');
+    expect(wrapper.text()).toContain('paymentName.error.unverified');
+    expect(addressInput().element.value).toBe('alice@example.com');
+    expect(button('common.continue').attributes('disabled')).toBeDefined();
+  });
+
+  it('refuses a name that cannot be valid without sending it to the resolver', async () => {
+    await typeName('alice@localhost');
+    expect(resolveBip353).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('paymentName.error.name');
+  });
+
+  it('refuses a name whose record is Lightning only', async () => {
+    resolveBip353.mockResolvedValue({ ok: true, uri: 'bitcoin:?lno=lno1x', name: { display: '₿alice@example.com' } });
+    await typeName('alice@example.com');
+    expect(wrapper.text()).toContain('paymentLink.error.lightningOnly');
+  });
+
+  it('keeps Continue off while the name is looked up, and drops a late answer', async () => {
+    let answer!: (value: unknown) => void;
+    resolveBip353.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await typeName('alice@example.com');
+    expect(wrapper.find('[data-test="payment-name-resolving"]').exists()).toBe(true);
+    expect(button('common.continue').attributes('disabled')).toBeDefined();
+    await addressInput().setValue('bc1qsomeoneelse');
+    answer({ ok: true, uri: 'bitcoin:bc1qalice', name: { display: '₿alice@example.com' } });
+    for (let i = 0; i < 4; i++) await settle();
+    expect(addressInput().element.value).toBe('bc1qsomeoneelse');
+    expect(wrapper.find('[data-test="payment-name-paying"]').exists()).toBe(false);
   });
 });
