@@ -6472,6 +6472,8 @@ export default {
   'settings.agentAccess.errors.tooMany': 'Sie können bis zu {count} Assistenten koppeln. Entfernen Sie zuerst einen.',
   'settings.agentAccess.errors.noWallet': 'Entsperren Sie zuerst ein Wallet.',
   'settings.agentAccess.errors.wrongWallet': 'Öffnen und entsperren Sie das Wallet dieses Assistenten, um mehr zu erlauben.',
+  'settings.agentAccess.unavailable': 'Der Zugriff für KI-Assistenten ist derzeit nicht verfügbar, daher kann kein Assistent Ihre Wallets lesen. Sie können weiterhin einzelne Punkte ausschalten oder einen Assistenten entfernen.',
+  'settings.agentAccess.switchedOff': 'Der Zugriff für KI-Assistenten ist ausgeschaltet, daher kann kein Assistent Ihre Wallets lesen. Schalten Sie ihn ein, um mehr zu erlauben. Sie können weiterhin einzelne Punkte ausschalten oder einen Assistenten entfernen.',
   'settings.recoveryPhrase': 'Wiederherstellungsphrase',
   'settings.region': 'Region',
   'settings.regionHelper': 'Wählen Sie Ihre Region, beeinflusst die Datums- und Zeitformatierung',

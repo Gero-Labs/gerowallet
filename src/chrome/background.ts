@@ -47,7 +47,7 @@ import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
@@ -102,7 +102,7 @@ import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
-import { agentBridgeHandler, startAgentBridge } from '@/chrome/agentBridge/service';
+import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -385,7 +385,13 @@ loadWallets().then(async () => {
         const unlockMethodConfig = await configTable.where({ key: 'unlockMethod' }).first();
         // Clear a stray lock when no unlock method is configured (incl. MPC set to
         // None) so the user is never trapped on a lock screen they can't dismiss.
-        if (!unlockMethodConfig?.value) {
+        // A lock an AI assistant asked for (lock_wallet) is not a stray one: it holds
+        // until the person unlocks or logs out. Its note is read inside this try, so
+        // an unreadable store leaves the wallet locked.
+        if (isStrayLock({
+          hasUnlockMethod: !!unlockMethodConfig?.value,
+          keptForAssistant: await assistantLockHolds(walletStore.loggedWallet.id),
+        })) {
           WalletStore.setLocked(false);
           console.log('🔓 Cleared stale lock — no unlock method configured');
         }

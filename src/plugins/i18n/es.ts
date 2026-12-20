@@ -5946,6 +5946,8 @@ export default {
   'settings.agentAccess.errors.tooMany': 'Puedes vincular hasta {count} asistentes. Quita uno primero.',
   'settings.agentAccess.errors.noWallet': 'Desbloquea una billetera primero.',
   'settings.agentAccess.errors.wrongWallet': 'Abre y desbloquea la billetera de ese asistente para permitir más.',
+  'settings.agentAccess.unavailable': 'El acceso para asistentes de IA no está disponible por ahora, así que ningún asistente puede leer tus billeteras. Aún puedes desactivar elementos o quitar un asistente.',
+  'settings.agentAccess.switchedOff': 'El acceso para asistentes de IA está desactivado, así que ningún asistente puede leer tus billeteras. Actívalo para permitir más. Aún puedes desactivar elementos o quitar un asistente.',
   'settings.recoveryPhrase': 'Frase de recuperación',
   'settings.region': 'Región',
   'settings.regionHelper': 'Elige tu región, afecta el formato de fecha y hora',

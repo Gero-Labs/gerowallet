@@ -6013,6 +6013,8 @@ export default {
   'settings.agentAccess.errors.tooMany': 'You can pair up to {count} assistants. Remove one first.',
   'settings.agentAccess.errors.noWallet': 'Unlock a wallet first.',
   'settings.agentAccess.errors.wrongWallet': 'Open and unlock that assistant\'s wallet to allow more.',
+  'settings.agentAccess.unavailable': 'AI assistant access is not available right now, so no assistant can read your wallets. You can still turn items off or remove an assistant.',
+  'settings.agentAccess.switchedOff': 'AI assistant access is off, so no assistant can read your wallets. Turn it on to allow more. You can still turn items off or remove an assistant.',
   'settings.recoveryPhrase': 'Recovery Phrase',
   'settings.region': 'Region',
   'settings.regionHelper': 'Choose your region, affects date and time formatting',

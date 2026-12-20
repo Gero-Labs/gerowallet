@@ -3,7 +3,7 @@
     <v-col cols="9" class="text-left">
       <div class="agent-access-title">
         <h3 class="agent-access-heading">{{ t('settings.agentAccess.title') }}</h3>
-        <span v-if="status?.enabled" class="t-caption">
+        <span v-if="runs" class="t-caption">
           {{ status.connected ? t('settings.agentAccess.statusConnected') : t('settings.agentAccess.statusNotConnected') }}
         </span>
       </div>
@@ -24,8 +24,9 @@
     </v-col>
 
     <!-- The cards stay whatever the flag and the switch say: what was let in can always be seen,
-         narrowed and removed. Only pairing and giving more are held back. -->
+         narrowed and removed. Only pairing and giving more are held back, and the row says why. -->
     <v-col v-if="status && (status.enabled || status.pairings.length > 0)" cols="12" class="agent-access-body">
+      <p v-if="offText" class="t-caption mb-0" role="status">{{ offText }}</p>
       <div v-for="pairing in status.pairings" :key="pairing.id" class="glass-tier agent-access-card">
         <div class="agent-access-pairing-head">
           <div>
@@ -34,7 +35,7 @@
             <div class="t-caption">
               {{ pairing.lastUsedAt ? t('settings.agentAccess.lastUsed', { date: formatDate(pairing.lastUsedAt) }) : t('settings.agentAccess.notUsedYet') }}
             </div>
-            <div v-if="status.enabled" class="t-caption agent-access-link" :class="`agent-access-link--${pairing.link}`" role="status">
+            <div v-if="runs" class="t-caption agent-access-link" :class="`agent-access-link--${pairing.link}`" role="status">
               {{ linkText(pairing.link) }}
             </div>
           </div>
@@ -57,7 +58,7 @@
             @update:model-value="setScope(pairing.id, scope, $event === true)"
           />
         </div>
-        <p v-if="!canGrant(pairing)" class="t-caption mb-0 mt-1">{{ t('settings.agentAccess.otherWalletHint') }}</p>
+        <p v-if="runs && !canGrant(pairing)" class="t-caption mb-0 mt-1">{{ t('settings.agentAccess.otherWalletHint') }}</p>
         <div v-if="openActivity === pairing.id" class="agent-access-activity">
           <p v-if="!activity.length" class="t-caption mb-0">{{ t('settings.agentAccess.activityEmpty') }}</p>
           <table v-else class="agent-access-activity-table">
@@ -72,7 +73,7 @@
         </div>
       </div>
 
-      <template v-if="status.enabled">
+      <template v-if="runs">
         <v-btn variant="outlined" color="var(--g-text-0)" :loading="busy === 'pair'" :disabled="busy !== null || !status.canPair" @click="pair()">
           <v-icon start>mdi-link-plus</v-icon>
           {{ t('settings.agentAccess.pair') }}
@@ -200,12 +201,24 @@ const visible = computed(() => (props.offer !== false && featureFlagsStore.isAge
   || (status.value?.pairings.length ?? 0) > 0);
 const networkList = computed(() => (status.value?.networks ?? []).join(', '));
 
+/** The connector answers only with Gero's flag and the person's switch both on. */
+const runs = computed(() => status.value?.flag === true && status.value.enabled === true);
+
+/** Why no assistant can read anything right now; empty while the connector runs. */
+const offText = computed(() => {
+  if (!status.value || runs.value) return '';
+  return t(status.value.flag ? 'settings.agentAccess.switchedOff' : 'settings.agentAccess.unavailable');
+});
+
 const errorText = computed(() => {
   switch (errorCode.value) {
     case null: return '';
     case 'TOO_MANY': return t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS });
     case 'NO_WALLET': return t('settings.agentAccess.errors.noWallet');
     case 'WRONG_WALLET': return t('settings.agentAccess.errors.wrongWallet');
+    // The connector went off after this row last asked (the worker refuses pairing and more access).
+    case 'NOT_AVAILABLE': return t('settings.agentAccess.unavailable');
+    case 'NOT_ENABLED': return t('settings.agentAccess.switchedOff');
     case 'CHAIN_NOT_SUPPORTED':
     case 'NETWORK_NOT_ALLOWED': return t('settings.agentAccess.cannotPairHere', { networks: networkList.value });
     default: return t('common.somethingWentWrong');
@@ -213,13 +226,14 @@ const errorText = computed(() => {
 });
 
 /**
- * Giving a pairing more to read needs its own wallet open and unlocked (the worker refuses it
- * otherwise): a card of another wallet stays listed after a switch, and must not be widened from
- * the wallet that is open now. Taking a permission away, and Remove, always work.
+ * Giving a pairing more to read needs the connector running and the pairing's own wallet open and
+ * unlocked (the worker refuses it otherwise): a card of another wallet stays listed after a switch,
+ * and must not be widened from the wallet that is open now. Taking a permission away, and Remove,
+ * always work.
  */
 function canGrant(pairing: PairingView): boolean {
   const open = status.value?.walletId ?? null;
-  return open !== null && pairing.walletIds.includes(open);
+  return runs.value && open !== null && pairing.walletIds.includes(open);
 }
 
 /** Which wallet a pairing reads, by the name the wallet list shows. */

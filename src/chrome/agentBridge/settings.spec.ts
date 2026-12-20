@@ -131,6 +131,26 @@ describe('agent settings messages', () => {
     expect(await pairings.list()).toEqual([]);
   });
 
+  it('gives a pairing nothing more while the flag or the switch is off', async () => {
+    const state: State = {};
+    const { settings, pairings } = setup(state);
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    const widen = () => code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }));
+
+    state.flag = false;
+    expect(await widen()).toBe('NOT_AVAILABLE');
+    state.flag = true;
+    await settings.AGENT_SET_ENABLED({ enabled: false });
+    expect(await widen()).toBe('NOT_ENABLED');
+    expect((await pairings.list())[0].scopes.history).toBe(false);
+    // Naming what it already has gives nothing, so it is not refused.
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance: true } }))).toBe('none');
+
+    await settings.AGENT_SET_ENABLED({ enabled: true });
+    expect(await widen()).toBe('none');
+    expect((await pairings.list())[0].scopes.history).toBe(true);
+  });
+
   it('reads the gates again when a page says the flag mirror changed', async () => {
     const { settings, refresh } = setup();
     expect(await settings.AGENT_REFRESH({})).toEqual({});

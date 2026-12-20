@@ -5838,6 +5838,8 @@ export default {
   "settings.agentAccess.errors.tooMany": "ペアリングできるアシスタントは{count}つまでです。先に1つ削除してください。",
   "settings.agentAccess.errors.noWallet": "先にウォレットのロックを解除してください。",
   "settings.agentAccess.errors.wrongWallet": "許可を増やすには、そのアシスタントのウォレットを開いてロックを解除してください。",
+  "settings.agentAccess.unavailable": "AIアシスタントのアクセスは現在ご利用いただけないため、どのアシスタントもウォレットを読み取れません。項目をオフにすることと、アシスタントの削除はいつでもできます。",
+  "settings.agentAccess.switchedOff": "AIアシスタントのアクセスはオフになっているため、どのアシスタントもウォレットを読み取れません。許可を増やすにはオンにしてください。項目をオフにすることと、アシスタントの削除はいつでもできます。",
   "settings.recoveryPhrase": "復元フレーズ",
   "settings.region": "地域",
   "settings.regionHelper": "地域を選択します。日付と時刻の表示形式に反映されます。",

@@ -4,6 +4,7 @@
  *
  * Never log a frame, a pairing code or a read result.
  */
+import { watch } from 'vue';
 import { SENDER, TARGET } from '@/chrome/config';
 import { focusOrCreatePopup } from '@/chrome/serialization';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
@@ -17,6 +18,7 @@ import {
 import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
+import { createAssistantLock } from './assistantLock';
 import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
 import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_STARTUP_WAIT_MS } from './config';
 import { createAgentLinks, type LinkSocket } from './link';
@@ -159,9 +161,35 @@ async function openUnlock(pairingId: string): Promise<{ closed: Promise<void> }>
   return { closed };
 }
 
+const assistantLock = createAssistantLock(kv);
+
+/** Whether a lock on this logged wallet is one an assistant asked for (the worker start asks). */
+export const assistantLockHolds = (walletId: number): Promise<boolean> => assistantLock.holds(walletId);
+
+/**
+ * `lock_wallet`: noted first, so no worker start finds the lock without the note and clears it as
+ * a stray one. A lock that did not happen leaves no note.
+ */
+async function lockForAssistant(): Promise<void> {
+  const id = walletStore.loggedWallet?.id;
+  if (typeof id === 'number') await assistantLock.keep(id);
+  try {
+    await lockWallet();
+  } catch (error) {
+    if (walletStore.isLocked !== true) await assistantLock.forget().catch(() => undefined);
+    throw error;
+  }
+}
+
+// The person unlocked the wallet, logged out or switched wallets: that lock is over, and a lock a
+// later start finds is not the assistant's.
+watch(() => walletStore.isLocked, (locked) => {
+  if (locked === false) void assistantLock.forget().catch(() => undefined);
+}, { flush: 'sync' });
+
 const bridge = createAgentBridge({
   pairings, activity, now, random, enabled, wallet: loggedWallet,
-  lock: () => lockWallet(),
+  lock: lockForAssistant,
   openUnlock,
 });
 

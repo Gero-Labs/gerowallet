@@ -98,7 +98,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     },
 
     /**
-     * Taking a permission away works for any pairing, whatever is open. Giving one needs the
+     * Taking a permission away works for any pairing, whatever is open and whatever the flag and
+     * the switch say. Giving one is held back like a pairing while either is off, and needs the
      * pairing's own wallet open and unlocked: otherwise the row of another wallet, still listed
      * after a switch, could be widened by whoever sits at the wallet that is open now.
      */
@@ -112,6 +113,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         const wallet = deps.unlockedWallet();
         const widens = Object.entries(patch as Record<string, unknown>)
           .some(([key, value]) => value === true && (pairing.scopes as unknown as Record<string, unknown>)[key] !== true);
+        if (widens && !(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+        if (widens && !(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
         if (widens && (!wallet || !pairing.walletIds.includes(wallet.id))) throw new AgentSettingsError('WRONG_WALLET');
       }
       const view = await deps.pairings.setScopes(id, patch);

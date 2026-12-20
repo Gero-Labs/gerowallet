@@ -10,10 +10,11 @@ import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { AgentBridge } from '@/chrome/agentBridge/bridge';
 import type { PairingStore } from '@/chrome/agentBridge/pairings';
 import { fromHex, sealFrame } from '@/chrome/agentBridge/protocol';
-import { agentBridgeHandler, startAgentBridge } from '@/chrome/agentBridge/service';
+import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
+import { isStrayLock } from '@/chrome/unlockGuards';
 import { Blockchain, Network } from '@/models/types';
 import { writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
-import { walletStore } from '@/stores/walletStore';
+import WalletStore, { walletStore } from '@/stores/walletStore';
 import { getPrivateEntries, removePrivate } from '@/utils/privateStore';
 
 const fixture = vi.hoisted(() => ({
@@ -32,7 +33,9 @@ vi.mock('@/chrome/agentBridge/link', () => ({
   },
 }));
 
-const lock = vi.fn(async () => undefined);
+const lock = vi.fn(async (): Promise<void> => undefined);
+/** The worker's own lock, as far as the connector sees it. */
+const locks = async () => { walletStore.isLocked = true; };
 
 async function settings(method: AgentBridgeMessage, data: object = {}) {
   let reply: Record<string, unknown> = {};
@@ -98,7 +101,9 @@ afterEach(async () => {
     await settings('AGENT_REMOVE_PAIRING', { id: key.slice('agentPairing:'.length) });
   }
   await removePrivate('agentAccess:enabled');
+  await removePrivate('agentAccess:lock');
   await removePrivate('featureFlags');
+  lock.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -153,6 +158,59 @@ describe('the connector and the worker start', () => {
     worker.settle(true);
     await asked;
     expect(answer).toMatchObject({ success: true, result: { walletId: 7, canPair: true } });
+  });
+
+  it('keeps a lock an assistant asked for across a worker start', async () => {
+    const assistant = await pairedAssistant();
+    lock.mockImplementationOnce(locks);
+    expect(await assistant.call('lock_wallet')).toEqual({ ok: true, result: { status: 'locked' } });
+
+    // The worker starts again (Chrome was closed and opened). This wallet has no unlock method, so
+    // the start clears a lock it finds as a stray one, unless an assistant asked for it.
+    const worker = restartWorker();
+    assistant.reconnect();
+    if (isStrayLock({ hasUnlockMethod: false, keptForAssistant: await assistantLockHolds(7) })) WalletStore.setLocked(false);
+    worker.settle(true);
+    await settled();
+    expect(await assistant.call('get_balance')).toEqual({ ok: false, code: 'LOCKED' });
+    expect(await assistant.call('wallet_status')).toMatchObject({ ok: true, result: { wallet: { locked: true } } });
+  });
+
+  it.each([
+    ['unlocks the wallet', () => WalletStore.setLocked(false)],
+    ['logs out', () => Object.assign(walletStore, { loggedWallet: null, isLocked: false })],
+  ])('keeps no lock once the person %s', async (_name, act) => {
+    const assistant = await pairedAssistant();
+    lock.mockImplementationOnce(locks);
+    await assistant.call('lock_wallet');
+    expect(await assistantLockHolds(7)).toBe(true);
+    act();
+    await settled();
+    // A lock found at a later start is then a stray one again.
+    expect(await assistantLockHolds(7)).toBe(false);
+  });
+
+  it('notes the lock before the wallet is locked, and not at all when locking fails', async () => {
+    const assistant = await pairedAssistant();
+    let notedFirst: boolean | null = null;
+    lock.mockImplementationOnce(async () => {
+      notedFirst = await assistantLockHolds(7);
+      throw new Error('lock failed');
+    });
+    expect(await assistant.call('lock_wallet')).toEqual({ ok: false, code: 'INTERNAL' });
+    expect(notedFirst).toBe(true);
+    await settled();
+    expect(await assistantLockHolds(7)).toBe(false);
+  });
+
+  it('is asked by the worker start before it clears a lock as a stray one', () => {
+    const source = readFileSync(join(__dirname, '..', 'background.ts'), 'utf8');
+    const rule = source.indexOf('isStrayLock({');
+    expect(rule).toBeGreaterThan(-1);
+    expect(source).toContain('keptForAssistant: await assistantLockHolds(walletStore.loggedWallet.id)');
+    // Before the auto-lock check and the login, and the only place the start clears a lock.
+    expect(rule).toBeLessThan(source.indexOf('const autoLockChecked = await runAutoLockCheck();'));
+    expect(source.slice(0, source.indexOf('const autoLockChecked = await runAutoLockCheck();')).match(/WalletStore\.setLocked\(false\)/g)).toHaveLength(1);
   });
 
   it('is told by the worker only after the stored wallet, the auto-lock and the login', () => {
