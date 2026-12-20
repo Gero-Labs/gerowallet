@@ -40,7 +40,6 @@ export type SearchGate =
   | 'goMining'
   | 'ordinals'
   | 'thorchain'
-  | 'mempool'
   | 'lightning'
   | 'cashback'
   | 'mediaPlayer'
@@ -139,7 +138,6 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
     thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
-    mempool: !!networks.resolveMempoolSupport(chain, network) && bitcoin,
     lightning: !!networks.resolveLightningSupport(chain, network) && bitcoin,
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
@@ -229,7 +227,6 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
   { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
-  { route: '/mempool', titleKey: 'navigation.mempool', subtitleKey: 'navigation.financialHub', icon: 'mdi-database-clock', requires: 'mempool', keywords: ['mempool', 'fee rates', 'network fees', 'blocks', 'explorer', 'gebühren', 'blöcke', 'comisiones', 'bloques', 'explorador', 'メモリープール', '手数料率'] },
   { route: '/lightning', titleKey: 'navigation.lightning', subtitleKey: 'navigation.financialHub', icon: 'mdi-lightning-bolt', requires: 'lightning', keywords: ['lightning', 'lnurl', 'lightning network', 'invoice', 'rechnung', 'factura', 'ライトニング', 'インボイス'] },
   { route: '/swap', titleKey: 'navigation.swap', icon: 'mdi-swap-horizontal', requires: 'swap', keywords: ['swap', 'exchange', 'trade', 'dex', 'convert', 'pending orders', 'tauschen', 'handeln', 'intercambiar', 'convertir', 'órdenes pendientes', 'スワップ', '交換', '注文'] },
   { route: '/cashback', titleKey: 'navigation.cashback', subtitleKey: 'navigation.activitiesRewards', icon: 'mdi-shopping', requires: 'cashback', keywords: ['cashback', 'shop', 'shopping', 'stores', 'bring', 'einkaufen', 'prämien', 'compras', 'tiendas', 'キャッシュバック', 'ショッピング'] },

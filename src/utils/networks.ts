@@ -79,7 +79,6 @@ function solanaNetwork(network: string, title: string, networkId: number, ticker
     goMiningSupport: false,
     ordinalsSupport: false,
     thorchainSupport: false,
-    mempoolSupport: false,
     lightningSupport: false,
     networkParams: {
       networkMagic: 0,
@@ -127,7 +126,6 @@ export interface NetworkInfo {
   goMiningSupport: boolean;
   ordinalsSupport: boolean;
   thorchainSupport: boolean;
-  mempoolSupport: boolean;
   lightningSupport: boolean;
   // CIP-113 `programmable_logic_base` script hashes. A list so a rollover can overlap;
   // superseded deployments are removed on testnets and retained on mainnet until they
@@ -277,7 +275,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_MAINNET,
       cip113RegistryPolicyIds: CIP113_REGISTRY_MAINNET,
@@ -331,7 +328,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREPROD,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREPROD,
@@ -385,7 +381,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREVIEW,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREVIEW,
@@ -447,7 +442,6 @@ export default {
       // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
       ordinalsSupport: false,
       thorchainSupport: true,
-      mempoolSupport: true,
       lightningSupport: true,
       networkParams: {
         networkMagic: 0xF9BEB4D9  // Bitcoin mainnet magic bytes
@@ -499,7 +493,6 @@ export default {
       goMiningSupport: true,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: true,
       lightningSupport: true,
       networkParams: {
         networkMagic: 0x0709110B  // Bitcoin testnet magic bytes
@@ -551,7 +544,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       networkParams: {
         networkMagic: 0  // Midnight uses Substrate; magic bytes don't apply
@@ -598,7 +590,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       networkParams: {
         networkMagic: 0
@@ -644,7 +635,6 @@ export default {
       goMiningSupport: false,
       ordinalsSupport: false,
       thorchainSupport: false,
-      mempoolSupport: false,
       lightningSupport: false,
       networkParams: {
         networkMagic: 0
@@ -752,12 +742,6 @@ export default {
       return false
     }
     return this.resolveNetwork(chain, network)?.thorchainSupport ?? false
-  },
-  resolveMempoolSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.mempoolSupport ?? false
   },
   resolveLightningSupport(chain: string, network: string): boolean {
     if (!chain || !network) {

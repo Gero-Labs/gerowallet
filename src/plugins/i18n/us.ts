@@ -8022,7 +8022,6 @@ export default {
   // Navigation - Bitcoin integrations
   'navigation.ordinals': 'Ordinals & Runes',
   'navigation.thorchain': 'Thorchain Swap',
-  'navigation.mempool': 'Mempool Explorer',
   'navigation.lightning': 'Lightning & LNURL',
 
   // GoMining integration
@@ -8154,24 +8153,8 @@ export default {
   'thorchain.amount': 'Amount',
   'thorchain.memo': 'Memo (required)',
 
-  // Mempool Explorer
-  'mempool.title': 'Mempool Explorer',
-  'mempool.subtitle': 'Bitcoin network fee rates and block data',
-  'mempool.pendingTxs': 'Pending Txs',
-  'mempool.mempoolSize': 'Mempool Size',
-  'mempool.totalFees': 'Total Fees',
-  'mempool.feeDistribution': 'Fee Rate Distribution',
-  'mempool.feeRateSatVb': 'Fee Rate (sat/vB)',
-  'mempool.recentBlocks': 'Recent Blocks',
-  'mempool.lookupTx': 'Transaction Lookup',
-  'mempool.txidPlaceholder': 'Enter transaction ID',
-  'mempool.status': 'Status',
-  'mempool.confirmed': 'Confirmed',
   'mempool.unconfirmed': 'Unconfirmed',
-  'mempool.blockHeight': 'Block Height',
-  'mempool.fee': 'Fee',
   'mempool.size': 'Size',
-  'mempool.openOnMempool': 'Open on mempool.space',
 
   // Lightning & LNURL
   'lightning.title': 'Lightning & LNURL',
@@ -9608,13 +9591,6 @@ export default {
   'ordinals.inscriptionNumber': 'Inscription #{number}',
   'ordinals.remainingCount': '{count} remaining',
   'ordinals.file': 'File',
-  'mempool.feeNextBlock': 'Next block',
-  'mempool.feeHalfHour': 'Half hour',
-  'mempool.feeHour': 'One hour',
-  'mempool.feeEconomy': 'Economy',
-  'mempool.etaOverHour': '1+ hour',
-  'mempool.txCount': '{count} tx | {count} txs',
-  'mempool.bytesValue': '{value} bytes',
   'mempool.txNotFound': 'Transaction not found',
   'bitcoin.sats': 'sats',
   'lightning.amountRange': 'Min: {min} · Max: {max}',

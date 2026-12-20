@@ -20,13 +20,13 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 ## Summary
 
 - 59 routes: 50 options, 9 sidepanel.
-- By owner: V04 6, V08 11, V09 9, V10 4, V11 29.
-- 53 routes render a view; 6 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 39 of the 53 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
-- 14 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/mempool`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
+- By owner: V04 7, V08 11, V09 8, V10 4, V11 29.
+- 52 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 39 of the 52 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 13 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
-- 39 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
+- 38 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
 
 ## Options page
 
@@ -79,7 +79,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/babylon` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_Babylon staking was removed: redirect to the dashboard (/)._ | - |
 | `/ordinals` | `ordinals` | V09 | auth, `isBitcoinEnabled`, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
 | `/thorchain` | `thorchain` | V10 | auth, `isBitcoinEnabled`, network | unit: `modules/thorchain/ThorchainSwap.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | Quote a BTC to ADA swap on mainnet (no submit). |
-| `/mempool` | `mempool` | V09 | auth, `isBitcoinEnabled`, network | - | Bitcoin wallet: open the Mempool explorer and confirm fee rates, recent blocks and a transaction lookup render. |
+| `/mempool` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Mempool Explorer page was removed: redirect to the dashboard (/)._ | - |
 | `/lightning` | `lightning` | V09 | auth, `isBitcoinEnabled`, network | - | Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment). |
 | `/:pathMatch(.*)*` | `other` | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/navigation-dao-retired.spec.ts`<br>_Catch-all: unknown paths land on the dashboard._ | - |
 

@@ -54,8 +54,8 @@ describe('pageResults', () => {
   it('hides a page whose gate is off', () => {
     const routes = (q: string, can = allGates as (gate: SearchGate) => boolean) =>
       pageResults(q, { t, can }).map(result => result.route);
-    expect(routes('mempool')).toContain('/mempool');
-    expect(routes('mempool', without('mempool'))).not.toContain('/mempool');
+    expect(routes('lnurl')).toContain('/lightning');
+    expect(routes('lnurl', without('lightning'))).not.toContain('/lightning');
     expect(routes('watchlist', without('market'))).toEqual([]);
     expect(routes('proof server', without('midnight'))).toEqual([]);
   });
@@ -200,7 +200,7 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/mempool', '/lightning'];
+  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
     '/swap', '/cashback', '/media-player', '/pool-operator',
@@ -235,9 +235,16 @@ describe('chain isolation', () => {
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',
     ]);
     expect(offeredPages(bitcoinMainnet)).toEqual([
-      '/', '/transactions', '/gomining', '/thorchain', '/mempool', '/lightning', '/blog',
+      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/blog',
       '/copilot-feed', '/nexus',
     ]);
+  });
+
+  it('no longer offers the removed Mempool Explorer page', () => {
+    for (const gates of [bitcoinMainnet, cardanoMainnet]) {
+      expect(offeredPages(gates)).not.toContain('/mempool');
+    }
+    expect(pageResults('mempool', { t, can: canFor(bitcoinMainnet) })).toEqual([]);
   });
 
   it('keeps mainnet-only Cardano pages off testnet', () => {

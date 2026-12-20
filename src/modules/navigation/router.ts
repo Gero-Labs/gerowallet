@@ -44,7 +44,6 @@ const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue
 const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
 const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
-const MempoolExplorer = lazyPage(() => import('@/modules/mempool/MempoolExplorer.vue'));
 const LightningLnurl = lazyPage(() => import('@/modules/lightning/LightningLnurl.vue'));
 const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue');
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
@@ -511,14 +510,10 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The Mempool Explorer page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/mempool',
-    name: 'mempool',
-    component: MempoolExplorer,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   {
     path: '/lightning',
@@ -692,7 +687,6 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       gomining: (c, n) => networks.resolveGoMiningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      mempool: (c, n) => networks.resolveMempoolSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       lightning: (c, n) => networks.resolveLightningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
