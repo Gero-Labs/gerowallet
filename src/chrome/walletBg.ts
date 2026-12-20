@@ -22,6 +22,14 @@ import { fromAxiosSubmit, isRoutedSubmitError, routedSubmitError, submitCardanoT
 import networks from '@/utils/networks';
 import { readCip113Registry } from '@/chrome/cip113Registry';
 import { consumeCip113SignAllowance, hasCip113SignAllowance } from '@/chrome/cip113Allowance';
+import {
+  DROP_CLAIM_EXPIRED_MESSAGE,
+  DROP_CLAIM_SIGN_REFUSAL_MESSAGE,
+  consumeDropClaimSigning,
+  isPreparedDropClaim,
+  peekDropClaimSigning,
+  spendsExactlyVerifiedInputs,
+} from '@/chrome/dropClaimSigning';
 import { getBlockchainDb } from '@/db';
 import {
   Blockchain,
@@ -774,6 +782,16 @@ export class WalletBg {
     // setUtxos keeps the old collateral for an empty set; an empty spendable set has none.
     if (spendable.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
     WalletStore.setUnconfirmedFunds(unconfirmedFundsOf(refused, confirming, since));
+  }
+
+  /**
+   * The spendable UTxOs the proof gate has PROVEN (issue 1515): the ones whose creating
+   * transaction says exactly what was reported. Confirming outputs are left out. For flows that
+   * must not take a server's word for a value (Gero Drops fee inputs).
+   */
+  async provenSpendableUtxos(): Promise<Cardano.Utxo[]> {
+    await this.utxoProofGate.ready();
+    return this.utxoProofGate.partition((WalletStore.state.utxos ?? []) as Cardano.Utxo[]).proven;
   }
 
   /** The proof sources that read only what the wallet already holds. */
@@ -3034,15 +3052,15 @@ export class WalletBg {
    * Cardano JS SDK transaction signing method
    * @param txInput - Either a CBOR hex string or Cardano.Tx object (Cardano JS SDK)
    * @param password - Wallet password for software wallets
-   * @param utxos - UTXOs for reference
-   * @param addresses - Address mappings (key-value pairs of addresses)
+   * @param pageUtxos - UTXOs for reference (a verified Gero Drops claim uses its own)
+   * @param pageAddresses - The key set (a verified Gero Drops claim uses its own)
    * @returns Promise with witness set hex string
    */
   async signTx(
     txInput: string | Cardano.Tx,
     password: string,
-    utxos: Cardano.Utxo[],
-    addresses: Keys,
+    pageUtxos: Cardano.Utxo[],
+    pageAddresses: Keys,
     privateKeyBytes?: Uint8Array, // Optional pre-decrypted private key for PRF wallets
     assertAuthorized?: () => void,
   ): Promise<{ witnesses: string }> {
@@ -3055,6 +3073,29 @@ export class WalletBg {
     } else {
       // Already a Cardano JS SDK transaction object
       transaction = txInput;
+    }
+
+    // A Gero Drops claim DROPS_PREPARE_CLAIM verified (dropClaimSigning.ts): its witnesses are
+    // planned from exactly the verified wallet inputs and key set, never from the UTxOs or keys
+    // the caller sends, and a transaction spending anything else is refused. Read before the
+    // root key is decrypted, used up only once the witness set is built. A claim id prepared
+    // before whose record is gone (used, expired, replaced, lost with the worker) is refused:
+    // it never falls back to the caller's UTxOs.
+    let utxos = pageUtxos;
+    let addresses = pageAddresses;
+    const dropClaim = peekDropClaimSigning(this.id, transaction.id);
+    if (!dropClaim && await isPreparedDropClaim(transaction.id)) {
+      debugLog('Gero Drops: refusing to sign, the claim has no live record');
+      throw new Error(DROP_CLAIM_EXPIRED_MESSAGE);
+    }
+    if (dropClaim) {
+      // OX Agent: Authorization prevented by refusing a verified claim's id unless it spends exactly the verified inputs
+      if (!spendsExactlyVerifiedInputs(dropClaim, transaction)) {
+        debugLog('Gero Drops: refusing to sign, inputs differ from the verified claim');
+        throw new Error(DROP_CLAIM_SIGN_REFUSAL_MESSAGE);
+      }
+      utxos = [...dropClaim.walletInputs];
+      addresses = dropClaim.keys;
     }
 
     // CIP-113 defence in depth. The dApp-facing handlers refuse these before the
@@ -3132,7 +3173,10 @@ export class WalletBg {
       signatures: new Map(signatures), // Create a new Map to ensure it's properly set
     };
     // Serialize witness to CBOR hex
-    return { witnesses: Serialization.TransactionWitnessSet.fromCore(witness).toCbor() };
+    const witnesses = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
+    // The verified claim is used up only now that its witness set exists.
+    if (dropClaim) consumeDropClaimSigning(this.id, transaction.id);
+    return { witnesses };
   }
 
   /**

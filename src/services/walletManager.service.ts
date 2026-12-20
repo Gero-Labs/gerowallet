@@ -85,6 +85,7 @@ import midnightSyncService from '@/services/midnight-sync.service';
 import { midnightPrivateSessionEpoch, prepareMidnightPrivateSession, activateMidnightPrivateSession, clearMidnightPrivateSession } from '@/chains/midnight/midnightPrivateSyncSession';
 // Static for the same reason: the background is one iife (scripts/check-bundle-tdz.mjs).
 import { applyPendingPreviewMove } from '@/chains/midnight/midnightPreviewMoveCleanup';
+import { clearDropClaimSigning } from '@/chrome/dropClaimSigning';
 
 /**
  * Record fields whose only source is the stored wallet record, with its secrets
@@ -1026,6 +1027,9 @@ export class WalletManager {
   // target's just-authenticated session and re-lock it. On a switch we only clear
   // the OUTGOING wallet's caches.
   async logout(clearAllMpcCaches = true, keepMpcSessionOf?: number): Promise<void> {
+    // Logout and every wallet switch (login() logs the outgoing wallet out): no verified Gero
+    // Drops claim survives them. The remembered claim ids stay, so the id is refused, not widened.
+    clearDropClaimSigning();
     await clearMidnightPrivateSession(clearAllMpcCaches ? undefined : this.currentWalletId ?? undefined);
     try {
       // Clear cached MPC root-key bytes and login shares for the logged-out wallet
@@ -1176,6 +1180,8 @@ export class WalletManager {
    * User must unlock with PIN/Pattern/Spending Password + 2FA (not supported for now) to access UI
    */
   async lock(): Promise<void> {
+    // A verified Gero Drops claim is not signable across a lock: the user builds it again.
+    clearDropClaimSigning();
     await clearMidnightPrivateSession();
     try {
       // Clear cached MPC root-key bytes — signing an MPC wallet after a lock

@@ -117,6 +117,10 @@ import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
+import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
+import { registerDropClaimSigning } from '@/chrome/dropClaimSigning';
+import { buildDropClaim } from '@/api/drops-api';
+import { backendSource, historySource } from '@/shared/utils/provenInputs';
 import { fetchLegacyListings } from '@/api/legacy-listings-api';
 import { cip113TransferNeedsOwnKey } from '@/chrome/cip113Guard';
 import { isMarkedToFailCbor, keyAtAddress } from '@/shared/utils/keyCreds';
@@ -2019,6 +2023,26 @@ app.addToOptions(MessageTypes.LEGACY_LISTING_PREPARE_CANCEL, legacyCancelPrepare
   lookup: (ownerPkhs, network) => fetchLegacyListings(ownerPkhs, network),
   build: (buildRequest, network) => nexusTxApi.buildLegacyCancel(buildRequest, network),
   markNexusLent,
+}));
+
+// Gero Drops: claim the GERO (and other project tokens) the wallet's stake earned. The page sends
+// only the project ids. The worker picks proven fee inputs at its own key addresses, has Nexus
+// build, proves every other input from its creating transaction, verifies the CBOR
+// (dropClaimVerify) and registers that exact claim for its one signature (dropClaimSigning):
+// WalletBg.signTx then plans witnesses from the verified inputs and keys only.
+app.addToOptions(MessageTypes.DROPS_PREPARE_CLAIM, dropClaimPrepareHandler({
+  booted,
+  getWallet: () => walletManager.getWallet(),
+  // Cardano only: prepareDropClaim refuses any other chain.
+  getState: () => ({
+    keys: WalletStore.state.keys,
+    collateral: WalletStore.state.collateral as Cardano.Utxo | null,
+  }),
+  build: (buildRequest, network) => buildDropClaim(buildRequest, network),
+  cborSources: (network) => [historySource(WalletStore.state.transactions as unknown[]), backendSource(network)],
+  registerSigning: registerDropClaimSigning,
+  // The tip Gero Sync pushed to this worker, never Nexus's: bounds the claim's validity.
+  tipSlot: (network) => currentDropTipSlot(network, NetworkStore.state.tip, Date.now()),
 }));
 
 // Gero NFT market: list, reprice, cancel, buy and move a legacy listing. The worker chooses every
