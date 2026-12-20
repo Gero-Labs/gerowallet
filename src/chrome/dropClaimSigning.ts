@@ -15,7 +15,8 @@
 //
 // A claim id never falls back to the ordinary signing path while its transaction could still
 // reach the chain. Every prepared id is also remembered, until DROP_CLAIM_TOMBSTONE_TTL_MS after
-// its prepare (well past the claim's own validity of about ten minutes), in
+// its prepare (well past the claim's own validity, which prepare holds to at most
+// DROPS_MAX_TTL_SLOTS = 20 minutes after the worker's chain tip), in
 // chrome.storage.session, which survives a worker restart and which only the extension's own
 // pages and worker can reach (its default access level, TRUSTED_CONTEXTS; this extension never
 // widens it). Writes to it run one after another, and nothing unexpired is evicted: a full list

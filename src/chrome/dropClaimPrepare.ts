@@ -10,6 +10,11 @@
 // verified claim is registered for its one signature (dropClaimSigning.ts): WalletBg.signTx then
 // plans its witnesses from exactly the verified inputs and keys, never from what a page sends.
 //
+// The claim's validity must end soon: after the worker's own chain tip and at most
+// DROPS_MAX_TTL_SLOTS past it, so the one-shot signing record and the remembered claim id
+// (dropClaimSigning.ts, kept 30 minutes) outlive every moment the claim could reach the chain.
+// The tip is the one Gero Sync pushed to this worker (networkStore), never Nexus's word.
+//
 // Software wallets (password, PassKey, Google) and the hardware wallets listed in
 // DROPS_HARDWARE_WALLET_TYPES (empty until each device has signed a real claim). Cardano mainnet
 // and preprod. Errors are fixed words with a closed code: never Nexus's text, and nothing that
@@ -35,6 +40,7 @@ import { carriesSigningCreds, credSet, paymentKeyHash } from '@/shared/utils/key
 import { outputRef, proveOutputs, tokenEntries, type TxCborSource } from '@/shared/utils/provenInputs';
 import { DEFAULT_COINS_PER_UTXO_BYTE } from '@/shared/utils/txIntentGuard';
 import { minUtxoOf } from '@/chrome/nftMarket/minUtxo';
+import { backupPathOpensAtMs } from '@/shared/gerovault/recoveryPackage';
 
 /** Hardware wallet types that may claim. Empty until each device has signed a real claim. */
 export const DROPS_HARDWARE_WALLET_TYPES: readonly string[] = [];
@@ -72,6 +78,36 @@ export const DROPS_MIN_SPENDABLE_LOVELACE = 2_500_000n;
 /** What the fee inputs should cover: the Gero fee cap, the network fee cap and min-UTxO slack. */
 export const DROPS_FEE_INPUT_TARGET_LOVELACE = DROPS_MAX_PROJECT_FEE + DROPS_MAX_NETWORK_FEE + 1_500_000n;
 
+/**
+ * Most slots (one second each) a claim's validity may end after the current tip: 20 minutes.
+ * The remembered claim id (DROP_CLAIM_TOMBSTONE_TTL_MS, 30 minutes) outlives it.
+ */
+export const DROPS_MAX_TTL_SLOTS = 1200;
+/** Oldest a tip may be, read on its network's clock, and still be the current one. */
+export const DROPS_TIP_MAX_AGE_MS = 5 * 60_000;
+/** How far a tip may sit ahead of this device's clock (clock drift) and still count. */
+export const DROPS_TIP_MAX_AHEAD_MS = 2 * 60_000;
+
+const SLOT_CLOCKS: Readonly<Record<string, 'mainnet' | 'preprod'>> = {
+  [Network.MAINNET]: 'mainnet',
+  [Network.PREPROD]: 'preprod',
+};
+
+/**
+ * The slot of the worker's stored chain `tip` when it is the current tip of `network`: a Cardano
+ * tip whose slot, read on that network's clock, lies at most DROPS_TIP_MAX_AGE_MS before `nowMs`
+ * (and at most DROPS_TIP_MAX_AHEAD_MS after it). Null otherwise: no tip, a Bitcoin tip, another
+ * network's tip, or a stale one.
+ */
+export function currentTipSlot(network: string, tip: unknown, nowMs: number): number | null {
+  const clock = Object.prototype.hasOwnProperty.call(SLOT_CLOCKS, network) ? SLOT_CLOCKS[network] : undefined;
+  const slot = Number((tip as { slot?: unknown } | null | undefined)?.slot);
+  if (!clock || !Number.isSafeInteger(slot) || slot < 0 || 'chain' in Object(tip)) return null;
+  const at = backupPathOpensAtMs(clock, slot);
+  if (at === undefined || nowMs - at > DROPS_TIP_MAX_AGE_MS || at - nowMs > DROPS_TIP_MAX_AHEAD_MS) return null;
+  return slot;
+}
+
 export type DropClaimPrepareCode =
   | 'INVALID_REQUEST'
   | 'WALLET_UNSUPPORTED'
@@ -80,6 +116,10 @@ export type DropClaimPrepareCode =
   /** An input of the built claim that no source could prove from its creating transaction. */
   | 'INPUTS_UNPROVEN'
   | 'BUILD_FAILED'
+  /** The worker holds no current chain tip for this network: the claim's validity cannot be bounded. */
+  | 'TIP_UNKNOWN'
+  /** The built claim's validity ends at or before the tip, or more than DROPS_MAX_TTL_SLOTS after it. */
+  | 'QUOTE_TTL'
   | DropsErrorCode
   | DropClaimVerifyCode;
 
@@ -92,12 +132,14 @@ function errorText(code: DropClaimPrepareCode): string {
     case 'WALLET_UNSUPPORTED': return 'Claiming drops is not available for this wallet.';
     case 'NETWORK_UNSUPPORTED': return 'Claiming drops is not available on this network.';
     case 'INSUFFICIENT_FUNDS': return 'Not enough ADA to pay for the claim.';
+    case 'TIP_UNKNOWN': return 'The wallet is still syncing. Try again in a moment.';
     case 'INPUTS_UNPROVEN': return 'The claim could not be checked yet. Try again in a moment.';
     case 'NOTHING_TO_CLAIM': return 'Nothing to claim yet.';
     case 'RATE_LIMITED': return 'Too many requests. Try again in a moment.';
     case 'TREASURY_BUSY':
     case 'INPUT_IN_USE': return 'The claim is busy. Try again in a moment.';
     case 'BUILD_FAILED':
+    case 'QUOTE_TTL':
     case 'TOO_MANY_PROJECTS':
     case 'BAD_INPUT':
     case 'CLAIM_UNKNOWN':
@@ -132,6 +174,8 @@ export interface DropClaimPrepareEnv {
   build: (request: DropClaimRequest, network: string) => Promise<DropClaimBuilt>;
   /** Where the treasury inputs' creating transactions are read from. */
   cborSources: TxCborSource[];
+  /** The worker's current chain tip slot on this network (`currentTipSlot`), or null. */
+  tipSlot: () => number | null;
 }
 
 export interface DropClaimPrepared {
@@ -169,6 +213,14 @@ export async function prepareDropClaim(request: unknown, env: DropClaimPrepareEn
     }, env.network);
   } catch (e) {
     throw new DropClaimPrepareError(e instanceof DropsApiError ? e.code : 'BUILD_FAILED');
+  }
+
+  // The claim must expire soon after it is built: read the tip now, after Nexus answered.
+  const tip = env.tipSlot();
+  if (tip === null || !Number.isSafeInteger(tip)) throw new DropClaimPrepareError('TIP_UNKNOWN');
+  const ttl = built.ttlSlot;
+  if (!Number.isSafeInteger(ttl) || ttl <= tip || ttl > tip + DROPS_MAX_TTL_SLOTS) {
+    throw new DropClaimPrepareError('QUOTE_TTL');
   }
 
   let inputs: Cardano.TxIn[];
@@ -416,6 +468,8 @@ export interface DropClaimHandlerDeps {
   cborSources: (network: string) => TxCborSource[];
   /** Registers the verified claim for its one signature (registerDropClaimSigning); rejects when it cannot. */
   registerSigning: (input: DropClaimSigningInput) => Promise<void>;
+  /** The worker's current chain tip slot on `network` (`currentTipSlot` over networkStore's tip), or null. */
+  tipSlot: (network: string) => number | null;
 }
 
 /**
@@ -443,6 +497,7 @@ export function dropClaimPrepareHandler(deps: DropClaimHandlerDeps) {
         changeAddress: wallet.baseAddress,
         build: deps.build,
         cborSources: deps.cborSources(wallet.network),
+        tipSlot: () => deps.tipSlot(wallet.network),
       });
       // Checked again here: the wallet may have switched while Nexus was building.
       const current = deps.getWallet();

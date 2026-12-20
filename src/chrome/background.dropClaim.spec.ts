@@ -14,6 +14,10 @@ import { DropsApiError, type DropClaimBuilt, type DropClaimRequest } from '@/api
 import { EXTENSION_PAGE_ONLY_METHODS, isOptionsSenderAllowed } from './senderTrust';
 import {
   DROPS_HARDWARE_WALLET_TYPES,
+  DROPS_MAX_TTL_SLOTS,
+  DROPS_TIP_MAX_AGE_MS,
+  DROPS_TIP_MAX_AHEAD_MS,
+  currentTipSlot,
   type DropClaimHandlerDeps,
   type DropClaimHandlerWallet,
   dropClaimPrepareHandler,
@@ -42,6 +46,8 @@ const GERO_POLICY = 'aa'.repeat(28);
 const GERO_NAME = '4745524f';
 const GERO = `${GERO_POLICY}${GERO_NAME}`;
 const TTL = 150_000_000;
+/** The worker's chain tip: ten minutes before the honest claim's validity ends. */
+const TIP = TTL - 600;
 const NETWORK_FEE = 200_000n;
 const CLAIM_FEE = 500_000n;
 
@@ -91,6 +97,8 @@ interface BuildShape {
   extraInputs?: Cardano.TxIn[];
   /** Lovelace those extra inputs add to the treasury's change, so the transaction balances. */
   treasuryExtra?: bigint;
+  /** The claim's validity end (body and quote), TTL unless given. */
+  ttl?: number;
 }
 
 /** Nexus's builder: the honest claim over the fee inputs it was given, or a hostile variant. */
@@ -111,7 +119,7 @@ function nexusBuild(shape: BuildShape = {}) {
         inputs: [txIn(TREASURY_CREATOR.id, 0), ...feeIns, ...(shape.extraInputs ?? [])],
         outputs,
         fee: NETWORK_FEE,
-        validityInterval: { invalidHereafter: Cardano.Slot(TTL) },
+        validityInterval: { invalidHereafter: Cardano.Slot(shape.ttl ?? TTL) },
         requiredExtraSignatures: [Ed25519KeyHashHex(STAKE)],
       },
       witness: { signatures: new Map() },
@@ -125,7 +133,7 @@ function nexusBuild(shape: BuildShape = {}) {
       feeAddress: FEE_ADDRESS,
       tokens: [{ policyId: GERO_POLICY, assetNameHex: GERO_NAME, amount: 1_000n }],
       requiredSigner: STAKE,
-      ttlSlot: TTL,
+      ttlSlot: shape.ttl ?? TTL,
     };
   });
 }
@@ -154,6 +162,7 @@ function setup(overrides: Partial<DropClaimHandlerDeps> = {}, initial: DropClaim
     build: nexusBuild(),
     cborSources: vi.fn(() => [source]),
     registerSigning: vi.fn().mockResolvedValue(undefined),
+    tipSlot: vi.fn(() => TIP),
     ...overrides,
   };
   const handler = dropClaimPrepareHandler(deps);
@@ -396,6 +405,35 @@ describe('the DROPS_PREPARE_CLAIM handler: refusals', () => {
     expect(deps.registerSigning).not.toHaveBeenCalled();
   });
 
+  it('accepts a claim valid until exactly DROPS_MAX_TTL_SLOTS after the tip', async () => {
+    const { run, sendResponse, deps } = setup({ build: nexusBuild({ ttl: TIP + DROPS_MAX_TTL_SLOTS }) });
+    await run();
+    expect(replyData(sendResponse).success).toBe(true);
+    expect(deps.registerSigning).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a claim valid one slot longer than that', async () => {
+    const { run, sendResponse, deps } = setup({ build: nexusBuild({ ttl: TIP + DROPS_MAX_TTL_SLOTS + 1 }) });
+    await run();
+    expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'QUOTE_TTL' });
+    expect(deps.registerSigning).not.toHaveBeenCalled();
+  });
+
+  it.each([TIP, TIP - 1])('refuses a claim whose validity ends at or before the tip (%i)', async (ttl) => {
+    const { run, sendResponse, deps } = setup({ build: nexusBuild({ ttl }) });
+    await run();
+    expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'QUOTE_TTL' });
+    expect(deps.registerSigning).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the worker knows no current tip', async () => {
+    const { run, sendResponse, deps } = setup({ tipSlot: vi.fn(() => null) });
+    await run();
+    expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'TIP_UNKNOWN' });
+    expect(deps.registerSigning).not.toHaveBeenCalled();
+    expect(deps.tipSlot).toHaveBeenCalledWith(Network.MAINNET);
+  });
+
   it('offers no claim it could not register for its one signature', async () => {
     const { run, sendResponse } = setup({ registerSigning: vi.fn().mockRejectedValue(new Error('session storage down')) });
     await run();
@@ -474,6 +512,7 @@ describe('DROPS_PREPARE_CLAIM wiring', () => {
     expect(registration).toContain('buildDropClaim(');
     expect(registration).toContain('backendSource(');
     expect(registration).toContain('registerSigning: registerDropClaimSigning');
+    expect(registration).toContain('currentDropTipSlot(network, NetworkStore.state.tip, Date.now())');
     expect(registration).toContain('walletManager.getWallet()');
     expect(registration).toContain('WalletStore.state.keys');
     expect(registration).not.toContain('request.data');
@@ -489,5 +528,35 @@ describe('DROPS_PREPARE_CLAIM wiring', () => {
     expect(body('async lock(): Promise<void> {')).toContain('clearDropClaimSigning()');
     // login() logs the outgoing wallet out on a switch.
     expect(body('async logout(clearAllMpcCaches = true')).toContain('clearDropClaimSigning()');
+  });
+});
+
+describe('currentTipSlot: the worker\'s own tip, current and of this network', () => {
+  // Mainnet's slot clock: slot 4492800 began at Unix second 1596059091, one slot a second.
+  const NOW = 1_800_000_000_000;
+  const mainnetSlotAt = (ms: number) => 4_492_800 + Math.floor(ms / 1000 - 1_596_059_091);
+
+  it('reads a fresh mainnet tip', () => {
+    const slot = mainnetSlotAt(NOW - 60_000);
+    expect(currentTipSlot(Network.MAINNET, { slot, blockNo: 1 }, NOW)).toBe(slot);
+  });
+
+  it('refuses a tip older than DROPS_TIP_MAX_AGE_MS', () => {
+    expect(currentTipSlot(Network.MAINNET, { slot: mainnetSlotAt(NOW - DROPS_TIP_MAX_AGE_MS - 1000) }, NOW)).toBeNull();
+  });
+
+  it('refuses a tip further ahead of this device\'s clock than DROPS_TIP_MAX_AHEAD_MS', () => {
+    expect(currentTipSlot(Network.MAINNET, { slot: mainnetSlotAt(NOW + DROPS_TIP_MAX_AHEAD_MS + 1000) }, NOW)).toBeNull();
+  });
+
+  it('refuses a tip of another network (preprod slots read on the mainnet clock)', () => {
+    expect(currentTipSlot(Network.PREPROD, { slot: mainnetSlotAt(NOW) }, NOW)).toBeNull();
+  });
+
+  it('refuses no tip, a Bitcoin tip, an unsupported network and a malformed slot', () => {
+    expect(currentTipSlot(Network.MAINNET, null, NOW)).toBeNull();
+    expect(currentTipSlot(Network.MAINNET, { chain: 'BITCOIN', height: 1, slot: mainnetSlotAt(NOW) }, NOW)).toBeNull();
+    expect(currentTipSlot(Network.PREVIEW, { slot: mainnetSlotAt(NOW) }, NOW)).toBeNull();
+    expect(currentTipSlot(Network.MAINNET, { slot: 'soon' }, NOW)).toBeNull();
   });
 });

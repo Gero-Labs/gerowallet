@@ -117,7 +117,7 @@ import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
-import { dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
+import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
 import { registerDropClaimSigning } from '@/chrome/dropClaimSigning';
 import { buildDropClaim } from '@/api/drops-api';
 import { backendSource, historySource } from '@/shared/utils/provenInputs';
@@ -2041,6 +2041,8 @@ app.addToOptions(MessageTypes.DROPS_PREPARE_CLAIM, dropClaimPrepareHandler({
   build: (buildRequest, network) => buildDropClaim(buildRequest, network),
   cborSources: (network) => [historySource(WalletStore.state.transactions as unknown[]), backendSource(network)],
   registerSigning: registerDropClaimSigning,
+  // The tip Gero Sync pushed to this worker, never Nexus's: bounds the claim's validity.
+  tipSlot: (network) => currentDropTipSlot(network, NetworkStore.state.tip, Date.now()),
 }));
 
 // Gero NFT market: list, reprice, cancel, buy and move a legacy listing. The worker chooses every
