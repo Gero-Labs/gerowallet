@@ -83,8 +83,13 @@
             </span>
             <span v-if="addressError" class="btc-field__error">{{ addressError }}</span>
             <!-- Filled from a bitcoin: payment link (BIP-21/321): the link's claim, so the user checks it. -->
+            <span v-else-if="nameResolving" class="t-caption btc-link-note" role="status" data-test="payment-name-resolving">
+              <span>{{ $t('paymentName.resolving', { name: nameResolving }) }}</span>
+            </span>
             <span v-else-if="linkNote" class="t-caption btc-link-note" role="status" data-test="payment-link-note">
-              <span>{{ linkNote.amount ? $t('paymentLink.filled', { amount: linkNote.amount }) : $t('paymentLink.filledAddress') }}</span>
+              <!-- A BIP-353 name: its DNSSEC chain was verified in the wallet -->
+              <span v-if="linkNote.name" data-test="payment-name-paying">{{ $t('paymentName.paying', { name: linkNote.name }) }}</span>
+              <span v-if="linkNote.amount || !linkNote.name">{{ linkNote.amount ? $t('paymentLink.filled', { amount: linkNote.amount }) : $t('paymentLink.filledAddress') }}</span>
               <span v-if="linkNote.label">{{ $t('paymentLink.label', { text: linkNote.label }) }}</span>
               <span v-if="linkNote.message">{{ $t('paymentLink.message', { text: linkNote.message }) }}</span>
               <span v-if="linkNote.lightningSkipped">{{ $t('paymentLink.lightningSkipped') }}</span>
@@ -413,9 +418,13 @@ const addressError = ref('');
 // A bitcoin: link in the field that has not been read yet: it is no address, so Continue stays off
 const linkPending = ref(false);
 const TYPED_LINK_PAUSE_MS = 800;
+// A typed name waits longer: every lookup tells the DNS resolver the name, so half-typed ones should not go out
+const TYPED_NAME_PAUSE_MS = 1500;
 let typedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 // What a pasted or typed bitcoin: link filled in, shown under the address
-const linkNote = ref<{ amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
+const linkNote = ref<{ name?: string; amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
+// The BIP-353 name being looked up, as shown (`₿alice@example.com`); '' when none
+const nameResolving = ref('');
 const amountError = ref('');
 
 // BTC/USD price
@@ -529,8 +538,12 @@ function onAddressInput() {
   validateAddress({ typed: true });
 }
 
-/** A bitcoin: payment link (BIP-21/321) pasted or typed: fills the address and the BTC amount. */
-async function applyPaymentLink(text: string) {
+/**
+ * A bitcoin: payment link (BIP-21/321) pasted or typed: fills the address and the BTC amount.
+ * `text` is what the field held when the read started (a later edit drops the read); `link` the
+ * link itself, which differs for a BIP-353 name (`paidName`), whose record holds the link.
+ */
+async function applyPaymentLink(text: string, link: string = text, paidName?: string) {
   let reader: typeof import('@/shared/utils/bip21');
   try {
     reader = await import('@/shared/utils/bip21');
@@ -544,7 +557,7 @@ async function applyPaymentLink(text: string) {
   const { BIP21_REFUSAL_KEYS, parseBip21 } = reader;
   if (recipientAddress.value !== text) return; // typed on since
   linkPending.value = false;
-  const read = parseBip21(text, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
+  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
   if (!read.ok) {
     addressError.value = t(BIP21_REFUSAL_KEYS[read.refusal]);
     return;
@@ -556,6 +569,7 @@ async function applyPaymentLink(text: string) {
     validateAmount();
   }
   linkNote.value = {
+    ...(paidName ? { name: paidName } : {}),
     ...(payment.amountBtc ? { amount: `${payment.amountBtc} ${ticker.value}` } : {}),
     ...(payment.label ? { label: payment.label } : {}),
     ...(payment.message ? { message: payment.message } : {}),
@@ -565,11 +579,54 @@ async function applyPaymentLink(text: string) {
   validateAddress();
 }
 
+/**
+ * A BIP-353 payment name (`₿alice@example.com`): its DNSSEC chain is verified in the wallet and
+ * its record read as a payment link, which then meets every check a pasted link meets.
+ */
+async function applyPaymentName(text: string) {
+  let resolver: typeof import('@/shared/utils/bip353');
+  try {
+    resolver = await import('@/shared/utils/bip353');
+  } catch {
+    if (recipientAddress.value === text) {
+      linkPending.value = false;
+      addressError.value = t('paymentName.error.network');
+    }
+    return;
+  }
+  const name = resolver.parseBip353Name(text);
+  if (recipientAddress.value !== text) return;
+  if (!name) {
+    linkPending.value = false;
+    addressError.value = t(resolver.BIP353_REFUSAL_KEYS.name);
+    return;
+  }
+  nameResolving.value = name.display;
+  const result = await resolver.resolveBip353(text);
+  if (recipientAddress.value !== text) return; // typed on while it looked up
+  nameResolving.value = '';
+  if (!result.ok) {
+    linkPending.value = false;
+    addressError.value = t(resolver.BIP353_REFUSAL_KEYS[result.refusal]);
+    return;
+  }
+  await applyPaymentLink(text, result.uri, result.name.display);
+}
+
 function validateAddress({ typed = false } = {}) {
   addressError.value = '';
   clearTimeout(typedLinkTimer);
   linkPending.value = false;
+  nameResolving.value = '';
   if (!recipientAddress.value) return;
+  // Same test as isBip353Name (bip353.ts), written out so the resolver stays lazily loaded.
+  if (/^₿?[^\s@:/]+@[^\s@:/]+$/u.test(recipientAddress.value.trim())) {
+    linkPending.value = true;
+    const text = recipientAddress.value;
+    if (typed) typedLinkTimer = setTimeout(() => void applyPaymentName(text), TYPED_NAME_PAUSE_MS);
+    else void applyPaymentName(text);
+    return;
+  }
   // Same test as isBip21Link (BIP21_SCHEME in bip21.ts), written out so the reader stays lazily loaded.
   if (recipientAddress.value.trim().toLowerCase().startsWith('bitcoin:')) {
     linkPending.value = true;
@@ -875,6 +932,7 @@ function closeDialog() {
   recipientAddress.value = '';
   linkNote.value = null;
   linkPending.value = false;
+  nameResolving.value = '';
   clearTimeout(typedLinkTimer);
   amountBtc.value = '';
   password.value = '';
