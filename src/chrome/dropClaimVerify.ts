@@ -4,8 +4,9 @@
 // only the CBOR is read, against the quote and the wallet's own UTxOs.
 //
 // The wallet keeps no list of treasury addresses, so the claim is checked by CONSERVATION of the
-// wallet's own value. Every input is either one of the wallet's UTxOs (at one of its key
-// addresses) or foreign (the treasury). What a claim that passes can do to the wallet:
+// wallet's own value. Every input must be resolved by the caller: either one of the wallet's
+// proven UTxOs (at one of its key addresses) or a hash-proven foreign output (the treasury) that
+// is at no key of the wallet. What a claim that passes can do to the wallet:
 //  - spend some of its own UTxOs, every lovelace of which comes back to one of its own key
 //    addresses except at most the network fee (<= maxNetworkFee) plus Gero's fee
 //    (<= maxProjectFee, paid exactly, once, to the quoted fee address);
@@ -16,15 +17,22 @@
 // collateral, reference inputs or scripts. What the treasury's own value does is not the
 // wallet's business: conservation already bounds what the wallet pays.
 //
-// Caveat for the caller: `walletUtxos` must be the same set the signer resolves inputs against.
-// An input not in it counts as foreign; the signer then has no key for it, so a wallet UTxO
-// smuggled in that way is never signed for and the ledger refuses the transaction.
+// Why every input must be resolved: a vkey witness for key K authorises EVERY input at K, not
+// only the ones the signer looked at. An input the wallet did not list (unsynced, confirming,
+// withheld) but that sits at one of its keys would be spent by the signature the wallet gives
+// for a listed one, and its value could leave as "treasury change". So an unresolved input is
+// refused, and a foreign input at any of the wallet's keys (payment keys or stake key) too.
+// The transaction must also balance exactly against the resolved values (ADA and every token),
+// which catches a resolution that lies about a foreign input's value.
 
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
 import { forEachAsset } from '@/api/nexusInputSelection';
 import type { DropClaimBuilt } from '@/api/drops-api';
 import { checkForbiddenFields, outputNetwork, paysOwnKey, readTransaction, refOf } from '@/chrome/txVerifyCommon';
 
 export type DropClaimVerifyCode =
+  | 'CONTEXT'
   | 'TX_ID'
   | 'QUOTE'
   | 'NETWORK'
@@ -40,7 +48,8 @@ export type DropClaimVerifyCode =
   | 'FEE_OUTPUT'
   | 'WALLET_TOKENS'
   | 'TOKENS'
-  | 'ADA';
+  | 'ADA'
+  | 'BALANCE';
 
 export class DropClaimVerifyError extends Error {
   constructor(readonly code: DropClaimVerifyCode, detail: string) {
@@ -62,9 +71,28 @@ export interface WalletUtxoValue {
   assets: ReadonlyMap<string, bigint>;
 }
 
+/** A foreign output the claim spends, read from its hash-proven creating transaction. */
+export interface ResolvedOutput extends WalletUtxoValue {
+  hasDatum: boolean;
+  hasScriptRef: boolean;
+}
+
+/**
+ * Everything the verifier compares the transaction against. Keys of `walletUtxos` and
+ * `foreignInputs` are `txHash#index` (64 hex, case-insensitive, index without leading zeros).
+ *
+ * The CALLER (W4) must fill the two maps from proven data only:
+ *  - `walletUtxos`: only outputs the UTxO proof gate has proven (`partition`, provenInputs.ts),
+ *    never `walletStore.utxos` as such (it holds reports still being confirmed);
+ *  - `foreignInputs`: only outputs read from a creating transaction whose CBOR hashes to the
+ *    output's tx id (the gero-backend CBOR client, as provenInputs.ts does).
+ * Every input of the transaction must be in exactly one of them.
+ */
 export interface DropClaimVerifyContext {
-  /** The wallet's spendable UTxOs by `txHash#index` (lowercase): the set the signer resolves inputs against. */
+  /** The wallet's proven spendable UTxOs by `txHash#index`. */
   walletUtxos: ReadonlyMap<string, WalletUtxoValue>;
+  /** Every other input (the treasury's), hash-proven, by `txHash#index`. */
+  foreignInputs: ReadonlyMap<string, ResolvedOutput>;
   /** Bech32 of the wallet's own key-payment addresses. */
   walletAddresses: ReadonlySet<string>;
   /** The wallet's own payment key hashes. */
@@ -93,6 +121,8 @@ export interface DropClaimSummary {
 
 const HEX56 = /^[0-9a-f]{56}$/;
 const ASSET_NAME = /^(?:[0-9a-f]{2}){0,32}$/;
+const UNIT = /^[0-9a-f]{56}(?:[0-9a-f]{2}){0,32}$/;
+const REF = /^[0-9a-f]{64}#(?:0|[1-9][0-9]{0,9})$/;
 
 const add = (map: Map<string, bigint>, unit: string, quantity: bigint) => map.set(unit, (map.get(unit) ?? 0n) + quantity);
 
@@ -102,8 +132,12 @@ const add = (map: Map<string, bigint>, unit: string, quantity: bigint) => map.se
  * own bytes, and the quote's `txHash`.
  */
 export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVerifyContext): DropClaimSummary {
+  const wallet = readContext(ctx);
   const { serialized, tx, txId: computedId } = readTransaction(txCbor, txId, refuse);
   if (String(ctx.quoted?.txHash ?? '').toLowerCase() !== computedId) refuse('TX_ID', 'the id differs from the quoted tx hash');
+  // The SDK keeps the LAST of a repeated map key (a second fee or TTL) where the bytes say both.
+  checkNoRepeatedKeys(serialized.body().toCbor(), 'body');
+  checkNoRepeatedKeys(serialized.witnessSet().toCbor(), 'witness set');
   const body = tx.body;
   const quoted = ctx.quoted;
 
@@ -113,12 +147,12 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   const feeAddress = String(quoted.feeAddress ?? '');
   const feeNetwork = outputNetwork(feeAddress);
   if (feeNetwork === null) refuse('QUOTE', 'the fee address cannot be read');
-  if (ctx.walletAddresses.has(feeAddress) || paysOwnKey(feeAddress, ctx.walletPaymentKeyHashes)) {
+  if (wallet.addresses.has(feeAddress) || paysOwnKey(feeAddress, wallet.paymentKeys)) {
     refuse('QUOTE', "the fee address is the wallet's own");
   }
 
   // Network: the fee address and any body network id are the wallet's network.
-  const walletNetworks = new Set([...ctx.walletAddresses].map(outputNetwork));
+  const walletNetworks = new Set([...wallet.addresses].map(outputNetwork));
   if (walletNetworks.size !== 1 || walletNetworks.has(null)) refuse('NETWORK', 'the wallet addresses are not of one network');
   const network = [...walletNetworks][0];
   if (feeNetwork !== network) refuse('NETWORK', 'the fee address is of another network');
@@ -151,29 +185,42 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   }
 
   // Required signers: exactly the wallet's stake key, which the quote names too.
-  const stake = String(ctx.stakeKeyHash ?? '').toLowerCase();
-  if (!HEX56.test(stake) || String(quoted.requiredSigner ?? '').toLowerCase() !== stake) {
+  const stake = wallet.stake;
+  if (String(quoted.requiredSigner ?? '').toLowerCase() !== stake) {
     refuse('SIGNERS', 'the quoted required signer is not the wallet stake key');
   }
   const signers = (body.requiredExtraSignatures ?? []).map((s) => String(s).toLowerCase());
   if (signers.length !== 1 || signers[0] !== stake) refuse('SIGNERS', 'must require exactly the wallet stake key');
 
-  // Inputs: the wallet's own at its key addresses, and foreign ones (the treasury).
+  // Inputs: every one resolved, either the wallet's own at its key addresses or foreign (the
+  // treasury) at none of the wallet's keys.
   const inputRefs = body.inputs.map((input) => refOf(input).toLowerCase());
   if (new Set(inputRefs).size !== inputRefs.length) refuse('INPUTS', 'repeats an input');
   let walletIn = 0n;
   const walletTokensIn = new Map<string, bigint>();
+  let totalIn = 0n;
+  const tokensIn = new Map<string, bigint>();
   let walletInputs = 0;
-  // OX Agent: Authorization prevented by ownership check - a wallet input must sit at one of the wallet's key addresses
   for (const ref of inputRefs) {
-    const own = ctx.walletUtxos.get(ref);
-    if (!own) continue;
-    if (!ctx.walletAddresses.has(own.address) || !paysOwnKey(own.address, ctx.walletPaymentKeyHashes)) {
-      refuse('INPUTS', `${ref} is not at a key address of the wallet`);
+    const own = wallet.utxos.get(ref);
+    const foreign = wallet.foreign.get(ref);
+    if (own && foreign) refuse('INPUTS', `${ref} is resolved both as the wallet's and as foreign`);
+    if (own) {
+      // OX Agent: Authorization prevented by ownership check - a wallet input must sit at one of the wallet's key addresses
+      if (!wallet.addresses.has(own.address) || !paysOwnKey(own.address, wallet.paymentKeys)) {
+        refuse('INPUTS', `${ref} is not at a key address of the wallet`);
+      }
+      walletInputs++;
+      walletIn += own.lovelace;
+      for (const [unit, quantity] of own.assets) add(walletTokensIn, unit, quantity);
+    } else if (foreign) {
+      checkForeignAddress(ref, foreign.address, wallet, network);
+    } else {
+      refuse('INPUTS', `${ref} is not resolved`);
     }
-    walletInputs++;
-    walletIn += own.lovelace;
-    for (const [unit, quantity] of own.assets) add(walletTokensIn, unit.toLowerCase(), quantity);
+    const value = (own ?? foreign)!;
+    totalIn += value.lovelace;
+    for (const [unit, quantity] of value.assets) add(tokensIn, unit, quantity);
   }
   if (walletInputs === 0) refuse('INPUTS', 'spends none of the wallet UTxOs');
   if (walletInputs === inputRefs.length) refuse('INPUTS', 'spends no treasury UTxO');
@@ -186,10 +233,14 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   let walletBack = 0n;
   const walletTokensBack = new Map<string, bigint>();
   let feeOutputs = 0;
+  let totalOut = body.fee;
+  const tokensOut = new Map<string, bigint>();
   for (const output of body.outputs) {
     const address = String(output.address);
+    totalOut += output.value.coins;
+    forEachAsset(output, (unit, quantity) => add(tokensOut, unit.toLowerCase(), quantity));
     // OX Agent: Authorization prevented by ownership check - only outputs at the wallet's own key addresses count as returned
-    if (ctx.walletAddresses.has(address) && paysOwnKey(address, ctx.walletPaymentKeyHashes)) {
+    if (wallet.addresses.has(address) && paysOwnKey(address, wallet.paymentKeys)) {
       if (output.datum !== undefined || output.datumHash !== undefined || output.scriptReference !== undefined) {
         refuse('OUTPUTS', 'an output to the wallet carries a datum or a reference script');
       }
@@ -228,6 +279,14 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   const walletLovelaceOut = walletIn - walletBack;
   if (walletLovelaceOut > body.fee + claimFee) refuse('ADA', 'the wallet pays more than the fees');
 
+  // Balance: inputs equal outputs plus fee exactly, in ADA and in every token (nothing is minted),
+  // so the resolved values cannot be lies the ledger would contradict.
+  if (totalIn !== totalOut) refuse('BALANCE', 'ADA in and out do not balance against the resolved inputs');
+  const units = new Set([...tokensIn.keys(), ...tokensOut.keys()]);
+  for (const unit of units) {
+    if ((tokensIn.get(unit) ?? 0n) !== (tokensOut.get(unit) ?? 0n)) refuse('BALANCE', `${unit} in and out do not balance`);
+  }
+
   const tokensReceived = [...walletTokensBack.keys()]
     .filter((unit) => gained(unit) > 0n)
     .sort()
@@ -261,4 +320,111 @@ function quotedTokens(tokens: DropClaimBuilt['tokens'] | undefined): Map<string,
     owed.set(unit, token.amount);
   }
   return owed;
+}
+
+interface WalletContext {
+  utxos: Map<string, WalletUtxoValue>;
+  foreign: Map<string, ResolvedOutput>;
+  addresses: ReadonlySet<string>;
+  paymentKeys: Set<string>;
+  stake: string;
+}
+
+/** The context, validated and with every ref, key hash and unit lowercased; anything malformed is CONTEXT. */
+function readContext(ctx: DropClaimVerifyContext): WalletContext {
+  if (!ctx || typeof ctx !== 'object') refuse('CONTEXT', 'no context');
+  const stake = String(ctx.stakeKeyHash ?? '').toLowerCase();
+  if (!HEX56.test(stake)) refuse('CONTEXT', 'the stake key hash is malformed');
+  if (!(ctx.walletPaymentKeyHashes instanceof Set) || !(ctx.walletAddresses instanceof Set)) refuse('CONTEXT', 'the wallet keys or addresses are missing');
+  const paymentKeys = new Set<string>();
+  for (const key of ctx.walletPaymentKeyHashes) {
+    const hash = String(key).toLowerCase();
+    if (!HEX56.test(hash)) refuse('CONTEXT', 'a payment key hash is malformed');
+    paymentKeys.add(hash);
+  }
+  for (const address of ctx.walletAddresses) {
+    if (typeof address !== 'string' || address.length === 0) refuse('CONTEXT', 'a wallet address is malformed');
+  }
+  for (const cap of [ctx.maxNetworkFee, ctx.maxProjectFee]) {
+    if (typeof cap !== 'bigint' || cap < 0n) refuse('CONTEXT', 'a fee cap is malformed');
+  }
+  const utxos = readOutputs(ctx.walletUtxos, false) as Map<string, WalletUtxoValue>;
+  const foreign = readOutputs(ctx.foreignInputs, true) as Map<string, ResolvedOutput>;
+  return { utxos, foreign, addresses: ctx.walletAddresses, paymentKeys, stake };
+}
+
+function readOutputs(
+  source: ReadonlyMap<string, WalletUtxoValue | ResolvedOutput> | undefined,
+  resolved: boolean,
+): Map<string, WalletUtxoValue | ResolvedOutput> {
+  if (!(source instanceof Map)) refuse('CONTEXT', 'a UTxO map is missing');
+  const out = new Map<string, WalletUtxoValue | ResolvedOutput>();
+  for (const [key, value] of source) {
+    const ref = String(key).toLowerCase();
+    if (!REF.test(ref)) refuse('CONTEXT', `${String(key)} is not a txHash#index`);
+    if (out.has(ref)) refuse('CONTEXT', `${ref} is listed twice`);
+    if (!value || typeof value.address !== 'string' || value.address.length === 0) refuse('CONTEXT', `${ref} has no address`);
+    if (typeof value.lovelace !== 'bigint' || value.lovelace < 0n) refuse('CONTEXT', `${ref} has a malformed lovelace amount`);
+    if (!(value.assets instanceof Map)) refuse('CONTEXT', `${ref} has no asset map`);
+    const assets = new Map<string, bigint>();
+    for (const [unitKey, quantity] of value.assets) {
+      const unit = String(unitKey).toLowerCase();
+      if (!UNIT.test(unit) || typeof quantity !== 'bigint' || quantity <= 0n || assets.has(unit)) {
+        refuse('CONTEXT', `${ref} has a malformed asset`);
+      }
+      assets.set(unit, quantity);
+    }
+    if (resolved) {
+      const r = value as ResolvedOutput;
+      if (typeof r.hasDatum !== 'boolean' || typeof r.hasScriptRef !== 'boolean') refuse('CONTEXT', `${ref} is not a resolved output`);
+      out.set(ref, { address: value.address, lovelace: value.lovelace, assets, hasDatum: r.hasDatum, hasScriptRef: r.hasScriptRef });
+    } else {
+      out.set(ref, { address: value.address, lovelace: value.lovelace, assets });
+    }
+  }
+  return out;
+}
+
+/**
+ * A foreign input must be on the wallet's network, have a payment credential (no Byron or
+ * reward address), and be at none of the wallet's keys, payment or stake, whatever its stake part:
+ * the signature the wallet gives would authorise it too.
+ */
+function checkForeignAddress(ref: string, address: string, wallet: WalletContext, network: Cardano.NetworkId | null): void {
+  let parsed: Cardano.Address;
+  try {
+    parsed = Cardano.Address.fromString(address)!;
+  } catch {
+    return refuse('INPUTS', `${ref} has an unreadable address`);
+  }
+  if (!parsed || parsed.asByron()) refuse('INPUTS', `${ref} is a bootstrap address`);
+  if (parsed.getNetworkId() !== network) refuse('INPUTS', `${ref} is of another network`);
+  const credential = (parsed.asBase() ?? parsed.asEnterprise() ?? parsed.asPointer())?.getPaymentCredential();
+  if (!credential) refuse('INPUTS', `${ref} has no payment credential`);
+  const hash = String(credential.hash).toLowerCase();
+  // OX Agent: Authorization prevented by ownership check - a foreign input is never at one of the wallet's own keys
+  if (
+    wallet.addresses.has(address)
+    || (credential.type === Cardano.CredentialType.KeyHash && (wallet.paymentKeys.has(hash) || hash === wallet.stake))
+  ) {
+    refuse('INPUTS', `${ref} is at one of the wallet's keys but not one of its listed UTxOs`);
+  }
+}
+
+/** Refuse a top-level CBOR map (body, witness set) that repeats a key. */
+function checkNoRepeatedKeys(cbor: string, what: string): void {
+  const seen = new Set<string>();
+  try {
+    const reader = new Serialization.CborReader(HexBlob(cbor));
+    reader.readStartMap();
+    while (reader.peekState() !== Serialization.CborReaderState.EndMap) {
+      const key = reader.readInt().toString();
+      if (seen.has(key)) refuse('TX_ID', `the ${what} repeats key ${key}`);
+      seen.add(key);
+      reader.skipValue();
+    }
+  } catch (e) {
+    if (e instanceof DropClaimVerifyError) throw e;
+    refuse('TX_ID', `the ${what} cannot be read`);
+  }
 }

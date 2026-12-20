@@ -9,6 +9,7 @@ import {
   DropClaimVerifyError,
   type DropClaimVerifyCode,
   type DropClaimVerifyContext,
+  type ResolvedOutput,
   type WalletUtxoValue,
   verifyDropClaim,
 } from './dropClaimVerify';
@@ -105,6 +106,16 @@ function claimTx(edit: (tx: Cardano.Tx) => void = () => undefined): { cbor: stri
   return { cbor: serialized.toCbor(), id: serialized.getId() };
 }
 
+const resolved = (address: string, lovelace: bigint, assets: Record<string, bigint> = {}): ResolvedOutput => ({
+  address,
+  lovelace,
+  assets: new Map(Object.entries(assets)),
+  hasDatum: false,
+  hasScriptRef: false,
+});
+const EXTRA_FOREIGN = 'ef'.repeat(32);
+const TREASURY_UTXO = resolved(TREASURY, 10_000_000n, { [GERO]: 50_000n });
+
 const walletUtxo = (address: string, lovelace: bigint, assets: Record<string, bigint> = {}): WalletUtxoValue => ({
   address,
   lovelace,
@@ -131,6 +142,10 @@ function context(txHash: string, overrides: Partial<DropClaimVerifyContext> = {}
     walletUtxos: new Map([
       [`${WALLET_TX}#1`, walletUtxo(RECEIVE, 5_000_000n, { [OWN_TOKEN]: 10n })],
       [`${WALLET_TX_2}#0`, walletUtxo(CHANGE, 3_000_000n)],
+    ]),
+    foreignInputs: new Map([
+      [`${TREASURY_TX}#0`, TREASURY_UTXO],
+      [`${EXTRA_FOREIGN}#3`, resolved(TREASURY, 1_000_000n)],
     ]),
     walletAddresses: new Set([RECEIVE, CHANGE]),
     walletPaymentKeyHashes: new Set([PAY_A, PAY_B]),
@@ -398,7 +413,10 @@ describe('verifyDropClaim: inputs', () => {
   });
 
   it('counts a foreign input as the treasury: a second foreign input is fine', () => {
-    const tx = claimTx((t) => { t.body.inputs.push(txIn('ef'.repeat(32), 3)); });
+    const tx = claimTx((t) => {
+      t.body.inputs.push(txIn(EXTRA_FOREIGN, 3));
+      t.body.outputs[3] = out(TREASURY, 11_000_000n, { [GERO]: 49_000n });
+    });
     expect(verify(tx).walletLovelaceOut).toBe(NETWORK_FEE + CLAIM_FEE);
   });
 });
@@ -530,5 +548,108 @@ describe('verifyDropClaim: conservation of the wallet', () => {
       t.body.outputs.push(out(STRANGER, 1_000_000n));
     });
     expect(verify(tx).walletLovelaceOut).toBe(NETWORK_FEE + CLAIM_FEE);
+  });
+});
+
+describe('verifyDropClaim: every input resolved (fix round 1)', () => {
+  // Y: a UTxO at the wallet's own key K that the wallet did not list (unsynced, confirming,
+  // withheld). The signature for the listed X at K authorises Y too, so Y must never pass as treasury.
+  const Y = 'd1'.repeat(32);
+  const drain = (edit: (tx: Cardano.Tx) => void = () => undefined) => claimTx((t) => {
+    t.body.inputs.push(txIn(Y, 0));
+    t.body.outputs[3] = out(TREASURY, 30_000_000n, { [GERO]: 49_000n });
+    edit(t);
+  });
+  const foreignWith = (entries: [string, ResolvedOutput][]) => new Map([
+    [`${TREASURY_TX}#0`, TREASURY_UTXO],
+    ...entries,
+  ]);
+
+  it('refuses the drain: an unlisted wallet UTxO spent as treasury', () => {
+    // Unresolved.
+    refusedBy('INPUTS', () => verify(drain()));
+    // Resolved as foreign, at a wallet address.
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(RECEIVE, 20_000_000n)]]) }));
+    // Resolved as foreign, at a wallet payment key under another stake part.
+    refusedBy('INPUTS', () => verify(drain(), {
+      foreignInputs: foreignWith([[`${Y}#0`, resolved(baseAddress(MAINNET, PAY_A, '88'.repeat(28)), 20_000_000n)]]),
+    }));
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(enterprise(MAINNET, PAY_B), 20_000_000n)]]) }));
+  });
+
+  it('refuses a foreign input at the wallet stake key hash', () => {
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(enterprise(MAINNET, STAKE), 20_000_000n)]]) }));
+  });
+
+  it('refuses a foreign input that is bootstrap, unreadable or of another network', () => {
+    const byron = 'Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi';
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(byron, 20_000_000n)]]) }));
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved('addr1nonsense', 20_000_000n)]]) }));
+    refusedBy('INPUTS', () => verify(drain(), {
+      foreignInputs: foreignWith([[`${Y}#0`, resolved(enterprise(TESTNET, 'ee'.repeat(28)), 20_000_000n)]]),
+    }));
+  });
+
+  it('accepts a second foreign input at a stranger key once resolved and balanced', () => {
+    const tx = drain();
+    expect(verify(tx, { foreignInputs: foreignWith([[`${Y}#0`, resolved(STRANGER, 20_000_000n)]]) }).walletLovelaceOut)
+      .toBe(NETWORK_FEE + CLAIM_FEE);
+  });
+
+  it('refuses a ref resolved both as the wallet UTxO and as foreign', () => {
+    refusedBy('INPUTS', () => verify(claimTx(), { foreignInputs: foreignWith([[`${WALLET_TX}#1`, resolved(STRANGER, 5_000_000n)]]) }));
+  });
+
+  it('refuses a transaction that does not balance against the resolved inputs', () => {
+    refusedBy('BALANCE', () => verify(claimTx(), { foreignInputs: foreignWith([[`${TREASURY_TX}#0`, resolved(TREASURY, 11_000_000n, { [GERO]: 50_000n })]]) }));
+    refusedBy('BALANCE', () => verify(claimTx(), { foreignInputs: foreignWith([[`${TREASURY_TX}#0`, resolved(TREASURY, 10_000_000n, { [GERO]: 60_000n })]]) }));
+    refusedBy('BALANCE', () => verify(claimTx(), {
+      foreignInputs: foreignWith([[`${TREASURY_TX}#0`, resolved(TREASURY, 10_000_000n, { [GERO]: 50_000n, [OTHER_TOKEN]: 1n })]]),
+    }));
+  });
+
+  it('refuses a malformed context', () => {
+    const tx = claimTx();
+    refusedBy('CONTEXT', () => verify(tx, { foreignInputs: foreignWith([['cd#1', resolved(STRANGER, 1n)]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { foreignInputs: foreignWith([[`${Y}#01`, resolved(STRANGER, 1n)]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { foreignInputs: foreignWith([[`${Y}#-1`, resolved(STRANGER, 1n)]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { foreignInputs: foreignWith([[`${TREASURY_TX.toUpperCase()}#0`, TREASURY_UTXO]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { foreignInputs: foreignWith([[`${Y}#0`, { ...resolved(STRANGER, 1n), hasDatum: undefined as unknown as boolean }]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletUtxos: new Map([[`${WALLET_TX}#1`, walletUtxo(RECEIVE, -1n)]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletUtxos: new Map([[`${WALLET_TX}#1`, walletUtxo(RECEIVE, 1n, { zz: 1n })]]) }));
+    refusedBy('CONTEXT', () => verify(tx, { stakeKeyHash: 'abc' }));
+    refusedBy('CONTEXT', () => verify(tx, { walletPaymentKeyHashes: new Set(['nothex']) }));
+  });
+
+  it('accepts context refs in upper case', () => {
+    const tx = claimTx();
+    expect(verify(tx, {
+      walletUtxos: new Map([[`${WALLET_TX.toUpperCase()}#1`, walletUtxo(RECEIVE, 5_000_000n, { [OWN_TOKEN]: 10n })]]),
+      foreignInputs: new Map([[`${TREASURY_TX.toUpperCase()}#0`, TREASURY_UTXO]]),
+    }).txId).toBe(tx.id);
+  });
+});
+
+describe('verifyDropClaim: repeated body keys', () => {
+  // The SDK keeps the last of a repeated key; the ledger would read the bytes otherwise. Append a
+  // second entry for `key` to the honest body and bump the map's entry count.
+  function withRepeatedKey(entryHex: string): { cbor: string; id: string } {
+    const honest = claimTx();
+    const bodyHex = Serialization.Transaction.fromCbor(HexBlob(honest.cbor)).body().toCbor();
+    const count = parseInt(bodyHex.slice(0, 2), 16);
+    expect(count).toBeGreaterThanOrEqual(0xa0);
+    expect(count).toBeLessThan(0xb7);
+    const altered = `${(count + 1).toString(16)}${bodyHex.slice(2)}${entryHex}`;
+    const cbor = honest.cbor.replace(bodyHex, altered);
+    // Hashed over the altered bytes, so only the repeated key can refuse it.
+    return { cbor, id: Serialization.Transaction.fromCbor(HexBlob(cbor)).getId() };
+  }
+
+  it('refuses a second fee (key 2)', () => {
+    refusedBy('TX_ID', () => verify(withRepeatedKey('021a000f4240')));
+  });
+
+  it('refuses a second TTL (key 3)', () => {
+    refusedBy('TX_ID', () => verify(withRepeatedKey('03190001')));
   });
 });
