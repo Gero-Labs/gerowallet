@@ -418,6 +418,8 @@ const addressError = ref('');
 // A bitcoin: link in the field that has not been read yet: it is no address, so Continue stays off
 const linkPending = ref(false);
 const TYPED_LINK_PAUSE_MS = 800;
+// A typed name waits longer: every lookup tells the DNS resolver the name, so half-typed ones should not go out
+const TYPED_NAME_PAUSE_MS = 1500;
 let typedLinkTimer: ReturnType<typeof setTimeout> | undefined;
 // What a pasted or typed bitcoin: link filled in, shown under the address
 const linkNote = ref<{ name?: string; amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
@@ -621,7 +623,7 @@ function validateAddress({ typed = false } = {}) {
   if (/^₿?[^\s@:/]+@[^\s@:/]+$/u.test(recipientAddress.value.trim())) {
     linkPending.value = true;
     const text = recipientAddress.value;
-    if (typed) typedLinkTimer = setTimeout(() => void applyPaymentName(text), TYPED_LINK_PAUSE_MS);
+    if (typed) typedLinkTimer = setTimeout(() => void applyPaymentName(text), TYPED_NAME_PAUSE_MS);
     else void applyPaymentName(text);
     return;
   }

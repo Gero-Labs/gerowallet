@@ -483,6 +483,8 @@ describe('BitcoinSendDialog BIP-353 payment names', () => {
     await amountInput().setValue('0.001');
     await addressInput().setValue(name);
     vi.advanceTimersByTime(800);
+    expect(resolveBip353).not.toHaveBeenCalled(); // a typed name waits longer than a link
+    vi.advanceTimersByTime(700);
     await import('@/shared/utils/bip353');
     await import('@/shared/utils/bip21');
     for (let i = 0; i < 4; i++) await settle();

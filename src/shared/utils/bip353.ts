@@ -22,7 +22,8 @@ export const BIP353_RESOLVERS: readonly string[] = ['https://cloudflare-dns.com/
 export const BIP353_QUERY_TIMEOUT_MS = 10_000;
 /** A whole lookup (root to leaf, every query) gives up after this long. */
 export const BIP353_LOOKUP_TIMEOUT_MS = 30_000;
-const MAX_QUERIES = 40;
+/** Root to leaf is about two queries per label; past this a name is refused as unverifiable. */
+const MAX_QUERIES = 64;
 const MAX_RECORD_LENGTH = 4096;
 
 export type Bip353Refusal = 'name' | 'notFound' | 'unverified' | 'noPayment' | 'manyPayments' | 'network';
@@ -66,13 +67,15 @@ export function parseBip353Name(text: string): Bip353Name | null {
 }
 
 class NetworkError extends Error {}
+/** The name needs more queries than a lookup may make: retrying would not help. */
+class QueryBudgetError extends Error {}
 
 /** One response per (name, type) for the whole lookup, over DoH POST, with a per-query timeout. */
 export function cachingDohResolver(endpoints: readonly string[], fetchImpl: typeof fetch = fetch): Resolver {
   const cache = new Map<string, Promise<ResolvedResponse>>();
   let queries = 0;
   async function ask(qname: string, qtype: number): Promise<ResolvedResponse> {
-    if (++queries > MAX_QUERIES) throw new NetworkError('too many queries');
+    if (++queries > MAX_QUERIES) throw new QueryBudgetError('too many queries');
     const body = encodeQuery({ qname, qtype, doBit: true, cdBit: true });
     let lastError: unknown;
     for (const endpoint of endpoints) {

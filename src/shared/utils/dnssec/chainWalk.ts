@@ -165,6 +165,7 @@ async function anchoredKeys(zone: string, keys: RR[], ds: readonly { keyTag: num
     const alg = parseDNSKEY(key).algorithm;
     for (const entry of ds) {
       if (entry.keyTag !== tag || entry.algorithm !== alg) continue;
+      if (entry.digestType === 1) continue; // SHA-1 DS proves nothing (RFC 8624: MUST NOT validate)
       let digest: Uint8Array;
       try {
         digest = await dsDigest(entry.digestType, encodeName(zone), key.rdata);

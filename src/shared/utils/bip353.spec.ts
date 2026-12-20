@@ -111,6 +111,13 @@ describe('resolveBip353 over a recorded DNSSEC chain', () => {
     expect(await resolveBip353('matt@mattcorallo.com', { resolver: down, at: AT })).toEqual({ ok: false, refusal: 'network' });
   });
 
+  it('refuses a name that needs more queries than a lookup may make, as unverified', async () => {
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(b64(chain.responses[0].wire), { status: 200 }));
+    const resolver = cachingDohResolver(['https://a.example'], fetchImpl);
+    const deep = `${Array.from({ length: 70 }, () => `a`).join('.')}@example.com`;
+    expect(await resolveBip353(deep, { resolver, at: AT })).toEqual({ ok: false, refusal: 'unverified' });
+  });
+
   it('refuses a malformed name without a lookup', async () => {
     const resolver = { query: vi.fn() };
     expect(await resolveBip353('matt@localhost', { resolver })).toEqual({ ok: false, refusal: 'name' });
