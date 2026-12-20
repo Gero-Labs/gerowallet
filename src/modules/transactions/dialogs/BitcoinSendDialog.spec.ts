@@ -381,3 +381,81 @@ describe('BitcoinSendDialog Ledger transport', () => {
     expect(transportSwitch().exists()).toBe(false);
   });
 });
+
+describe('BitcoinSendDialog bitcoin: payment links (BIP-21/321)', () => {
+  const addressInput = () => wrapper.find<HTMLInputElement>('input.g-mono');
+  const amountInput = () => wrapper.find<HTMLInputElement>('input.btc-input__control--amount');
+  const note = () => wrapper.find('[data-test="payment-link-note"]');
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function typeLink(link: string) {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await addressInput().setValue(link);
+    vi.advanceTimersByTime(800); // a typed link is read once typing pauses
+    // The dialog loads the link reader on demand: let that import land.
+    await import('@/shared/utils/bip21');
+    await settle();
+    await settle();
+  }
+
+  it('fills the address and the amount, and says they came from a link', async () => {
+    await typeLink('bitcoin:bc1qmerchant?amount=0.0015&label=Coffee%20Shop&lightning=lnbc1dummy&pj=x');
+    expect(addressInput().element.value).toBe('bc1qmerchant');
+    expect(amountInput().element.value).toBe('0.0015');
+    expect(note().exists()).toBe(true);
+    expect(note().text()).toContain('paymentLink.filled');
+    expect(note().text()).toContain('paymentLink.label');
+    expect(note().text()).toContain('paymentLink.lightningSkipped');
+    expect(note().text()).toContain('paymentLink.ignored');
+    expect(wrapper.text()).not.toContain('send.invalidAddress');
+  });
+
+  it('refuses a link with a requirement Gero does not know, and fills nothing', async () => {
+    await typeLink('bitcoin:bc1qmerchant?amount=1&req-unknown=1');
+    expect(wrapper.text()).toContain('paymentLink.error.required');
+    expect(amountInput().element.value).toBe('');
+    expect(note().exists()).toBe(false);
+  });
+
+  it('refuses a Lightning-only link', async () => {
+    await typeLink('bitcoin:?lightning=lnbc1dummy');
+    expect(wrapper.text()).toContain('paymentLink.error.lightningOnly');
+  });
+
+  it('waits for typing to pause before reading a link typed by hand', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await amountInput().setValue('0.001');
+    await addressInput().setValue('bitcoin:bc1qmerchant');
+    await settle();
+    expect(addressInput().element.value).toBe('bitcoin:bc1qmerchant');
+    // A link not read yet is no address: Continue stays off even with an amount.
+    expect(button('common.continue').attributes('disabled')).toBeDefined();
+    vi.advanceTimersByTime(800);
+    await import('@/shared/utils/bip21');
+    await settle();
+    await settle();
+    expect(addressInput().element.value).toBe('bc1qmerchant');
+    expect(button('common.continue').attributes('disabled')).toBeUndefined();
+  });
+
+  it('stops claiming the amount once the user changes it', async () => {
+    await typeLink('bitcoin:bc1qmerchant?amount=0.0015');
+    await amountInput().setValue('0.002');
+    await settle();
+    expect(note().text()).toContain('paymentLink.filledAddress');
+  });
+
+  it('drops the note when the address is typed over', async () => {
+    await typeLink('bitcoin:bc1qmerchant?amount=0.0015');
+    expect(note().exists()).toBe(true);
+    await addressInput().setValue('bc1qsomeoneelse');
+    await settle();
+    expect(note().exists()).toBe(false);
+  });
+});

@@ -40,7 +40,7 @@
                 :placeholder="t('bitcoin.addressPlaceholder')"
                 autocomplete="off"
                 spellcheck="false"
-                @input="validateAddress"
+                @input="onAddressInput"
               />
               <v-btn
                 icon
@@ -82,6 +82,14 @@
               </v-menu>
             </span>
             <span v-if="addressError" class="btc-field__error">{{ addressError }}</span>
+            <!-- Filled from a bitcoin: payment link (BIP-21/321): the link's claim, so the user checks it. -->
+            <span v-else-if="linkNote" class="t-caption btc-link-note" role="status" data-test="payment-link-note">
+              <span>{{ linkNote.amount ? $t('paymentLink.filled', { amount: linkNote.amount }) : $t('paymentLink.filledAddress') }}</span>
+              <span v-if="linkNote.label">{{ $t('paymentLink.label', { text: linkNote.label }) }}</span>
+              <span v-if="linkNote.message">{{ $t('paymentLink.message', { text: linkNote.message }) }}</span>
+              <span v-if="linkNote.lightningSkipped">{{ $t('paymentLink.lightningSkipped') }}</span>
+              <span v-if="linkNote.ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored }) }}</span>
+            </span>
           </label>
 
           <label class="btc-field">
@@ -402,6 +410,12 @@ const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ 
 
 // Validation errors
 const addressError = ref('');
+// A bitcoin: link in the field that has not been read yet: it is no address, so Continue stays off
+const linkPending = ref(false);
+const TYPED_LINK_PAUSE_MS = 800;
+let typedLinkTimer: ReturnType<typeof setTimeout> | undefined;
+// What a pasted or typed bitcoin: link filled in, shown under the address
+const linkNote = ref<{ amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
 const amountError = ref('');
 
 // BTC/USD price
@@ -499,7 +513,7 @@ const privateKeyBytes = ref<Uint8Array | null>(null);
 // Step validation
 const isStepValid = computed(() => {
   switch (currentStep.value) {
-    case 1: return !!recipientAddress.value && amountInSats.value > 0 && !addressError.value && !amountError.value;
+    case 1: return !!recipientAddress.value && !linkPending.value && amountInSats.value > 0 && !addressError.value && !amountError.value;
     case 2: return !!feeRates.value && totalAmount.value <= availableBalance.value;
     case 3:
       if (isHardwareWallet.value) return true;
@@ -509,9 +523,61 @@ const isStepValid = computed(() => {
   }
 });
 
-function validateAddress() {
+function onAddressInput() {
+  linkNote.value = null;
+  // A link typed by hand is read once typing pauses, so the rest of it is not cut off.
+  validateAddress({ typed: true });
+}
+
+/** A bitcoin: payment link (BIP-21/321) pasted or typed: fills the address and the BTC amount. */
+async function applyPaymentLink(text: string) {
+  let reader: typeof import('@/shared/utils/bip21');
+  try {
+    reader = await import('@/shared/utils/bip21');
+  } catch {
+    if (recipientAddress.value === text) {
+      linkPending.value = false;
+      addressError.value = t('paymentLink.error.address');
+    }
+    return;
+  }
+  const { BIP21_REFUSAL_KEYS, parseBip21 } = reader;
+  if (recipientAddress.value !== text) return; // typed on since
+  linkPending.value = false;
+  const read = parseBip21(text, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
+  if (!read.ok) {
+    addressError.value = t(BIP21_REFUSAL_KEYS[read.refusal]);
+    return;
+  }
+  const { payment } = read;
+  recipientAddress.value = payment.address;
+  if (payment.amountBtc) {
+    amountBtc.value = payment.amountBtc;
+    validateAmount();
+  }
+  linkNote.value = {
+    ...(payment.amountBtc ? { amount: `${payment.amountBtc} ${ticker.value}` } : {}),
+    ...(payment.label ? { label: payment.label } : {}),
+    ...(payment.message ? { message: payment.message } : {}),
+    lightningSkipped: payment.lightningSkipped,
+    ignored: payment.ignored.join(', '),
+  };
+  validateAddress();
+}
+
+function validateAddress({ typed = false } = {}) {
   addressError.value = '';
+  clearTimeout(typedLinkTimer);
+  linkPending.value = false;
   if (!recipientAddress.value) return;
+  // Same test as isBip21Link (BIP21_SCHEME in bip21.ts), written out so the reader stays lazily loaded.
+  if (recipientAddress.value.trim().toLowerCase().startsWith('bitcoin:')) {
+    linkPending.value = true;
+    const text = recipientAddress.value;
+    if (typed) typedLinkTimer = setTimeout(() => void applyPaymentLink(text), TYPED_LINK_PAUSE_MS);
+    else void applyPaymentLink(text);
+    return;
+  }
   import('@/chains/bitcoin/bitcoinKeyManager').then(({ validateBitcoinAddress }) => {
     const isValid = validateBitcoinAddress(recipientAddress.value, loggedWallet.value?.network || 'Mainnet');
     if (!isValid) addressError.value = t('send.invalidAddress');
@@ -550,7 +616,13 @@ function onAmountInput(event: Event) {
     input.setSelectionRange?.(Math.min(kept, clean.length), Math.min(kept, clean.length));
   }
   amountBtc.value = clean;
+  forgetLinkAmount();
   validateAmount();
+}
+
+/** The amount no longer is the link's: its note stops saying it filled one in. */
+function forgetLinkAmount() {
+  if (linkNote.value?.amount) linkNote.value = { ...linkNote.value, amount: undefined };
 }
 
 function validateAmount() {
@@ -572,6 +644,7 @@ const bitcoinContacts = computed(() => {
 
 function selectContact(address: string) {
   contactsMenu.value = false;
+  linkNote.value = null;
   recipientAddress.value = address;
   validateAddress();
 }
@@ -579,6 +652,7 @@ function selectContact(address: string) {
 async function pasteAddress() {
   try {
     const text = await navigator.clipboard.readText();
+    linkNote.value = null;
     recipientAddress.value = text.trim();
     validateAddress();
   } catch {
@@ -587,6 +661,7 @@ async function pasteAddress() {
 }
 
 function setMaxAmount() {
+  forgetLinkAmount();
   // Without the rates the fee reads 0 and Max would fill in the whole balance
   if (!feeRates.value) return;
   const maxAmount = Number(availableBalance.value - BigInt(estimatedFeeSats.value));
@@ -798,6 +873,9 @@ function closeDialog() {
   emit('update:modelValue', false);
   currentStep.value = 1;
   recipientAddress.value = '';
+  linkNote.value = null;
+  linkPending.value = false;
+  clearTimeout(typedLinkTimer);
   amountBtc.value = '';
   password.value = '';
   showPassword.value = false;
@@ -899,6 +977,14 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.btc-link-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-1);
+  color: var(--g-text-2);
+  overflow-wrap: anywhere;
 }
 
 .btc-field__error {
