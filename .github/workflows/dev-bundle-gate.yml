@@ -140,6 +140,11 @@ jobs:
       - name: Submit API settings and routing
         run: npx vitest run src/shared/utils/submitApiConfig.spec.ts src/chrome/submitApiStore.spec.ts src/chrome/submitRouter.spec.ts src/shared/utils/txErrors.spec.ts src/db/loaders/walletLoader.spec.ts src/chrome/submitRouting.walletBg.spec.ts src/chrome/submitApiSettings.spec.ts src/stores/featureFlagsStore.spec.ts src/shared/composables/useFeatureNotifications.spec.ts src/shared/composables/useFeatureNotifications.unreleased.spec.ts src/modules/dashboard/composables/useSubmitApiForm.spec.ts
 
+      # Read access to a wallet for a program outside the browser: the pairing store's write
+      # queue, the gates, the worker-start check and the Settings row decide who may read what.
+      - name: AI assistant connector (pairings, gates, worker start)
+        run: npx vitest run --maxWorkers=2 src/chrome/agentBridge src/stores/walletStore.alarms.spec.ts
+
       - name: Token metadata persistence regressions
         run: npx vitest run src/stores/tokenMetadataPersistence.spec.ts src/utils/storePersistence.spec.ts
 
