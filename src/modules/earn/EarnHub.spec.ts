@@ -11,6 +11,7 @@ vi.mock('./earnAvailability', () => ({
   realFiAvailable: () => true,
   fluidLendingAvailable: () => false,
   dripDropzAvailable: () => false,
+  geroDropsAvailable: () => false,
 }));
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 

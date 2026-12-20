@@ -34,12 +34,23 @@ export function dripDropzAvailable(chain: string | undefined, network: string | 
   return chain === Blockchain.CARDANO && network === Network.MAINNET && featureFlagsStore.isDripDropzEnabled();
 }
 
+/**
+ * Gero Drops (claim GERO rewards earned by delegating to the GERO pool): a Cardano mainnet or
+ * preprod wallet AND its flag. The flag only gates the card; Nexus has its own `drops.enabled`.
+ */
+export function geroDropsAvailable(chain: string | undefined, network: string | undefined): boolean {
+  return chain === Blockchain.CARDANO
+    && (network === Network.MAINNET || network === Network.PREPROD)
+    && featureFlagsStore.isGeroDropsEnabled();
+}
+
 export function earnAvailable(chain: string | undefined, network: string | undefined): boolean {
-  return realFiAvailable(chain, network) || fluidLendingAvailable(chain, network) || dripDropzAvailable(chain, network);
+  return realFiAvailable(chain, network) || fluidLendingAvailable(chain, network) || dripDropzAvailable(chain, network)
+    || geroDropsAvailable(chain, network);
 }
 
 /** The route's maintenance switch: closed only when every product's flag is off. */
 export function earnFlagsAllOff(): boolean {
   return !featureFlagsStore.isRealFiEnabled() && !featureFlagsStore.isFluidLendingEnabled()
-    && !featureFlagsStore.isDripDropzEnabled() && !FLUID_LENDING_SAMPLE_MODE;
+    && !featureFlagsStore.isDripDropzEnabled() && !featureFlagsStore.isGeroDropsEnabled() && !FLUID_LENDING_SAMPLE_MODE;
 }

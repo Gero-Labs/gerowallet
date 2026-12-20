@@ -61,11 +61,12 @@ defineOptions({ name: 'EarnHub' });
 const emit = defineEmits<{ open: [tab: EarnTab] }>();
 
 /** Partner logos, bundled with the build and drawn as images only (never inline SVG). */
-const LOGOS: Record<EarnProductId, string> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo };
+const LOGOS: Partial<Record<EarnProductId, string>> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo };
 
 const products = computed(() => {
   const w = walletStore.loggedWallet;
-  return earnProducts(w?.chain, w?.network);
+  // Gero Drops has no card yet (task W6 adds its logo, copy and tab).
+  return earnProducts(w?.chain, w?.network).filter((p) => p.id !== 'drops');
 });
 
 /** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */

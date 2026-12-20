@@ -375,3 +375,7 @@ test('loads the flags once a retry gets them after a failed first fetch', async 
   featureFlagsStore.reset();
   vi.unstubAllGlobals();
 });
+
+test('exposes isGeroDropsEnabled, defaulting to false', () => {
+  expect(featureFlagsStore.isGeroDropsEnabled()).toBe(false);
+});

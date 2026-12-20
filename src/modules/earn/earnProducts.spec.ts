@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const avail = { realfi: true, fluid: false, drip: false };
+const avail = { realfi: true, fluid: false, drip: false, drops: false };
 vi.mock('./earnAvailability', () => ({
   realFiAvailable: () => avail.realfi,
   fluidLendingAvailable: () => avail.fluid,
   dripDropzAvailable: () => avail.drip,
+  geroDropsAvailable: () => avail.drops,
 }));
 const sample = { on: false };
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({
@@ -24,11 +25,18 @@ describe('earnProducts', () => {
     avail.realfi = true;
     avail.fluid = false;
     avail.drip = false;
+    avail.drops = false;
     sample.on = false;
   });
 
   it('lists RealFi, FluidTokens and DripDropz in that order', () => {
-    expect(earnProducts('Cardano', 'Mainnet').map((p) => p.id)).toEqual(['realfi', 'fluid', 'drip']);
+    expect(earnProducts('Cardano', 'Mainnet').map((p) => p.id)).toEqual(['realfi', 'fluid', 'drip', 'drops']);
+  });
+
+  it('lists Gero Drops as unavailable while its flag is off, open when available', () => {
+    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
+    avail.drops = true;
+    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'open', tab: 'drops' });
   });
 
   it('opens RealFi and lending inside Gero when available', () => {
