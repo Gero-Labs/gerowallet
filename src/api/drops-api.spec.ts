@@ -95,7 +95,7 @@ describe('drops api', () => {
   it('builds a claim and posts the request', async () => {
     ok(BUILT);
     const r = await buildDropClaim(
-      { stakeAddress: STAKE, projectIds: [7], changeAddress: 'addr1q', feeInputs: [{ txHash: TX, index: 1 }] },
+      { stakeAddress: STAKE, projectIds: [7], changeAddress: 'addr1q', feeInputs: [{ txHash: TX, outputIndex: 1 }] },
       Network.PREPROD,
     );
     expect(r.tokens[0]?.amount).toBe(5n);
@@ -103,7 +103,12 @@ describe('drops api', () => {
     const cfg = adapter.mock.calls[0]![0] as AxiosRequestConfig;
     expect(cfg.url).toBe('/api/drops/claim/build');
     expect(cfg.params).toEqual({ network: 'cardano-preprod' });
-    expect(JSON.parse(cfg.data as string).feeInputs).toEqual([{ txHash: TX, index: 1 }]);
+    expect(JSON.parse(cfg.data as string)).toEqual({
+      stakeAddress: STAKE,
+      projectIds: [7],
+      changeAddress: 'addr1q',
+      feeInputs: [{ txHash: TX, outputIndex: 1 }],
+    });
   });
 
   it('rejects a built claim with a bad hash or token amount', async () => {

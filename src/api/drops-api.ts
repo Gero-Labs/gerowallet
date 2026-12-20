@@ -59,7 +59,7 @@ export interface DropClaimRequest {
   stakeAddress: string;
   projectIds: number[];
   changeAddress: string;
-  feeInputs: { txHash: string; index: number }[];
+  feeInputs: { txHash: string; outputIndex: number }[];
 }
 
 export interface DropClaimBuilt {
