@@ -21,7 +21,8 @@ import {
   DROP_CLAIM_EXPIRED_MESSAGE,
   DROP_CLAIM_SIGN_REFUSAL_MESSAGE,
   DROP_CLAIM_SIGN_TTL_MS,
-  DROP_CLAIM_TOMBSTONES,
+  DROP_CLAIM_TOMBSTONE_CAP,
+  DROP_CLAIM_TOMBSTONE_TTL_MS,
   DROP_CLAIM_TOMBSTONE_KEY,
   clearDropClaimSigning,
   forgetDropClaimMemory,
@@ -236,16 +237,78 @@ describe('WalletBg.signTx with a Gero Drops claim record', () => {
     await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
   });
 
-  it('remembers the last ids, bounded', async () => {
+  const idOf = (i: number) => i.toString(16).padStart(64, '0');
+  const stored = () => session[DROP_CLAIM_TOMBSTONE_KEY] as { txId: string; until: number }[];
+
+  it('keeps every id of two overlapping prepares', async () => {
     const bg = bootWallet();
     const { keys, feeUtxo } = claim(bg);
-    for (let i = 0; i < DROP_CLAIM_TOMBSTONES + 5; i++) {
-      await registerDropClaimSigning({ walletId: bg.id, txId: i.toString(16).padStart(64, '0'), walletInputs: [feeUtxo], foreignInputRefs: [], keys });
-    }
-    expect((session[DROP_CLAIM_TOMBSTONE_KEY] as string[]).length).toBe(DROP_CLAIM_TOMBSTONES);
+    await Promise.all([
+      registerDropClaimSigning({ walletId: bg.id, txId: idOf(1), walletInputs: [feeUtxo], foreignInputRefs: [], keys }),
+      registerDropClaimSigning({ walletId: bg.id, txId: idOf(2), walletInputs: [feeUtxo], foreignInputRefs: [], keys }),
+    ]);
+    expect(stored().map((entry) => entry.txId).sort()).toEqual([idOf(1), idOf(2)]);
     forgetDropClaimMemory();
-    expect(await isPreparedDropClaim('0'.repeat(64))).toBe(false);
-    expect(await isPreparedDropClaim((DROP_CLAIM_TOMBSTONES + 4).toString(16).padStart(64, '0'))).toBe(true);
+    expect(await isPreparedDropClaim(idOf(1))).toBe(true);
+    expect(await isPreparedDropClaim(idOf(2))).toBe(true);
+  });
+
+  it('keeps an id until its time passes, whatever is prepared after it', async () => {
+    const bg = bootWallet();
+    const { keys, feeUtxo } = claim(bg);
+    const t0 = Date.now();
+    await registerDropClaimSigning({ walletId: bg.id, txId: idOf(0), walletInputs: [feeUtxo], foreignInputRefs: [], keys }, t0);
+    for (let i = 1; i <= 120; i++) {
+      await registerDropClaimSigning({ walletId: bg.id, txId: idOf(i), walletInputs: [feeUtxo], foreignInputRefs: [], keys }, t0 + i);
+    }
+    forgetDropClaimMemory();
+    expect(await isPreparedDropClaim(idOf(0), t0 + DROP_CLAIM_TOMBSTONE_TTL_MS - 1)).toBe(true);
+    expect(await isPreparedDropClaim(idOf(0), t0 + DROP_CLAIM_TOMBSTONE_TTL_MS)).toBe(false);
+  });
+
+  it('prunes ids whose time passed', async () => {
+    const bg = bootWallet();
+    const { keys, feeUtxo } = claim(bg);
+    const t0 = Date.now();
+    await registerDropClaimSigning({ walletId: bg.id, txId: idOf(1), walletInputs: [feeUtxo], foreignInputRefs: [], keys }, t0);
+    await registerDropClaimSigning({ walletId: bg.id, txId: idOf(2), walletInputs: [feeUtxo], foreignInputRefs: [], keys }, t0 + DROP_CLAIM_TOMBSTONE_TTL_MS);
+    expect(stored().map((entry) => entry.txId)).toEqual([idOf(2)]);
+  });
+
+  it('refuses a new prepare when the list is full of unexpired ids, evicting none', async () => {
+    const bg = bootWallet();
+    const { txId, keys, feeUtxo } = claim(bg);
+    const now = Date.now();
+    const full = Array.from({ length: DROP_CLAIM_TOMBSTONE_CAP }, (_, i) => ({ txId: idOf(i), until: now + 60_000 }));
+    session[DROP_CLAIM_TOMBSTONE_KEY] = full;
+    await expect(registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys }, now))
+      .rejects.toThrow();
+    expect(peekDropClaimSigning(bg.id, txId, now)).toBeNull();
+    expect(stored()).toEqual(full);
+    // Once one lapses there is room again.
+    session[DROP_CLAIM_TOMBSTONE_KEY] = [{ txId: idOf(0), until: now }, ...full.slice(1)];
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys }, now);
+    expect(stored()).toHaveLength(DROP_CLAIM_TOMBSTONE_CAP);
+    expect(await isPreparedDropClaim(idOf(0), now)).toBe(false);
+  });
+
+  it('ignores malformed stored entries', async () => {
+    session[DROP_CLAIM_TOMBSTONE_KEY] = ['ab'.repeat(32), { txId: 1, until: 9e15 }, { txId: 'cd'.repeat(32), until: 'later' }, null];
+    expect(await isPreparedDropClaim('ab'.repeat(32))).toBe(false);
+    expect(await isPreparedDropClaim('cd'.repeat(32))).toBe(false);
+  });
+
+  it('a failed write does not stop the next one', async () => {
+    const bg = bootWallet();
+    const { keys, feeUtxo } = claim(bg);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the stand-in above
+    const area = (globalThis as any).chrome.storage.session;
+    area.set.mockRejectedValueOnce(new Error('quota'));
+    const first = registerDropClaimSigning({ walletId: bg.id, txId: idOf(1), walletInputs: [feeUtxo], foreignInputRefs: [], keys });
+    const second = registerDropClaimSigning({ walletId: bg.id, txId: idOf(2), walletInputs: [feeUtxo], foreignInputRefs: [], keys });
+    await expect(first).rejects.toThrow('quota');
+    await second;
+    expect(stored().map((entry) => entry.txId)).toEqual([idOf(2)]);
   });
 
   it('registers nothing when session storage cannot be written', async () => {
