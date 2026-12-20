@@ -428,4 +428,44 @@ describe('GeroDrops', () => {
     expect(link.attributes('href')).toBe(`https://explorer.example/${TX_ID}`);
     expect(link.attributes('rel')).toBe('noopener noreferrer');
   });
+
+  it.each([
+    ['a path, query or fragment', `${'cd'.repeat(32)}/x?y#z`],
+    ['another transaction id', 'ef'.repeat(32)],
+  ])('links the prepared id, never what the submit replied (%s)', async (_label, replied) => {
+    flow.signAndSubmit.mockImplementation(async () => {
+      flow.submittedTxId.value = replied;
+      flow.stage.value = 'done';
+      return true;
+    });
+    claimPrepares(summary({ txId: TX_ID.toUpperCase() }));
+    const wrapper = render();
+    await flushPromises();
+    const sheet = await openSheet(wrapper);
+    await sheet.get('[data-test="password"]').setValue('secret');
+    await wrapper.get('[data-testid="drops-claim-confirm"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.get('[data-test="drops-explorer"]').attributes('href')).toBe(`https://explorer.example/${TX_ID}`);
+    const done = wrapper.get('[data-test="drops-done"]').text();
+    expect(done).toContain(TX_ID);
+    expect(done).not.toContain(replied);
+  });
+
+  it('shows no link when the prepared id is not a transaction id', async () => {
+    flow.signAndSubmit.mockImplementation(async () => {
+      flow.submittedTxId.value = TX_ID;
+      flow.stage.value = 'done';
+      return true;
+    });
+    claimPrepares(summary({ txId: `${TX_ID}/x` }));
+    const wrapper = render();
+    await flushPromises();
+    const sheet = await openSheet(wrapper);
+    await sheet.get('[data-test="password"]').setValue('secret');
+    await wrapper.get('[data-testid="drops-claim-confirm"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="drops-explorer"]').exists()).toBe(false);
+  });
 });

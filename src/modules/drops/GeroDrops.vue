@@ -117,11 +117,13 @@
           <div class="text-center py-2" data-test="drops-done">
             <v-icon size="48" color="var(--g-success)">mdi-check-circle-outline</v-icon>
             <p class="t-heading mt-2">{{ t('earn.drops.done') }}</p>
-            <p class="t-caption mt-2">{{ t('transactions.transactionId') }}</p>
-            <p class="t-caption g-mono drops__mono">
-              {{ flow.submittedTxId.value }}
-              <CopyButton x-small :value="flow.submittedTxId.value ?? ''" class="ml-1" />
-            </p>
+            <template v-if="doneTxId">
+              <p class="t-caption mt-2">{{ t('transactions.transactionId') }}</p>
+              <p class="t-caption g-mono drops__mono">
+                {{ doneTxId }}
+                <CopyButton x-small :value="doneTxId" class="ml-1" />
+              </p>
+            </template>
             <GButton
               v-if="txExplorerUrl"
               tier="tertiary"
@@ -300,7 +302,17 @@ function adaOf(lovelace: string): string {
   return formatAda(BigInt(lovelace));
 }
 
-const txExplorerUrl = computed(() => explorerUrl('tx', flow.submittedTxId.value ?? ''));
+const TX_ID = /^[0-9a-f]{64}$/i;
+/**
+ * The id shown and linked once the claim is sent: the id of the CBOR the worker verified and the
+ * wallet signed, never the submit reply's text (unchecked, it could carry a path, a query or
+ * another transaction's id into the explorer URL). Not a transaction id: nothing is shown.
+ */
+const doneTxId = computed(() => {
+  const id = flow.prepared.value?.txId ?? '';
+  return TX_ID.test(id) ? id.toLowerCase() : '';
+});
+const txExplorerUrl = computed(() => (doneTxId.value ? explorerUrl('tx', doneTxId.value) : ''));
 
 /** A prepare is in flight: set before the request, so a second click cannot start another. */
 let claiming = false;
