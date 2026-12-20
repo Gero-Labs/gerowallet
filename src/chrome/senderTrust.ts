@@ -88,6 +88,8 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'CIP113_PREPARE_TRANSFER',
   // Builds the one legacy-marketplace cancel the wallet will sign (NFT rescue).
   'LEGACY_LISTING_PREPARE_CANCEL',
+  // Builds the one Gero Drops claim the wallet will sign, and registers it for that signature.
+  'DROPS_PREPARE_CLAIM',
   // Build the one Gero market transaction (list, reprice, cancel, buy, migrate) the wallet will
   // sign, and grant the one signing allowance for it.
   'NFT_MARKET_PREPARE_LIST',

@@ -683,8 +683,13 @@
       "manual": "Quote a BTC to ADA swap on mainnet (no submit)."
     },
     "options:/mempool": {
-      "checks": [],
-      "manual": "Bitcoin wallet: open the Mempool explorer and confirm fee rates, recent blocks and a transaction lookup render."
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        }
+      ],
+      "note": "The Mempool Explorer page was removed: redirect to the dashboard (/)."
     },
     "options:/lightning": {
       "checks": [],

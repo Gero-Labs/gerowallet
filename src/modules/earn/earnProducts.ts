@@ -1,10 +1,10 @@
 import { Blockchain, Network } from '@/models/types';
-import { dripDropzAvailable, fluidLendingAvailable, realFiAvailable } from './earnAvailability';
+import { dripDropzAvailable, fluidLendingAvailable, geroDropsAvailable, realFiAvailable } from './earnAvailability';
 import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingClient';
 
 /** A product the Earn hub lists. `tab` products open inside Gero; `url` ones open a partner's site. */
-export type EarnProductId = 'realfi' | 'fluid' | 'drip';
-export type EarnTab = 'realfi' | 'lending' | 'drip';
+export type EarnProductId = 'realfi' | 'fluid' | 'drip' | 'drops';
+export type EarnTab = 'realfi' | 'lending' | 'drip' | 'drops';
 
 export type EarnProductState =
   | { kind: 'open'; tab: EarnTab }
@@ -50,6 +50,12 @@ export function earnProducts(chain: string | undefined, network: string | undefi
       state: dripDropzAvailable(chain, network)
         ? { kind: 'open', tab: 'drip' }
         : mainnet ? { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' } : { kind: 'unavailable', reason: 'mainnetOnly' },
+      preview: false,
+    },
+    {
+      id: 'drops',
+      name: 'Gero Drops',
+      state: geroDropsAvailable(chain, network) ? { kind: 'open', tab: 'drops' } : { kind: 'unavailable', reason: 'network' },
       preview: false,
     },
   ];

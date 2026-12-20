@@ -56,7 +56,6 @@ const ITEMS: EcosystemItem[] = [
     // The drawer shows GoMining as under maintenance while this flag is off; no shortcut to that.
     flag: () => featureFlagsStore.isGoMiningEnabled(),
   },
-  { route: '/mempool', icon: 'mdi-database-clock-outline', titleKey: 'navigation.mempool', descKey: 'mempool.subtitle', supported: networks.resolveMempoolSupport },
 ];
 
 const items = computed(() => {

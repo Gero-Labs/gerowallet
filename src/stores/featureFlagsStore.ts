@@ -79,6 +79,10 @@ export interface FeatureFlags {
   // DripDropz claims inside the wallet (Earn page). Default OFF: needs gero-backend's DripDropz
   // proxy deployed with the partner credentials. Off, the Earn card links to dripdropz.io.
   isDripDropzEnabled: boolean;
+  // Gero Drops (Earn page): claim GERO token rewards earned by delegating to the GERO pool. Default OFF,
+  // UI-only gate; Nexus has its own `drops.enabled`. `geroDropsAvailable()` (earnAvailability.ts) ANDs it
+  // with Cardano mainnet/preprod.
+  isGeroDropsEnabled: boolean;
   isNexusWithdrawalEnabled: boolean;
   isNexusUnstakeEnabled: boolean;
   isNexusDelegateEnabled: boolean;
@@ -245,6 +249,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isRealFiUsdrfSwapEnabled: false,
     isFluidLendingEnabled: false,
     isDripDropzEnabled: false,
+    isGeroDropsEnabled: false,
     isNexusWithdrawalEnabled: false,
     isNexusUnstakeEnabled: false,
     isNexusDelegateEnabled: false,
@@ -379,6 +384,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isRealFiUsdrfSwapEnabled = featureFlagService.getFlag('isRealFiUsdrfSwapEnabled', false);
     featureFlagsState.flags.isFluidLendingEnabled = featureFlagService.getFlag('isFluidLendingEnabled', false);
     featureFlagsState.flags.isDripDropzEnabled = featureFlagService.getFlag('isDripDropzEnabled', false);
+    featureFlagsState.flags.isGeroDropsEnabled = featureFlagService.getFlag('isGeroDropsEnabled', false);
     featureFlagsState.flags.isNexusWithdrawalEnabled = featureFlagService.getFlag('isNexusWithdrawalEnabled', false);
     featureFlagsState.flags.isNexusUnstakeEnabled = featureFlagService.getFlag('isNexusUnstakeEnabled', false);
     featureFlagsState.flags.isNexusDelegateEnabled = featureFlagService.getFlag('isNexusDelegateEnabled', false);
@@ -505,6 +511,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isDripDropzEnabled', (newValue) => {
       featureFlagsState.flags['isDripDropzEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isGeroDropsEnabled', (newValue) => {
+      featureFlagsState.flags['isGeroDropsEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isNexusWithdrawalEnabled', (newValue) => {
       featureFlagsState.flags['isNexusWithdrawalEnabled'] = newValue === true;
@@ -763,6 +772,11 @@ export const featureFlagsStore = {
   /** DripDropz claims on the Earn page. Callers go through `dripDropzAvailable()`. */
   isDripDropzEnabled(): boolean {
     return featureFlagsState.flags.isDripDropzEnabled;
+  },
+
+  /** Gero Drops on the Earn page. Callers go through `geroDropsAvailable()`. */
+  isGeroDropsEnabled(): boolean {
+    return featureFlagsState.flags.isGeroDropsEnabled;
   },
 
   /**
@@ -1066,6 +1080,7 @@ export const featureFlagsStore = {
       isRealFiUsdrfSwapEnabled: false,
       isFluidLendingEnabled: false,
     isDripDropzEnabled: false,
+    isGeroDropsEnabled: false,
       isNexusWithdrawalEnabled: false,
       isNexusUnstakeEnabled: false,
       isNexusDelegateEnabled: false,
