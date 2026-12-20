@@ -38,6 +38,10 @@ import hardwareLoading from '@/plugins/hardwareLoading';
  *
  *   … → SIGN_TX (or the device) → cosign → SUBMIT_TX {txCbor, merged witness set}
  *
+ * From the moment the user's witness set is sent, the second signer can submit the transaction
+ * on its own, so every later failure carries `afterCosign`: the wallet submitted nothing, but the
+ * transaction may still reach the chain.
+ *
  * The device paths ask the worker before signing. When the worker has made signing a one-shot
  * grant, `refusalMessage` is the text of its refusal once that grant is spent or expired: the
  * flow then reports EXPIRED and the user prepares again.
@@ -53,6 +57,12 @@ export type PreparedTxStage = 'idle' | 'preparing' | 'review' | 'signing' | 'sub
 export interface PreparedTxFailure {
   /** The worker's errorCode (or a Nexus 422 code it passed through), or one of this file's own codes. */
   code: string;
+  /**
+   * Set when the failure came after the user's witness set was handed to the second signer
+   * (`cosign`). That party then holds every signature and may submit the transaction itself,
+   * so the outcome is unknown whatever the code says.
+   */
+  afterCosign?: true;
 }
 
 /** Credentials for the signature: the spending password, or a PassKey wallet's decrypted root key. Google and hardware wallets need neither. */
@@ -122,9 +132,15 @@ export const PREPARED_TX_WRONG_PASSWORD = 'WRONG_PASSWORD';
 export const PREPARED_TX_EXPIRED = 'EXPIRED';
 export const PREPARED_TX_SIGN_FAILED = 'SIGN_FAILED';
 export const PREPARED_TX_SUBMIT_FAILED = 'SUBMIT_FAILED';
-/** The second signer's answer failed a check (`mergeCosignWitness`): nothing was submitted. */
+/**
+ * The second signer's answer failed a check (`mergeCosignWitness`): the wallet submitted nothing,
+ * but the second signer holds the user's witness and may still send the transaction.
+ */
 export const PREPARED_TX_COSIGN_INVALID = 'COSIGN_INVALID';
-/** The second signer gave no answer the caller recognises: nothing was submitted. */
+/**
+ * The second signer gave no answer the caller recognises: the wallet submitted nothing, but the
+ * second signer may still send the transaction.
+ */
 export const PREPARED_TX_COSIGN_FAILED = 'COSIGN_FAILED';
 
 /** What the worker answers when it could not build, and what a code the page itself uses becomes at prepare time. */
@@ -228,10 +244,14 @@ export function usePreparedTxFlow<
     // Once a signature exists the transaction may reach the network, so no later failure may
     // read as "nothing was sent", and a spent signing grant means a retry builds again.
     let signedOnce = false;
+    // Once the user's witness set went to the second signer, it may submit on its own.
+    let cosignSent = false;
+    const failAfterSign = (code: string): false =>
+      fail(code, (cosignSent ? { afterCosign: true } : {}) as Partial<TFailure>);
     const unconfirmed = (): false => {
       prepared.value = null;
       stage.value = 'idle';
-      return fail(PREPARED_TX_SUBMIT_FAILED);
+      return failAfterSign(PREPARED_TX_SUBMIT_FAILED);
     };
     // The worker refuses once its signing grant is used or expired: the user builds again.
     const expired = (): false => {
@@ -284,13 +304,15 @@ export function usePreparedTxFlow<
 
       if (options.cosign) {
         // The user's signature is spent either way (the worker's grant is used up), so any
-        // failure here drops the prepared transaction: the user builds again. Nothing is submitted.
+        // failure here drops the prepared transaction. The wallet submits nothing, but the second
+        // signer now holds the user's witness and may send the transaction itself.
+        cosignSent = true;
         try {
           witnessHex = await withCosignature(options.cosign, transaction, witnessHex);
         } catch (e) {
           prepared.value = null;
           stage.value = 'idle';
-          return fail(e instanceof CosignFailure ? e.code : PREPARED_TX_COSIGN_FAILED);
+          return failAfterSign(e instanceof CosignFailure ? e.code : PREPARED_TX_COSIGN_FAILED);
         }
       }
 
@@ -304,10 +326,11 @@ export function usePreparedTxFlow<
       if (submitted?.data?.error || typeof txId !== 'string' || !txId.trim()) {
         const refused = typeof submitted?.data?.error === 'string' ? options.submitRefusalCode?.(submitted.data.error) : undefined;
         if (!refused) return unconfirmed();
-        // The network said no, for a reason the caller recognised: nothing is on its way.
+        // The network refused the wallet's submit for a reason the caller recognised (after a
+        // co-signature, the second signer may still have sent the transaction).
         prepared.value = null;
         stage.value = 'idle';
-        return fail(refused);
+        return failAfterSign(refused);
       }
       submittedTxId.value = txId.trim();
       stage.value = 'done';

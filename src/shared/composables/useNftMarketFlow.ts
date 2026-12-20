@@ -21,6 +21,7 @@ import {
 import { formatPercentOfFraction, formatTokenQuantity } from '@/shared/utils/format';
 import { NFT_MARKET_EXPIRED_KEY } from '@/shared/utils/nftMarketSignRefusal';
 import { walletStore } from '@/stores/walletStore';
+import { isInputAlreadySpentError } from '@/shared/utils/submitErrors';
 import { MIN_LIST_PRICE, MIN_SELLER_SHARE } from '@/utils/nftMarketDeployments';
 
 /**
@@ -137,15 +138,8 @@ export type NftMarketFlowOptions = Pick<PreparedTxFlowOptions, 'getIsBT'>;
  */
 export const NFT_MARKET_INPUT_SPENT = 'INPUT_SPENT';
 
-/**
- * Whether a failed submit says an input of the transaction is gone: the ledger's
- * `BadInputsUTxO`, or Ogmios's unknown-output-references rejection (code 3117, spent or never
- * existed). Matched on those names only, never on a number, so an unrelated amount in another
- * refusal cannot read as a spent input.
- */
-export function isInputAlreadySpentError(message: string): boolean {
-  return /BadInputsUTxO|unknownOutputReferences|unknown UTxO references?|already (?:been )?spent/i.test(message);
-}
+/** Moved to `@/shared/utils/submitErrors`; re-exported for this flow's callers. */
+export { isInputAlreadySpentError };
 
 /** Lovelace as ADA, the way amounts read in the wallet: up to six decimals, no trailing zeros. */
 const adaText = (lovelace: bigint): string => formatTokenQuantity(Number(lovelace) / 1_000_000, 6);

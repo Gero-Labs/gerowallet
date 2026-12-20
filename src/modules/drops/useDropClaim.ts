@@ -3,7 +3,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { walletStore } from '@/stores/walletStore';
 import { cosignDropClaim, DropsApiError, getDropBalances, type DropBalances } from '@/api/drops-api';
 import { DROP_CLAIM_EXPIRED_MESSAGE, DROP_CLAIM_SIGN_REFUSAL_MESSAGE } from '@/chrome/dropClaimSigning';
-import { isInputAlreadySpentError } from '@/shared/composables/useNftMarketFlow';
+import { isInputAlreadySpentError } from '@/shared/utils/submitErrors';
 import { usePreparedTxFlow, type PreparedTxFlowOptions } from '@/shared/composables/usePreparedTxFlow';
 
 /**
@@ -17,13 +17,21 @@ import { usePreparedTxFlow, type PreparedTxFlowOptions } from '@/shared/composab
  *     checked and merged (`mergeCosignWitness`) → SUBMIT_TX { txCbor, merged witness set }
  *
  * The CBOR is never re-encoded. Errors are a closed kind (`errorKind`), never text: the dialog
- * picks its own copy for each.
+ * picks its own copy for each. Once the signed claim went to Nexus, Nexus holds every signature
+ * and can send the claim itself, so every failure from then on is `cosignUnsure` (the claim may
+ * have gone through), never a "nothing was sent" kind.
  */
 
 /** What a failed claim means for the user. */
 export type DropClaimErrorKind =
-  /** The claim (or the treasury's co-signature) did not pass the wallet's checks: nothing was signed or sent. */
+  /** The worker refused the built claim before signing: it did not pass the wallet's checks, nothing was signed. */
   | 'checksFailed'
+  /**
+   * Any failure after the signed claim went to Nexus for the treasury's co-signature (a refused or
+   * unreadable co-signature, a co-sign error, a refused submit): the wallet submitted nothing, but
+   * Nexus holds every signature and the claim may still go through.
+   */
+  | 'cosignUnsure'
   /** The prepared claim is gone or expired: build it again. */
   | 'buildAgain'
   /** Not enough spendable ADA for the fee (some may still be confirming). */
@@ -41,7 +49,7 @@ export type DropClaimErrorKind =
   | 'mayHaveBeenSent'
   | 'failed';
 
-/** Codes of the worker's verifier (dropClaimVerify.ts) and the co-signature check. */
+/** Codes of the worker's verifier (dropClaimVerify.ts): refusals before anything is signed. */
 const CHECK_CODES: ReadonlySet<string> = new Set([
   'CONTEXT',
   'TX_ID',
@@ -61,7 +69,6 @@ const CHECK_CODES: ReadonlySet<string> = new Set([
   'TOKENS',
   'ADA',
   'BALANCE',
-  'COSIGN_INVALID',
 ]);
 
 /** A submit the network refused because an input is gone: nothing was sent, build again. */
@@ -69,6 +76,7 @@ export const DROP_CLAIM_INPUT_SPENT = 'INPUT_SPENT';
 
 const KIND_BY_CODE: Readonly<Record<string, DropClaimErrorKind>> = {
   CLAIM_EXPIRED: 'buildAgain',
+  CLAIM_UNKNOWN: 'buildAgain',
   QUOTE_TTL: 'buildAgain',
   EXPIRED: 'buildAgain',
   [DROP_CLAIM_INPUT_SPENT]: 'buildAgain',
@@ -87,8 +95,12 @@ const KIND_BY_CODE: Readonly<Record<string, DropClaimErrorKind>> = {
   SUBMIT_FAILED: 'mayHaveBeenSent',
 };
 
-/** The kind of a failure code. Pure; a code nobody here knows is `failed`. */
-export function dropClaimErrorKind(code: string): DropClaimErrorKind {
+/**
+ * The kind of a failure. Pure; a code nobody here knows is `failed`. Anything after the co-sign
+ * request (`afterCosign`) is `cosignUnsure`, whatever its code.
+ */
+export function dropClaimErrorKind(code: string, afterCosign = false): DropClaimErrorKind {
+  if (afterCosign) return 'cosignUnsure';
   if (CHECK_CODES.has(code)) return 'checksFailed';
   return Object.prototype.hasOwnProperty.call(KIND_BY_CODE, code) ? KIND_BY_CODE[code] : 'failed';
 }
@@ -125,7 +137,7 @@ export function useDropClaim(options: DropClaimOptions = {}) {
   const balances = ref<DropBalances | null>(null);
   const loading = ref(false);
   const loadError = ref<DropClaimErrorKind | null>(null);
-  const errorKind = computed<DropClaimErrorKind | null>(() => (flow.failure.value ? dropClaimErrorKind(flow.failure.value.code) : null));
+  const errorKind = computed<DropClaimErrorKind | null>(() => (flow.failure.value ? dropClaimErrorKind(flow.failure.value.code, flow.failure.value.afterCosign === true) : null));
 
   /** Read what the logged wallet can claim. True when `balances` is current. */
   async function load(): Promise<boolean> {

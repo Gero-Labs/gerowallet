@@ -168,7 +168,7 @@ describe('usePreparedTxFlow co-signing', () => {
 
     expect(await flow.signAndSubmit()).toBe(false);
 
-    expect(flow.failure.value).toEqual({ code: 'CLAIM_EXPIRED' });
+    expect(flow.failure.value).toEqual({ code: 'CLAIM_EXPIRED', afterCosign: true });
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
     expect(flow.prepared.value).toBeNull();
     expect(flow.stage.value).toBe('idle');
@@ -182,7 +182,7 @@ describe('usePreparedTxFlow co-signing', () => {
     });
 
     expect(await flow.signAndSubmit()).toBe(false);
-    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_FAILED });
+    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_FAILED, afterCosign: true });
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
   });
 
@@ -202,6 +202,15 @@ describe('usePreparedTxFlow co-signing', () => {
       signatures: new Map([[TREASURY.publicKey, sign(TREASURY, TX.id)]]) as Cardano.Witness['signatures'],
       datums: [plutusData],
     })],
+    ['a bootstrap witness', () => witnessSet({
+      signatures: new Map([[TREASURY.publicKey, sign(TREASURY, TX.id)]]) as Cardano.Witness['signatures'],
+      bootstrap: [{
+        key: TREASURY.publicKey,
+        signature: sign(TREASURY, TX.id),
+        chainCode: 'cc'.repeat(32),
+        addressAttributes: 'a0',
+      } as unknown as Cardano.BootstrapWitness],
+    })],
     ['a redeemer', () => witnessSet({
       signatures: new Map([[TREASURY.publicKey, sign(TREASURY, TX.id)]]) as Cardano.Witness['signatures'],
       redeemers: [{ index: 0, purpose: Cardano.RedeemerPurpose.spend, data: plutusData, executionUnits: { memory: 1, steps: 1 } }],
@@ -213,7 +222,7 @@ describe('usePreparedTxFlow co-signing', () => {
 
     expect(await flow.signAndSubmit()).toBe(false);
 
-    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_INVALID });
+    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_INVALID, afterCosign: true });
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
     expect(flow.prepared.value).toBeNull();
     expect(flow.stage.value).toBe('idle');
@@ -228,8 +237,45 @@ describe('usePreparedTxFlow co-signing', () => {
     const flow = await preparedFlow({ cosign: async () => vkeys([TREASURY.publicKey, sign(TREASURY, ANOTHER_TX.id)]) });
 
     expect(await flow.signAndSubmit()).toBe(false);
-    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_INVALID });
+    expect(flow.failure.value).toEqual({ code: PREPARED_TX_COSIGN_INVALID, afterCosign: true });
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
+  });
+
+  it('a refused submit after a good co-signature carries afterCosign', async () => {
+    respond({
+      [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: true, result: { txCbor: TX.cbor, txId: TX.id, summary: SUMMARY } }),
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: USER_WITNESS }),
+      [MessageTypes.SUBMIT_TX]: () => ({ error: 'BadInputsUTxO' }),
+    });
+    const flow = await preparedFlow({ cosign: async () => TREASURY_WITNESS, submitRefusalCode: () => 'INPUT_SPENT' });
+
+    expect(await flow.signAndSubmit()).toBe(false);
+    expect(flow.failure.value).toEqual({ code: 'INPUT_SPENT', afterCosign: true });
+  });
+
+  it('an unconfirmed submit after a co-signature carries afterCosign', async () => {
+    respond({
+      [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: true, result: { txCbor: TX.cbor, txId: TX.id, summary: SUMMARY } }),
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: USER_WITNESS }),
+      [MessageTypes.SUBMIT_TX]: () => ({ error: 'timeout' }),
+    });
+    const flow = await preparedFlow({ cosign: async () => TREASURY_WITNESS });
+
+    expect(await flow.signAndSubmit()).toBe(false);
+    expect(flow.failure.value).toEqual({ code: 'SUBMIT_FAILED', afterCosign: true });
+  });
+
+  it('a signing failure before the co-sign request carries no afterCosign', async () => {
+    respond({
+      [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: true, result: { txCbor: TX.cbor, txId: TX.id, summary: SUMMARY } }),
+      [MessageTypes.SIGN_TX]: () => ({ error: 'device said no' }),
+    });
+    const cosign = vi.fn();
+    const flow = await preparedFlow({ cosign });
+
+    expect(await flow.signAndSubmit()).toBe(false);
+    expect(flow.failure.value).toEqual({ code: 'SIGN_FAILED' });
+    expect(cosign).not.toHaveBeenCalled();
   });
 
   it('co-signs after a device signature too', async () => {
@@ -272,6 +318,18 @@ describe('usePreparedTxFlow without cosign', () => {
     expect(await flow.signAndSubmit()).toBe(true);
     expect(submitted()).toEqual({ txCbor: TX.cbor, witnessHex: 'opaque-witness' });
     expect(methods()).toEqual([MessageTypes.DROPS_PREPARE_CLAIM, MessageTypes.SIGN_TX, MessageTypes.SUBMIT_TX]);
+  });
+
+  it('a refused submit carries no afterCosign', async () => {
+    respond({
+      [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: true, result: { txCbor: TX.cbor, txId: TX.id, summary: SUMMARY } }),
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: USER_WITNESS }),
+      [MessageTypes.SUBMIT_TX]: () => ({ error: 'BadInputsUTxO' }),
+    });
+    const flow = await preparedFlow({ submitRefusalCode: () => 'INPUT_SPENT' });
+
+    expect(await flow.signAndSubmit()).toBe(false);
+    expect(flow.failure.value).toEqual({ code: 'INPUT_SPENT' });
   });
 
   it('keeps only the named result fields that are non-empty strings', async () => {

@@ -124,7 +124,7 @@ describe('useDropClaim', () => {
     expect(drops.errorKind.value).toBeNull();
   });
 
-  it('a co-sign CLAIM_EXPIRED is the build-again state and nothing is submitted', async () => {
+  it('a co-sign CLAIM_EXPIRED is cosignUnsure (Nexus holds the signature) and the wallet submits nothing', async () => {
     worker();
     cosignDropClaim.mockRejectedValue(new DropsApiError('CLAIM_EXPIRED'));
     const drops = useDropClaim();
@@ -133,12 +133,12 @@ describe('useDropClaim', () => {
     expect(await drops.signAndSubmit({ password: 'pw' })).toBe(false);
 
     expect(drops.failure.value?.code).toBe('CLAIM_EXPIRED');
-    expect(drops.errorKind.value).toBe('buildAgain');
+    expect(drops.errorKind.value).toBe('cosignUnsure');
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
     expect(drops.prepared.value).toBeNull();
   });
 
-  it('a co-signature that fails the checks is the did-not-pass state and nothing is submitted', async () => {
+  it('a co-signature that fails the checks (COSIGN_INVALID) is cosignUnsure and the wallet submits nothing', async () => {
     worker();
     cosignDropClaim.mockResolvedValue('treasury-witness');
     merge.mockRejectedValue(new Error('bad'));
@@ -146,8 +146,57 @@ describe('useDropClaim', () => {
     await drops.claim([1]);
 
     expect(await drops.signAndSubmit({ password: 'pw' })).toBe(false);
-    expect(drops.errorKind.value).toBe('checksFailed');
+    expect(drops.failure.value?.code).toBe('COSIGN_INVALID');
+    expect(drops.errorKind.value).toBe('cosignUnsure');
     expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
+  });
+
+  it.each([
+    ['RATE_LIMITED'],
+    ['UNAVAILABLE'],
+  ])('a co-sign %s is cosignUnsure, never tryLater', async (code) => {
+    worker();
+    cosignDropClaim.mockRejectedValue(new DropsApiError(code as 'RATE_LIMITED'));
+    const drops = useDropClaim();
+    await drops.claim([1]);
+
+    expect(await drops.signAndSubmit({ password: 'pw' })).toBe(false);
+    expect(drops.errorKind.value).toBe('cosignUnsure');
+  });
+
+  it('a co-sign that throws something unknown (timeout) is cosignUnsure', async () => {
+    worker();
+    cosignDropClaim.mockRejectedValue(new Error('timeout'));
+    const drops = useDropClaim();
+    await drops.claim([1]);
+
+    expect(await drops.signAndSubmit({ password: 'pw' })).toBe(false);
+    expect(drops.failure.value?.code).toBe('COSIGN_FAILED');
+    expect(drops.errorKind.value).toBe('cosignUnsure');
+  });
+
+  it('a spent input at SUBMIT_TX after a successful co-sign is cosignUnsure', async () => {
+    respond({
+      [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: true, result: { txCbor: TX_CBOR, txId: TX_ID, claimId: 'claim-9', summary: SUMMARY } }),
+      [MessageTypes.VERIFY_SPENDING_PASSWORD]: () => ({ success: true }),
+      [MessageTypes.SIGN_TX]: () => ({ witnesses: 'user-witness' }),
+      [MessageTypes.SUBMIT_TX]: () => ({ error: 'BadInputsUTxO' }),
+    });
+    cosignDropClaim.mockResolvedValue('treasury-witness');
+    const drops = useDropClaim();
+    await drops.claim([1]);
+
+    expect(await drops.signAndSubmit({ password: 'pw' })).toBe(false);
+    expect(drops.failure.value?.code).toBe('INPUT_SPENT');
+    expect(drops.errorKind.value).toBe('cosignUnsure');
+  });
+
+  it.each([['CLAIM_EXPIRED'], ['CLAIM_UNKNOWN']])('%s from the build (before any co-sign) is buildAgain', async (code) => {
+    respond({ [MessageTypes.DROPS_PREPARE_CLAIM]: () => ({ success: false, error: 'x', errorCode: code }) });
+    const drops = useDropClaim();
+
+    expect(await drops.claim([1])).toBe(false);
+    expect(drops.errorKind.value).toBe('buildAgain');
   });
 
   it('the worker refusing an expired claim at SIGN_TX is the build-again state; Nexus is never asked', async () => {
@@ -172,13 +221,14 @@ describe('useDropClaim', () => {
 describe('dropClaimErrorKind', () => {
   it.each([
     'CONTEXT', 'TX_ID', 'QUOTE', 'NETWORK', 'FORBIDDEN_FIELD', 'COLLATERAL', 'WITNESS', 'VALIDITY', 'SIGNERS', 'INPUTS',
-    'NETWORK_FEE', 'PROJECT_FEE', 'OUTPUTS', 'FEE_OUTPUT', 'WALLET_TOKENS', 'TOKENS', 'ADA', 'BALANCE', 'COSIGN_INVALID',
+    'NETWORK_FEE', 'PROJECT_FEE', 'OUTPUTS', 'FEE_OUTPUT', 'WALLET_TOKENS', 'TOKENS', 'ADA', 'BALANCE',
   ])('%s did not pass the wallet checks', (code) => {
     expect(dropClaimErrorKind(code)).toBe('checksFailed');
   });
 
   it.each([
     ['CLAIM_EXPIRED', 'buildAgain'],
+    ['CLAIM_UNKNOWN', 'buildAgain'],
     ['QUOTE_TTL', 'buildAgain'],
     ['EXPIRED', 'buildAgain'],
     ['INPUT_SPENT', 'buildAgain'],
@@ -202,4 +252,11 @@ describe('dropClaimErrorKind', () => {
   ])('%s is %s', (code, kind) => {
     expect(dropClaimErrorKind(code)).toBe(kind);
   });
+
+  it.each(['COSIGN_INVALID', 'COSIGN_FAILED', 'CLAIM_EXPIRED', 'RATE_LIMITED', 'UNAVAILABLE', 'INPUT_SPENT', 'SUBMIT_FAILED', 'TX_ID'])(
+    '%s after the co-sign request is cosignUnsure',
+    (code) => {
+      expect(dropClaimErrorKind(code, true)).toBe('cosignUnsure');
+    },
+  );
 });
