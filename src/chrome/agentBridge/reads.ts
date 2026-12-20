@@ -198,9 +198,10 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       return {
         ok: true,
         result: {
-          // Spendable: the UTxOs a send could use. Rewards and every `lockedLovelace` part are
-          // outside it, so spendable + rewards + the locked parts is what the wallet holds, with
-          // nothing counted twice.
+          // Spendable: the UTxOs a send could use. Rewards and all locked ADA are outside it, so
+          // spendable + rewards + the `lockedLovelace` parts + the outside-stake figure below is
+          // what the wallet holds, with nothing counted twice. The bridge tells the assistant that
+          // sum in its `get_balance` description: a figure added here must be named there.
           spendableLovelace: amount(wallet.spendable),
           // Already INSIDE spendableLovelace: the part still being confirmed. Never added to it.
           confirmingLovelace: amount(wallet.confirming),
