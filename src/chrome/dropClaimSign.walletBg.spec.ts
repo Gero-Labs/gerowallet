@@ -18,9 +18,14 @@ import WalletStore from '@/stores/walletStore';
 import { getStakeKey } from './serialization';
 import { resolvePrivateKey } from '@/shared/utils/resolver';
 import {
+  DROP_CLAIM_EXPIRED_MESSAGE,
   DROP_CLAIM_SIGN_REFUSAL_MESSAGE,
   DROP_CLAIM_SIGN_TTL_MS,
+  DROP_CLAIM_TOMBSTONES,
+  DROP_CLAIM_TOMBSTONE_KEY,
   clearDropClaimSigning,
+  forgetDropClaimMemory,
+  isPreparedDropClaim,
   peekDropClaimSigning,
   registerDropClaimSigning,
 } from './dropClaimSigning';
@@ -34,8 +39,16 @@ import { Blockchain, CoinTypes, HARDENED, Network, WalletType, WalletTypePurpose
     create: vi.fn(),
     onAlarm: { addListener: vi.fn(), removeListener: vi.fn(), hasListener: () => false },
   },
-  storage: { local: { set: vi.fn(), get: vi.fn() } },
+  storage: { local: { set: vi.fn(), get: vi.fn() }, session: undefined as unknown },
   runtime: {},
+};
+
+/** chrome.storage.session as the worker sees it: survives a worker restart, not a browser close. */
+let session: Record<string, unknown> = {};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the stand-in above
+(globalThis as any).chrome.storage.session = {
+  get: vi.fn(async (key: string) => (key in session ? { [key]: structuredClone(session[key]) } : {})),
+  set: vi.fn(async (items: Record<string, unknown>) => { session = { ...session, ...structuredClone(items) }; }),
 };
 
 const rootKey: Bip32PrivateKey = resolvePrivateKey(`${'abandon '.repeat(23)}art`);
@@ -96,13 +109,14 @@ const stakePub = () => getStakeKey(XPUB, 0).hex();
 describe('WalletBg.signTx with a Gero Drops claim record', () => {
   beforeEach(() => {
     WalletStore.clearForWalletSwitch();
-    clearDropClaimSigning();
+    forgetDropClaimMemory();
+    session = {};
   });
 
   it('plans witnesses from the verified inputs only, whatever UTxOs the page sends', async () => {
     const bg = bootWallet();
     const { txCbor, txId, keys, change, feeUtxo } = claim(bg);
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
     // The page says the treasury input is the wallet's own, at its change key.
     const pageUtxos = [feeUtxo, utxo(TREASURY_TX, 0, change, 9_000_000n)];
 
@@ -113,7 +127,7 @@ describe('WalletBg.signTx with a Gero Drops claim record', () => {
   it('uses the verified key set, not the page\'s', async () => {
     const bg = bootWallet();
     const { txCbor, txId, keys, feeUtxo } = claim(bg);
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
     const pageKeys = { ...keys, stake: [] } as Keys;
 
     const { witnesses } = await bg.signTx(txCbor, '', [], pageKeys, rootKeyBytes);
@@ -124,7 +138,7 @@ describe('WalletBg.signTx with a Gero Drops claim record', () => {
     const bg = bootWallet();
     // The claim's id with the unlisted input: the record names only the fee input and the treasury.
     const { txCbor, txId, keys, receive, feeUtxo } = claim(bg, [{ txId: Cardano.TransactionId(UNLISTED_TX), index: 0 }]);
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
     const pageUtxos = [feeUtxo, utxo(UNLISTED_TX, 0, receive, 50_000_000n)];
 
     await expect(bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_SIGN_REFUSAL_MESSAGE);
@@ -135,7 +149,7 @@ describe('WalletBg.signTx with a Gero Drops claim record', () => {
   it('is used up by the signature', async () => {
     const bg = bootWallet();
     const { txCbor, txId, keys, feeUtxo } = claim(bg);
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
     await bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes);
     expect(peekDropClaimSigning(bg.id, txId)).toBeNull();
   });
@@ -143,34 +157,105 @@ describe('WalletBg.signTx with a Gero Drops claim record', () => {
   it('is kept when the signer is not authorized', async () => {
     const bg = bootWallet();
     const { txCbor, txId, keys, feeUtxo } = claim(bg);
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
     const unauthorized = () => { throw new Error('session ended'); };
     await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes, unauthorized)).rejects.toThrow('session ended');
     expect(peekDropClaimSigning(bg.id, txId)).not.toBeNull();
   });
 
-  it('ignores a record for another wallet or another transaction', async () => {
+  it('refuses its id for another wallet: a record names one wallet', async () => {
     const bg = bootWallet();
     const { txCbor, txId, keys, change, feeUtxo } = claim(bg);
     const pageUtxos = [feeUtxo, utxo(TREASURY_TX, 0, change, 9_000_000n)];
-
-    registerDropClaimSigning({ walletId: bg.id + 1, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
-    const other = await bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes);
-    // The ordinary path: the page's UTxOs decide, so the change key signs too.
-    expect(signingKeys(other.witnesses)).toEqual([pub(keys, 'payment'), pub(keys, 'change'), stakePub()].sort());
+    await registerDropClaimSigning({ walletId: bg.id + 1, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await expect(bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
     expect(peekDropClaimSigning(bg.id + 1, txId)).not.toBeNull();
-
-    registerDropClaimSigning({ walletId: bg.id, txId: 'cd'.repeat(32), walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
-    const another = await bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes);
-    expect(signingKeys(another.witnesses)).toHaveLength(3);
   });
 
-  it('ignores an expired record', async () => {
+  it('signs a transaction that was never prepared as before, whatever record is held', async () => {
+    const bg = bootWallet();
+    const { txCbor, keys, change, feeUtxo } = claim(bg);
+    const pageUtxos = [feeUtxo, utxo(TREASURY_TX, 0, change, 9_000_000n)];
+    await registerDropClaimSigning({ walletId: bg.id, txId: 'cd'.repeat(32), walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    const { witnesses } = await bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes);
+    // The ordinary path: the page's UTxOs decide, so the change key signs too.
+    expect(signingKeys(witnesses)).toEqual([pub(keys, 'payment'), pub(keys, 'change'), stakePub()].sort());
+  });
+
+  it('retries a signature that threw under the same restriction, never the wide path', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, change, feeUtxo } = claim(bg);
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    const pageUtxos = [feeUtxo, utxo(TREASURY_TX, 0, change, 9_000_000n)];
+    const fails = () => { throw new Error('session ended'); };
+    await expect(bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes, fails)).rejects.toThrow('session ended');
+    const { witnesses } = await bg.signTx(txCbor, '', pageUtxos, keys, rootKeyBytes);
+    expect(signingKeys(witnesses)).toEqual([pub(keys, 'payment'), stakePub()].sort());
+  });
+
+  it('refuses the id once its record is used up', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, change, feeUtxo } = claim(bg);
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes);
+    await expect(bg.signTx(txCbor, '', [feeUtxo, utxo(TREASURY_TX, 0, change, 9_000_000n)], keys, rootKeyBytes))
+      .rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
+  });
+
+  it('refuses the id once its record expired', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, feeUtxo } = claim(bg);
+    const now = Date.now();
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys }, now - DROP_CLAIM_SIGN_TTL_MS);
+    expect(peekDropClaimSigning(bg.id, txId, now - 1)).not.toBeNull();
+    await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
+  });
+
+  it('refuses the id once a later claim replaced its record', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, feeUtxo } = claim(bg);
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await registerDropClaimSigning({ walletId: bg.id, txId: 'ef'.repeat(32), walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
+  });
+
+  it('refuses the id after a lock, logout or switch cleared the record', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, feeUtxo } = claim(bg);
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    clearDropClaimSigning();
+    await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
+  });
+
+  it('refuses the id after a worker restart (memory lost, session storage kept)', async () => {
+    const bg = bootWallet();
+    const { txCbor, txId, keys, feeUtxo } = claim(bg);
+    await registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys });
+    forgetDropClaimMemory();
+    expect(await isPreparedDropClaim(txId)).toBe(true);
+    await expect(bg.signTx(txCbor, '', [feeUtxo], keys, rootKeyBytes)).rejects.toThrow(DROP_CLAIM_EXPIRED_MESSAGE);
+  });
+
+  it('remembers the last ids, bounded', async () => {
+    const bg = bootWallet();
+    const { keys, feeUtxo } = claim(bg);
+    for (let i = 0; i < DROP_CLAIM_TOMBSTONES + 5; i++) {
+      await registerDropClaimSigning({ walletId: bg.id, txId: i.toString(16).padStart(64, '0'), walletInputs: [feeUtxo], foreignInputRefs: [], keys });
+    }
+    expect((session[DROP_CLAIM_TOMBSTONE_KEY] as string[]).length).toBe(DROP_CLAIM_TOMBSTONES);
+    forgetDropClaimMemory();
+    expect(await isPreparedDropClaim('0'.repeat(64))).toBe(false);
+    expect(await isPreparedDropClaim((DROP_CLAIM_TOMBSTONES + 4).toString(16).padStart(64, '0'))).toBe(true);
+  });
+
+  it('registers nothing when session storage cannot be written', async () => {
     const bg = bootWallet();
     const { txId, keys, feeUtxo } = claim(bg);
-    const now = Date.now();
-    registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys }, now);
-    expect(peekDropClaimSigning(bg.id, txId, now + DROP_CLAIM_SIGN_TTL_MS - 1)).not.toBeNull();
-    expect(peekDropClaimSigning(bg.id, txId, now + DROP_CLAIM_SIGN_TTL_MS)).toBeNull();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the stand-in above
+    const area = (globalThis as any).chrome.storage.session;
+    area.set.mockRejectedValueOnce(new Error('quota'));
+    await expect(registerDropClaimSigning({ walletId: bg.id, txId, walletInputs: [feeUtxo], foreignInputRefs: [TREASURY_REF], keys }))
+      .rejects.toThrow('quota');
+    expect(peekDropClaimSigning(bg.id, txId)).toBeNull();
   });
 });

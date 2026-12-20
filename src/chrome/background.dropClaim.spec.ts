@@ -89,6 +89,8 @@ interface BuildShape {
   leak?: bigint;
   /** Extra inputs Nexus slips in. */
   extraInputs?: Cardano.TxIn[];
+  /** Lovelace those extra inputs add to the treasury's change, so the transaction balances. */
+  treasuryExtra?: bigint;
 }
 
 /** Nexus's builder: the honest claim over the fee inputs it was given, or a hostile variant. */
@@ -100,7 +102,7 @@ function nexusBuild(shape: BuildShape = {}) {
       out(RECEIVE, 1_500_000n, { [GERO]: 1_000n }),
       out(CHANGE, 5_000_000n - 1_500_000n - NETWORK_FEE - CLAIM_FEE - leak),
       out(FEE_ADDRESS, CLAIM_FEE),
-      out(TREASURY, 10_000_000n, { [GERO]: 49_000n }),
+      out(TREASURY, 10_000_000n + (shape.treasuryExtra ?? 0n), { [GERO]: 49_000n }),
       ...(leak > 0n ? [out(STRANGER, leak)] : []),
     ];
     const tx = Serialization.Transaction.fromCore({
@@ -151,7 +153,7 @@ function setup(overrides: Partial<DropClaimHandlerDeps> = {}, initial: DropClaim
     getState: vi.fn(() => ({ keys: KEYS, collateral: null })),
     build: nexusBuild(),
     cborSources: vi.fn(() => [source]),
-    registerSigning: vi.fn(),
+    registerSigning: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
   const handler = dropClaimPrepareHandler(deps);
@@ -273,6 +275,27 @@ describe('the DROPS_PREPARE_CLAIM handler: fee inputs', () => {
     expect(buildCalls(deps)[0][0].feeInputs).toEqual([{ txHash: 'b3'.repeat(32), outputIndex: 2 }]);
   });
 
+  it('counts neither the min-ADA a token-bearing UTxO must keep nor the dApp collateral', async () => {
+    const withTokens = utxo('d1'.repeat(32), 0, RECEIVE, 2_000_000n, { [`${'bb'.repeat(28)}4f574e`]: 5n });
+    const adaOnly = utxo('d2'.repeat(32), 0, CHANGE, 1_000_000n);
+    // 3 ADA in coins, but about 0.8 ADA of the token UTxO is spendable: under 2.5 ADA.
+    const tokens = setup({}, wallet({}, [withTokens, adaOnly]));
+    await tokens.run();
+    expect(tokens.deps.build).not.toHaveBeenCalled();
+    expect(replyData(tokens.sendResponse).errorCode).toBe('INSUFFICIENT_FUNDS');
+
+    const collateral = utxo('d3'.repeat(32), 0, RECEIVE, 5_000_000n);
+    const onlyCollateral = setup({ getState: vi.fn(() => ({ keys: KEYS, collateral })) }, wallet({}, [collateral, adaOnly]));
+    await onlyCollateral.run();
+    expect(onlyCollateral.deps.build).not.toHaveBeenCalled();
+    expect(replyData(onlyCollateral.sendResponse).errorCode).toBe('INSUFFICIENT_FUNDS');
+
+    // The same UTxOs without the reservation: enough.
+    const free = setup({ build: vi.fn().mockRejectedValue(new DropsApiError('NOTHING_TO_CLAIM')) }, wallet({}, [collateral, adaOnly]));
+    await free.run();
+    expect(free.deps.build).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the dApp collateral for last', async () => {
     const collateral = utxo('c1'.repeat(32), 0, RECEIVE, 5_000_000n);
     const other = utxo('c2'.repeat(32), 0, RECEIVE, 4_600_000n);
@@ -352,13 +375,31 @@ describe('the DROPS_PREPARE_CLAIM handler: refusals', () => {
   it('refuses a claim that spends a wallet UTxO it did not choose, even a proven one', async () => {
     const unlistedCreator = creatingTx('02', [out(RECEIVE, 9_000_000n)]);
     const { run, sendResponse, deps } = setup(
-      { build: nexusBuild({ extraInputs: [txIn(unlistedCreator.id, 0)] }) },
+      { build: nexusBuild({ extraInputs: [txIn(unlistedCreator.id, 0)], treasuryExtra: 9_000_000n }) },
       wallet(),
       [TREASURY_CREATOR, unlistedCreator],
     );
     await run();
     expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'INPUTS' });
     expect(deps.registerSigning).not.toHaveBeenCalled();
+  });
+
+  it('refuses a treasury input at any other key the signer holds (its DRep key)', async () => {
+    const drepCreator = creatingTx('03', [out(enterprise(KEYS.drep105[0].cred), 9_000_000n)]);
+    const { run, sendResponse, deps } = setup(
+      { build: nexusBuild({ extraInputs: [txIn(drepCreator.id, 0)], treasuryExtra: 9_000_000n }) },
+      wallet(),
+      [TREASURY_CREATOR, drepCreator],
+    );
+    await run();
+    expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'INPUTS' });
+    expect(deps.registerSigning).not.toHaveBeenCalled();
+  });
+
+  it('offers no claim it could not register for its one signature', async () => {
+    const { run, sendResponse } = setup({ registerSigning: vi.fn().mockRejectedValue(new Error('session storage down')) });
+    await run();
+    expect(replyData(sendResponse)).toMatchObject({ success: false, errorCode: 'BUILD_FAILED' });
   });
 
   it('refuses a claim with an input no source can prove', async () => {
@@ -436,5 +477,17 @@ describe('DROPS_PREPARE_CLAIM wiring', () => {
     expect(registration).toContain('walletManager.getWallet()');
     expect(registration).toContain('WalletStore.state.keys');
     expect(registration).not.toContain('request.data');
+  });
+
+  it('drops the live record on lock, logout and every wallet switch', () => {
+    const manager = readFileSync(join(__dirname, '..', 'services', 'walletManager.service.ts'), 'utf8');
+    const body = (marker: string) => {
+      const start = manager.indexOf(marker);
+      expect(start, `${marker} not found`).toBeGreaterThan(-1);
+      return manager.slice(start, start + 400);
+    };
+    expect(body('async lock(): Promise<void> {')).toContain('clearDropClaimSigning()');
+    // login() logs the outgoing wallet out on a switch.
+    expect(body('async logout(clearAllMpcCaches = true')).toContain('clearDropClaimSigning()');
   });
 });

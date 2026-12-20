@@ -23,8 +23,10 @@ import networks from '@/utils/networks';
 import { readCip113Registry } from '@/chrome/cip113Registry';
 import { consumeCip113SignAllowance, hasCip113SignAllowance } from '@/chrome/cip113Allowance';
 import {
+  DROP_CLAIM_EXPIRED_MESSAGE,
   DROP_CLAIM_SIGN_REFUSAL_MESSAGE,
   consumeDropClaimSigning,
+  isPreparedDropClaim,
   peekDropClaimSigning,
   spendsExactlyVerifiedInputs,
 } from '@/chrome/dropClaimSigning';
@@ -3076,10 +3078,16 @@ export class WalletBg {
     // A Gero Drops claim DROPS_PREPARE_CLAIM verified (dropClaimSigning.ts): its witnesses are
     // planned from exactly the verified wallet inputs and key set, never from the UTxOs or keys
     // the caller sends, and a transaction spending anything else is refused. Read before the
-    // root key is decrypted, used up just before the signature.
+    // root key is decrypted, used up only once the witness set is built. A claim id prepared
+    // before whose record is gone (used, expired, replaced, lost with the worker) is refused:
+    // it never falls back to the caller's UTxOs.
     let utxos = pageUtxos;
     let addresses = pageAddresses;
     const dropClaim = peekDropClaimSigning(this.id, transaction.id);
+    if (!dropClaim && await isPreparedDropClaim(transaction.id)) {
+      debugLog('Gero Drops: refusing to sign, the claim has no live record');
+      throw new Error(DROP_CLAIM_EXPIRED_MESSAGE);
+    }
     if (dropClaim) {
       // OX Agent: Authorization prevented by refusing a verified claim's id unless it spends exactly the verified inputs
       if (!spendsExactlyVerifiedInputs(dropClaim, transaction)) {
@@ -3144,9 +3152,6 @@ export class WalletBg {
     if (marketHits.length > 0 && !consumeMarketAuthorization(this.id, transaction.id, marketHits)) {
       throw new Error(NFT_MARKET_SIGN_REFUSAL_MESSAGE);
     }
-    if (dropClaim && !consumeDropClaimSigning(this.id, transaction.id)) {
-      throw new Error(DROP_CLAIM_SIGN_REFUSAL_MESSAGE);
-    }
     const accountPrivateKey: Bip32PrivateKey = deriveSigningAccountKey(rootPrivateKey, this.accountIndex, this.publicKey);
 
     // Create a signature map for the witness
@@ -3168,7 +3173,10 @@ export class WalletBg {
       signatures: new Map(signatures), // Create a new Map to ensure it's properly set
     };
     // Serialize witness to CBOR hex
-    return { witnesses: Serialization.TransactionWitnessSet.fromCore(witness).toCbor() };
+    const witnesses = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
+    // The verified claim is used up only now that its witness set exists.
+    if (dropClaim) consumeDropClaimSigning(this.id, transaction.id);
+    return { witnesses };
   }
 
   /**

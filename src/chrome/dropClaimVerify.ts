@@ -8,7 +8,8 @@
 // proven UTxOs (at one of its key addresses) or a hash-proven foreign output (the treasury): a
 // plain output (no datum, no reference script) at a KEY payment credential that is no listed key
 // of the wallet. `walletPaymentKeyHashes` must therefore be EVERY payment and change key the
-// signer would sign with, taken from the same key set given to signTx; a key missing from it
+// signer would sign with, and `walletSignableKeyHashes` every key of every group it holds
+// (stake, DRep, CC ...), taken from the same key set given to signTx; a key missing from them
 // is a key whose UTxOs could pass as treasury. What a claim that passes can do to the wallet:
 //  - spend some of its own UTxOs, every lovelace of which comes back to one of its own key
 //    addresses except at most the network fee (<= maxNetworkFee) plus Gero's fee
@@ -102,8 +103,14 @@ export interface DropClaimVerifyContext {
   foreignInputs: ReadonlyMap<string, ResolvedOutput>;
   /** Bech32 of the wallet's own key-payment addresses. */
   walletAddresses: ReadonlySet<string>;
-  /** The wallet's own payment key hashes. */
+  /** The wallet's own payment key hashes: where value counts as back to the wallet. */
   walletPaymentKeyHashes: ReadonlySet<string>;
+  /**
+   * EVERY key hash the signer holds, of every group of its key set (payment, change, stake,
+   * DRep, CC cold and hot, ...). A foreign input at any of them is refused: the wallet's witness
+   * for that key would authorise it. Must include walletPaymentKeyHashes and stakeKeyHash.
+   */
+  walletSignableKeyHashes: ReadonlySet<string>;
   /** The wallet's stake key hash: the one required signer. */
   stakeKeyHash: string;
   /** What Nexus said it built. */
@@ -332,6 +339,8 @@ interface WalletContext {
   foreign: Map<string, ResolvedOutput>;
   addresses: Set<string>;
   paymentKeys: Set<string>;
+  /** Every key hash the signer holds (payment and stake keys included). */
+  signableKeys: Set<string>;
   stake: string;
   network: Cardano.NetworkId;
 }
@@ -352,6 +361,13 @@ function readContext(ctx: DropClaimVerifyContext): WalletContext {
     const hash = String(key).toLowerCase();
     if (!HEX56.test(hash)) refuse('CONTEXT', 'a payment key hash is malformed');
     paymentKeys.add(hash);
+  }
+  if (!(ctx.walletSignableKeyHashes instanceof Set)) refuse('CONTEXT', 'the wallet signable keys are missing');
+  const signableKeys = new Set<string>([...paymentKeys, stake]);
+  for (const key of ctx.walletSignableKeyHashes) {
+    const hash = String(key).toLowerCase();
+    if (!HEX56.test(hash)) refuse('CONTEXT', 'a signable key hash is malformed');
+    signableKeys.add(hash);
   }
   // Every wallet address: readable bech32, all on one network, at one of the listed payment keys.
   const addresses = new Set<string>();
@@ -378,7 +394,7 @@ function readContext(ctx: DropClaimVerifyContext): WalletContext {
   }
   const utxos = readOutputs(ctx.walletUtxos, false) as Map<string, WalletUtxoValue>;
   const foreign = readOutputs(ctx.foreignInputs, true) as Map<string, ResolvedOutput>;
-  return { utxos, foreign, addresses, paymentKeys, stake, network };
+  return { utxos, foreign, addresses, paymentKeys, signableKeys, stake, network };
 }
 
 function readOutputs(
@@ -416,7 +432,7 @@ function readOutputs(
 /**
  * A foreign input must be a plain output (no datum, no reference script) on the wallet's network
  * at a KEY payment credential (no Byron, reward or script address) that is none of the wallet's
- * keys, payment or stake, whatever its stake part: the signature the wallet gives would
+ * keys (payment, change, stake, DRep, CC or any other the signer holds), whatever its stake part: the signature the wallet gives would
  * authorise it too. A script credential is refused because a spent input may carry the script
  * (sig(K_wallet), say) that the wallet's own witness then satisfies.
  */
@@ -437,7 +453,7 @@ function checkForeignInput(ref: string, input: ResolvedOutput, wallet: WalletCon
   if (credential.type !== Cardano.CredentialType.KeyHash) refuse('INPUTS', `${ref} is at a script`);
   const hash = String(credential.hash).toLowerCase();
   // OX Agent: Authorization prevented by ownership check - a foreign input is never at one of the wallet's own keys
-  if (wallet.addresses.has(normaliseAddress(input.address)) || wallet.paymentKeys.has(hash) || hash === wallet.stake) {
+  if (wallet.addresses.has(normaliseAddress(input.address)) || wallet.signableKeys.has(hash) || hash === wallet.stake) {
     refuse('INPUTS', `${ref} is at one of the wallet's keys but not one of its listed UTxOs`);
   }
 }

@@ -33,6 +33,8 @@ import {
 import type { DropClaimSigningInput } from '@/chrome/dropClaimSigning';
 import { carriesSigningCreds, credSet, paymentKeyHash } from '@/shared/utils/keyCreds';
 import { outputRef, proveOutputs, tokenEntries, type TxCborSource } from '@/shared/utils/provenInputs';
+import { DEFAULT_COINS_PER_UTXO_BYTE } from '@/shared/utils/txIntentGuard';
+import { minUtxoOf } from '@/chrome/nftMarket/minUtxo';
 
 /** Hardware wallet types that may claim. Empty until each device has signed a real claim. */
 export const DROPS_HARDWARE_WALLET_TYPES: readonly string[] = [];
@@ -194,6 +196,7 @@ export async function prepareDropClaim(request: unknown, env: DropClaimPrepareEn
       foreignInputs: new Map([...proven].map(([ref, txOut]) => [ref, resolvedOutput(txOut)])),
       walletAddresses: own.addresses,
       walletPaymentKeyHashes: own.paymentKeyHashes,
+      walletSignableKeyHashes: own.signableKeyHashes,
       stakeKeyHash: own.stakeKeyHash,
       quoted: built,
       maxNetworkFee: DROPS_MAX_NETWORK_FEE,
@@ -239,6 +242,8 @@ interface SigningKeySet {
   /** Bech32 of the payment and change keys' own addresses on this network. */
   addresses: Set<string>;
   paymentKeyHashes: Set<string>;
+  /** Every key hash of every group of the key set (payment, change, stake, DRep, CC, ...). */
+  signableKeyHashes: Set<string>;
   stakeKeyHash: string;
   stakeAddress: string;
 }
@@ -269,7 +274,17 @@ function signingKeySet(keys: Partial<Keys> | null | undefined, networkId: Cardan
   if (!HEX56.test(stakeKeyHash) || !isRewardAddressOf(stakeAddress, stakeKeyHash, networkId)) {
     throw new DropClaimPrepareError('WALLET_UNSUPPORTED');
   }
-  return { keys: full, addresses, paymentKeyHashes, stakeKeyHash, stakeAddress };
+  // Every group the key set holds, whatever its name: a key the signer has is a key whose UTxOs
+  // must never pass as the treasury's.
+  const signableKeyHashes = new Set<string>();
+  for (const group of Object.values(full)) {
+    if (!Array.isArray(group)) continue;
+    for (const key of group) {
+      const hash = String((key as { cred?: unknown })?.cred ?? '').toLowerCase();
+      if (HEX56.test(hash)) signableKeyHashes.add(hash);
+    }
+  }
+  return { keys: full, addresses, paymentKeyHashes, signableKeyHashes, stakeKeyHash, stakeAddress };
 }
 
 function addressNetwork(address: string): Cardano.NetworkId | undefined {
@@ -310,8 +325,11 @@ function chooseFeeInputs(
     && ownAddresses.has(String(txOut.address))
     && !txOut.datum && !txOut.datumHash && !txOut.scriptReference
     && BigInt(txOut.value?.coins ?? 0n) > 0n);
-  const total = eligible.reduce((sum, [, txOut]) => sum + BigInt(txOut.value.coins), 0n);
-  if (total < DROPS_MIN_SPENDABLE_LOVELACE) throw new DropClaimPrepareError('INSUFFICIENT_FUNDS');
+  // Spendable ADA only: not the dApp collateral, and not the min-ADA a token-bearing UTxO must
+  // keep to hold its tokens.
+  const spendable = eligible.reduce((sum, utxo) =>
+    (collateralRef !== null && outputRef(utxo[0]) === collateralRef ? sum : sum + spendableLovelace(utxo[1])), 0n);
+  if (spendable < DROPS_MIN_SPENDABLE_LOVELACE) throw new DropClaimPrepareError('INSUFFICIENT_FUNDS');
 
   const rank = ([txIn, txOut]: Cardano.Utxo) =>
     (outputRef(txIn) === collateralRef ? 2 : 0) + (tokenEntries(txOut.value?.assets).some(([, q]) => q > 0n) ? 1 : 0);
@@ -330,6 +348,19 @@ function chooseFeeInputs(
     covered += BigInt(utxo[1].value.coins);
   }
   return chosen;
+}
+
+/** The lovelace of `txOut` beyond the min-ADA its tokens need (all of it for an ADA-only output). */
+function spendableLovelace(txOut: Cardano.TxOut): bigint {
+  const coins = BigInt(txOut.value?.coins ?? 0n);
+  if (!tokenEntries(txOut.value?.assets).some(([, q]) => q > 0n)) return coins;
+  let locked: bigint;
+  try {
+    locked = minUtxoOf(txOut, DEFAULT_COINS_PER_UTXO_BYTE);
+  } catch {
+    return 0n;
+  }
+  return coins > locked ? coins - locked : 0n;
 }
 
 function walletValue(txOut: Cardano.TxOut): WalletUtxoValue {
@@ -383,8 +414,8 @@ export interface DropClaimHandlerDeps {
   build: DropClaimPrepareEnv['build'];
   /** Proof sources for the treasury inputs on this network. */
   cborSources: (network: string) => TxCborSource[];
-  /** Registers the verified claim for its one signature (registerDropClaimSigning). */
-  registerSigning: (input: DropClaimSigningInput) => void;
+  /** Registers the verified claim for its one signature (registerDropClaimSigning); rejects when it cannot. */
+  registerSigning: (input: DropClaimSigningInput) => Promise<void>;
 }
 
 /**
@@ -418,7 +449,12 @@ export function dropClaimPrepareHandler(deps: DropClaimHandlerDeps) {
       if (current?.id !== wallet.id || current.chain !== wallet.chain || current.network !== wallet.network) {
         throw new DropClaimPrepareError('WALLET_UNSUPPORTED');
       }
-      deps.registerSigning(prepared.signing);
+      try {
+        await deps.registerSigning(prepared.signing);
+      } catch {
+        // Unregistered, the claim could only be signed on the ordinary path: not offered.
+        throw new DropClaimPrepareError('BUILD_FAILED');
+      }
       data = {
         success: true,
         result: {

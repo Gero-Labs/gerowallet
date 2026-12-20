@@ -23,6 +23,8 @@ const PAY_A = '1864a6eb4242da06750913784d9afb549dc3022d01bbd316530f390c';
 const PAY_B = 'b551db0a6c4f3e1d2a90b7c85e4f13d6a7b8c9d0e1f2a3b4c5d6e7f8';
 const STAKE = '5ce6d8a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071829';
 const STRANGER_KEY = '77'.repeat(28);
+const DREP_KEY = 'd1'.repeat(28);
+const CC_HOT_KEY = 'c3'.repeat(28);
 
 function baseAddress(networkId: Cardano.NetworkId, payment: string, stake: string, script = false): string {
   return Cardano.BaseAddress.fromCredentials(
@@ -150,6 +152,7 @@ function context(txHash: string, overrides: Partial<DropClaimVerifyContext> = {}
     ]),
     walletAddresses: new Set([RECEIVE, CHANGE]),
     walletPaymentKeyHashes: new Set([PAY_A, PAY_B]),
+    walletSignableKeyHashes: new Set([PAY_A, PAY_B, STAKE, DREP_KEY, CC_HOT_KEY]),
     stakeKeyHash: STAKE,
     quoted: quote(txHash, quoted),
     maxNetworkFee: 1_000_000n,
@@ -589,6 +592,13 @@ describe('verifyDropClaim: every input resolved (fix round 1)', () => {
     refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(enterprise(MAINNET, STAKE), 20_000_000n)]]) }));
   });
 
+  it('refuses a foreign input at any other key the signer holds (DRep, CC)', () => {
+    refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(enterprise(MAINNET, DREP_KEY), 20_000_000n)]]) }));
+    refusedBy('INPUTS', () => verify(drain(), {
+      foreignInputs: foreignWith([[`${Y}#0`, resolved(baseAddress(MAINNET, CC_HOT_KEY, '88'.repeat(28)), 20_000_000n)]]),
+    }));
+  });
+
   it('refuses a foreign input that is bootstrap, unreadable or of another network', () => {
     const byron = 'Ae2tdPwUPEZFRbyhz3cpfC2CumGzNkFBN2L42rcUc2yjQpEkxDbkPodpMAi';
     refusedBy('INPUTS', () => verify(drain(), { foreignInputs: foreignWith([[`${Y}#0`, resolved(byron, 20_000_000n)]]) }));
@@ -627,6 +637,8 @@ describe('verifyDropClaim: every input resolved (fix round 1)', () => {
     refusedBy('CONTEXT', () => verify(tx, { walletUtxos: new Map([[`${WALLET_TX}#1`, walletUtxo(RECEIVE, 1n, { zz: 1n })]]) }));
     refusedBy('CONTEXT', () => verify(tx, { stakeKeyHash: 'abc' }));
     refusedBy('CONTEXT', () => verify(tx, { walletPaymentKeyHashes: new Set(['nothex']) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletSignableKeyHashes: new Set(['nothex']) }));
+    refusedBy('CONTEXT', () => verify(tx, { walletSignableKeyHashes: undefined as unknown as Set<string> }));
   });
 
   it('accepts context refs in upper case', () => {
