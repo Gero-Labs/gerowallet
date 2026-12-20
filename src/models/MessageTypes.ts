@@ -297,6 +297,8 @@ export enum MessageTypes {
   // Answers { success, result: { txCbor, txId, summary } } or { success: false, error, errorCode }.
   // The page then signs those exact bytes. Extension-page-only (senderTrust).
   LEGACY_LISTING_PREPARE_CANCEL = 'LEGACY_LISTING_PREPARE_CANCEL',
+  // Gero Drops: build and verify the one claim the wallet will sign (extension pages only).
+  DROPS_PREPARE_CLAIM = 'DROPS_PREPARE_CLAIM',
   // Gero NFT market: the worker turns what the user asked for into one verified, unsigned market
   // transaction (nftMarket/marketPrepare.ts) and allows exactly that transaction id to be signed
   // once. The page sends the thing and the price, never an address, key or input:
