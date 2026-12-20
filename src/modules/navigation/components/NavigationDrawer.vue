@@ -483,12 +483,6 @@ const items = computed((): NavigationItemUnion[] => {
       enabled: networks.resolveThorchainSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
     },
     {
-      title: t('navigation.mempool'),
-      icon: 'mdi-database-clock',
-      link: '/mempool',
-      enabled: networks.resolveMempoolSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
       title: t('navigation.lightning'),
       icon: 'mdi-lightning-bolt',
       link: '/lightning',

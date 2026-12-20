@@ -128,7 +128,6 @@ import mediumSvg from '@/assets/svg/medium.svg'
 import adLabsLogo from '@/assets/svg/ad-labs_black.svg'
 import adLabsLogoWhite from '@/assets/svg/ad-labs_white.svg'
 import gominingIcon from '@/assets/svg/gomining.svg'
-import mempoolSvg from '@/assets/svg/mempool.svg';
 import miniModeSvg from '@/assets/svg/mini-mode.svg'
 
 export default {
@@ -293,7 +292,6 @@ export default {
   adLabsLogo,
   adLabsLogoWhite,
   gominingIcon,
-  mempoolSvg,
   miniModeSvg,
 }
 
