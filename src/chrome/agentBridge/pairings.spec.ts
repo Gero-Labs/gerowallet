@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
+import { createPairingStore } from './pairings';
+import { countingRandom, memoryKv } from './testKit';
+
+/**
+ * A pairing row is read and written back in separate private-store calls. These run two writers
+ * at once over a store whose every call yields, as IndexedDB's do: without the store's write
+ * queue the later write puts back what the other took away.
+ */
+function setup() {
+  const kv = memoryKv();
+  let clock = 1_000;
+  const pairings = createPairingStore(kv, { now: () => clock, random: countingRandom() });
+  return { kv, pairings, tick: (ms: number) => { clock += ms; } };
+}
+
+async function paired(pairings: ReturnType<typeof createPairingStore>): Promise<string> {
+  const created = await pairings.create(7);
+  if (!created.ok) throw new Error(created.code);
+  return created.view.id;
+}
+
+describe('pairing store writes', () => {
+  it('keeps a pairing removed when a usage time is written at the same moment', async () => {
+    for (const order of ['use first', 'remove first'] as const) {
+      const { pairings, kv } = setup();
+      const id = await paired(pairings);
+      await Promise.all(order === 'use first'
+        ? [pairings.markUsed(id), pairings.remove(id)]
+        : [pairings.remove(id), pairings.markUsed(id)]);
+      expect(await pairings.list()).toEqual([]);
+      expect([...kv.data.keys()]).toEqual([]);
+    }
+  });
+
+  it('keeps a permission off when a usage time is written at the same moment', async () => {
+    for (const order of ['scope first', 'use first'] as const) {
+      const { pairings } = setup();
+      const id = await paired(pairings);
+      await Promise.all(order === 'scope first'
+        ? [pairings.setScopes(id, { balance: false }), pairings.markUsed(id)]
+        : [pairings.markUsed(id), pairings.setScopes(id, { balance: false })]);
+      const record = await pairings.get(id);
+      expect(record?.scopes.balance).toBe(false);
+      expect(record?.usedAt).toBe(1_000);
+    }
+  });
+
+  it('keeps both of two permission changes made at the same moment', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    await Promise.all([pairings.setScopes(id, { balance: false }), pairings.setScopes(id, { tokens: false })]);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ balance: false, tokens: false });
+  });
+
+  it('answers a permission change for a removed pairing with nothing, and writes nothing', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    const [, changed] = await Promise.all([pairings.remove(id), pairings.setScopes(id, { history: true })]);
+    expect(changed).toBeNull();
+    expect([...kv.data.keys()]).toEqual([]);
+  });
+
+  it('never makes more pairings than the limit, or two on one port, when asked at once', async () => {
+    const { pairings } = setup();
+    const made = await Promise.all(Array.from({ length: AGENT_MAX_PAIRINGS + 3 }, () => pairings.create(7)));
+    expect(made.filter(result => result.ok)).toHaveLength(AGENT_MAX_PAIRINGS);
+    expect(made.filter(result => !result.ok).every(result => !result.ok && result.code === 'TOO_MANY')).toBe(true);
+    const list = await pairings.list();
+    expect(new Set(list.map(pairing => pairing.port)).size).toBe(AGENT_MAX_PAIRINGS);
+    expect(new Set(list.map(pairing => pairing.id)).size).toBe(AGENT_MAX_PAIRINGS);
+  });
+
+  it('drops an expired pairing on a read, and a usage time does not bring it back', async () => {
+    const { pairings, kv, tick } = setup();
+    const id = await paired(pairings);
+    tick(AGENT_PAIRING_UNUSED_TTL_MS + 1);
+    const [record] = await Promise.all([pairings.get(id), pairings.markUsed(id)]);
+    expect(record).toBeNull();
+    expect([...kv.data.keys()]).toEqual([]);
+  });
+});

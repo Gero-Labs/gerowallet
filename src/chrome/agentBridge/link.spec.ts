@@ -38,6 +38,7 @@ describe('agent links', () => {
   let pairingId: string;
   let port: number;
   let wanted: number[];
+  let ready: boolean;
 
   /** Runs the pending reconnect timer and says how long it was set for. */
   async function nextRetry(): Promise<number> {
@@ -60,6 +61,7 @@ describe('agent links', () => {
     timers = [];
     wanted = [];
     enabled = true;
+    ready = true;
     const kv = memoryKv();
     const random = countingRandom();
     const now = () => 1_000;
@@ -76,7 +78,7 @@ describe('agent links', () => {
     port = parsed.port;
     key = deriveMacKey(parsed.secret, pairingId);
     links = createAgentLinks({
-      bridge, pairings, enabled: async () => enabled, random, now,
+      bridge, pairings, enabled: async () => enabled, ready: () => ready, random, now,
       openSocket: (url) => {
         const socket = new FakeSocket(url);
         sockets.push(socket);
@@ -217,6 +219,27 @@ describe('agent links', () => {
     enabled = false;
     await links.refresh();
     expect(wanted).toEqual([1, 0]);
+  });
+
+  it('dials nothing, and decides nothing about the alarm, until the session is checked', async () => {
+    ready = false;
+    await links.refresh();
+    expect(sockets).toHaveLength(0);
+    // Not "nobody wants a connection": the alarm that would wake the worker must survive.
+    expect(wanted).toEqual([]);
+    ready = true;
+    await links.refresh();
+    expect(sockets).toHaveLength(1);
+    expect(wanted).toEqual([1]);
+  });
+
+  it('closes its connections when the session stops being checked', async () => {
+    await links.refresh();
+    await handshake(sockets[0]);
+    ready = false;
+    await links.refresh();
+    expect(sockets[0].closed).toBe(true);
+    expect(links.states()).toEqual({});
   });
 
   it('drops a removed pairing\'s connection at once', async () => {

@@ -9,9 +9,11 @@
  *   4. the body names a method
  * Then, answering with a code instead of closing:
  *   5. the flag and the person's switch
- *   6. `wallet_status` answers here; every other method needs a logged, unlocked Cardano wallet on
- *      a listed network that the pairing names, the pairing's scope for the method, and room in the
- *      pairing's rate window.
+ *   6. `wallet_status` answers here, and names the wallet only when every later check would pass.
+ *      Every other method needs a logged Cardano wallet on a listed network that the pairing names
+ *      (`lock_wallet` and `request_unlock` included: the build's network list covers what an
+ *      assistant may do, not only what it may read), the pairing's scope for the method, and room
+ *      in the pairing's rate window. A read also needs the wallet unlocked.
  *
  * Phase 1 has no method that builds, signs or submits anything, and nothing here reaches a signer.
  * `lock_wallet` locks as the lock button does; `request_unlock` only opens Gero's login window, and
@@ -19,7 +21,7 @@
  * never hold off auto-lock (`autoLockTripwire.spec.ts`).
  */
 import { Blockchain } from '@/models/types';
-import { AGENT_BRIDGE_NETWORKS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
+import { AGENT_BRIDGE_NETWORKS, AGENT_MAX_FRAME_CHARS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
 import { needsTouch, type PairingStore } from './pairings';
 import {
@@ -72,6 +74,15 @@ interface UnlockPrompt {
 
 function noArgs(args: unknown): boolean {
   return args === undefined || (!!args && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0);
+}
+
+/**
+ * Why the connector does not serve a wallet's chain or network, or null when it does. The one
+ * rule behind making a pairing (settings.ts) and every method here.
+ */
+export function unservedReason(wallet: { chain: string; network: string }): 'CHAIN_NOT_SUPPORTED' | 'NETWORK_NOT_ALLOWED' | null {
+  if (wallet.chain !== Blockchain.CARDANO) return 'CHAIN_NOT_SUPPORTED';
+  return AGENT_BRIDGE_NETWORKS.includes(wallet.network) ? null : 'NETWORK_NOT_ALLOWED';
 }
 
 /** One verified bridge connection: the pairing it proved and its own sequence numbers. */
@@ -129,9 +140,17 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
         ? { ok: true, result: { status: 'prompted' } }
         : { ok: false, code: 'UNLOCK_PENDING' };
     }
-    const opened = await deps.openUnlock(pairingId);
-    const mine: UnlockPrompt = { pairingId, walletIds: [...walletIds], startedAt: deps.now() };
+    // The one prompt is taken before the window is asked for: opening takes a moment, and a second
+    // pairing asking meanwhile would otherwise open a second login window.
+    const mine: UnlockPrompt = { pairingId, walletIds: [...walletIds], startedAt: now };
     prompt = mine;
+    let opened: { closed: Promise<void> };
+    try {
+      opened = await deps.openUnlock(pairingId);
+    } catch (error) {
+      if (prompt === mine) prompt = null;
+      throw error;
+    }
     void opened.closed.then(() => {
       if (prompt !== mine) return;
       // Closed with the wallet still shut: the person said no.
@@ -166,13 +185,14 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       // to read it, and counts against the same rate window as every read.
       if (!allowRead(pairingId)) return fail('RATE_LIMITED');
       if (!wallet) return { ok: true, result: { wallet: null } };
-      const allowed = pairing.walletIds.includes(wallet.id);
-      // A wallet the pairing may not read is named by nothing but its existence.
+      // A wallet the pairing may not read is named by nothing but its existence and the reason:
+      // another wallet than the pairing's, or a chain or network this build does not serve.
+      const reason = pairing.walletIds.includes(wallet.id) ? unservedReason(wallet) : 'WALLET_NOT_ALLOWED';
       return {
         ok: true,
-        result: allowed
-          ? { wallet: { allowed: true, locked: wallet.isLocked, name: wallet.name.slice(0, 64), chain: wallet.chain, network: wallet.network, account: wallet.accountIndex } }
-          : { wallet: { allowed: false, locked: wallet.isLocked } },
+        result: reason
+          ? { wallet: { allowed: false, locked: wallet.isLocked, reason } }
+          : { wallet: { allowed: true, locked: wallet.isLocked, name: wallet.name.slice(0, 64), chain: wallet.chain, network: wallet.network, account: wallet.accountIndex } },
       };
     }
 
@@ -182,6 +202,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!allowRead(pairingId)) return fail('RATE_LIMITED');
       if (!wallet) return { ok: true, result: { status: 'no_wallet' } };
       if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      const unserved = unservedReason(wallet);
+      if (unserved) return fail(unserved);
       if (wallet.isLocked) return { ok: true, result: { status: 'already_locked' } };
       await deps.lock();
       lockedAt.set(pairingId, deps.now());
@@ -195,6 +217,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!pairing.scopes.unlock) return fail('SCOPE_DENIED');
       if (!allowRead(pairingId)) return fail('RATE_LIMITED');
       if (wallet && !pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      const unserved = wallet ? unservedReason(wallet) : null;
+      if (unserved) return fail(unserved);
       if (wallet && !wallet.isLocked) return { ok: true, result: { status: 'already_unlocked' } };
       return requestUnlock(pairingId, pairing.walletIds);
     }
@@ -204,8 +228,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     if (!wallet) return fail('NO_WALLET');
     if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
     if (wallet.isLocked) return fail('LOCKED');
-    if (wallet.chain !== Blockchain.CARDANO) return fail('CHAIN_NOT_SUPPORTED');
-    if (!AGENT_BRIDGE_NETWORKS.includes(wallet.network)) return fail('NETWORK_NOT_ALLOWED');
+    const unserved = unservedReason(wallet);
+    if (unserved) return fail(unserved);
     if (!pairing.scopes[tool.scope]) return fail('SCOPE_DENIED');
     if (!allowRead(pairingId)) return fail('RATE_LIMITED');
     return tool.run(wallet.snapshot(), args);
@@ -243,6 +267,9 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
             response = { ok: false, code: 'INTERNAL' };
           }
         }
+        // The bridge drops a body above this size without answering, and the assistant would wait
+        // for nothing. The reads keep their answers under it (reads.ts); this is the backstop.
+        if (JSON.stringify(response).length > AGENT_MAX_FRAME_CHARS) response = { ok: false, code: 'INTERNAL' };
         // Logging never decides the answer.
         await deps.activity.record(frame.p, body?.m ?? '?', 'code' in response ? response.code : 'ok').catch(() => undefined);
         return { reply: sealFrame(key, 'w2a', frame.p, frame.s, frame.n, response) };

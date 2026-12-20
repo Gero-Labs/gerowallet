@@ -46,9 +46,11 @@ export function createActivityLog(kv: AgentKv, now: () => number) {
       return (await read(pairingId)).reverse();
     },
 
-    async clear(pairingId: string): Promise<void> {
-      await chain;
-      await kv.remove(`${ACTIVITY_PREFIX}${pairingId}`);
+    /** Takes its turn in the write queue, so an entry already being written cannot land after it. */
+    clear(pairingId: string): Promise<void> {
+      const next = chain.then(() => kv.remove(`${ACTIVITY_PREFIX}${pairingId}`));
+      chain = next.catch(() => undefined);
+      return next;
     },
   };
 }

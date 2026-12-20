@@ -301,6 +301,17 @@ let resolveBooted: () => void = () => {};
  *  for this (capped), so a Settings tab opened right after an extension reload does not get an
  *  empty state from a worker that is still starting. */
 const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+
+/**
+ * Settles once this worker start has dealt with the session it restored from storage: true when
+ * the wallet is one the database still holds, on a network this build has, an overdue auto-lock
+ * has been applied and the wallet is logged in again (or no wallet was open); false when any of
+ * that failed. The AI assistant connector (agentBridge/service.ts) knows no wallet and dials no
+ * bridge before it, or after a false: the store hydrated from storage can read "open and unlocked"
+ * for a session that is about to be locked or logged out.
+ */
+let settleSessionChecked: (ok: boolean) => void = () => {};
+const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
 const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
@@ -385,9 +396,11 @@ loadWallets().then(async () => {
 
     // CRITICAL: Check auto-lock BEFORE logging in to catch expired sessions
     // This prevents the activity tracker from resetting lastActivityTimestamp
-    await runAutoLockCheck();
+    const autoLockChecked = await runAutoLockCheck();
 
     await walletManager.login(walletStore.loggedWallet);
+    // An auto-lock check that could not run leaves the session unchecked (see sessionChecked).
+    settleSessionChecked(autoLockChecked);
 
     // Initialize WalletConnect in background (non-blocking), gated by the flag.
     if (await isWalletConnectEnabled()) {
@@ -399,8 +412,13 @@ loadWallets().then(async () => {
     }
   } else {
     Loading.setLoading(false)
+    settleSessionChecked(true);
   }
-}).finally(() => resolveBooted()).catch((e) => console.warn('⚠️ worker boot failed:', e));
+}).finally(() => {
+  resolveBooted();
+  // Reached without an answer above: the start failed part-way. A second call changes nothing.
+  settleSessionChecked(false);
+}).catch((e) => console.warn('⚠️ worker boot failed:', e));
 
 // MoonPay frame headers: stripped only for frames this extension opens. Session
 // rules don't survive a browser restart, so (re)install on every worker start.
@@ -881,8 +899,8 @@ function clearProcessedDomains() {
 // Set an interval to clear the processed domains every 24 hours (86,400,000 milliseconds)
 // const oneDayInMilliseconds = 24 * 60 * 60 * 1000;
 
-/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). */
-async function runAutoLockCheck(): Promise<void> {
+/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). False when it could not run. */
+async function runAutoLockCheck(): Promise<boolean> {
   try {
     const { getDb } = await import('@/db/wallet-db');
     await checkAutoLock({
@@ -898,8 +916,10 @@ async function runAutoLockCheck(): Promise<void> {
       lock: () => lockWallet(),
       now: () => Date.now(),
     });
+    return true;
   } catch (error) {
     console.error('❌ Error checking auto-lock:', error);
+    return false;
   }
 }
 
@@ -3365,7 +3385,7 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 // Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
-startAgentBridge({ lock: () => lockWallet() });
+startAgentBridge({ lock: () => lockWallet(), sessionChecked });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more

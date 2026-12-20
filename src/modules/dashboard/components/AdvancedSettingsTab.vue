@@ -111,8 +111,10 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
-      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, Cardano wallets only. -->
-      <AgentAccessSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
+      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, offered to Cardano wallets
+           only. With another chain's wallet open the row still shows the pairings that exist, so
+           they can be removed from here too. -->
+      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this

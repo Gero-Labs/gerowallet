@@ -16,22 +16,25 @@
         text-right="ON"
         font-size="10px"
         :model-value="status?.enabled === true"
-        :disabled="busy !== null || !status"
+        :disabled="busy !== null || !status || (!status.flag && !status.enabled)"
         :label="t('settings.agentAccess.title')"
         class="agent-access-toggle"
         @update:model-value="toggle($event === true)"
       />
     </v-col>
 
-    <v-col v-if="status?.enabled" cols="12" class="agent-access-body">
+    <!-- The cards stay whatever the flag and the switch say: what was let in can always be seen,
+         narrowed and removed. Only pairing and giving more are held back. -->
+    <v-col v-if="status && (status.enabled || status.pairings.length > 0)" cols="12" class="agent-access-body">
       <div v-for="pairing in status.pairings" :key="pairing.id" class="glass-tier agent-access-card">
         <div class="agent-access-pairing-head">
           <div>
             <div class="t-body">{{ t('settings.agentAccess.pairingName', { id: pairing.id }) }}</div>
+            <div class="t-caption">{{ walletLine(pairing) }}</div>
             <div class="t-caption">
               {{ pairing.lastUsedAt ? t('settings.agentAccess.lastUsed', { date: formatDate(pairing.lastUsedAt) }) : t('settings.agentAccess.notUsedYet') }}
             </div>
-            <div class="t-caption agent-access-link" :class="`agent-access-link--${pairing.link}`" role="status">
+            <div v-if="status.enabled" class="t-caption agent-access-link" :class="`agent-access-link--${pairing.link}`" role="status">
               {{ linkText(pairing.link) }}
             </div>
           </div>
@@ -48,12 +51,13 @@
             :key="scope"
             :model-value="pairing.scopes[scope]"
             :label="t(`settings.agentAccess.scope.${scope}`)"
-            :disabled="busy !== null"
+            :disabled="busy !== null || (!pairing.scopes[scope] && !canGrant(pairing))"
             density="compact"
             hide-details
             @update:model-value="setScope(pairing.id, scope, $event === true)"
           />
         </div>
+        <p v-if="!canGrant(pairing)" class="t-caption mb-0 mt-1">{{ t('settings.agentAccess.otherWalletHint') }}</p>
         <div v-if="openActivity === pairing.id" class="agent-access-activity">
           <p v-if="!activity.length" class="t-caption mb-0">{{ t('settings.agentAccess.activityEmpty') }}</p>
           <table v-else class="agent-access-activity-table">
@@ -68,10 +72,13 @@
         </div>
       </div>
 
-      <v-btn variant="outlined" color="var(--g-text-0)" :loading="busy === 'pair'" :disabled="busy !== null" @click="pair()">
-        <v-icon start>mdi-link-plus</v-icon>
-        {{ t('settings.agentAccess.pair') }}
-      </v-btn>
+      <template v-if="status.enabled">
+        <v-btn variant="outlined" color="var(--g-text-0)" :loading="busy === 'pair'" :disabled="busy !== null || !status.canPair" @click="pair()">
+          <v-icon start>mdi-link-plus</v-icon>
+          {{ t('settings.agentAccess.pair') }}
+        </v-btn>
+        <p v-if="!status.canPair" class="t-caption mt-2 mb-0">{{ t('settings.agentAccess.cannotPairHere', { networks: networkList }) }}</p>
+      </template>
       <p v-if="errorText" class="t-caption agent-access-error mt-2 mb-0" role="alert">{{ errorText }}</p>
     </v-col>
 
@@ -140,11 +147,13 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { geroStore } from '@/stores/geroStore';
+import { walletDisplayName } from '@/shared/utils/walletAccount';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import { AGENT_BRIDGE_GUIDE_URL, AGENT_BRIDGE_PACKAGE, AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from '@/chrome/agentBridge/config';
 import type { LinkState } from '@/chrome/agentBridge/link';
-import type { AgentScopes } from '@/chrome/agentBridge/pairings';
+import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient } from './agentAccessClient';
 
 const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'];
@@ -166,6 +175,11 @@ const claudeCodeCommand = `claude mcp add gero -- ${onWindows ? 'cmd /c ' : ''}$
 /** While the row is on screen, its connection states follow the worker's. */
 const STATUS_POLL_MS = 3_000;
 
+const props = defineProps<{
+  /** Whether the open wallet can be offered the connector (a Cardano wallet). Absent: yes. */
+  offer?: boolean;
+}>();
+
 const { t } = useTranslation();
 const client = createAgentAccessClient();
 
@@ -180,8 +194,10 @@ const pairApp = ref<PairApp>('claudeDesktop');
 const root = ref<{ $el?: HTMLElement } | null>(null);
 let poll: ReturnType<typeof setTimeout> | null = null;
 
-// Flag on, or pairings already made: the person can always see and remove what reads their wallet.
-const visible = computed(() => featureFlagsStore.isAgentAccessEnabled() || (status.value?.pairings.length ?? 0) > 0);
+// Offered with the flag on to a wallet it works for. With pairings already made it shows whatever
+// the flag and the open wallet are: the person can always see and remove what reads their wallets.
+const visible = computed(() => (props.offer !== false && featureFlagsStore.isAgentAccessEnabled())
+  || (status.value?.pairings.length ?? 0) > 0);
 const networkList = computed(() => (status.value?.networks ?? []).join(', '));
 
 const errorText = computed(() => {
@@ -189,9 +205,31 @@ const errorText = computed(() => {
     case null: return '';
     case 'TOO_MANY': return t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS });
     case 'NO_WALLET': return t('settings.agentAccess.errors.noWallet');
+    case 'WRONG_WALLET': return t('settings.agentAccess.errors.wrongWallet');
+    case 'CHAIN_NOT_SUPPORTED':
+    case 'NETWORK_NOT_ALLOWED': return t('settings.agentAccess.cannotPairHere', { networks: networkList.value });
     default: return t('common.somethingWentWrong');
   }
 });
+
+/**
+ * Giving a pairing more to read needs its own wallet open and unlocked (the worker refuses it
+ * otherwise): a card of another wallet stays listed after a switch, and must not be widened from
+ * the wallet that is open now. Taking a permission away, and Remove, always work.
+ */
+function canGrant(pairing: PairingView): boolean {
+  const open = status.value?.walletId ?? null;
+  return open !== null && pairing.walletIds.includes(open);
+}
+
+/** Which wallet a pairing reads, by the name the wallet list shows. */
+function walletLine(pairing: PairingView): string {
+  const wallets = geroStore.wallets ?? {};
+  const record = pairing.walletIds.map(id => wallets[id]).find(Boolean);
+  return record
+    ? t('settings.agentAccess.pairingWallet', { name: walletDisplayName(record, wallets) })
+    : t('settings.agentAccess.pairingWalletGone');
+}
 
 function linkText(link: LinkState): string {
   switch (link) {

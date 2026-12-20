@@ -18,8 +18,11 @@ export interface AgentSettingsDeps {
   flagOn: () => Promise<boolean>;
   switchOn: () => Promise<boolean>;
   setSwitch: (on: boolean) => Promise<void>;
-  /** The logged wallet's id when it is unlocked, else null. */
-  unlockedWalletId: () => number | null;
+  /**
+   * The logged wallet when it is unlocked, else null. `unserved` says why the connector does not
+   * answer for its chain or network (`unservedReason`), or is null when it does.
+   */
+  unlockedWallet: () => { id: number; unserved: string | null } | null;
   /** Connection state per pairing id. */
   linkStates: () => Record<string, LinkState>;
   /** Opens or closes bridge connections to match the gates. */
@@ -46,9 +49,14 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     async AGENT_STATUS() {
       const [flag, enabled, pairings] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list()]);
       const states = deps.linkStates();
+      const wallet = deps.unlockedWallet();
       return {
         flag,
         enabled,
+        // The open, unlocked wallet: only its pairings can be given more to read.
+        walletId: wallet?.id ?? null,
+        // Whether a pairing can be made for it (its chain and network are served).
+        canPair: !!wallet && wallet.unserved === null,
         connected: Object.values(states).includes('connected'),
         pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
         networks: [...AGENT_BRIDGE_NETWORKS],
@@ -67,26 +75,46 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     async AGENT_PAIR_START() {
       if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
       if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
-      const walletId = deps.unlockedWalletId();
-      const created = await deps.pairings.create(walletId);
+      // A pairing is made only for a wallet the connector answers for: the build's network list
+      // is not only a check on reads.
+      const wallet = deps.unlockedWallet();
+      if (!wallet) throw new AgentSettingsError('NO_WALLET');
+      if (wallet.unserved) throw new AgentSettingsError(wallet.unserved);
+      const created = await deps.pairings.create(wallet.id);
       if (!created.ok) throw new AgentSettingsError(created.code);
       await deps.refresh();
       return { pairing: created.view, code: created.code };
     },
 
+    // Works whatever the flag and the switch say: access can always be taken away.
     async AGENT_REMOVE_PAIRING(data) {
       const id = pairingIdOf(data);
       await deps.pairings.remove(id);
-      await deps.activity.clear(id);
       deps.bridge.forget(id);
-      // The removed pairing's connection ends now.
+      // The removed pairing's connection ends now; its log goes once no frame can add to it.
       await deps.restart(id);
+      await deps.activity.clear(id);
       return { removed: id };
     },
 
+    /**
+     * Taking a permission away works for any pairing, whatever is open. Giving one needs the
+     * pairing's own wallet open and unlocked: otherwise the row of another wallet, still listed
+     * after a switch, could be widened by whoever sits at the wallet that is open now.
+     */
     async AGENT_SET_SCOPES(data) {
       const id = pairingIdOf(data);
-      const view = await deps.pairings.setScopes(id, data.scopes);
+      const patch = data.scopes;
+      const grants = !!patch && typeof patch === 'object' && !Array.isArray(patch) && Object.values(patch).some(value => value === true);
+      if (grants) {
+        const pairing = await deps.pairings.get(id);
+        if (!pairing) throw new AgentSettingsError('BAD_REQUEST');
+        const wallet = deps.unlockedWallet();
+        const widens = Object.entries(patch as Record<string, unknown>)
+          .some(([key, value]) => value === true && (pairing.scopes as unknown as Record<string, unknown>)[key] !== true);
+        if (widens && (!wallet || !pairing.walletIds.includes(wallet.id))) throw new AgentSettingsError('WRONG_WALLET');
+      }
+      const view = await deps.pairings.setScopes(id, patch);
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
       return { pairing: view };
     },
@@ -94,6 +122,15 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     async AGENT_ACTIVITY(data) {
       const id = pairingIdOf(data);
       return { entries: await deps.activity.list(id) };
+    },
+
+    /**
+     * A page wrote the flag mirror (featureFlagsStore): open or close the connections to match.
+     * It carries nothing and changes nothing by itself; the worker reads the mirror.
+     */
+    async AGENT_REFRESH() {
+      await deps.refresh();
+      return {};
     },
   };
 }

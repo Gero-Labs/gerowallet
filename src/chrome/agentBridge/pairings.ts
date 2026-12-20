@@ -114,17 +114,52 @@ export function needsTouch(record: PairingRecord, now: number): boolean {
 }
 
 export function createPairingStore(kv: AgentKv, deps: { now: () => number; random: (length: number) => Uint8Array }) {
-  async function all(): Promise<PairingRecord[]> {
+  const keyOf = (id: string) => `${PAIRING_PREFIX}${id}`;
+
+  // Every write of a pairing row goes through this one queue. A row is read and written back in
+  // separate private-store calls, so two writers (a usage time, a scope change, a removal) would
+  // otherwise interleave, and the later write would put back what the other took away: a removed
+  // pairing, or a permission the person had just switched off.
+  let queue: Promise<unknown> = Promise.resolve();
+  function exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = queue.then(work, work);
+    queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** The row as stored now, or null when it is absent, malformed or expired. Removes nothing. */
+  async function read(id: string): Promise<PairingRecord | null> {
+    const value = await kv.get<unknown>(keyOf(id));
+    return isRecord(value) && value.id === id && !expired(value, deps.now()) ? normalized(value) : null;
+  }
+
+  /** Every live record, and the keys of rows that are malformed or expired. Removes nothing. */
+  async function scan(): Promise<{ live: PairingRecord[]; stale: string[] }> {
     const now = deps.now();
-    const out: PairingRecord[] = [];
+    const live: PairingRecord[] = [];
+    const stale: string[] = [];
     for (const [key, value] of await kv.entries(PAIRING_PREFIX)) {
-      if (!isRecord(value) || `${PAIRING_PREFIX}${value.id}` !== key || expired(value, now)) {
-        await kv.remove(key);
-        continue;
-      }
-      out.push(normalized(value));
+      if (!isRecord(value) || keyOf(value.id) !== key || expired(value, now)) stale.push(key);
+      else live.push(normalized(value));
     }
-    return out.sort((a, b) => a.createdAt - b.createdAt);
+    return { live: live.sort((a, b) => a.createdAt - b.createdAt), stale };
+  }
+
+  /** Drops a row only if it is still malformed or expired once its turn in the queue comes. */
+  async function dropIfStale(key: string): Promise<void> {
+    const value = await kv.get<unknown>(key);
+    if (value === undefined) return;
+    if (!isRecord(value) || keyOf(value.id) !== key || expired(value, deps.now())) await kv.remove(key);
+  }
+
+  async function all(): Promise<PairingRecord[]> {
+    const { live, stale } = await scan();
+    if (stale.length > 0) {
+      await exclusive(async () => {
+        for (const key of stale) await dropIfStale(key);
+      });
+    }
+    return live;
   }
 
   return {
@@ -139,70 +174,76 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
 
     /** The record with its key, for the worker's frame check only. */
     async get(id: string): Promise<PairingRecord | null> {
-      const value = await kv.get<unknown>(`${PAIRING_PREFIX}${id}`);
-      if (!isRecord(value) || value.id !== id) return null;
-      if (expired(value, deps.now())) {
-        await kv.remove(`${PAIRING_PREFIX}${id}`);
-        return null;
-      }
-      return normalized(value);
+      const record = await read(id);
+      if (!record) await exclusive(() => dropIfStale(keyOf(id)));
+      return record;
     },
 
     /**
      * Makes a pairing for the logged wallet. The code is returned once, to be shown once; only the
      * key derived from it is kept.
      */
-    async create(walletId: number | null): Promise<CreatePairingResult> {
-      if (walletId === null || !Number.isSafeInteger(walletId)) return { ok: false, code: 'NO_WALLET' };
-      const existing = await all();
-      if (existing.length >= AGENT_MAX_PAIRINGS) return { ok: false, code: 'TOO_MANY' };
-      const id = toHex(deps.random(4));
-      const taken = new Set(existing.map(record => record.port));
-      let port = 0;
-      do {
-        const bytes = deps.random(2);
-        port = AGENT_PORT_MIN + (((bytes[0] << 8) | bytes[1]) % (AGENT_PORT_MAX - AGENT_PORT_MIN + 1));
-      } while (taken.has(port));
-      const secret = deps.random(PAIRING_SECRET_BYTES);
-      const record: PairingRecord = {
-        id,
-        port,
-        keyHex: toHex(deriveMacKey(secret, id)),
-        createdAt: deps.now(),
-        usedAt: null,
-        lastUsedAt: null,
-        walletIds: [walletId],
-        scopes: { ...DEFAULT_SCOPES },
-      };
-      await kv.set(`${PAIRING_PREFIX}${id}`, record);
-      const code = pairingCode(port, id, secret);
-      secret.fill(0);
-      return { ok: true, view: viewOf(record), code };
+    create(walletId: number | null): Promise<CreatePairingResult> {
+      return exclusive<CreatePairingResult>(async () => {
+        if (walletId === null || !Number.isSafeInteger(walletId)) return { ok: false, code: 'NO_WALLET' };
+        const { live: existing, stale } = await scan();
+        for (const key of stale) await dropIfStale(key);
+        if (existing.length >= AGENT_MAX_PAIRINGS) return { ok: false, code: 'TOO_MANY' };
+        const id = toHex(deps.random(4));
+        const taken = new Set(existing.map(record => record.port));
+        let port = 0;
+        do {
+          const bytes = deps.random(2);
+          port = AGENT_PORT_MIN + (((bytes[0] << 8) | bytes[1]) % (AGENT_PORT_MAX - AGENT_PORT_MIN + 1));
+        } while (taken.has(port));
+        const secret = deps.random(PAIRING_SECRET_BYTES);
+        const record: PairingRecord = {
+          id,
+          port,
+          keyHex: toHex(deriveMacKey(secret, id)),
+          createdAt: deps.now(),
+          usedAt: null,
+          lastUsedAt: null,
+          walletIds: [walletId],
+          scopes: { ...DEFAULT_SCOPES },
+        };
+        await kv.set(keyOf(id), record);
+        const code = pairingCode(port, id, secret);
+        secret.fill(0);
+        return { ok: true, view: viewOf(record), code };
+      });
     },
 
-    async markUsed(id: string): Promise<void> {
-      const record = await this.get(id);
-      const now = deps.now();
-      if (!record || !needsTouch(record, now)) return;
-      await kv.set(`${PAIRING_PREFIX}${id}`, { ...record, usedAt: record.usedAt ?? now, lastUsedAt: now });
+    /** Notes that the pairing was used. A row that is gone stays gone: this never writes one back. */
+    markUsed(id: string): Promise<void> {
+      return exclusive(async () => {
+        const record = await read(id);
+        const now = deps.now();
+        if (!record || !needsTouch(record, now)) return;
+        await kv.set(keyOf(id), { ...record, usedAt: record.usedAt ?? now, lastUsedAt: now });
+      });
     },
 
-    async remove(id: string): Promise<void> {
-      await kv.remove(`${PAIRING_PREFIX}${id}`);
+    remove(id: string): Promise<void> {
+      return exclusive(() => kv.remove(keyOf(id)));
     },
 
     /** Changes what a pairing may read. Only known scope names with boolean values are taken. */
     async setScopes(id: string, patch: unknown): Promise<PairingView | null> {
-      const record = await this.get(id);
-      if (!record || !patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
-      const scopes = { ...record.scopes };
-      for (const [key, value] of Object.entries(patch)) {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
+      const changes = Object.entries(patch);
+      for (const [key, value] of changes) {
         if (!(AGENT_SCOPE_KEYS as readonly string[]).includes(key) || typeof value !== 'boolean') return null;
-        scopes[key as AgentScope] = value;
       }
-      const next = { ...record, scopes };
-      await kv.set(`${PAIRING_PREFIX}${id}`, next);
-      return viewOf(next);
+      return exclusive(async () => {
+        const record = await read(id);
+        if (!record) return null;
+        const scopes = { ...record.scopes };
+        for (const [key, value] of changes) scopes[key as AgentScope] = value as boolean;
+        const next = { ...record, scopes };
+        await kv.set(keyOf(id), next);
+        return viewOf(next);
+      });
     },
   };
 }

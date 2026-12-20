@@ -12,6 +12,10 @@ export interface AgentAccessStatus {
   flag: boolean;
   enabled: boolean;
   connected: boolean;
+  /** The open, unlocked wallet: only its pairings can be given more to read. Null: none. */
+  walletId: number | null;
+  /** Whether a pairing can be made for the open wallet (unlocked, on a served chain and network). */
+  canPair: boolean;
   pairings: (PairingView & { link: LinkState })[];
   networks: string[];
   /** The bridge versions the worker accepts (`min`) and asks people to install (`recommended`). */

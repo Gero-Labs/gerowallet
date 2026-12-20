@@ -47,6 +47,12 @@ export interface AgentLinkDeps {
   pairings: Pick<PairingStore, 'get'> & { records(): Promise<PairingRecord[]> };
   /** Flag mirror AND the person's switch. */
   enabled: () => Promise<boolean>;
+  /**
+   * Whether the worker's startup has checked the restored session. Until then nothing is dialled,
+   * and nothing is decided about the alarm: a refresh then is no evidence that nobody wants a
+   * connection. Absent: always.
+   */
+  ready?: () => boolean;
   openSocket: (url: string) => LinkSocket;
   random: (length: number) => Uint8Array;
   setTimer: (fn: () => void, ms: number) => unknown;
@@ -284,6 +290,10 @@ export function createAgentLinks(deps: AgentLinkDeps) {
 
   function refresh(): Promise<void> {
     chain = chain.then(async () => {
+      if (deps.ready && !deps.ready()) {
+        for (const id of [...links.keys()]) drop(id);
+        return;
+      }
       const want = await deps.enabled().catch(() => false);
       const records = want ? await deps.pairings.records().catch(() => []) : [];
       const live = new Set(records.map(record => record.id));

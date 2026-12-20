@@ -1,5 +1,7 @@
 import { plainStoreSnapshot } from '@/stores/serialization';
 import { writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
+import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
+import { SENDER, TARGET } from '@/chrome/config';
 import { reactive } from 'vue';
 import featureFlagService from '@/services/featureFlag.service';
 
@@ -294,7 +296,34 @@ const featureFlagsState = reactive<FeatureFlagsState>({
  */
 function persistFlagsForBackground(): void {
   if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-    void writeFeatureFlagMirror(plainStoreSnapshot({ ...featureFlagsState.flags })).catch(() => {});
+    const agentAccess = featureFlagsState.flags.isAgentAccessEnabled === true;
+    void writeFeatureFlagMirror(plainStoreSnapshot({ ...featureFlagsState.flags }))
+      .then(() => tellWorkerAgentAccess(agentAccess))
+      .catch(() => {});
+  }
+}
+
+/**
+ * The worker keeps connections and an alarm for the AI assistant connector while its flag is on
+ * (agentBridge/service.ts), and learns the flag only from the mirror. So once a write has put a
+ * new value there, the worker is told to read its gates again: turned off, it closes the
+ * connections and drops the alarm now; turned on, it dials. Sent for this page's first write too,
+ * since the flag may have changed while no page was open. The message carries nothing.
+ */
+let mirroredAgentAccess: boolean | undefined;
+
+function tellWorkerAgentAccess(value: boolean): void {
+  if (mirroredAgentAccess === value) return;
+  mirroredAgentAccess = value;
+  const method: AgentBridgeMessage = 'AGENT_REFRESH';
+  try {
+    chrome.runtime.sendMessage({ method, data: {}, target: TARGET, sender: SENDER.options }, () => {
+      // Nobody answering (the worker is this context, or it is restarting) is fine: a worker
+      // start reads the mirror anyway.
+      void chrome.runtime.lastError;
+    });
+  } catch {
+    // No messaging here: the next worker start reads the mirror.
   }
 }
 
@@ -532,6 +561,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isAgentAccessEnabled', (newValue) => {
       featureFlagsState.flags['isAgentAccessEnabled'] = newValue === true;
+      // The worker gates the connector on the mirror: without this write a live "off" stopped
+      // the Settings row while the worker went on answering paired assistants.
+      persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
       featureFlagsState.flags['isMidnightThreadedProvingEnabled'] = newValue === true;

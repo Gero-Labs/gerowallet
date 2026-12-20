@@ -50,6 +50,14 @@ export const AGENT_ACTIVITY_MAX_AGE_MS = 90 * 24 * 60 * 60_000;
 /** Largest page of `list_transactions`. */
 export const AGENT_MAX_TX_PAGE = 50;
 
+/**
+ * Most characters the items of one list answer may take as JSON. The bridge drops an answer body
+ * above `AGENT_MAX_FRAME_CHARS` without telling the assistant, which then waits until it times
+ * out, so a long token list or history page is cut here and says so (`truncated`, `nextCursor`).
+ * The rest of the frame's room is for the answer's other fields.
+ */
+export const AGENT_MAX_LIST_CHARS = AGENT_MAX_FRAME_CHARS - 2048;
+
 /** Reconnect backoff per bridge connection. */
 export const AGENT_RECONNECT_MIN_MS = 5_000;
 export const AGENT_RECONNECT_MAX_MS = 5 * 60_000;
@@ -59,6 +67,12 @@ export const AGENT_RECONNECT_MAX_MS = 5 * 60_000;
  * it well below that. A refused loopback connection costs nothing.
  */
 export const AGENT_RECONNECT_WAITING_MAX_MS = 20_000;
+
+/**
+ * Longest a settings request from a page waits for the worker's startup to have checked the
+ * restored session (`startAgentBridge`). Past it the request is answered as if no wallet were open.
+ */
+export const AGENT_STARTUP_WAIT_MS = 15_000;
 
 /** A bridge that has not finished the handshake within this long is dropped. */
 export const AGENT_HANDSHAKE_TIMEOUT_MS = 10_000;

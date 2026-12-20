@@ -3,6 +3,7 @@ import { Blockchain, Network } from '@/models/types';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, AGENT_METHODS, type AgentSession, createAgentBridge } from './bridge';
 import {
+  AGENT_MAX_FRAME_CHARS,
   AGENT_PAIRING_IDLE_TTL_MS,
   AGENT_PAIRING_TOUCH_MS,
   AGENT_PAIRING_UNUSED_TTL_MS,
@@ -18,6 +19,8 @@ import { countingRandom, memoryKv } from './testKit';
 const snapshot: AgentWalletSnapshot = {
   // The stake-level total holds the rewards too: the spendable figure must not be read from it.
   spendable: 12_500_000n,
+  // Part of `spendable`, never added to it.
+  confirming: 400_000n,
   syncing: false,
   account: { controlled_amount: '12800000', withdrawable_amount: '300000', pool_id: 'pool1abc', drep_id: 'drep1xyz', active: true },
   tokens: {
@@ -38,7 +41,7 @@ const snapshot: AgentWalletSnapshot = {
     { address: 'addr_test1next2', path: "m/1852'/1815'/0'/0/2", used: false },
     { address: 'addr_test1next1', path: "m/1852'/1815'/0'/0/1", used: false },
   ],
-  locked: { programmable: 1n, programmableOutsideStake: 5n, listed: 2n, dappStaked: 3n, unconfirmed: 4n },
+  locked: { programmable: 1n, programmableOutsideStake: 5n, listed: 2n, dappStaked: 3n },
 };
 
 function walletOf(overrides: Partial<AgentLoggedWallet> = {}): AgentLoggedWallet {
@@ -103,8 +106,9 @@ describe('agent bridge', () => {
       ok: true,
       result: {
         spendableLovelace: '12500000',
+        confirmingLovelace: '400000',
         withdrawableRewardsLovelace: '300000',
-        lockedLovelace: { programmableTokens: '1', marketListings: '2', stakedInDapps: '3', unconfirmed: '4' },
+        lockedLovelace: { programmableTokens: '1', marketListings: '2', stakedInDapps: '3' },
         programmableTokensOutsideStakeLovelace: '5',
         syncing: false,
       },
@@ -143,7 +147,7 @@ describe('agent bridge', () => {
     expect(await call('get_balance')).toEqual({ ok: false, code: 'LOCKED' });
     wallet = walletOf({ id: 8 });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
-    expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false } } });
+    expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: 'WALLET_NOT_ALLOWED' } } });
     wallet = walletOf({ chain: Blockchain.BITCOIN });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'CHAIN_NOT_SUPPORTED' });
     wallet = walletOf({ network: Network.MAINNET });
@@ -152,6 +156,100 @@ describe('agent bridge', () => {
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NO_WALLET' });
     enabled = false;
     expect(await call('wallet_status')).toEqual({ ok: false, code: 'NOT_ENABLED' });
+  });
+
+  it('holds the network list for status, lock and unlock too, not only for reads', async () => {
+    await pairings.setScopes(pairingId, { unlock: true });
+    for (const [overrides, code] of [
+      [{ network: Network.MAINNET }, 'NETWORK_NOT_ALLOWED'],
+      [{ chain: Blockchain.BITCOIN }, 'CHAIN_NOT_SUPPORTED'],
+    ] as const) {
+      wallet = walletOf(overrides);
+      // The wallet is the pairing's own, but nothing about it is named.
+      expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: code } } });
+      expect(await call('lock_wallet')).toEqual({ ok: false, code });
+      wallet = walletOf({ ...overrides, isLocked: true });
+      expect(await call('request_unlock')).toEqual({ ok: false, code });
+    }
+    expect(lock).not.toHaveBeenCalled();
+    expect(openUnlock).not.toHaveBeenCalled();
+  });
+
+  it('reads a delegation as a registered stake key when `active` is missing or stale', async () => {
+    const staking = async (account: AgentWalletSnapshot['account']) => {
+      wallet = walletOf({ snapshot: () => ({ ...snapshot, account }) });
+      return ((await call('get_staking')).result as { registered: boolean }).registered;
+    };
+    expect(await staking({ pool_id: 'pool1abc' })).toBe(true);
+    expect(await staking({ active: false, drep_id: 'drep1abc' })).toBe(true);
+    expect(await staking({ active: false })).toBe(false);
+    expect(await staking({ active: 'yes', pool_id: 7 })).toBe(false);
+    expect(await staking(null)).toBe(false);
+  });
+
+  it('cuts a long token list to what one frame carries, and says so', async () => {
+    const tokens = Object.fromEntries(Array.from({ length: 500 }, (_, i) => {
+      const unit = i.toString(16).padStart(64, '0');
+      return [unit, { unit, name: `Token ${i}`, quantity: 10_000n, metadata: { ticker: 'TKN', decimals: 2 } }];
+    }));
+    wallet = walletOf({ snapshot: () => ({ ...snapshot, tokens }) });
+    const reply = await call('list_tokens');
+    const result = reply.result as { tokens: { programmable: boolean }[]; truncated: boolean };
+    expect(JSON.stringify(reply).length).toBeLessThanOrEqual(AGENT_MAX_FRAME_CHARS);
+    expect(result.truncated).toBe(true);
+    // The programmable holdings come first, so the cut never drops them.
+    expect(result.tokens.slice(0, 2).every(token => token.programmable)).toBe(true);
+    expect(result.tokens.length).toBeGreaterThan(100);
+  });
+
+  it('cuts a history page to what one frame carries and resumes at the first one left out', async () => {
+    await pairings.setScopes(pairingId, { history: true });
+    const transactions = Array.from({ length: 60 }, (_, i) => ({
+      tx_hash: i.toString(16).padStart(64, '0'), tx_timestamp: 1_700_000_000 + i, ada: 1_000_000n,
+      assets: Array.from({ length: 15 }, (_, j) => ({ unit: j.toString(16).padStart(64, 'a'), quantity: 12n })),
+    }));
+    wallet = walletOf({ snapshot: () => ({ ...snapshot, transactions }) });
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < 10; page++) {
+      const reply = await call('list_transactions', cursor === null ? undefined : { cursor });
+      expect(JSON.stringify(reply).length).toBeLessThanOrEqual(AGENT_MAX_FRAME_CHARS);
+      const result = reply.result as { transactions: { id: string }[]; nextCursor: string | null };
+      expect(result.transactions.length).toBeGreaterThan(0);
+      seen.push(...result.transactions.map(tx => tx.id));
+      cursor = result.nextCursor;
+      if (cursor === null) break;
+    }
+    // Every transaction once, newest first, across the pages.
+    expect(seen).toEqual([...transactions].reverse().map(tx => tx.tx_hash));
+  });
+
+  it('opens one login window when two pairings ask while the first is still opening', async () => {
+    const other = await pairings.create(7);
+    if (!other.ok) throw new Error(other.code);
+    await pairings.setScopes(pairingId, { unlock: true });
+    await pairings.setScopes(other.view.id, { unlock: true });
+    const otherKey = deriveMacKey(parsePairingCode(other.code)!.secret, other.view.id);
+    const otherConn = bridge.openSession(other.view.id);
+    wallet = walletOf({ isLocked: true });
+    let opened!: (value: { closed: Promise<void> }) => void;
+    openUnlock.mockImplementationOnce(() => new Promise((resolve) => { opened = resolve; }));
+    const first = call('request_unlock');
+    await vi.waitFor(() => expect(openUnlock).toHaveBeenCalledTimes(1));
+    const second = await bridge.handle(otherConn, sealFrame(otherKey, 'a2w', other.view.id, otherConn.id, 1, { m: 'request_unlock' }));
+    expect('reply' in second && JSON.parse(second.reply.body)).toEqual({ ok: false, code: 'UNLOCK_PENDING' });
+    opened({ closed: new Promise<void>(() => undefined) });
+    expect(await first).toMatchObject({ ok: true, result: { status: 'prompted' } });
+    expect(openUnlock).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the prompt back when the login window could not be opened', async () => {
+    await pairings.setScopes(pairingId, { unlock: true });
+    wallet = walletOf({ isLocked: true });
+    openUnlock.mockRejectedValueOnce(new Error('no window'));
+    expect(await call('request_unlock')).toEqual({ ok: false, code: 'INTERNAL' });
+    expect(await call('request_unlock')).toMatchObject({ ok: true, result: { status: 'prompted' } });
+    expect(openUnlock).toHaveBeenCalledTimes(2);
   });
 
   it('limits reads per pairing per minute', async () => {

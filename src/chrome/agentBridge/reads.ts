@@ -7,7 +7,8 @@
  * other people's text: the helper hands them to the model as data, never as instructions.
  */
 import { publicMessageText, readPublicMessage } from '@/shared/utils/cip20';
-import { AGENT_MAX_TX_PAGE } from './config';
+import { isStakeKeyRegistered } from '@/shared/utils/stakeRegistration';
+import { AGENT_MAX_LIST_CHARS, AGENT_MAX_TX_PAGE } from './config';
 import type { AgentScope } from './pairings';
 
 export interface AgentToken {
@@ -27,8 +28,13 @@ export interface AgentKey {
 
 /** The parts of the worker's wallet store the tools read. */
 export interface AgentWalletSnapshot {
-  /** Lovelace in the spendable, proven UTxOs. No rewards and no locked part is in it. */
+  /**
+   * Lovelace in the wallet's spendable UTxOs (`walletStore.utxos`): the proven outputs and the ones
+   * still being confirmed. No rewards and no locked part is in it.
+   */
   spendable: bigint;
+  /** The part of `spendable` in outputs Gero is still confirming against their own transaction. */
+  confirming: bigint;
   /** The wallet's first sync is still running: the figures can be incomplete. */
   syncing: boolean;
   account: {
@@ -49,9 +55,11 @@ export interface AgentWalletSnapshot {
   /**
    * ADA the wallet holds but cannot spend now, by reason. None of it is in `spendable`.
    * `programmableOutsideStake` sits under one of the wallet's payment keys as owner, outside its
-   * stake address, so it is reported on its own.
+   * stake address, so it is reported on its own. An output the wallet refused (its own
+   * transaction contradicts the report, `unconfirmedFunds.lovelace`) is not the wallet's and is in
+   * none of these.
    */
-  locked: { programmable: bigint; programmableOutsideStake: bigint; listed: bigint; dappStaked: bigint; unconfirmed: bigint };
+  locked: { programmable: bigint; programmableOutsideStake: bigint; listed: bigint; dappStaked: bigint };
 }
 
 export type ReadOutcome = { ok: true; result: unknown } | { ok: false; code: 'BAD_REQUEST' };
@@ -122,6 +130,26 @@ function noArgs(args: unknown): boolean {
   return args === undefined || args === null || (typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 0);
 }
 
+/**
+ * The leading items that fit one answer (`AGENT_MAX_LIST_CHARS`), each measured as the JSON the
+ * frame will carry. Every item here is bounded well below the budget (a token view, a transaction
+ * view with at most 50 assets and a 2048-character message), so a non-empty list always yields at
+ * least one item and a cursor always moves.
+ */
+function fitting<T>(items: readonly T[]): T[] {
+  const out: T[] = [];
+  let used = 0;
+  for (const item of items) {
+    const size = JSON.stringify(item).length + 1;
+    if (used + size > AGENT_MAX_LIST_CHARS) break;
+    used += size;
+    out.push(item);
+  }
+  return out;
+}
+
+const stringOrNull = (value: unknown): string | null => typeof value === 'string' && value.length > 0 ? value : null;
+
 /** Role and index of a CIP-1852 path such as `m/1852'/1815'/0'/0/4`. */
 function roleAndIndex(path: unknown): { role: number; index: number } | null {
   if (typeof path !== 'string') return null;
@@ -170,15 +198,17 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       return {
         ok: true,
         result: {
-          // Spendable: the proven UTxOs a send could use. Rewards and every `lockedLovelace` part
-          // are outside it, so the parts add up without counting anything twice.
+          // Spendable: the UTxOs a send could use. Rewards and every `lockedLovelace` part are
+          // outside it, so spendable + rewards + the locked parts is what the wallet holds, with
+          // nothing counted twice.
           spendableLovelace: amount(wallet.spendable),
+          // Already INSIDE spendableLovelace: the part still being confirmed. Never added to it.
+          confirmingLovelace: amount(wallet.confirming),
           withdrawableRewardsLovelace: amount(wallet.account?.withdrawable_amount),
           lockedLovelace: {
             programmableTokens: amount(wallet.locked.programmable),
             marketListings: amount(wallet.locked.listed),
             stakedInDapps: amount(wallet.locked.dappStaked),
-            unconfirmed: amount(wallet.locked.unconfirmed),
           },
           programmableTokensOutsideStakeLovelace: amount(wallet.locked.programmableOutsideStake),
           syncing: wallet.syncing,
@@ -205,9 +235,10 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
         ...held(wallet.programmableTokens).map(token => ({ ...view(token), programmable: true, registered: token.cip113Registered === true })),
         ...held(wallet.tokens).map(token => ({ ...view(token), programmable: false })),
       ];
+      const shown = fitting(tokens.slice(0, MAX_TOKENS));
       return {
         ok: true,
-        result: { tokens: tokens.slice(0, MAX_TOKENS), truncated: tokens.length > MAX_TOKENS },
+        result: { tokens: shown, truncated: shown.length < tokens.length },
       };
     },
   },
@@ -218,11 +249,13 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       const p = page(args, AGENT_MAX_TX_PAGE);
       if (!p) return { ok: false, code: 'BAD_REQUEST' };
       const sorted = newestFirst(wallet.transactions ?? []);
-      const slice = sorted.slice(p.offset, p.offset + p.limit);
-      const next = p.offset + slice.length;
+      // A page is cut where the answer would grow past what the bridge takes; the cursor then
+      // points at the first transaction left out, so nothing is skipped.
+      const shown = fitting(sorted.slice(p.offset, p.offset + p.limit).map(txView));
+      const next = p.offset + shown.length;
       return {
         ok: true,
-        result: { transactions: slice.map(txView), nextCursor: next < sorted.length ? String(next) : null },
+        result: { transactions: shown, nextCursor: next < sorted.length ? String(next) : null },
       };
     },
   },
@@ -246,7 +279,13 @@ export const READ_TOOLS: Readonly<Record<string, ReadTool>> = Object.freeze({
       return {
         ok: true,
         result: {
-          registered: wallet.account?.active === true,
+          // The synced account often carries no `active`, or a stale false beside a delegation:
+          // the wallet's own rule reads a pool or DRep delegation as registered.
+          registered: isStakeKeyRegistered({
+            active: typeof wallet.account?.active === 'boolean' ? wallet.account.active : null,
+            pool_id: stringOrNull(wallet.account?.pool_id),
+            drep_id: stringOrNull(wallet.account?.drep_id),
+          }),
           poolId: text(wallet.account?.pool_id, 80),
           drepId: text(wallet.account?.drep_id, 80),
           withdrawableRewardsLovelace: amount(wallet.account?.withdrawable_amount),

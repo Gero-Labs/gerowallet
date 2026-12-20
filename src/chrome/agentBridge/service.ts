@@ -12,14 +12,13 @@ import { debugLog } from '@/utils/debug';
 import {
   dappStakedLockedLovelace,
   totalListedLockedLovelace,
-  totalUnconfirmedLovelace,
   walletStore,
 } from '@/stores/walletStore';
 import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
-import { type AgentLoggedWallet, createAgentBridge } from './bridge';
-import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES } from './config';
+import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
+import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_STARTUP_WAIT_MS } from './config';
 import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
@@ -54,11 +53,36 @@ function bigintOf(value: unknown): bigint {
 }
 
 /**
- * Lovelace in the wallet's spendable, proven UTxOs: what a send could use now. Counted from the
- * UTxO set itself, which is what coin selection uses, and not read from
- * `account.controlled_amount`: the store derives that from the provider's stake-level total
- * (`spendableControlledAmount()` takes the rewards and the locked shares off), so it follows the
- * last account read and not the UTxO set.
+ * The worker's startup has checked the session it restored from storage: the wallet is one the
+ * database still holds, on a network this build has, and an overdue auto-lock has been applied
+ * (background.ts). Until then the store can read "open and unlocked" for a session that is about
+ * to be locked or logged out, so the connector knows no wallet and dials no bridge. A start whose
+ * check failed never opens: the next worker start tries again.
+ */
+let sessionOpen = false;
+let sessionSettled = false;
+let sessionChecked: Promise<boolean> = Promise.resolve(false);
+
+/** Settles once the session check has, or after `AGENT_STARTUP_WAIT_MS`, whichever is first. */
+function sessionCheckSettled(): Promise<void> {
+  if (sessionSettled) return Promise.resolve();
+  const checked = sessionChecked;
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, AGENT_STARTUP_WAIT_MS);
+    void checked.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/**
+ * Lovelace in the wallet's spendable UTxOs (`walletStore.utxos`): what a send could use now. That
+ * set holds the proven outputs and the ones still being confirmed (`WalletBg.publishSpendable`);
+ * an output its own transaction contradicts is left out of it. Counted from the set itself, which
+ * is what coin selection uses, and not read from `account.controlled_amount`: the store derives
+ * that from the provider's stake-level total (`spendableControlledAmount()` takes the rewards and
+ * the locked shares off), so it follows the last account read and not the UTxO set.
  */
 function spendableLovelace(): bigint {
   let sum = 0n;
@@ -68,7 +92,14 @@ function spendableLovelace(): bigint {
   return sum;
 }
 
+/** The part of the spendable set still being confirmed (`unconfirmedFunds.confirming`). */
+function confirmingLovelace(): bigint {
+  const funds = walletStore.unconfirmedFunds as { confirming?: { lovelace?: unknown } } | null | undefined;
+  return bigintOf(funds?.confirming?.lovelace);
+}
+
 function loggedWallet(): AgentLoggedWallet | null {
+  if (!sessionOpen) return null;
   const record = walletStore.loggedWallet as Partial<Record<'id' | 'name' | 'chain' | 'network', unknown>> | null;
   if (!record || typeof record.id !== 'number') return null;
   let accountIndex = 0;
@@ -86,6 +117,7 @@ function loggedWallet(): AgentLoggedWallet | null {
     isLocked: walletStore.isLocked !== false,
     snapshot: () => ({
       spendable: spendableLovelace(),
+      confirming: confirmingLovelace(),
       syncing: walletStore.isSyncing === true,
       account: walletStore.account,
       tokens: (walletStore.tokens ?? {}) as Record<string, AgentToken>,
@@ -97,7 +129,6 @@ function loggedWallet(): AgentLoggedWallet | null {
         programmableOutsideStake: bigintOf(walletStore.programmableLockedLovelaceOutsideStake),
         listed: totalListedLockedLovelace(),
         dappStaked: dappStakedLockedLovelace(),
-        unconfirmed: totalUnconfirmedLovelace(),
       },
     }),
   };
@@ -159,6 +190,7 @@ const links = createAgentLinks({
   bridge,
   pairings,
   enabled,
+  ready: () => sessionOpen,
   onWanted: keepAlarm,
   log: message => debugLog('🤖', message),
   openSocket: (url) => new WebSocket(url) as unknown as LinkSocket,
@@ -174,9 +206,9 @@ const settings = createAgentSettings({
   flagOn,
   switchOn,
   setSwitch: (on) => setPrivate(SWITCH_KEY, on),
-  unlockedWalletId: () => {
+  unlockedWallet: () => {
     const wallet = loggedWallet();
-    return wallet && !wallet.isLocked ? wallet.id : null;
+    return wallet && !wallet.isLocked ? { id: wallet.id, unserved: unservedReason(wallet) } : null;
   },
   linkStates: links.states,
   refresh: links.refresh,
@@ -184,13 +216,26 @@ const settings = createAgentSettings({
 });
 
 /**
- * Dials the paired bridges on worker start when everything allows it, and again on the alarm: a
- * stopped worker wakes for it and finds a bridge started since. The first refresh creates the
- * alarm when a pairing wants a connection and removes it otherwise (`keepAlarm`).
+ * Dials the paired bridges once the worker's startup has checked the restored session
+ * (`sessionChecked` resolves true), and again on the alarm: a stopped worker wakes for it and
+ * finds a bridge started since. That first refresh creates the alarm when a pairing wants a
+ * connection and removes it otherwise (`keepAlarm`). The alarm listener is registered at once, as
+ * a worker woken by the alarm needs it; a tick before the check is done dials nothing and leaves
+ * the alarm as it is. A check that fails or never settles leaves the connector shut.
  */
-export function startAgentBridge(deps: { lock: () => Promise<void> }): void {
+export function startAgentBridge(deps: { lock: () => Promise<void>; sessionChecked: Promise<boolean> }): void {
   lockWallet = deps.lock;
-  void links.refresh().catch(() => undefined);
+  sessionOpen = false;
+  sessionSettled = false;
+  const checked = deps.sessionChecked.then(ok => ok === true, () => false);
+  sessionChecked = checked;
+  void checked.then((ok) => {
+    // A later start (tests) replaces the promise: only the current one opens the session.
+    if (sessionChecked !== checked) return;
+    sessionSettled = true;
+    sessionOpen = ok;
+    if (ok) void links.refresh().catch(() => undefined);
+  });
   try {
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (alarm.name === AGENT_LINK_ALARM) void links.refresh().catch(() => undefined);
@@ -213,6 +258,9 @@ export function agentBridgeHandler(method: AgentBridgeMessage) {
     const reply = (data: Record<string, unknown>) => sendResponse({ id: request.id, data, target: TARGET, sender: SENDER.extension });
     try {
       const data = (request.data && typeof request.data === 'object' ? request.data : {}) as Record<string, unknown>;
+      // A page opened right after the worker started: wait for the session check instead of
+      // answering "no wallet" for a moment. Past the wait the request runs with what is known.
+      await sessionCheckSettled();
       reply({ success: true, result: await settings[method](data) });
     } catch (error) {
       reply({ success: false, error: error instanceof AgentSettingsError ? error.code : 'SERVER' });
