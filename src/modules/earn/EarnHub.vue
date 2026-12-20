@@ -55,18 +55,18 @@ import { earnProducts, type EarnProductId, type EarnProductState, type EarnTab }
 import realfiLogo from '@/assets/partners/realfi.svg';
 import fluidLogo from '@/assets/partners/fluidtokens.svg';
 import dripLogo from '@/assets/partners/dripdropz.svg';
+import geroLogo from '@/assets/svg/gero-notext.svg';
 
 defineOptions({ name: 'EarnHub' });
 
 const emit = defineEmits<{ open: [tab: EarnTab] }>();
 
-/** Partner logos, bundled with the build and drawn as images only (never inline SVG). */
-const LOGOS: Partial<Record<EarnProductId, string>> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo };
+/** Product logos, bundled with the build and drawn as images only (never inline SVG). */
+const LOGOS: Record<EarnProductId, string> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo, drops: geroLogo };
 
 const products = computed(() => {
   const w = walletStore.loggedWallet;
-  // Gero Drops has no card yet (task W6 adds its logo, copy and tab).
-  return earnProducts(w?.chain, w?.network).filter((p) => p.id !== 'drops');
+  return earnProducts(w?.chain, w?.network);
 });
 
 /** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */

@@ -40,12 +40,18 @@ describe('EarnHub', () => {
 
   it('shows a card with a logo and description for each product', () => {
     const hub = mountHub();
-    for (const id of ['realfi', 'fluid', 'drip']) {
+    for (const id of ['realfi', 'fluid', 'drip', 'drops']) {
       const card = hub.find(`[data-test="earn-hub-${id}"]`);
       expect(card.exists()).toBe(true);
       expect(card.find('img').exists()).toBe(true);
       expect(card.text()).toContain(`earn.hub.${id}.body`);
     }
+  });
+
+  it('shows Gero Drops as unavailable on a network it does not run on, with no button', () => {
+    const card = mountHub().find('[data-test="earn-hub-drops"]');
+    expect(card.find('button').exists()).toBe(false);
+    expect(card.text()).toContain('earn.hub.unavailable.network');
   });
 
   it('opens RealFi inside Gero', async () => {

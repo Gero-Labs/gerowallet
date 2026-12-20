@@ -14,6 +14,7 @@
           <RealFi v-if="active === 'realfi'" />
           <FluidLending v-else-if="active === 'lending'" />
           <DripDropz v-else-if="active === 'drip'" />
+          <GeroDrops v-else-if="active === 'drops'" />
         </template>
       </v-col>
     </v-row>
@@ -26,10 +27,11 @@ import { useRoute, useRouter } from 'vue-router';
 import RealFi from '@/modules/realfi/RealFi.vue';
 import FluidLending from '@/modules/fluidLending/FluidLending.vue';
 import DripDropz from '@/modules/dripdropz/DripDropz.vue';
+import GeroDrops from '@/modules/drops/GeroDrops.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { walletStore } from '@/stores/walletStore';
 import EarnHub from './EarnHub.vue';
-import { dripDropzAvailable, fluidLendingAvailable, realFiAvailable } from './earnAvailability';
+import { dripDropzAvailable, fluidLendingAvailable, geroDropsAvailable, realFiAvailable } from './earnAvailability';
 import type { EarnTab } from './earnProducts';
 
 defineOptions({ name: 'EarnPage' });
@@ -43,10 +45,11 @@ const tabs = computed<EarnTab[]>(() => {
   if (realFiAvailable(w?.chain, w?.network)) list.push('realfi');
   if (fluidLendingAvailable(w?.chain, w?.network)) list.push('lending');
   if (dripDropzAvailable(w?.chain, w?.network)) list.push('drip');
+  if (geroDropsAvailable(w?.chain, w?.network)) list.push('drops');
   return list;
 });
 
-/** `?tab=realfi|lending|drip` opens that screen; no tab, or one this wallet cannot reach, shows the hub. */
+/** `?tab=realfi|lending|drip|drops` opens that screen; no tab, or one this wallet cannot reach, shows the hub. */
 const active = computed<EarnTab | undefined>(() => {
   const asked = route.query['tab'];
   return tabs.value.find((t) => t === asked);

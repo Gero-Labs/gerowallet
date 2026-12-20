@@ -41,30 +41,20 @@ import { outputRef, proveOutputs, tokenEntries, type TxCborSource } from '@/shar
 import { DEFAULT_COINS_PER_UTXO_BYTE } from '@/shared/utils/txIntentGuard';
 import { minUtxoOf } from '@/chrome/nftMarket/minUtxo';
 import { backupPathOpensAtMs } from '@/shared/gerovault/recoveryPackage';
+import {
+  DROPS_HARDWARE_WALLET_TYPES,
+  DROPS_MAX_PROJECTS,
+  DROPS_SOFTWARE_WALLET_TYPES as SOFTWARE_WALLET_TYPES,
+  isGeroDropsHardware,
+} from '@/utils/geroDrops';
 
-/** Hardware wallet types that may claim. Empty until each device has signed a real claim. */
-export const DROPS_HARDWARE_WALLET_TYPES: readonly string[] = [];
-
-const HARDWARE_WALLET_TYPES: readonly string[] = ['Ledger', 'Trezor', 'Keystone'];
-
-/** Whether a claim may be signed by this hardware wallet type. False for every software type. */
-export function isGeroDropsHardware(
-  walletType: string | null | undefined,
-  allowed: readonly string[] = DROPS_HARDWARE_WALLET_TYPES,
-): boolean {
-  return typeof walletType === 'string' && HARDWARE_WALLET_TYPES.includes(walletType) && allowed.includes(walletType);
-}
-
-/** Wallet types that sign in the worker with a key the wallet holds (a watch wallet holds none). */
-const SOFTWARE_WALLET_TYPES = new Set(['Normal', 'Google']);
+export { DROPS_HARDWARE_WALLET_TYPES, DROPS_MAX_PROJECTS, isGeroDropsHardware };
 
 const DROPS_NETWORKS: Readonly<Record<string, Cardano.NetworkId>> = {
   [Network.MAINNET]: Cardano.NetworkId.Mainnet,
   [Network.PREPROD]: Cardano.NetworkId.Testnet,
 };
 
-/** Most projects one claim takes (Nexus's own limit). */
-export const DROPS_MAX_PROJECTS = 10;
 /** Most fee inputs sent to Nexus. */
 export const DROPS_MAX_FEE_INPUTS = 20;
 /** Most treasury inputs a claim may carry: one per project. */
