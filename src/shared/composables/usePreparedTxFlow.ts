@@ -7,6 +7,7 @@ import { walletStore } from '@/stores/walletStore';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { toNexusNetwork } from '@/api/nexus-tx-api';
 import { mergeWitnessSets } from '@/shared/utils/witnessSets';
+import { mergeCosignWitness } from '@/shared/utils/cosignWitness';
 import { signsOnDevice, useHardwareTxSigner } from '@/shared/composables/useHardwareTxSigner';
 import hardwareLoading from '@/plugins/hardwareLoading';
 
@@ -29,6 +30,13 @@ import hardwareLoading from '@/plugins/hardwareLoading';
  * device wallet through is its own call):
  *
  *   PREPARE → device (Ledger, Trezor, Keystone QR) → Nexus co-signs sponsored collateral → SUBMIT_TX
+ *
+ * A flow with a second signer (`cosign`: Gero Drops' treasury, through Nexus) sends the user's
+ * witness set to it after signing and merges its answer before SUBMIT_TX, only once the answer
+ * passed `mergeCosignWitness` (vkey witnesses only, each verifying over the transaction id, none
+ * for a key the user already signs with, the user's witnesses unchanged):
+ *
+ *   … → SIGN_TX (or the device) → cosign → SUBMIT_TX {txCbor, merged witness set}
  *
  * The device paths ask the worker before signing. When the worker has made signing a one-shot
  * grant, `refusalMessage` is the text of its refusal once that grant is spent or expired: the
@@ -53,14 +61,14 @@ export interface PreparedTxCredentials {
   privateKeyBytes?: Uint8Array;
 }
 
-export interface PreparedTxFlowOptions<TFailure extends PreparedTxFailure = PreparedTxFailure> {
+export interface PreparedTxFlowOptions<TFailure extends PreparedTxFailure = PreparedTxFailure, TSummary = unknown> {
   /** Ledger only: the user chose Bluetooth for this signature. USB otherwise. */
   getIsBT?: () => boolean;
   /**
-   * The message SIGN_TX and the device paths answer with once the worker no longer allows
+   * The message(s) SIGN_TX and the device paths answer with once the worker no longer allows
    * the prepared transaction to be signed. Left out, no signing failure reads as expiry.
    */
-  refusalMessage?: string;
+  refusalMessage?: string | readonly string[];
   /**
    * Reads the text of a failed SUBMIT_TX. A code returned means the network refused the
    * transaction for that stated reason (a spent input, say): it was not sent, so the failure
@@ -79,12 +87,31 @@ export interface PreparedTxFlowOptions<TFailure extends PreparedTxFailure = Prep
    * (the caller's own `TFailure` fields, e.g. a limit the user can act on).
    */
   failureFields?: readonly (Exclude<keyof TFailure, 'code'> & string)[];
+  /**
+   * Extra fields of the worker's prepare result to keep in `prepared.fields` (non-empty strings
+   * only), for a later step that needs them (the claim id `cosign` names, say).
+   */
+  preparedFields?: readonly string[];
+  /**
+   * A second signer: called once, after the wallet signed, with the prepared transaction and the
+   * user's witness set (hex). Answers its own witness set (hex), which is checked and merged
+   * before SUBMIT_TX. Left out, the user's witness set is submitted as it is.
+   */
+  cosign?: (prepared: PreparedTx<TSummary>, userWitnessHex: string) => Promise<string>;
+  /**
+   * The code of a failed `cosign` the caller recognises (e.g. the server's own refusal code).
+   * Left out, or when it returns nothing or a code this file uses itself, the failure is
+   * COSIGN_FAILED.
+   */
+  cosignFailureCode?: (error: unknown) => string | undefined;
 }
 
 export interface PreparedTx<TSummary> {
   txCbor: string;
   txId: string;
   summary: TSummary;
+  /** The `preparedFields` the worker's result carried. Absent when none were asked for or found. */
+  fields?: Readonly<Record<string, string>>;
 }
 
 type Reply<T> = { data?: T } | undefined;
@@ -95,6 +122,10 @@ export const PREPARED_TX_WRONG_PASSWORD = 'WRONG_PASSWORD';
 export const PREPARED_TX_EXPIRED = 'EXPIRED';
 export const PREPARED_TX_SIGN_FAILED = 'SIGN_FAILED';
 export const PREPARED_TX_SUBMIT_FAILED = 'SUBMIT_FAILED';
+/** The second signer's answer failed a check (`mergeCosignWitness`): nothing was submitted. */
+export const PREPARED_TX_COSIGN_INVALID = 'COSIGN_INVALID';
+/** The second signer gave no answer the caller recognises: nothing was submitted. */
+export const PREPARED_TX_COSIGN_FAILED = 'COSIGN_FAILED';
 
 /** What the worker answers when it could not build, and what a code the page itself uses becomes at prepare time. */
 const PREPARE_BUILD_FAILED = 'BUILD_FAILED';
@@ -103,12 +134,22 @@ const PAGE_OWN_CODES: ReadonlySet<string> = new Set([
   PREPARED_TX_EXPIRED,
   PREPARED_TX_SIGN_FAILED,
   PREPARED_TX_SUBMIT_FAILED,
+  PREPARED_TX_COSIGN_INVALID,
+  PREPARED_TX_COSIGN_FAILED,
 ]);
+
+/** Raised inside `signAndSubmit` when the second signer fails: carries the failure code. */
+class CosignFailure extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = 'CosignFailure';
+  }
+}
 
 export function usePreparedTxFlow<
   TSummary extends { sponsoredCollateralRef?: string },
   TFailure extends PreparedTxFailure = PreparedTxFailure,
->(options: PreparedTxFlowOptions<TFailure> = {}) {
+>(options: PreparedTxFlowOptions<TFailure, TSummary> = {}) {
   // Ledger, Trezor and Keystone sign in the page. The host renders KeystoneSignDialog off
   // `keystone`'s refs.
   const hardware = useHardwareTxSigner({ getIsBT: options.getIsBT });
@@ -118,7 +159,9 @@ export function usePreparedTxFlow<
   const failure = ref(null) as Ref<TFailure | null>;
   const submittedTxId = ref<string | null>(null);
 
-  const isRefusal = (message: unknown): boolean => options.refusalMessage !== undefined && message === options.refusalMessage;
+  const refusals: readonly string[] =
+    options.refusalMessage === undefined ? [] : typeof options.refusalMessage === 'string' ? [options.refusalMessage] : options.refusalMessage;
+  const isRefusal = (message: unknown): boolean => typeof message === 'string' && refusals.includes(message);
 
   function fail(code: string, details: Partial<TFailure> = {}): false {
     failure.value = { code, ...details } as TFailure;
@@ -146,6 +189,16 @@ export function usePreparedTxFlow<
     return PAGE_OWN_CODES.has(code) || options.ownCodes?.includes(code) ? PREPARE_BUILD_FAILED : code;
   }
 
+  /** The asked-for extra fields of a prepare result that are non-empty strings, or undefined. */
+  function preparedFields(result: Record<string, unknown>): Record<string, string> | undefined {
+    const fields: Record<string, string> = {};
+    for (const field of options.preparedFields ?? []) {
+      const value = result[field];
+      if (typeof value === 'string' && value) fields[field] = value;
+    }
+    return Object.keys(fields).length ? fields : undefined;
+  }
+
   /** Have the worker build and verify the transaction. True when a summary is ready to review. */
   async function prepare(method: MessageTypes, data: unknown): Promise<boolean> {
     failure.value = null;
@@ -160,7 +213,8 @@ export function usePreparedTxFlow<
       stage.value = 'idle';
       return fail(prepareFailureCode(replyData?.errorCode), replyData ? failureDetails(replyData) : {});
     }
-    prepared.value = { txCbor: result.txCbor, txId: result.txId, summary: result.summary };
+    const fields = preparedFields(result as unknown as Record<string, unknown>);
+    prepared.value = { txCbor: result.txCbor, txId: result.txId, summary: result.summary, ...(fields && { fields }) };
     stage.value = 'review';
     return true;
   }
@@ -228,6 +282,18 @@ export function usePreparedTxFlow<
         witnessHex = signed.data.witnesses;
       }
 
+      if (options.cosign) {
+        // The user's signature is spent either way (the worker's grant is used up), so any
+        // failure here drops the prepared transaction: the user builds again. Nothing is submitted.
+        try {
+          witnessHex = await withCosignature(options.cosign, transaction, witnessHex);
+        } catch (e) {
+          prepared.value = null;
+          stage.value = 'idle';
+          return fail(e instanceof CosignFailure ? e.code : PREPARED_TX_COSIGN_FAILED);
+        }
+      }
+
       signedOnce = true;
       stage.value = 'submitting';
       const submitted = (await Messaging.sendToBackgroundFromOptions({
@@ -252,6 +318,27 @@ export function usePreparedTxFlow<
       return fail(PREPARED_TX_SIGN_FAILED);
     } finally {
       credentials.privateKeyBytes?.fill(0);
+    }
+  }
+
+  /** The second signer's witness, checked and merged into the user's. Throws CosignFailure. */
+  async function withCosignature(
+    cosign: NonNullable<PreparedTxFlowOptions<TFailure, TSummary>['cosign']>,
+    transaction: PreparedTx<TSummary>,
+    userWitnessHex: string,
+  ): Promise<string> {
+    let answer: string;
+    try {
+      answer = await cosign(transaction, userWitnessHex);
+    } catch (e) {
+      const named = options.cosignFailureCode?.(e);
+      throw new CosignFailure(typeof named === 'string' && named && !PAGE_OWN_CODES.has(named) ? named : PREPARED_TX_COSIGN_FAILED);
+    }
+    if (typeof answer !== 'string' || !answer) throw new CosignFailure(PREPARED_TX_COSIGN_INVALID);
+    try {
+      return await mergeCosignWitness(transaction.txCbor, transaction.txId, userWitnessHex, answer);
+    } catch {
+      throw new CosignFailure(PREPARED_TX_COSIGN_INVALID);
     }
   }
 
