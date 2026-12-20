@@ -108,6 +108,8 @@ export enum MessageTypes {
   SET_OPEN_MINI_GERO_ON_CLICK = 'SET_OPEN_MINI_GERO_ON_CLICK',
   BITCOIN_DAPP_SIGN_PSBT = 'BITCOIN_DAPP_SIGN_PSBT',
   BITCOIN_DAPP_SIGN_MESSAGE = 'BITCOIN_DAPP_SIGN_MESSAGE',
+  /** The Sign and verify screen: sign a message with one of the wallet's own addresses. */
+  BITCOIN_SIGN_MESSAGE = 'BITCOIN_SIGN_MESSAGE',
   // Pool Operator (SPO)
   SIGN_TX_WITH_POOL_KEYS = 'SIGN_TX_WITH_POOL_KEYS',
   SPO_NODE_FETCH = 'SPO_NODE_FETCH',

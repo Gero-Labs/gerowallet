@@ -27,6 +27,7 @@ import { computed, toRefs } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
+import { Blockchain } from '@/models/types';
 
 const { loggedWallet } = toRefs(walletStore);
 
@@ -47,6 +48,7 @@ const ITEMS: EcosystemItem[] = [
   { route: '/ordinals', icon: 'mdi-image-multiple-outline', titleKey: 'navigation.ordinals', descKey: 'ordinals.subtitle', supported: networks.resolveOrdinalsSupport },
   { route: '/lightning', icon: 'mdi-lightning-bolt', titleKey: 'navigation.lightning', descKey: 'lightning.subtitle', supported: networks.resolveLightningSupport },
   { route: '/thorchain', icon: 'mdi-swap-horizontal', titleKey: 'navigation.thorchain', descKey: 'thorchain.subtitle', supported: networks.resolveThorchainSupport },
+  { route: '/sign-message', icon: 'mdi-draw-pen', titleKey: 'navigation.bitcoinMessage', descKey: 'bitcoinMessage.subtitle', supported: chain => chain === Blockchain.BITCOIN },
   {
     route: '/gomining',
     icon: 'mdi-pickaxe',
