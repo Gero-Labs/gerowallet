@@ -1,7 +1,7 @@
 <template>
   <section class="drops" data-test="drops">
     <header class="drops__head">
-      <div class="drops__logo"><img :src="logo" :alt="t('earn.hub.logoAlt', { name: 'Gero Drops' })" /></div>
+      <div class="drops__logo"><img :src="logo" alt="" /></div>
       <div>
         <h2 class="t-title drops__title">Gero Drops</h2>
         <p class="t-body drops__muted">{{ t('earn.drops.subtitle') }}</p>
@@ -122,9 +122,17 @@
               {{ flow.submittedTxId.value }}
               <CopyButton x-small :value="flow.submittedTxId.value ?? ''" class="ml-1" />
             </p>
-            <v-btn v-if="txExplorerUrl" variant="text" size="small" :href="txExplorerUrl" target="_blank" rel="noopener noreferrer">
+            <GButton
+              v-if="txExplorerUrl"
+              tier="tertiary"
+              compact
+              :href="txExplorerUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-test="drops-explorer"
+            >
               {{ t('market.viewOnExplorer') }}
-            </v-btn>
+            </GButton>
           </div>
           <div class="drops-sheet__actions">
             <GButton tier="primary" block @click="closeSheet()">{{ t('common.done') }}</GButton>
@@ -135,7 +143,7 @@
           <v-alert type="error" variant="tonal" density="compact" data-testid="drops-claim-error">{{ failureText }}</v-alert>
           <div class="drops-sheet__actions">
             <GButton tier="secondary" @click="closeSheet()">{{ t('common.close') }}</GButton>
-            <GButton v-if="canRetry" tier="primary" data-test="drops-sheet-retry" @click="startClaim()">{{ t('common.tryAgain') }}</GButton>
+            <GButton v-if="canRetry" tier="primary" data-test="drops-sheet-retry" @click="void startClaim()">{{ t('common.tryAgain') }}</GButton>
           </div>
         </template>
       </v-card-text>
@@ -155,6 +163,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -165,6 +174,7 @@ import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCred
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { formatAda, formatTokenQuantity } from '@/shared/utils/format';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { DROPS_MAX_PROJECTS, DROPS_SOFTWARE_WALLET_TYPES, isGeroDropsHardware } from '@/utils/geroDrops';
@@ -223,14 +233,17 @@ const projects = computed<ProjectRow[]>(() =>
 const claimIds = computed(() => projects.value.slice(0, DROPS_MAX_PROJECTS).map((p) => p.id));
 
 const blockReason = computed<'hardware' | 'watch' | 'unsupported' | null>(() => {
-  const type = walletStore.loggedWallet?.type;
+  const wallet = walletStore.loggedWallet;
+  // No wallet yet (the store is still loading): no reason to show, and Claim stays disabled.
+  if (!wallet) return null;
+  const type = wallet.type;
   if (typeof type === 'string' && (DROPS_SOFTWARE_WALLET_TYPES.has(type) || isGeroDropsHardware(type))) return null;
   if (type === WalletType.Ledger || type === WalletType.Trezor || type === WalletType.Keystone) return 'hardware';
   if (type === WalletType.Watch) return 'watch';
   return 'unsupported';
 });
 
-const canClaim = computed(() => !blockReason.value && claimIds.value.length > 0 && !loading.value);
+const canClaim = computed(() => !!walletStore.loggedWallet && !blockReason.value && claimIds.value.length > 0 && !loading.value);
 
 const loadFailed = computed(() => loadError.value !== null && loadError.value !== 'nothingToClaim');
 const loadErrorText = computed(() =>
@@ -276,7 +289,8 @@ const received = computed(() => {
     const quantity = BigInt(token.amount);
     return {
       unit: token.unit,
-      amount: project ? tokenAmount(quantity, project.decimals) : quantity.toString(),
+      // Exact, in bigint: what is about to be signed for is never rounded.
+      amount: baseUnitsToDecimalString(quantity, project ? project.decimals : 0),
       name: project ? project.name : `${token.unit.slice(0, 8)}…${token.unit.slice(-6)}`,
     };
   });
@@ -288,18 +302,32 @@ function adaOf(lovelace: string): string {
 
 const txExplorerUrl = computed(() => explorerUrl('tx', flow.submittedTxId.value ?? ''));
 
-function startClaim(): void {
+/** A prepare is in flight: set before the request, so a second click cannot start another. */
+let claiming = false;
+
+async function startClaim(): Promise<void> {
+  if (claiming || busy.value || !canClaim.value) return;
+  claiming = true;
   credentials.begin();
   flow.reset();
-  if (!canClaim.value) return;
-  void flow.claim([...claimIds.value]);
+  try {
+    await flow.claim([...claimIds.value]);
+  } finally {
+    claiming = false;
+  }
 }
 
 function openSheet(): void {
-  if (!canClaim.value) return;
+  if (sheetOpen.value || busy.value || claiming || !canClaim.value) return;
   sheetOpen.value = true;
-  startClaim();
+  void startClaim();
 }
+
+// A claim being built, signed or submitted holds the page: the sheet is persistent then, and
+// leaving would drop a request that may still reach the chain.
+const holdPage = () => !(sheetOpen.value && busy.value);
+onBeforeRouteLeave(holdPage);
+onBeforeRouteUpdate(holdPage);
 
 function closeSheet(): void {
   if (busy.value) return;

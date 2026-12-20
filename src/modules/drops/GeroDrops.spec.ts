@@ -81,6 +81,11 @@ vi.mock('./useDropClaim', async (importOriginal) => {
     }),
   };
 });
+const routeGuards = vi.hoisted(() => ({ leave: [] as (() => unknown)[], update: [] as (() => unknown)[] }));
+vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: (guard: () => unknown) => { routeGuards.leave.push(guard); },
+  onBeforeRouteUpdate: (guard: () => unknown) => { routeGuards.update.push(guard); },
+}));
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive(walletState) };
@@ -184,6 +189,8 @@ describe('GeroDrops', () => {
     flow.loadError.value = null;
     flow.balances.value = { projects: [project()], claimFeeLovelace: 1_000_000 };
     store.loggedWallet = { id: 1, chain: 'Cardano', network: 'Mainnet', type: 'Normal', stakeAddress: 'stake1u' };
+    routeGuards.leave = [];
+    routeGuards.update = [];
     claimPrepares();
   });
   afterEach(() => {
@@ -296,10 +303,10 @@ describe('GeroDrops', () => {
     expect(sheet.get('[data-testid="drops-claim-error"]').text()).toBe("This claim did not pass the wallet's checks.");
   });
 
-  it('asks for about 2.5 ADA and says funds being confirmed do not count yet', async () => {
+  it('asks for at least 2.5 ADA and says funds being confirmed do not count yet', async () => {
     claimFails('INSUFFICIENT_FUNDS');
     const text = (await openSheet(render())).get('[data-testid="drops-claim-error"]').text();
-    expect(text).toContain('2.5 ADA');
+    expect(text).toContain('at least 2.5 ADA');
     expect(text).toContain('confirmed');
   });
 
@@ -344,5 +351,81 @@ describe('GeroDrops', () => {
     await flushPromises();
     seen.add((await openSheet(wrapper)).get('[data-testid="drops-claim-error"]').text());
     expect(seen.size).toBe(Object.keys(codes).length + 1);
+  });
+
+  it('starts one prepare when Claim is clicked twice', async () => {
+    let settle: (ok: boolean) => void = () => {};
+    flow.claim.mockImplementation(() => new Promise<boolean>((resolve) => { settle = resolve; }));
+    const wrapper = render();
+    await flushPromises();
+    const button = wrapper.get('[data-test="drops-claim"]');
+    await button.trigger('click');
+    await button.trigger('click');
+    await flushPromises();
+    expect(flow.claim).toHaveBeenCalledTimes(1);
+    settle(false);
+  });
+
+  it('keeps a second prepare from starting while one runs (retry clicked twice)', async () => {
+    claimFails('TREASURY_BUSY');
+    const wrapper = render();
+    await flushPromises();
+    const sheet = await openSheet(wrapper);
+    flow.claim.mockReset();
+    flow.claim.mockImplementation(() => new Promise<boolean>(() => {}));
+    const retry = sheet.get('[data-test="drops-sheet-retry"]');
+    await retry.trigger('click');
+    await retry.trigger('click');
+    await flushPromises();
+    expect(flow.claim).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds the page while a claim is being signed or submitted', async () => {
+    const wrapper = render();
+    await flushPromises();
+    expect(routeGuards.leave).toHaveLength(1);
+    expect(routeGuards.leave[0]()).toBe(true);
+    await openSheet(wrapper);
+    flow.stage.value = 'submitting';
+    await flushPromises();
+    expect(routeGuards.leave[0]()).toBe(false);
+    expect(routeGuards.update[0]()).toBe(false);
+    flow.stage.value = 'done';
+    await flushPromises();
+    expect(routeGuards.leave[0]()).toBe(true);
+  });
+
+  it('shows what the claim brings exactly, without rounding a large quantity', async () => {
+    flow.balances.value = { projects: [project({ decimals: 6 })], claimFeeLovelace: 1_000_000 };
+    claimPrepares(summary({ tokensReceived: [{ unit: POLICY + ASSET, amount: '123456789012345678901230' }] }));
+    const wrapper = render();
+    await flushPromises();
+    const sheet = await openSheet(wrapper);
+    expect(sheet.text()).toContain('123456789012345678.90123 GERO pool rewards');
+  });
+
+  it('shows no blocked reason while the wallet is still loading', async () => {
+    store.loggedWallet = undefined as unknown as Record<string, unknown>;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-test="drops-blocked"]').exists()).toBe(false);
+  });
+
+  it('links the transaction on the explorer and keeps the logo decorative', async () => {
+    flow.signAndSubmit.mockImplementation(async () => {
+      flow.submittedTxId.value = TX_ID;
+      flow.stage.value = 'done';
+      return true;
+    });
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.get('.drops__logo img').attributes('alt')).toBe('');
+    const sheet = await openSheet(wrapper);
+    await sheet.get('[data-test="password"]').setValue('secret');
+    await wrapper.get('[data-testid="drops-claim-confirm"]').trigger('click');
+    await flushPromises();
+    const link = wrapper.get('[data-test="drops-explorer"]');
+    expect(link.attributes('href')).toBe(`https://explorer.example/${TX_ID}`);
+    expect(link.attributes('rel')).toBe('noopener noreferrer');
   });
 });
