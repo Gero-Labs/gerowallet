@@ -126,7 +126,8 @@ export interface DropClaimSummary {
   txId: string;
   networkFee: bigint;
   claimFeeLovelace: bigint;
-  feeAddress: string;
+  /** Null when no Gero fee is due (the quote named no fee address). */
+  feeAddress: string | null;
   /** Every unit the wallet gains (back-to-wallet outputs minus wallet inputs), sorted by unit. */
   tokensReceived: { unit: string; amount: bigint }[];
   /** Lovelace the wallet's inputs hold minus what comes back to it; negative when the treasury tops it up. */
@@ -158,16 +159,21 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   // The quote itself.
   const claimFee = quotedClaimFee(quoted.claimFeeLovelace);
   const owed = quotedTokens(quoted.tokens);
-  const feeAddress = String(quoted.feeAddress ?? '');
-  const feeNetwork = outputNetwork(feeAddress);
-  if (feeNetwork === null) refuse('QUOTE', 'the fee address cannot be read');
-  if (wallet.addresses.has(normaliseAddress(feeAddress)) || paysOwnKey(feeAddress, wallet.paymentKeys)) {
-    refuse('QUOTE', "the fee address is the wallet's own");
-  }
-
-  // Network: the fee address and any body network id are the wallet's network.
+  // No fee address is accepted only for a Gero fee of exactly 0: then no fee output is allowed at
+  // all, and every output must go to the wallet or back to a spent treasury output's address.
+  const noFeeAddress = quoted.feeAddress === null;
+  if (noFeeAddress && claimFee !== 0n) refuse('QUOTE', 'a Gero fee is quoted without a fee address');
+  const feeAddress = noFeeAddress ? null : String(quoted.feeAddress ?? '');
   const network = wallet.network;
-  if (feeNetwork !== network) refuse('NETWORK', 'the fee address is of another network');
+  if (feeAddress !== null) {
+    const feeNetwork = outputNetwork(feeAddress);
+    if (feeNetwork === null) refuse('QUOTE', 'the fee address cannot be read');
+    if (wallet.addresses.has(normaliseAddress(feeAddress)) || paysOwnKey(feeAddress, wallet.paymentKeys)) {
+      refuse('QUOTE', "the fee address is the wallet's own");
+    }
+    // Network: the fee address and any body network id are the wallet's network.
+    if (feeNetwork !== network) refuse('NETWORK', 'the fee address is of another network');
+  }
   if (body.networkId !== undefined && body.networkId !== network) refuse('NETWORK', 'body network id differs');
 
   // Nothing but the claim.
@@ -237,6 +243,14 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
   if (walletInputs === 0) refuse('INPUTS', 'spends none of the wallet UTxOs');
   if (walletInputs === inputRefs.length) refuse('INPUTS', 'spends no treasury UTxO');
 
+  // The addresses of the spent treasury outputs: where the treasury's change may go.
+  const foreignAddresses = new Set(
+    inputRefs.flatMap((ref) => {
+      const foreign = wallet.foreign.get(ref);
+      return foreign ? [normaliseAddress(foreign.address)] : [];
+    }),
+  );
+
   // Fees.
   if (body.fee > ctx.maxNetworkFee) refuse('NETWORK_FEE', 'the network fee is above the cap');
   if (claimFee > ctx.maxProjectFee) refuse('PROJECT_FEE', 'the Gero fee is above the cap');
@@ -258,6 +272,11 @@ export function verifyDropClaim(txCbor: string, txId: string, ctx: DropClaimVeri
       }
       walletBack += output.value.coins;
       forEachAsset(output, (unit, quantity) => add(walletTokensBack, unit.toLowerCase(), quantity));
+      continue;
+    }
+    if (feeAddress === null) {
+      // OX Agent: Authorization prevented by recipient check - with no Gero fee, only the treasury's own addresses may receive besides the wallet
+      if (!foreignAddresses.has(normaliseAddress(address))) refuse('OUTPUTS', 'pays an address that is neither the wallet nor the treasury');
       continue;
     }
     if (address === feeAddress) {

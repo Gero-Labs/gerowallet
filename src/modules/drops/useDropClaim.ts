@@ -110,7 +110,8 @@ export interface DropClaimSummaryView {
   txId: string;
   networkFee: string;
   claimFeeLovelace: string;
-  feeAddress: string;
+  /** Null when no Gero fee is due. */
+  feeAddress: string | null;
   tokensReceived: { unit: string; amount: string }[];
   walletLovelaceOut: string;
   /** A claim never borrows Nexus's pool collateral (the verifier refuses collateral). */

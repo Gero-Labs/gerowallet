@@ -68,7 +68,8 @@ export interface DropClaimBuilt {
   txHash: string;
   estimatedFee: number;
   claimFeeLovelace: number;
-  feeAddress: string;
+  /** Where Gero's fee goes; null only when the quoted fee is exactly 0 (no fee output then). */
+  feeAddress: string | null;
   tokens: { policyId: string; assetNameHex: string; amount: bigint }[];
   requiredSigner: string;
   ttlSlot: number;
@@ -136,13 +137,16 @@ function parseBalances(raw: unknown): DropBalances {
 
 function parseBuilt(raw: unknown): DropClaimBuilt {
   const o = rec(raw);
+  const claimFeeLovelace = int(o['claimFeeLovelace']);
+  // Nexus sends no fee address when no fee is due: accepted only for a fee of exactly 0.
+  const feeAddress = o['feeAddress'] === null && claimFeeLovelace === 0 ? null : str(o['feeAddress']);
   return {
     claimId: str(o['claimId']),
     txCbor: str(o['txCbor'], HEX_EVEN),
     txHash: str(o['txHash'], HEX64),
     estimatedFee: int(o['estimatedFee']),
-    claimFeeLovelace: int(o['claimFeeLovelace']),
-    feeAddress: str(o['feeAddress']),
+    claimFeeLovelace,
+    feeAddress,
     tokens: list(o['tokens']).map((t) => {
       const tk = rec(t);
       return {

@@ -215,6 +215,52 @@ describe('verifyDropClaim: the honest claim', () => {
   });
 });
 
+describe('verifyDropClaim: a zero Gero fee needs no fee address', () => {
+  /** The honest claim with no Gero fee: no fee output, the wallet's change keeps the 0.5 ADA. */
+  const freeClaim = (edit: (t: Cardano.Tx) => void = () => undefined) => claimTx((t) => {
+    t.body.outputs.splice(2, 1);
+    t.body.outputs[1] = out(CHANGE, 3_300_000n, { [OWN_TOKEN]: 10n });
+    edit(t);
+  });
+
+  it('accepts a quote with no fee address when the Gero fee is 0', () => {
+    const tx = freeClaim();
+    expect(verify(tx, {}, { claimFeeLovelace: 0, feeAddress: null })).toEqual({
+      txId: tx.id,
+      networkFee: NETWORK_FEE,
+      claimFeeLovelace: 0n,
+      feeAddress: null,
+      tokensReceived: [{ unit: GERO, amount: 1_000n }],
+      walletLovelaceOut: NETWORK_FEE,
+    });
+  });
+
+  it('refuses no fee address when a Gero fee is quoted', () => {
+    refusedBy('QUOTE', () => verify(claimTx(), {}, { feeAddress: null }));
+  });
+
+  it('refuses any output to an address that is neither the wallet nor a spent treasury output', () => {
+    // The treasury pays the stranger: the wallet loses nothing, yet no fee output is allowed and
+    // nothing but the wallet and the treasury may receive.
+    refusedBy('OUTPUTS', () => verify(freeClaim((t) => {
+      t.body.outputs[2] = out(TREASURY, 9_500_000n, { [GERO]: 49_000n });
+      t.body.outputs.push(out(STRANGER, 500_000n));
+    }), {}, { claimFeeLovelace: 0, feeAddress: null }));
+    // The old fee address is a stranger too once no fee is due.
+    refusedBy('OUTPUTS', () => verify(freeClaim((t) => {
+      t.body.outputs[2] = out(TREASURY, 9_500_000n, { [GERO]: 49_000n });
+      t.body.outputs.push(out(FEE_ADDRESS, 500_000n));
+    }), {}, { claimFeeLovelace: 0, feeAddress: null }));
+  });
+
+  it('still refuses ADA leaking from the wallet', () => {
+    refusedBy('ADA', () => verify(freeClaim((t) => {
+      t.body.outputs[1] = out(CHANGE, 2_800_000n, { [OWN_TOKEN]: 10n });
+      t.body.outputs.push(out(TREASURY, 500_000n));
+    }), {}, { claimFeeLovelace: 0, feeAddress: null }));
+  });
+});
+
 describe('verifyDropClaim: transaction id', () => {
   it('refuses a body whose hash is not the given id', () => {
     const tx = claimTx();

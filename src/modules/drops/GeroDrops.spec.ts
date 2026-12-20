@@ -247,6 +247,18 @@ describe('GeroDrops', () => {
     expect(sheet).toContain('0.201234');
   });
 
+  it('shows a Gero fee of 0 when no fee is due', async () => {
+    flow.balances.value = { projects: [project()], claimFeeLovelace: 0 };
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.get('[data-test="drops-gero-fee"]').text()).toMatch(/₳\s*0(?![.\d])/);
+
+    claimPrepares(summary({ claimFeeLovelace: '0', feeAddress: null, walletLovelaceOut: '183421' }));
+    const sheet = (await openSheet(wrapper)).text();
+    expect(sheet).toContain('Gero fee');
+    expect(sheet).toMatch(/Gero fee\s*₳\s*0(?![.\d])/);
+  });
+
   it('claims every project with a balance, at most ten at a time', async () => {
     const projects = Array.from({ length: 12 }, (_, i) => project({ projectId: i + 1 }));
     flow.balances.value = { projects, claimFeeLovelace: 1_000_000 };

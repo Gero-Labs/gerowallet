@@ -118,6 +118,23 @@ describe('drops api', () => {
     expect(await code(buildDropClaim({ stakeAddress: STAKE, projectIds: [7], changeAddress: 'a', feeInputs: [] }, Network.MAINNET))).toBe('BAD_RESPONSE');
   });
 
+  it('accepts no fee address only when the quoted Gero fee is exactly 0', async () => {
+    const req = { stakeAddress: STAKE, projectIds: [7], changeAddress: 'a', feeInputs: [] };
+    ok({ ...BUILT, claimFeeLovelace: 0, feeAddress: null });
+    const r = await buildDropClaim(req, Network.MAINNET);
+    expect(r.claimFeeLovelace).toBe(0);
+    expect(r.feeAddress).toBeNull();
+
+    ok({ ...BUILT, claimFeeLovelace: 1_000_000, feeAddress: null });
+    expect(await code(buildDropClaim(req, Network.MAINNET))).toBe('BAD_RESPONSE');
+    ok({ ...BUILT, claimFeeLovelace: 1, feeAddress: null });
+    expect(await code(buildDropClaim(req, Network.MAINNET))).toBe('BAD_RESPONSE');
+    ok({ ...BUILT, claimFeeLovelace: 0, feeAddress: undefined });
+    expect(await code(buildDropClaim(req, Network.MAINNET))).toBe('BAD_RESPONSE');
+    ok({ ...BUILT, claimFeeLovelace: 1_000_000, feeAddress: '' });
+    expect(await code(buildDropClaim(req, Network.MAINNET))).toBe('BAD_RESPONSE');
+  });
+
   it('cosigns and returns the witness hex', async () => {
     ok({ witness: 'a10081' });
     expect(await cosignDropClaim('c1', '00', Network.MAINNET)).toBe('a10081');
