@@ -92,8 +92,9 @@
             <router-link class="stk-vote-link" :to="{ name: 'governanceMe' }">{{ $t(account?.drep_id ? 'staking.voteChange' : 'staking.voteSet') }}</router-link>
           </div>
           <!-- Gero's own DRep, in one closable line under the vote status it is about
-               (RecommendedDRepNudge.vue). The line above already says whether one is set. -->
-          <RecommendedDRepNudge nested status-shown class="mb-3" />
+               (RecommendedDRepNudge.vue). The line above already says whether one is set. When Gero's pool
+               applies too, the combined line above the pool list has both, and this one steps aside. -->
+          <RecommendedDRepNudge joint nested status-shown class="mb-3" />
 
           <!-- Actions -->
           <div class="stk-acts">

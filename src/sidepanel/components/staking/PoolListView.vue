@@ -41,6 +41,8 @@
 
     <!-- Pool List -->
     <div v-else class="pool-list">
+      <!-- Inside the list's own scroll, so opening it never adds a second scrollbar. -->
+      <RecommendedPoolNudge handoff class="pool-nudge" />
       <div v-if="pools.length === 0" class="text-center py-6">
         <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-database-off-outline</v-icon>
         <div class="grey--text text-caption">No pools found</div>
@@ -148,6 +150,7 @@ import { walletStore } from '@/stores/walletStore';
 import stakingStoreActions, { stakingStore as stakingStoreState, StakingStore } from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import BottomSheet from '../../components/BottomSheet.vue';
 import { useChainContext } from '../../composables/useChainContext';
 import debounce from 'lodash/debounce';
@@ -279,6 +282,12 @@ onMounted(() => {
   gap: 6px;
   max-height: calc(100vh - 320px);
   overflow-y: auto;
+}
+
+/* Room for the light on its border, which the scroll box would clip. */
+.pool-nudge {
+  flex: none;
+  margin: 1px;
 }
 
 .pool-item {

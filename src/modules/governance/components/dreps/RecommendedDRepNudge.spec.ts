@@ -91,7 +91,7 @@ async function mountNudge(props: Record<string, unknown> = {}, attrs: Record<str
     global: {
       config: { globalProperties: mockGlobalProperties({ $t }) },
       stubs: {
-        'v-icon': true,
+        'v-icon': true, 'v-card-text': { template: '<div><slot /></div>' }, BaseDialog: { name: 'BaseDialog', props: ['isOpen'], emits: ['close'], template: '<div v-if="isOpen"><slot /></div>' },
         'v-btn': { inheritAttrs: false, template: '<button v-bind="$attrs"><slot /></button>' },
       },
     },
@@ -149,24 +149,24 @@ describe('the DRep nudge: one line, worded for the wallet in front of it', () =>
     const w = await mountNudge();
     expect(panel(w).exists()).toBe(false);
     expect(w.find('[data-test="drep-nudge-delegate"]').exists()).toBe(false);
-    expect(w.get('[data-test="drep-nudge-toggle"]').attributes('aria-expanded')).toBe('false');
     expect(h.delegateToDRep).not.toHaveBeenCalled();
     expect(h.push).not.toHaveBeenCalled();
   });
 
-  it('gives its reasons when pressed, and puts them away when pressed again', async () => {
+  it('gives its reasons in a dialog when pressed, and closing that keeps the line', async () => {
     const w = await mountNudge();
     const toggle = w.get('[data-test="drep-nudge-toggle"]');
     await toggle.trigger('click');
 
-    expect(toggle.attributes('aria-expanded')).toBe('true');
-    expect(toggle.attributes('aria-controls')).toBe(panel(w).attributes('id'));
+    expect(toggle.attributes('aria-haspopup')).toBe('dialog');
     for (const key of ['whyTeam', 'whyGrowth', 'whyOpen']) expect(panel(w).text()).toContain(`governance.recommended.${key}`);
     // Pressing for the reasons is not agreeing to anything.
     expect(h.delegateToDRep).not.toHaveBeenCalled();
 
-    await toggle.trigger('click');
+    w.getComponent({ name: 'BaseDialog' }).vm.$emit('close');
+    await Vue.nextTick();
     expect(panel(w).exists()).toBe(false);
+    expect(line(w).exists()).toBe(true);
   });
 
   it('delegates only when Delegate is pressed, and no button is the gradient one', async () => {
@@ -189,6 +189,8 @@ describe('the DRep nudge: one line, worded for the wallet in front of it', () =>
 
     await w.get('[data-test="drep-nudge-record"]').trigger('click');
     expect(h.push).toHaveBeenLastCalledWith({ name: 'governanceDRep', params: { drepId: RECOMMENDED_DREP_MAINNET } });
+    expect(panel(w).exists()).toBe(false);
+    await w.get('[data-test="drep-nudge-toggle"]').trigger('click');
     await w.get('[data-test="drep-nudge-browse"]').trigger('click');
     expect(h.push).toHaveBeenLastCalledWith({ name: 'governanceDReps' });
     expect(h.delegateToDRep).not.toHaveBeenCalled();
@@ -257,7 +259,7 @@ describe('where the nudge is shown', () => {
 
   it('is on the dashboard under the top row, for funded wallets only', () => {
     const page = read('portfolio/PortfolioPage.vue');
-    expect(page).toContain('<RecommendedDRepNudge v-if="!isEmptyMainnet" class="ma-2" />');
+    expect(page).toMatch(/<template v-if="!isEmptyMainnet">[^]*?<RecommendedDRepNudge joint class="ma-2" \/>\s*<\/template>/);
     expect(page.indexOf('<RecentTransactionsCard />')).toBeLessThan(page.indexOf('<RecommendedDRepNudge'));
     // The Cardano table's own toolbar (other chains have a table of their own further up).
     expect(page.indexOf('<RecommendedDRepNudge')).toBeLessThan(page.indexOf('ref="chipToolbarRef"'));
@@ -265,7 +267,7 @@ describe('where the nudge is shown', () => {
 
   it('is on the staking card right under the vote status, which already says whether one is set', () => {
     const card = read('dashboard/components/StakingCard.vue');
-    expect(card).toContain('<RecommendedDRepNudge nested status-shown class="mb-3" />');
+    expect(card).toContain('<RecommendedDRepNudge joint nested status-shown class="mb-3" />');
     expect(card.indexOf('data-test="staking-vote"')).toBeLessThan(card.indexOf('<RecommendedDRepNudge'));
   });
 });

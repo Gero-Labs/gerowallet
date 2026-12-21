@@ -340,6 +340,40 @@ describe('MyGovernance', () => {
     });
   });
 
+  describe('the DRep own figures: delegators and voting power', () => {
+    const tile = (name: string) => wrapper!.get(`[data-test="${name}"]`);
+    const show = async (fields: Record<string, unknown>) => {
+      represented();
+      getDRepById.mockResolvedValue({ registered: true, votes: [], ...fields });
+      wrapper = mountPage();
+      await settle();
+    };
+
+    it('shows both, from the DRep record and not from this wallet', async () => {
+      await show({ amount: '125703000000', delegators: Array.from({ length: 1234 }, () => ({})) });
+      expect(tile('drep-delegators').text()).toContain('1,234');
+      expect(tile('drep-power').text()).toContain('125.7');
+      expect(tile('drep-power').text()).not.toContain('governance.powerFromNextEpoch');
+    });
+
+    it('says why the power is zero while every delegation is new', async () => {
+      await show({ amount: '0', delegators: [{}, {}] });
+      expect(tile('drep-delegators').text()).toContain('2');
+      expect(tile('drep-power').text()).toContain('governance.powerFromNextEpoch');
+    });
+
+    it('does not promise power to a DRep nobody follows', async () => {
+      await show({ amount: '0', delegators: [] });
+      expect(tile('drep-power').text()).not.toContain('governance.powerFromNextEpoch');
+    });
+
+    it('reads n/a, never zero, when the record carries neither', async () => {
+      await show({});
+      expect(tile('drep-delegators').text()).toContain('common.notAvailable');
+      expect(tile('drep-power').text()).toContain('common.notAvailable');
+    });
+  });
+
   // The delegation-alerts panel drops into the slot under the hero and raises
   // its own gradient CTA when an alert is live. Any gradient this page renders
   // in a delegated state would be the second one on screen.

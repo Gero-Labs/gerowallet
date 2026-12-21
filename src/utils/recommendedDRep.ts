@@ -23,7 +23,8 @@
  *  - It is not shown to a wallet that already delegates to it, to the DRep's own wallet, or once
  *    the DRep is retired or inactive.
  *  - Outside the governance screens it is one line and nothing more until the user presses it:
- *    no dialog, no banner, nothing that opens by itself. The reasons are facts a user can check
+ *    no banner, nothing that opens by itself. Pressed, its reasons open in a dialog, so the page
+ *    under it never moves. The reasons are facts a user can check
  *    (who runs it, what it votes for, that votes are public and a DRep can be changed).
  *  - Closing it anywhere closes it everywhere, on this device, for good.
  *

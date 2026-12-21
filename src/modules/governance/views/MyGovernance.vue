@@ -94,6 +94,16 @@
 
           <!-- Health strip: every number below comes from the DRep's own record -->
           <div v-if="status.recordAvailable" class="my-governance__health">
+            <!-- Who else follows this DRep, and with how much stake: wide, above the three about its votes. -->
+            <div class="my-governance__tile my-governance__tile--wide" data-test="drep-delegators">
+              <span class="t-label">{{ $t('governance.delegators') }}</span>
+              <span class="t-heading g-num">{{ drepDelegatorsDisplay }}</span>
+            </div>
+            <div class="my-governance__tile my-governance__tile--wide" data-test="drep-power">
+              <span class="t-label">{{ $t('governance.votingPower') }}</span>
+              <span class="t-heading g-num">{{ drepPowerDisplay }}</span>
+              <span v-if="drepPowerPending" class="t-caption">{{ $t('governance.powerFromNextEpoch') }}</span>
+            </div>
             <div class="my-governance__tile">
               <span class="t-label">{{ $t('governance.rationaleRecent', { n: health.recentWindow }) }}</span>
               <span class="t-heading g-num">{{ rationaleRecentDisplay }}</span>
@@ -520,6 +530,7 @@ import OwnDRepCard from '@/modules/governance/components/OwnDRepCard.vue';
 import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { formatInt } from '@/shared/utils/format';
+import { toLovelace } from '@/shared/utils/lovelace';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import { debugLog } from '@/utils/debug';
@@ -587,6 +598,29 @@ const votingPowerDisplay = computed(() =>
 );
 
 const notAvailable = computed(() => String(t('common.notAvailable')));
+
+/** The DRep's own figures. One its record does not carry is n/a, never zero. */
+const drepDelegators = computed(() => {
+  const rows = record.value?.delegators;
+  return Array.isArray(rows) ? rows.length : null;
+});
+const drepDelegatorsDisplay = computed(() =>
+  drepDelegators.value === null ? notAvailable.value : formatInt(drepDelegators.value),
+);
+const drepPowerDisplay = computed(() => {
+  const amount = record.value?.amount;
+  return amount === null || amount === undefined || amount === ''
+    ? notAvailable.value
+    : toCurrency(toLovelace(amount).toString(), false, 0, currencySymbol.value, '', true);
+});
+/**
+ * Voting power is a snapshot taken at the epoch boundary, so a DRep whose delegators are all new
+ * has none yet. Said in words, because a bare zero beside "your stake is delegated" contradicts it.
+ */
+const drepPowerPending = computed(() => {
+  const amount = record.value?.amount;
+  return !!amount && toLovelace(amount) === 0n && (drepDelegators.value ?? 0) > 0;
+});
 
 const rationaleRecentDisplay = computed(() =>
   health.value.rationaleRecent === null ? notAvailable.value : `${health.value.rationaleRecent}%`,
@@ -1249,10 +1283,11 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 /* ---- Health strip ---- */
 .my-governance__health {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--g-s-3);
 }
 .my-governance__tile {
+  grid-column: span 2;
   @include g-glass-tier(false);
   display: flex;
   flex-direction: column;
@@ -1260,6 +1295,9 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
+}
+.my-governance__tile--wide {
+  grid-column: span 3;
 }
 
 /* ---- The three unlock choices ---- */
@@ -1660,6 +1698,10 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   .my-governance__grid,
   .my-governance__health {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .my-governance__tile,
+  .my-governance__tile--wide {
+    grid-column: auto;
   }
 }
 @media (max-width: 720px) {

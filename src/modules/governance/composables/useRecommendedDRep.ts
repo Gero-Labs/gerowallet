@@ -52,6 +52,12 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/**
+ * Wallets that signed a delegation to this DRep on this page. The account can still name the old
+ * one for a while after the transaction is confirmed, and they must not be asked again.
+ */
+const accepted = ref<string[]>([]);
+
 /** One read per network for the page's life, shared by every screen that asks, once it found the record. */
 const lookups = new Map<string, Promise<DRepRecord | null>>();
 
@@ -101,6 +107,10 @@ export interface UseRecommendedDRep {
    * said to a wallet that has one is worse than saying nothing for a moment.
    */
   audience: ComputedRef<RecommendedDRepAudience | null>;
+  /** The record is still being read. */
+  loading: ComputedRef<boolean>;
+  /** The user signed a delegation to it: do not ask this wallet again on this page. */
+  accept: () => void;
   /** Hide the suggestion on every screen, on this device, for good. */
   hide: () => void;
   hidden: Ref<boolean>;
@@ -108,6 +118,7 @@ export interface UseRecommendedDRep {
 
 export function useRecommendedDRep(): UseRecommendedDRep {
   const record = ref<DRepRecord | null>(null);
+  const reading = ref(false);
 
   const id = computed(() => {
     if (!featureFlagsStore.isRecommendedDRepEnabled()) return null;
@@ -121,10 +132,13 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     async (next) => {
       record.value = null;
       const wallet = walletStore.loggedWallet;
+      reading.value = !!next && !!wallet;
       if (!next || !wallet) return;
       const found = await lookup(next, wallet.chain, wallet.network);
       // A wallet switch while the read was out must not show the old network's record.
-      if (id.value === next) record.value = found;
+      if (id.value !== next) return;
+      record.value = found;
+      reading.value = false;
     },
     { immediate: true }
   );
@@ -132,6 +146,7 @@ export function useRecommendedDRep(): UseRecommendedDRep {
   const suggestion = computed(() => {
     if (!id.value || !inGoodStanding(record.value)) return null;
     if (hidden.value) return null;
+    if (accepted.value.includes(String(walletStore.loggedWallet?.id))) return null;
     if (sameDRep(walletStore.account?.drep_id, id.value)) return null;
     const own = walletStore.keys?.drep129 ?? [];
     if (own.some((key) => sameDRep(key?.address, id.value))) return null;
@@ -145,6 +160,10 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     return account.drep_id ? 'other' : 'none';
   });
 
+  function accept(): void {
+    accepted.value = [...accepted.value, String(walletStore.loggedWallet?.id)];
+  }
+
   function hide(): void {
     hidden.value = true;
     try {
@@ -154,7 +173,7 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     }
   }
 
-  return { suggestion, audience, hide, hidden };
+  return { suggestion, audience, loading: computed(() => reading.value && !hidden.value), accept, hide, hidden };
 }
 
 /** What the delegation dialog needs to know about a directory record. */
@@ -176,5 +195,6 @@ export function delegateTargetOf(record: DRepRecord): DelegateTarget {
 /** Test seam: forget what was read and what was hidden. */
 export function resetRecommendedDRepForTests(): void {
   lookups.clear();
+  accepted.value = [];
   hidden.value = readHidden();
 }

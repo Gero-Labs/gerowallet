@@ -257,10 +257,15 @@
         </v-col>
       </v-row>
 
-      <!-- Gero's own DRep, mentioned in one closable line to a wallet that has no DRep or
-           delegates elsewhere (RecommendedDRepNudge.vue). It renders nothing and takes no room
-           for everyone else, and sits under the top row so the balance and chart never move. -->
-      <RecommendedDRepNudge v-if="!isEmptyMainnet" class="ma-2" />
+      <!-- Gero's own pool and DRep, in one closable line to a wallet that has none or delegates
+           elsewhere: the combined line when both apply, otherwise the one that does. It renders
+           nothing and takes no room for everyone else, and sits under the top row so the balance
+           and chart never move. -->
+      <template v-if="!isEmptyMainnet">
+        <RecommendedBothNudge browsable class="ma-2" />
+        <RecommendedPoolNudge joint browsable class="ma-2" />
+        <RecommendedDRepNudge joint class="ma-2" />
+      </template>
 
 
       <!-- NFTs and offers still locked at a closed marketplace: listed above the collectibles
@@ -548,6 +553,8 @@ import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import RecommendedBothNudge from '@/modules/staking/components/RecommendedBothNudge.vue';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';

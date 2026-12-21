@@ -15,10 +15,8 @@
  *  - Every link must be a route the router actually declares. The DRep
  *    directory was lost to a merge once already, and a nav row pointing at
  *    nothing looks identical to one that is merely unreachable.
- *  - Only registration rides the voting sub-flag. It posts a deposit and a
- *    certificate on chain, so it is gated on top of the master governance gate
- *    — and the router gates the same route the same way. A row visible here
- *    that the router redirects away from is worse than no row at all.
+ *  - Registration has no row. My governance is where a wallet becomes a DRep,
+ *    updates its profile or retires, and global search still finds the page.
  */
 
 import assts from '@/utils/assets';
@@ -26,23 +24,13 @@ import assts from '@/utils/assets';
 /** Every route in this section shares this prefix. */
 export const GOVERNANCE_PREFIX = '/governance';
 
-/** A row in the Governance section. `flag` narrows the section's gate, never widens it. */
+/** A row in the Governance section. */
 export interface GovernanceNavItem {
   /** i18n key for the label. */
   titleKey: string;
   link: string;
   /** An `mdi-` name, or an imported SVG the drawer masks to the chain accent. */
   icon: string;
-  /**
-   * 'voting' rides the governance VOTING sub-flag on top of the master gate,
-   * mirroring the router's extra `governanceRegister` maintenance case.
-   */
-  flag?: 'voting';
-  /**
-   * The label once this wallet's own DRep is registered. The row keeps its route, its icon and its
-   * gate: the same page is where a registered DRep updates its profile or retires.
-   */
-  registeredTitleKey?: string;
 }
 
 /**
@@ -57,19 +45,7 @@ export const GOVERNANCE_ITEMS: readonly GovernanceNavItem[] = Object.freeze([
   { titleKey: 'navigation.governanceMe', link: '/governance/me', icon: assts.governance },
   { titleKey: 'governance.dReps', link: '/governance/dreps', icon: assts.dao },
   { titleKey: 'common.actions', link: '/governance/actions', icon: 'mdi-gavel' },
-  {
-    titleKey: 'navigation.becomeDRep',
-    registeredTitleKey: 'navigation.myDRep',
-    link: '/governance/register',
-    icon: 'mdi-shield-account-outline',
-    flag: 'voting',
-  },
 ]);
-
-/** The label key of a row: its registered form when the wallet's own DRep is registered, and it has one. */
-export function governanceTitleKey(item: GovernanceNavItem, ownDRepRegistered: boolean): string {
-  return ownDRepRegistered && item.registeredTitleKey ? item.registeredTitleKey : item.titleKey;
-}
 
 /** True on any governance route: the hub, a DRep profile, an action detail. */
 export function isGovernanceRoute(path: string | null | undefined): boolean {

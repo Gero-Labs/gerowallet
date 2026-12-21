@@ -71,6 +71,16 @@ describe('staking receipts', () => {
     expect(receipt.text()).not.toContain('12.48K');
   });
 
+  it('names the DRep when the same transaction delegates the vote, instead of saying it is separate', () => {
+    const show = (props: Record<string, unknown>) => mount(DelegateDialog, { props: { isOpen: true, pool, tx, ...props }, global: options() });
+    const both = show({ vote: { id: 'drep1gero', name: 'Gero' } });
+    expect(both.get('[data-test="delegate-vote-row"]').text()).toContain('Gero');
+    expect(both.find('[data-test="delegate-vote-note"]').exists()).toBe(false);
+    const alone = show({});
+    expect(alone.find('[data-test="delegate-vote-row"]').exists()).toBe(false);
+    expect(alone.find('[data-test="delegate-vote-note"]').exists()).toBe(true);
+  });
+
   it('keeps the single submit action for a signed unstake', () => {
     signing.submitted = true;
     const wrapper = mount(UnstakeDialog, { props: { isOpen: true, tx }, global: options() });

@@ -41,7 +41,7 @@
       </dl>
 
       <!-- The vote delegate is a separate choice, made in Governance: shown here only when none is set. -->
-      <div v-if="account && !account.drep_id" class="dlg-note glass-tier" role="status" data-test="delegate-vote-note">
+      <div v-if="account && !account.drep_id && !vote" class="dlg-note glass-tier" role="status" data-test="delegate-vote-note">
         <v-icon size="18" class="dlg-note-icon">mdi-information-outline</v-icon>
         <span>
           <strong>{{ $t('staking.voteSeparateTitle') }}</strong>
@@ -55,6 +55,10 @@
         <div class="dlg-row">
           <span class="dlg-k">{{ $t('staking.staked') }}<small>{{ $t('staking.stakedDesc') }}</small></span>
           <span class="dlg-v g-num">{{ filters.toCurrency(stakeTotal, false, 2, currency, '', true) }}</span>
+        </div>
+        <div v-if="vote" class="dlg-row" data-test="delegate-vote-row">
+          <span class="dlg-k">{{ $t('governance.dRep') }}<small class="g-mono">{{ filters.truncate(vote.id) }}</small></span>
+          <span class="dlg-v">{{ vote.name }}</span>
         </div>
         <div class="dlg-row" v-if="depositFee !== 0">
           <span class="dlg-k">{{ $t('staking.depositFee') }}<small>{{ $t('staking.depositReturned') }}</small></span>
@@ -174,6 +178,12 @@ const props = defineProps({
   },
   pool: {
     type: Object as () => DelegationPool,
+  },
+  /** The DRep this same transaction delegates the vote to, when the user chose both. */
+  vote: {
+    type: Object as () => { id: string; name?: string },
+    required: false,
+    default: undefined,
   },
   tx: {
     type: Object as () => Cardano.Tx,
