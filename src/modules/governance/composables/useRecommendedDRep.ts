@@ -10,8 +10,8 @@
  *  - the record could not be read, or says the DRep is retired or inactive (a suggestion to
  *    delegate to a DRep whose votes do not count would be a bad one, whoever runs it);
  *  - the wallet already delegates to it, or IS it (its own DRep key);
- *  - the user hid it. Hiding is offered in the directory and honoured everywhere, on this device,
- *    for every wallet: someone who said no once is not asked again on another screen.
+ *  - the user hid it. Hiding is offered wherever it is shown and honoured everywhere, on this
+ *    device, for every wallet: someone who said no once is not asked again on another screen.
  *
  * It never delegates and never picks: the host shows the card, and the user presses Delegate, or
  * does not.
@@ -70,9 +70,21 @@ function inGoodStanding(record: DRepRecord | null): record is DRepRecord {
   return !!record && record.registered !== false && record.active === true;
 }
 
+/**
+ * Who the suggestion is being made to: a wallet with no DRep at all, or one that has made a
+ * choice already (another DRep, abstain or no confidence) and is asked to consider this one.
+ */
+export type RecommendedDRepAudience = 'none' | 'other';
+
 export interface UseRecommendedDRep {
   /** The record to show, or null when there is nothing to suggest to this wallet. */
   suggestion: ComputedRef<DRepRecord | null>;
+  /**
+   * Who is being asked, for the screens that word it differently (RecommendedDRepNudge.vue).
+   * Null with no suggestion, and while the wallet's account is not loaded: "you have no DRep"
+   * said to a wallet that has one is worse than saying nothing for a moment.
+   */
+  audience: ComputedRef<RecommendedDRepAudience | null>;
   /** Hide the suggestion on every screen, on this device, for good. */
   hide: () => void;
   hidden: Ref<boolean>;
@@ -110,6 +122,13 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     return record.value;
   });
 
+  const audience = computed<RecommendedDRepAudience | null>(() => {
+    if (!suggestion.value) return null;
+    const account = walletStore.account;
+    if (!account) return null;
+    return account.drep_id ? 'other' : 'none';
+  });
+
   function hide(): void {
     hidden.value = true;
     try {
@@ -119,7 +138,7 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     }
   }
 
-  return { suggestion, hide, hidden };
+  return { suggestion, audience, hide, hidden };
 }
 
 /** What the delegation dialog needs to know about a directory record. */

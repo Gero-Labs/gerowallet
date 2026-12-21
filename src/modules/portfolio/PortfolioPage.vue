@@ -257,6 +257,11 @@
         </v-col>
       </v-row>
 
+      <!-- Gero's own DRep, mentioned in one closable line to a wallet that has no DRep or
+           delegates elsewhere (RecommendedDRepNudge.vue). It renders nothing and takes no room
+           for everyone else, and sits under the top row so the balance and chart never move. -->
+      <RecommendedDRepNudge v-if="!isEmptyMainnet" class="ma-2" />
+
 
       <!-- NFTs and offers still locked at a closed marketplace: listed above the collectibles
            with a way to get them back. Only on the Collectibles view, and only when there are any. -->
@@ -543,6 +548,7 @@ import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';

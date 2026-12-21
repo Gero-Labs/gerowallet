@@ -135,6 +135,33 @@ describe('useRecommendedDRep', () => {
     }
   });
 
+  it('tells apart a wallet with no DRep from one that has made a choice already', async () => {
+    expect((await ask()).audience.value).toBe('none');
+    for (const drepId of ['drep1other', 'drep_always_abstain', 'drep_always_no_confidence']) {
+      scope?.stop();
+      walletStore.account = { drep_id: drepId } as never;
+      expect((await ask()).audience.value).toBe('other');
+    }
+  });
+
+  it('names no audience before the account is loaded, or when there is nothing to suggest', async () => {
+    walletStore.account = null;
+    const early = await ask();
+    // Still a suggestion for the screens that list DReps; nobody is told "you have no DRep" yet.
+    expect(early.suggestion.value).not.toBeNull();
+    expect(early.audience.value).toBeNull();
+
+    scope?.stop();
+    walletStore.account = { drep_id: HEX } as never;
+    expect((await ask()).audience.value).toBeNull();
+
+    scope?.stop();
+    walletStore.account = { drep_id: '' } as never;
+    const hiddenOne = await ask();
+    hiddenOne.hide();
+    expect(hiddenOne.audience.value).toBeNull();
+  });
+
   it('suggests nothing to the wallet that is the DRep', async () => {
     walletStore.keys = { drep129: [{ cred: HEX, address: RECOMMENDED_DREP_MAINNET }] } as never;
     expect((await ask()).suggestion.value).toBeNull();

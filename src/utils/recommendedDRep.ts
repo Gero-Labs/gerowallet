@@ -6,9 +6,11 @@
  * power at someone else under Gero's name. One id per network; a network with none has no
  * recommendation (fails closed).
  *
- * What the app may do with it (useRecommendedDRep.ts, RecommendedDRepCard.vue): show it as a
- * labelled suggestion in the places where the user is already choosing a DRep. The rules, which
- * the specs hold:
+ * What the app may do with it (useRecommendedDRep.ts): show it as a labelled suggestion in the
+ * places where the user is already choosing a DRep (RecommendedDRepCard.vue), and mention it in
+ * one closable line on the dashboard and the staking page (RecommendedDRepNudge.vue), where a
+ * wallet with no DRep is told so and a wallet that delegates elsewhere is asked to consider it.
+ * The rules, which the specs hold:
  *
  *  - It always says it is Gero's own DRep. A recommendation that hides who benefits is an ad.
  *  - It is never preselected and never delegated to without the user pressing Delegate and
@@ -18,6 +20,10 @@
  *  - The other choices (any other DRep, abstain, no confidence) stay beside it at the same weight.
  *  - It is not shown to a wallet that already delegates to it, to the DRep's own wallet, or once
  *    the DRep is retired or inactive.
+ *  - Outside the governance screens it is one line and nothing more until the user presses it:
+ *    no dialog, no banner, nothing that opens by itself. The reasons are facts a user can check
+ *    (who runs it, what it votes for, that votes are public and a DRep can be changed).
+ *  - Closing it anywhere closes it everywhere, on this device, for good.
  *
  * KEEP THE PROVENANCE IN STEP when an id changes.
  */
