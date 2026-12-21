@@ -6,9 +6,9 @@
         {{ $t('navigation.governance') }} · {{ $t('navigation.governanceMe') }} ·
         <span class="become-drep__crumb-current">{{ $t('navigation.becomeDRep') }}</span>
       </p>
-      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t('navigation.becomeDRep') }}</h1>
+      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t(ownUpdate ? 'governance.drepUpdateTitle' : 'navigation.becomeDRep') }}</h1>
       <p class="t-body become-drep__intro">
-        {{ vaultMode ? $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) : $t('governance.becomeDRepIntro') }}
+        {{ vaultMode ? $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) : $t(ownUpdate ? 'governance.drepUpdateIntro' : 'governance.becomeDRepIntro') }}
       </p>
     </header>
 
@@ -41,8 +41,8 @@
       @retry="loadRegistration()"
     />
 
-    <!-- Already registered: the retire path -------------------------------- -->
-    <section v-else-if="alreadyRegistered && !vaultUpdate" class="become-drep__registered">
+    <!-- Already registered: a new profile, or the retire path --------------- -->
+    <section v-else-if="alreadyRegistered && !updateMode" class="become-drep__registered">
       <div class="glass-panel become-drep__panel">
         <div class="become-drep__panel-head">
           <h2 class="t-heading">{{ $t('governance.drepRegisteredTitle') }}</h2>
@@ -63,13 +63,39 @@
           </div>
         </div>
 
+        <!-- A new profile for the same DRep (`update_drep_cert`). A vault's own
+             update starts from the vault's Governance tab (`?vault=…&update=1`). -->
+        <p v-if="!vaultMode" class="t-body-sm">{{ $t('governance.drepUpdateCaption') }}</p>
         <p class="t-body-sm">{{ $t('governance.drepRetireCaption') }}</p>
 
+        <!-- An update leaves this DRep registered, so its waiting state is a line
+             here and not the "syncing" panel a registration gets. -->
+        <p v-if="updateInFlight" class="t-body-sm become-drep__ok" role="status" data-test="become-drep-update-pending">
+          <v-icon size="14" color="success">mdi-check-circle-outline</v-icon>
+          {{ $t('governance.drepUpdatePending') }}
+        </p>
+
         <div class="become-drep__footer">
+          <GButton
+            v-if="!retireTx && !vaultMode"
+            tier="secondary"
+            :disabled="!!updateRefusal || updatePending"
+            data-test="become-drep-update"
+            @click="startUpdate()"
+          >
+            {{ $t('governance.drepUpdateProfile') }}
+          </GButton>
+          <!-- A disabled button says why. -->
+          <span v-if="!retireTx && !vaultMode && updateRefusal" class="t-caption become-drep__refused" role="status" data-test="become-drep-update-refused">
+            <v-icon size="14" color="var(--g-text-3)">mdi-information-outline</v-icon>
+            {{ updateRefusal }}
+          </span>
+          <span v-if="!retireTx && !vaultMode" class="become-drep__footer-gap"></span>
           <GButton
             v-if="!retireTx"
             tier="destructive"
             :loading="building"
+            data-test="become-drep-retire"
             @click="startRetire()"
           >
             {{ $t('governance.drepRetire') }}
@@ -140,6 +166,20 @@
                 <div class="become-drep__panel-head">
                   <h2 class="t-heading">{{ $t('governance.drepProfileStep') }}</h2>
                   <p class="t-body-sm">{{ $t('governance.drepProfileStepHint') }}</p>
+                </div>
+
+                <!-- Update: where the form starts from, and what publishing does to
+                     the current profile. The copy the form is filled from is the
+                     directory's, never the author's own link (the wallet does not
+                     open it), so it is offered for review, not vouched for. -->
+                <div v-if="ownUpdate" class="become-drep__handle" role="status" data-test="become-drep-update-source">
+                  <v-icon size="16" color="var(--g-text-3)">mdi-information-outline</v-icon>
+                  <span class="become-drep__handle-text">
+                    <span class="t-body-sm">{{ $t(startedFromCurrent ? 'governance.drepUpdateFromCurrent' : 'governance.drepUpdateStartsEmpty') }}</span>
+                    <span v-if="notCarried.length" class="t-caption" data-test="become-drep-update-not-carried">
+                      {{ $t('governance.drepUpdateNotCarried', { fields: notCarried.join(', ') }) }}
+                    </span>
+                  </span>
                 </div>
 
                 <v-text-field
@@ -226,6 +266,12 @@
                   </GButton>
                 </div>
 
+                <!-- An address the owner did not type and this wallet did not derive
+                     is about to be published as "send support here". -->
+                <p v-if="carriedAddressIsForeign" class="t-caption become-drep__host-note" role="status" data-test="become-drep-update-address-note">
+                  {{ $t('governance.drepUpdateAddressNotOwn') }}
+                </p>
+
                 <!-- A handle is a POINTER, and what CIP-119 publishes is an
                      address. So the address it resolves to is shown here: it is
                      what goes in the document, it is what delegators will send
@@ -268,7 +314,10 @@
                     </GButton>
                     <!-- One status in one place, so the row never changes shape:
                          the chosen file, what is still missing, or nothing yet. -->
-                    <span v-if="imageFile" class="t-caption become-drep__picture-file" data-test="become-drep-image-file">
+                    <span v-if="imageFile && imageFile.published" class="t-caption become-drep__picture-file" data-test="become-drep-image-carried">
+                      {{ $t('governance.drepImageFromCurrent', { hash: shortImageHash }) }}
+                    </span>
+                    <span v-else-if="imageFile" class="t-caption become-drep__picture-file" data-test="become-drep-image-file">
                       {{ $t('governance.drepImageFileChosen', { name: imageFile.name, hash: shortImageHash }) }}
                     </span>
                     <span v-else-if="imageFileMissing" class="t-body-sm become-drep__bad" role="alert" data-test="become-drep-image-missing">
@@ -386,12 +435,18 @@
             <v-stepper-window-item :value="2" class="become-drep__content">
               <div class="glass-panel become-drep__panel">
                 <div class="become-drep__panel-head">
-                  <h2 class="t-heading">{{ $t('governance.drepStepDepositKeys') }}</h2>
-                  <p class="t-body-sm">{{ $t('governance.drepStepDepositKeysHint') }}</p>
+                  <h2 class="t-heading">{{ $t(updateMode ? 'governance.drepUpdateStepHost' : 'governance.drepStepDepositKeys') }}</h2>
+                  <p class="t-body-sm">{{ $t(updateMode ? 'governance.drepUpdateStepHostHint' : 'governance.drepStepDepositKeysHint') }}</p>
                 </div>
 
                 <div class="become-drep__facts">
-                  <div class="become-drep__fact">
+                  <!-- An update moves no deposit, so no amount is shown for it. -->
+                  <div v-if="updateMode" class="become-drep__fact" data-test="become-drep-update-deposit">
+                    <span class="t-label">{{ $t('governance.drepDepositTitle') }}</span>
+                    <span class="t-body-lg">{{ $t('governance.drepUpdateNoDeposit') }}</span>
+                    <span class="t-caption">{{ $t('governance.drepUpdateDepositCaption') }}</span>
+                  </div>
+                  <div v-else class="become-drep__fact">
                     <span class="t-label">{{ $t('governance.drepDepositTitle') }}</span>
                     <span class="t-body-lg g-num">{{ depositDisplay }}</span>
                     <span class="t-caption">{{ $t('governance.drepDepositCaption') }}</span>
@@ -473,6 +528,7 @@
                           :hint="$t('governance.drepAnchorUrlHint')"
                           :error-messages="anchorUrlError"
                           persistent-hint
+                          data-test="become-drep-anchor-url"
                           @blur="touch('anchorUrl')"
                         />
                       </div>
@@ -509,6 +565,7 @@
                           type="file"
                           accept=".json,.jsonld,application/json"
                           class="become-drep__file-input"
+                          data-test="become-drep-verify-input"
                           @change="onFileChosen"
                         />
                       </div>
@@ -517,7 +574,7 @@
                 </div>
 
                 <!-- Acknowledgements -->
-                <div class="become-drep__acks">
+                <div class="become-drep__acks" data-test="become-drep-acks">
                   <span class="t-label">{{ $t('governance.drepBeforeYouSign') }}</span>
                   <v-checkbox v-model="ackPublic" density="compact" hide-details>
                     <template #label>
@@ -543,7 +600,7 @@
               <div class="glass-panel become-drep__panel">
                 <div class="become-drep__panel-head">
                   <h2 class="t-heading">{{ $t('governance.drepReviewStep') }}</h2>
-                  <p class="t-body-sm">{{ $t('governance.drepReviewStepHint') }}</p>
+                  <p class="t-body-sm">{{ $t(updateMode ? 'governance.drepUpdateReviewHint' : 'governance.drepReviewStepHint') }}</p>
                 </div>
 
                 <ErrorState
@@ -562,23 +619,46 @@
                      render under the verified badge. -->
                 <template v-else-if="!buildIsStale">
                   <dl class="become-drep__summary">
-                    <div class="become-drep__summary-row">
-                      <dt class="t-body-sm">{{ $t('governance.registrationCertificate') }}</dt>
-                      <dd class="t-caption g-mono">reg_drep_cert</dd>
-                    </div>
-                    <div class="become-drep__summary-row">
-                      <dt class="t-body-sm">{{ $t('governance.drepDepositTitle') }}</dt>
-                      <dd class="t-body-sm g-num">{{ depositDisplay }}</dd>
-                    </div>
+                    <!-- An update is named as one and shown to move no deposit: the
+                         same screen registers, and a registration locks one. -->
+                    <template v-if="updateMode">
+                      <div class="become-drep__summary-row" data-test="become-drep-review-certificate">
+                        <dt class="t-body-sm">{{ $t('governance.drepUpdateCertificate') }}</dt>
+                        <dd class="become-drep__summary-pair">
+                          <span class="t-body-sm">{{ $t('governance.drepUpdateCertificateName') }}</span>
+                          <span class="t-caption g-mono">update_drep_cert</span>
+                        </dd>
+                      </div>
+                      <div class="become-drep__summary-row" data-test="become-drep-review-deposit">
+                        <dt class="t-body-sm">{{ $t('governance.drepDepositTitle') }}</dt>
+                        <dd class="t-body-sm">{{ $t('governance.drepUpdateNoDepositTaken') }}</dd>
+                      </div>
+                    </template>
+                    <template v-else>
+                      <div class="become-drep__summary-row">
+                        <dt class="t-body-sm">{{ $t('governance.registrationCertificate') }}</dt>
+                        <dd class="t-caption g-mono">reg_drep_cert</dd>
+                      </div>
+                      <div class="become-drep__summary-row">
+                        <dt class="t-body-sm">{{ $t('governance.drepDepositTitle') }}</dt>
+                        <dd class="t-body-sm g-num">{{ depositDisplay }}</dd>
+                      </div>
+                    </template>
                     <div v-if="!vaultMode" class="become-drep__summary-row">
                       <dt class="t-body-sm">{{ $t('governance.txFee') }}</dt>
                       <dd class="t-body-sm g-num">{{ feeDisplay }}</dd>
                     </div>
                     <!-- Both halves of the anchor are shown, because both are
                          what the signature commits to permanently. -->
-                    <div class="become-drep__summary-row">
+                    <div class="become-drep__summary-row" data-test="become-drep-review-url">
                       <dt class="t-body-sm">{{ $t('governance.drepAnchorUrl') }}</dt>
                       <dd class="t-caption g-mono become-drep__summary-url">{{ anchorUrl }}</dd>
+                    </div>
+                    <!-- The other half, in full: on an update it is the one value
+                         that tells the new anchor from the one it replaces. -->
+                    <div v-if="updateMode" class="become-drep__summary-row" data-test="become-drep-review-hash">
+                      <dt class="t-body-sm">{{ $t('governance.drepFingerprintLabel') }}</dt>
+                      <dd class="t-caption g-mono become-drep__summary-url">{{ anchor.hash }}</dd>
                     </div>
                     <div class="become-drep__summary-row become-drep__summary-row--last">
                       <dt class="t-body-sm">{{ $t('governance.metadataAnchor') }}</dt>
@@ -601,7 +681,7 @@
                     :password="spendingPassword"
                     :password-label="$t('wallet.spendingPassword')"
                     :password-rules="passwordRules"
-                    :submit-text="$t('governance.signAndRegister')"
+                    :submit-text="$t(ownUpdate ? 'governance.drepUpdateSign' : 'governance.signAndRegister')"
                     :submit-elevation="0"
                     :show-bt-toggle="!!(loggedWallet && loggedWallet.btSupported) && !isSubmit"
                     :is-b-t="isBT"
@@ -624,7 +704,8 @@
           </CustomStepper>
 
           <div class="become-drep__footer">
-            <GButton v-if="currentStep > 1" tier="tertiary" compact @click="goBack()">
+            <!-- At step 1 of an update, Back returns to the registered panel. -->
+            <GButton v-if="currentStep > 1 || ownUpdate" tier="tertiary" compact data-test="become-drep-back" @click="goBack()">
               {{ $t('governance.back') }}
             </GButton>
             <span class="become-drep__footer-gap"></span>
@@ -671,7 +752,7 @@
                   {{ link.label }}
                 </li>
               </ul>
-              <div class="become-drep__preview-tags">
+              <div v-if="!updateMode" class="become-drep__preview-tags">
                 <span class="t-caption become-drep__chip">{{ $t('governance.drepNewBadge') }}</span>
                 <span class="t-caption">{{ $t('governance.drepNewBadgeHint') }}</span>
               </div>
@@ -720,7 +801,8 @@ import blockchainApi from '@/api/blockchain-api';
 import {
   nexusTxApi,
   walletUtxosToNexusInputs,
-  type BuildDRepRegistrationTxRequest,
+  type BuildTxResponse,
+  type NexusTxInput,
 } from '@/api/nexus-tx-api';
 import { toLovelace } from '@/shared/utils/lovelace';
 import filters from '@/shared/utils/filters';
@@ -747,7 +829,14 @@ import {
   type Cip119Profile,
   type Cip119Verification,
 } from '@/shared/utils/cip119';
-import { anchorIdentity, isRegisteredDRep, signedFeeLovelace } from '@/modules/governance/views/becomeDRep.state';
+import {
+  anchorIdentity,
+  currentDRepProfile,
+  drepCertificateKind,
+  isRegisteredDRep,
+  signedFeeLovelace,
+  type CurrentDRepProfile,
+} from '@/modules/governance/views/becomeDRep.state';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { useVaultGovProposal } from '@/modules/gerovault/governance/useVaultGovProposal';
@@ -799,6 +888,40 @@ const vaultThreshold = computed(() => vaultContext.value?.threshold ?? 0);
 const vaultOwners = computed(() => vaultContext.value?.owners.length ?? 0);
 /** The deposit the vault's registration paid, from the chain's record: what retiring refunds. */
 const vaultRefund = ref<bigint | null>(null);
+
+// ---------------------------------------------------------------------------
+// Update profile: a registered DRep of this wallet's own key publishes a new one
+// ---------------------------------------------------------------------------
+
+/**
+ * The same three steps as a registration, ending in an `update_drep_cert` that Nexus builds
+ * (`buildDRepUpdateTx`) and this wallet's DRep key signs: a new anchor for the same DRep ID, with
+ * no deposit taken or returned. Entered from the registered panel only, so it exists only for a
+ * DRep the chain's record shows as registered.
+ */
+const ownUpdate = ref(false);
+/** Either update: the vault's (`?update=1`) or this wallet's own. What the steps say differs from a registration. */
+const updateMode = computed(() => vaultUpdate || ownUpdate.value);
+/** The profile the directory holds for this DRep, read when its registration was looked up. */
+const currentProfile = ref<CurrentDRepProfile | null>(null);
+/** Whether the update form was filled in from that profile, and what of it the form could not hold. */
+const startedFromCurrent = ref(false);
+const notCarried = ref<string[]>([]);
+/** The payment address the form was filled in with, to tell it from one the owner typed. */
+const carriedAddress = ref('');
+/** The picture link the form was filled in with: the carried-over fingerprint belongs to that link only. */
+const carriedImageUrl = ref('');
+/** Set when an update was submitted here, until its transaction is seen to confirm. */
+const updateSubmitted = ref(false);
+
+/**
+ * Why this wallet cannot sign a profile update, or empty when it can. The Trezor firmware has no
+ * DRep certificates, so it is refused here, before anything is built or the device is asked;
+ * Ledger and Keystone sign the certificate with the DRep key like the registration's.
+ */
+const updateRefusal = computed(() =>
+  loggedWallet.value?.type === WalletType.Trezor ? (t('governance.drepUpdateTrezor') as string) : ''
+);
 
 /**
  * The wallet's own DRep credential. `drep129[0].cred` is the 28-byte key hash
@@ -1018,7 +1141,8 @@ const paymentPending = computed(
  * picture every tool reports as tampered with.
  */
 const imageUrl = ref('');
-const imageFile = ref<{ name: string; sha256: string } | null>(null);
+/** `published`: the fingerprint is the current profile's (an update), not one of a file chosen here. */
+const imageFile = ref<{ name: string; sha256: string; published?: boolean } | null>(null);
 /** The chosen file as a data: URL, for the preview only. Never published. */
 const imagePreview = ref('');
 const imageInput = ref<HTMLInputElement | null>(null);
@@ -1026,6 +1150,13 @@ const imageInput = ref<HTMLInputElement | null>(null);
 /** Past this the preview is skipped (a data: URL of it would sit in memory); the fingerprint is still taken. */
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 const PREVIEW_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'];
+
+// A fingerprint carried over from the current profile vouches for the picture at the link it came
+// with. Behind another link there may be another picture, and a fingerprint that does not match it
+// publishes a profile whose picture every tool reports as tampered with: the file is asked for again.
+watch(imageUrl, (next) => {
+  if (imageFile.value?.published && next.trim() !== carriedImageUrl.value) imageFile.value = null;
+});
 
 watch([imageUrl, imageFile], () => {
   const contentUrl = imageUrl.value.trim();
@@ -1101,7 +1232,8 @@ function removeImage(): void {
 interface LinkRow {
   /** Stable across removals, so a row keeps its own touched state and its own inputs. */
   id: number;
-  type: 'Link' | 'Identity';
+  /** `Other` is never offered for a new row: it is kept only on a row an update carried over. */
+  type: 'Link' | 'Identity' | 'Other';
   label: string;
   uri: string;
 }
@@ -1114,6 +1246,8 @@ const hasIdentityLink = computed(() => links.value.some((link) => link.type === 
 const linkTypes = computed(() => [
   { title: t('governance.drepLinkTypeLink'), value: 'Link' },
   { title: t('governance.drepLinkTypeIdentity'), value: 'Identity' },
+  // Listed only while a carried-over row holds it, so that row shows what it will publish.
+  ...(links.value.some((link) => link.type === 'Other') ? [{ title: t('governance.drepLinkTypeOther'), value: 'Other' }] : []),
 ]);
 
 watch(
@@ -1246,7 +1380,7 @@ const furthestStep = ref(1);
 
 const steps = computed(() => [
   { index: 1, name: 'profile', label: t('governance.drepProfileStep') },
-  { index: 2, name: 'deposit', label: t('governance.drepStepDepositKeys') },
+  { index: 2, name: 'deposit', label: t(updateMode.value ? 'governance.drepUpdateStepHost' : 'governance.drepStepDepositKeys') },
   { index: 3, name: 'review', label: t('governance.drepReviewStep') },
 ]);
 
@@ -1290,9 +1424,10 @@ const blockingReasons = computed<string[]>(() => {
   return reasons;
 });
 
-const continueLabel = computed(() =>
-  currentStep.value === 1 ? t('governance.continueToDeposit') : t('governance.continueToReview')
-);
+const continueLabel = computed(() => {
+  if (currentStep.value !== 1) return t('governance.continueToReview');
+  return t(updateMode.value ? 'governance.drepUpdateContinueToHost' : 'governance.continueToDeposit');
+});
 
 async function goToStep(step: number): Promise<void> {
   if (step > furthestStep.value) return;
@@ -1304,6 +1439,11 @@ async function goToStep(step: number): Promise<void> {
 
 function goBack(): void {
   showErrors.value = false;
+  // Back from the first step of an update is back to the registered panel.
+  if (ownUpdate.value && currentStep.value === 1) {
+    leaveUpdate();
+    return;
+  }
   currentStep.value = Math.max(1, currentStep.value - 1);
 }
 
@@ -1349,7 +1489,18 @@ const feeDisplay = computed(() =>
   estimatedFee.value ? toCurrency(estimatedFee.value, false, 4) : t('common.notAvailable')
 );
 
-async function buildTx(overrides: Partial<BuildDRepRegistrationTxRequest>): Promise<void> {
+/** What every DRep build of this wallet sends: its credential, its change address, its inputs. */
+interface OwnBuildRequest {
+  drepCredentialHash: string;
+  changeAddress: string;
+  utxos: NexusTxInput[];
+}
+
+/**
+ * Build with Nexus and keep the verified transaction. `build` picks the route (registration,
+ * retirement or update); each of them refuses a transaction that is not what it asked for.
+ */
+async function buildTx(build: (request: OwnBuildRequest, network: string) => Promise<BuildTxResponse>): Promise<void> {
   const wallet = loggedWallet.value;
   const changeAddress = walletStore.keys?.payment?.[0]?.address;
   if (!wallet || !changeAddress || !drepCredentialHex.value) {
@@ -1360,7 +1511,7 @@ async function buildTx(overrides: Partial<BuildDRepRegistrationTxRequest>): Prom
   building.value = true;
   buildError.value = '';
   try {
-    const response = await nexusTxApi.buildDRepRegistrationTx(
+    const response = await build(
       {
         drepCredentialHash: drepCredentialHex.value,
         changeAddress,
@@ -1368,7 +1519,6 @@ async function buildTx(overrides: Partial<BuildDRepRegistrationTxRequest>): Prom
           (walletStore.utxos ?? []) as Cardano.Utxo[],
           walletStore.collateral
         ),
-        ...overrides,
       },
       wallet.network
     );
@@ -1413,13 +1563,95 @@ async function buildRegistration(): Promise<void> {
   // success, so a failed or superseded build never marks itself current.
   const target = currentAnchor.value;
   builtFor.value = '';
-  await buildTx({
-    anchorUrl: anchorUrl.value.trim(),
-    anchorDataHash: anchor.value.hash,
-    deregister: false,
-  });
+  const docAnchor = { anchorUrl: anchorUrl.value.trim(), anchorDataHash: anchor.value.hash };
+  if (ownUpdate.value) {
+    // Never built for a wallet that cannot sign it, so nothing reaches its device.
+    if (updateRefusal.value) {
+      buildError.value = updateRefusal.value;
+      return;
+    }
+    signingOptions.successMessageKey = 'governance.drepUpdateTxSubmitted';
+    // Its own route and its own check: an update that came back as a registration would lock a deposit.
+    await buildTx((request, network) => nexusTxApi.buildDRepUpdateTx({ ...request, ...docAnchor }, network));
+  } else {
+    signingOptions.successMessageKey = 'governance.drepRegistrationTxSubmitted';
+    await buildTx((request, network) => nexusTxApi.buildDRepRegistrationTx({ ...request, ...docAnchor, deregister: false }, network));
+  }
   if (txData.value && !buildError.value) builtFor.value = target;
 }
+
+// ---------------------------------------------------------------------------
+// Update profile: entering and leaving
+// ---------------------------------------------------------------------------
+
+/** Back to a first step with nothing built, verified or acknowledged. */
+function resetFlow(): void {
+  currentStep.value = 1;
+  furthestStep.value = 1;
+  showErrors.value = false;
+  for (const field of Object.keys(touched)) delete touched[field];
+  anchorUrl.value = '';
+  verification.value = null;
+  verifiedAgainst.value = '';
+  ackPublic.value = false;
+  ackInactivity.value = false;
+  ackVotes.value = false;
+  txData.value = undefined;
+  builtFor.value = '';
+  buildError.value = '';
+  estimatedFee.value = '';
+  retireTx.value = false;
+}
+
+/**
+ * Put the current profile in the form, or empty it. Everything goes in through the form's own
+ * state (the payment input, the picture link, the link rows), so it is validated, shown and
+ * published exactly like what is typed. The link to the hosted FILE is never carried over: the new
+ * file has another hash, and a link left pointing at the old file is a mismatch nobody here can see.
+ */
+function fillFrom(current: CurrentDRepProfile | null): void {
+  const source = current?.profile;
+  profile.givenName = source?.givenName ?? '';
+  profile.objectives = source?.objectives ?? '';
+  profile.motivations = source?.motivations ?? '';
+  profile.qualifications = source?.qualifications ?? '';
+  paymentInput.value = source?.paymentAddress ?? '';
+  carriedAddress.value = paymentInput.value;
+  // Set before the link, so the link's watcher sees the pair it belongs to.
+  carriedImageUrl.value = source?.image?.contentUrl ?? '';
+  imageUrl.value = carriedImageUrl.value;
+  // The published fingerprint stands for the same hosted picture. A link with none asks for the file.
+  imageFile.value = source?.image?.sha256 ? { name: '', sha256: source.image.sha256, published: true } : null;
+  imagePreview.value = '';
+  links.value = (source?.references ?? []).map((reference) => ({
+    id: nextLinkId++,
+    type: reference.type ?? 'Link',
+    label: reference.label,
+    uri: reference.uri,
+  }));
+  startedFromCurrent.value = !!source;
+  notCarried.value = current?.notCarried ?? [];
+}
+
+function startUpdate(): void {
+  if (vaultMode || !alreadyRegistered.value || updateRefusal.value || updatePending.value) return;
+  resetFlow();
+  fillFrom(currentProfile.value);
+  ownUpdate.value = true;
+}
+
+function leaveUpdate(): void {
+  ownUpdate.value = false;
+  resetFlow();
+}
+
+/**
+ * The carried-over payment address, still as it came and not this wallet's own receive address.
+ * It was neither typed here nor derived here, and it is published as where to send support.
+ */
+const carriedAddressIsForeign = computed(
+  () => ownUpdate.value && !!carriedAddress.value && paymentInput.value.trim() === carriedAddress.value && !usingOwnAddress.value
+);
 
 async function startRetire(): Promise<void> {
   if (vaultMode) {
@@ -1437,7 +1669,7 @@ async function startRetire(): Promise<void> {
   // The builder emits UnregDRepCert and folds the deposit refund in as a
   // negative implicit deposit, so no anchor and no amount are sent.
   signingOptions.successMessageKey = 'governance.drepRetireTxSubmitted';
-  await buildTx({ deregister: true });
+  await buildTx((request, network) => nexusTxApi.buildDRepRegistrationTx({ ...request, deregister: true }, network));
   retireTx.value = !!txData.value;
   if (buildError.value) snackbar.setError(buildError.value);
 }
@@ -1452,7 +1684,37 @@ const signingOptions = {
   tx: txData,
   successMessageKey: 'governance.drepRegistrationTxSubmitted',
   onSuccess: () => {
+    // An update leaves the DRep registered: back to its panel, which says the update is on its way.
+    if (ownUpdate.value) {
+      updateSubmitted.value = true;
+      // What was just signed is this DRep's profile now, and the directory will lag behind it:
+      // the next update in this session starts from this copy, never from the older one.
+      currentProfile.value = {
+        profile: {
+          givenName: profile.givenName,
+          objectives: profile.objectives,
+          motivations: profile.motivations,
+          qualifications: profile.qualifications,
+          paymentAddress: profile.paymentAddress ?? '',
+          image: profile.image?.contentUrl.trim() ? { ...profile.image, contentUrl: profile.image.contentUrl.trim() } : null,
+          references: (profile.references ?? []).filter((reference) => reference.label.trim() !== '' && reference.uri.trim() !== ''),
+        },
+        notCarried: [],
+      };
+      leaveUpdate();
+      return;
+    }
     submitted.value = true;
+  },
+  /**
+   * Asked before every signature, whatever asks for it (the button, a PassKey, a device). The
+   * review step only RENDERS a build that matches the form; this is the same rule where the
+   * signature is made, so a build for an earlier link or an earlier document is never signed.
+   */
+  beforeSign: async (): Promise<string | null> => {
+    if (ownUpdate.value && updateRefusal.value) return updateRefusal.value;
+    if (!retireTx.value && buildIsStale.value) return t('governance.noTransactionToSign') as string;
+    return null;
   },
 };
 
@@ -1509,26 +1771,31 @@ const alreadyRegistered = ref(false);
 const checkingRegistration = ref(true);
 const registrationLookupFailed = ref(false);
 
-const DREP_REGISTRATION_CERTS = [
-  Cardano.CertificateType.RegisterDelegateRepresentative,
-  Cardano.CertificateType.UnregisterDelegateRepresentative,
-];
+/**
+ * The DRep certificate each of this wallet's pending transactions carries, if any. Mirrors the
+ * scan useDelegation uses: every pending tx is checked, because an unrelated pending send must
+ * not hide these states.
+ */
+const pendingDRepCertificates = computed(() =>
+  vaultMode
+    ? []
+    : (walletStore.transactions ?? []).filter((tx) => tx.pending && isCardanoTx(tx)).map((tx) => drepCertificateKind(tx))
+);
+
+/** True while a registration or retirement is submitted but not yet confirmed. */
+const registrationPending = computed(() => pendingDRepCertificates.value.includes('registration'));
 
 /**
- * True while a registration or retirement is submitted but not yet confirmed.
- * Mirrors the scan useDelegation uses: every pending tx is
- * checked, because an unrelated pending send must not hide this state.
+ * True while a profile update is submitted but not yet confirmed. It does not use the "syncing"
+ * panel: the DRep stays registered throughout, so the registered panel says it and holds the next
+ * update back until this one is in a block.
  */
-const registrationPending = computed(() =>
-  !vaultMode && (walletStore.transactions ?? []).some(
-    (tx) =>
-      tx.pending &&
-      isCardanoTx(tx) &&
-      (tx.body?.certificates ?? []).some((cert: Cardano.Certificate) =>
-        DREP_REGISTRATION_CERTS.includes(cert.__typename)
-      )
-  )
-);
+const updatePending = computed(() => pendingDRepCertificates.value.includes('update'));
+/** Also right after the submit here, before the pending transaction reaches this page's store. */
+const updateInFlight = computed(() => updateSubmitted.value || updatePending.value);
+watch(updatePending, (pending, was) => {
+  if (was && !pending) updateSubmitted.value = false;
+});
 
 /**
  * Optimistic: the indexer lags the chain by a block or two, so the moment the
@@ -1569,6 +1836,9 @@ async function loadRegistration(): Promise<void> {
     // Keying off the row's existence alone stranded a retired user on the retire
     // panel with no way to register again. See isRegisteredDRep for the polarity.
     alreadyRegistered.value = isRegisteredDRep(record);
+    // The same row carries the published profile, which is what "Update profile" starts from.
+    // Kept only until an update is signed here: after that the form's own copy is newer.
+    if (!updateSubmitted.value) currentProfile.value = alreadyRegistered.value ? currentDRepProfile(record) : null;
   } catch (error) {
     // Unknown is neither registered nor unregistered. Keep transaction flows
     // hidden until a successful read, and allow the user to retry.
@@ -1931,6 +2201,24 @@ watch(vaultContext, context => { if (context) void loadRegistration(); });
   gap: var(--g-s-2);
   color: var(--g-text-3);
   text-align: right;
+  min-width: 0;
+}
+
+/* The reason beside a disabled "Update profile": on the left, where that button is. */
+.become-drep__refused {
+  display: flex;
+  align-items: center;
+  gap: var(--g-s-2);
+  color: var(--g-text-3);
+  min-width: 0;
+}
+
+/* A plain name with its certificate tag under it, both right-aligned like every other value. */
+.become-drep__summary-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--g-s-1);
   min-width: 0;
 }
 
