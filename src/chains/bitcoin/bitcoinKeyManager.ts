@@ -10,6 +10,7 @@ import * as ecc from 'tiny-secp256k1';
 import { HDKey } from '@scure/bip32';
 import * as bip39 from 'bip39';
 import { ACCOUNT_XPUB_VERSION, bitcoinAccountPath } from './bitcoinPaths';
+import { openSeedText, type SeedSecret } from '@/shared/utils/seedSecret';
 
 // Initialize ECC library for bitcoinjs-lib
 bitcoin.initEccLib(ecc);
@@ -23,13 +24,26 @@ export {
 } from './bitcoinPaths';
 
 /**
+ * What a Bitcoin wallet's keys come from: its recovery phrase, or the phrase with its
+ * BIP-39 passphrase. A string is the phrase as sealed in the wallet record
+ * (`seedSecret.ts`), so an opened secret that carries a passphrase derives with it.
+ */
+export type BitcoinSeedSource = string | SeedSecret;
+
+function seedOf(source: BitcoinSeedSource): SeedSecret {
+  return typeof source === 'string' ? openSeedText(source) : source;
+}
+
+/**
  * Derive Bitcoin root key from BIP39 mnemonic
  *
- * @param mnemonic BIP39 mnemonic phrase (12 or 24 words)
+ * @param source BIP39 mnemonic phrase (12 or 24 words), with its passphrase if the wallet has one.
+ *               An empty passphrase is the plain phrase (BIP-39: salt "mnemonic").
  * @returns HDKey root key
  */
-export function deriveBitcoinRootKey(mnemonic: string): HDKey {
-  const seed = bip39.mnemonicToSeedSync(mnemonic);
+export function deriveBitcoinRootKey(source: BitcoinSeedSource): HDKey {
+  const { mnemonic, passphrase } = seedOf(source);
+  const seed = bip39.mnemonicToSeedSync(mnemonic, passphrase);
   return HDKey.fromMasterSeed(seed);
 }
 
@@ -46,14 +60,14 @@ export function bitcoinMasterFingerprint(rootKey: HDKey): string {
  * Derive account extended public key (xpub/ypub/zpub)
  * Path: m/purpose'/coin'/account'
  *
- * @param mnemonic BIP39 mnemonic phrase
+ * @param mnemonic BIP39 mnemonic phrase, with its passphrase if the wallet has one
  * @param network 'Mainnet' or 'Testnet'
  * @param addressType 'legacy' | 'segwit' | 'taproot'
  * @param accountIndex Account index (default: 0)
  * @returns Extended public key (base58 encoded)
  */
 export function deriveBitcoinAccountXpub(
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   addressType: string = 'segwit',
   accountIndex: number = 0
@@ -66,7 +80,7 @@ export function deriveBitcoinAccountXpub(
  * (the seed's PBKDF2 runs once). Each is what that account's wallet record stores.
  */
 export function deriveBitcoinAccountXpubs(
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   addressType: string,
   accountIndices: number[]
@@ -340,7 +354,7 @@ export function deriveBitcoinAddressSetFromXpubs(
  * @param gapLimit Addresses per chain (default 20 → 3×2×20 = 120 addresses).
  */
 export function deriveBitcoinAddressSet(
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   gapLimit: number = DEFAULT_BITCOIN_GAP_LIMIT
 ): BitcoinAddressSet {

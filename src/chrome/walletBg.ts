@@ -186,6 +186,7 @@ import { asBuildStep } from '@/chains/midnight/midnightBuildFailure';
 import { midnightKeystore, schnorrHex, validateMidnightSigningSegments } from '@/chains/midnight/midnightLedger';
 import { resolveMidnightLedger } from '@/chains/midnight/midnightChainLedger';
 import { submittedTxConcernsWallet } from './submittedTxOwnership';
+import { openSeedText, type SeedSecret } from '@/shared/utils/seedSecret';
 import {
   assertNativeNightConversionSupported,
   validateShieldedTokenType,
@@ -2590,13 +2591,14 @@ export class WalletBg {
   /**
    * An added Bitcoin account signs at its own index, so its recovery phrase (its
    * account #0's) must derive the record's xpub there: any other key would sign
-   * for addresses the wallet does not show. Account #0 records predate the check
-   * and sign as before.
+   * for addresses the wallet does not show. A wallet with a BIP-39 passphrase is
+   * checked at account #0 too, since the passphrase is part of its keys. Account #0
+   * records without one predate the check and sign as before.
    */
-  private async assertBitcoinAccount(mnemonic: string): Promise<void> {
-    if (this.accountIndex === 0) return;
+  private async assertBitcoinAccount(seed: SeedSecret): Promise<void> {
+    if (this.accountIndex === 0 && !seed.passphrase) return;
     const { deriveBitcoinAccountXpub } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    if (deriveBitcoinAccountXpub(mnemonic, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
+    if (deriveBitcoinAccountXpub(seed, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
       throw new InvalidAccountIndexError('The signing key does not belong to this account');
     }
   }
@@ -2619,74 +2621,18 @@ export class WalletBg {
 
     try {
       debugLog('🔐 Signing Bitcoin transaction...');
-
-      if (this.encryptionMethod === 'prf') {
-        // ============================================================================
-        // PRF WALLET - SIGN WITH PRF SECRET
-        // ============================================================================
-
-        if (!this.prfEncryptedMnemonic) {
-          throw new Error('PRF wallet has no encrypted mnemonic');
-        }
-
-        if (!prfSecret) {
-          throw new Error('PRF secret is required for PRF wallet signing');
-        }
-
-        // Decrypt mnemonic using the raw PRF output from the frontend
-        const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-        if (!this.webAuthnCredentialId) {
-          throw new Error('PRF wallet missing credential ID');
-        }
-        const mnemonic = await decryptMnemonicWithPrfOutput(
-          this.prfEncryptedMnemonic,
-          prfSecret,
-          this.webAuthnCredentialId,
-          this.secretsWalletId.toString()
-        );
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(mnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          mnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with PRF');
-        return { txHex: signedTx.hex, txId: signedTx.id };
-
-      } else {
-        // ============================================================================
-        // PASSWORD WALLET - SIGN WITH PASSWORD
-        // ============================================================================
-
-        if (!password) {
-          throw new Error('Password is required for password wallet signing');
-        }
-
-        if (!this.encryptedMnemonic) {
-          throw new Error('Password wallet has no encrypted mnemonic');
-        }
-
-        // Decrypt mnemonic with password
-        const decryptedMnemonic = await this.openMnemonicWithPassword(password);
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(decryptedMnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          decryptedMnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with password');
-        return { txHex: signedTx.hex, txId: signedTx.id };
+      if (this.encryptionMethod === 'prf' && !this.webAuthnCredentialId) {
+        throw new Error('PRF wallet missing credential ID');
       }
+      // The phrase (and passphrase, if the wallet has one), opened with the PassKey output or the password
+      const seed = await this.openBitcoinSeed(password, prfSecret);
+
+      // Sign and finalize PSBT, with this account's keys
+      await this.assertBitcoinAccount(seed);
+      const signedTx = await signAndFinalizePsbt(psbtHex, seed, this.network, this.addressType, this.accountIndex);
+
+      debugLog('✅ Bitcoin transaction signed');
+      return { txHex: signedTx.hex, txId: signedTx.id };
     } catch (error) {
       console.error('Failed to sign Bitcoin transaction:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -2844,23 +2790,11 @@ export class WalletBg {
     });
     assertPsbtSignable(review);
 
-    // Decrypt mnemonic
-    let mnemonic: string;
-    if (this.encryptionMethod === 'prf') {
-      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
-      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
-      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      mnemonic = await decryptMnemonicWithPrfOutput(
-        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
-    } else {
-      if (!password) throw new Error('Password is required for password wallet signing');
-      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-      mnemonic = await this.openMnemonicWithPassword(password);
-    }
+    // Open the phrase (and passphrase, if the wallet has one)
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
-    await this.assertBitcoinAccount(mnemonic);
-    const signedPsbt = signPsbtWithMnemonic(psbt, mnemonic, this.network, this.addressType, this.accountIndex, review.signIndices);
+    await this.assertBitcoinAccount(seed);
+    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices);
 
     const autoFinalized = Array.isArray(options) ? undefined : options?.autoFinalized;
     if (autoFinalized !== false) {
@@ -2873,19 +2807,23 @@ export class WalletBg {
     return signedPsbt.toHex();
   }
 
-  /** The recovery phrase of a software Bitcoin wallet, opened with its password or PassKey. */
-  private async openBitcoinMnemonic(password?: string, prfSecret?: Uint8Array): Promise<string> {
+  /**
+   * The recovery phrase of a software Bitcoin wallet, with its BIP-39 passphrase if it
+   * has one (sealed with the phrase, seedSecret.ts), opened with its password or PassKey.
+   * Every Bitcoin key the worker signs with comes from what this returns.
+   */
+  private async openBitcoinSeed(password?: string, prfSecret?: Uint8Array): Promise<SeedSecret> {
     if (this.encryptionMethod === 'prf') {
       if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
       if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
       const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      return decryptMnemonicWithPrfOutput(
+      return openSeedText(await decryptMnemonicWithPrfOutput(
         this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
+      ));
     }
     if (!password) throw new Error('Password is required for password wallet signing');
     if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-    return this.openMnemonicWithPassword(password);
+    return openSeedText(await this.openMnemonicWithPassword(password));
   }
 
   /**
@@ -2905,11 +2843,11 @@ export class WalletBg {
   ): Promise<string> {
     const { deriveBitcoinRootKey, bitcoinAccountPath } = await import('@/chains/bitcoin/bitcoinKeyManager');
 
-    const mnemonic = await this.openBitcoinMnemonic(password, prfSecret);
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
     // Derive signing key (this account's first receiving address: m/purpose'/coinType'/account'/0/0)
-    await this.assertBitcoinAccount(mnemonic);
-    const rootKey = deriveBitcoinRootKey(mnemonic);
+    await this.assertBitcoinAccount(seed);
+    const rootKey = deriveBitcoinRootKey(seed);
     const signingKey = rootKey.derive(`${bitcoinAccountPath(this.network, this.addressType || 'segwit', this.accountIndex)}/0/0`);
     if (!signingKey.privateKey || !signingKey.publicKey) throw new Error('Failed to derive signing key');
     const key = { privateKey: signingKey.privateKey, publicKey: signingKey.publicKey };
@@ -2941,9 +2879,9 @@ export class WalletBg {
     const { bitcoinAddressPath } = await import('@/chains/bitcoin/bitcoinPaths');
     if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
 
-    const mnemonic = await this.openBitcoinMnemonic(password, prfSecret);
-    await this.assertBitcoinAccount(mnemonic);
-    const node = deriveBitcoinRootKey(mnemonic).derive(
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    const node = deriveBitcoinRootKey(seed).derive(
       bitcoinAddressPath(this.network, info.addressType, this.accountIndex, info.chain === 1, info.index),
     );
     if (!node.privateKey || !node.publicKey) throw new Error('Failed to derive signing key');

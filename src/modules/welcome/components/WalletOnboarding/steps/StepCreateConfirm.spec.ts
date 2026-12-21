@@ -36,8 +36,9 @@ const setError = vi.fn();
 /** The wallet gero-db would store: account #0 of the phrase it was given, or of its own. */
 const storedWallet = (publicKey?: string) => async (...args: unknown[]) => {
   const [mnemonic, chain, network] = [args[3] as string | null, args[5] as string, args[6] as string];
-  const own = mnemonic ? (await deriveAccountXpubsFromMnemonic(mnemonic, [0], { chain, network }))[0].publicKey : 'xpub-generated-inside';
-  const options = args[8] as { usePrf?: boolean };
+  const options = args[8] as { usePrf?: boolean; bip39Passphrase?: string };
+  const passphrase = options?.bip39Passphrase;
+  const own = mnemonic ? (await deriveAccountXpubsFromMnemonic(mnemonic, [0], { chain, network, ...(passphrase ? { passphrase } : {}) }))[0].publicKey : 'xpub-generated-inside';
   return { id: 7, publicKey: publicKey ?? own, chain, type: WalletType.Normal, encryptionMethod: options.usePrf ? 'prf' : 'password' };
 };
 
@@ -145,6 +146,55 @@ describe('creating a wallet with several accounts', () => {
       const mnemonic = createNewWallet.mock.calls[0][3] as string;
       const [, one] = await deriveAccountXpubsFromMnemonic(mnemonic, [0, 1], { chain: Blockchain.BITCOIN, network: Network.TESTNET });
       expect(addAccounts).toHaveBeenCalledWith(7, [{ name: 'accounts.label', publicKey: one.publicKey, accountIndex: 1 }]);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('makes a Bitcoin wallet with the passphrase typed under Advanced, and reads its accounts with it', async () => {
+    const wrapper = render({ network: bitcoin, accountCount: 2 });
+    try {
+      await wrapper.get('[data-test="passphrase-toggle"]').trigger('click');
+      await wrapper.get('[data-test="passphrase-input"] input').setValue('TREZOR');
+      await flushPromises();
+      await wrapper.get('[data-test="passphrase-repeat"] input').setValue('TREZOR');
+      await wrapper.get('[data-test="passphrase-ack"] input').setValue(true);
+      for (const input of wrapper.findAll('form input[type=password]')) await input.setValue('Valid-Pass-123!');
+      for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
+      const button = wrapper.get('button.step-next');
+      await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
+      await button.trigger('click');
+      await vi.waitFor(() => expect(sendToBackground).toHaveBeenCalled());
+      await flushPromises();
+
+      const [, , , mnemonic, , , , , options] = createNewWallet.mock.calls[0];
+      expect(options).toMatchObject({ bip39Passphrase: 'TREZOR', generatedMnemonic: true });
+      const chain = { chain: Blockchain.BITCOIN, network: Network.TESTNET };
+      const [, one] = await deriveAccountXpubsFromMnemonic(mnemonic as string, [0, 1], { ...chain, passphrase: 'TREZOR' });
+      const [, plain] = await deriveAccountXpubsFromMnemonic(mnemonic as string, [0, 1], chain);
+      expect(addAccounts).toHaveBeenCalledWith(7, [{ name: 'accounts.label', publicKey: one.publicKey, accountIndex: 1 }]);
+      expect(one.publicKey).not.toBe(plain.publicKey);
+    } finally { wrapper.unmount(); }
+  });
+
+  it('keeps Create off until the passphrase is typed twice and its loss acknowledged', async () => {
+    const wrapper = render({ network: bitcoin });
+    try {
+      for (const input of wrapper.findAll('form input[type=password]')) await input.setValue('Valid-Pass-123!');
+      for (const box of wrapper.findAll('form input[type=checkbox]')) await box.setValue(true);
+      const button = wrapper.get('button.step-next');
+      await vi.waitFor(() => expect(button.attributes('disabled')).toBeUndefined());
+
+      await wrapper.get('[data-test="passphrase-toggle"]').trigger('click');
+      await wrapper.get('[data-test="passphrase-input"] input').setValue('TREZOR');
+      await flushPromises();
+      expect(button.attributes('disabled')).toBeDefined();
+    } finally { wrapper.unmount(); }
+  });
+
+  it.each(['password', 'prf'] as const)('offers no passphrase on a Cardano %s wallet, and passes none', async (method) => {
+    const wrapper = await create({ network: cardano }, method);
+    try {
+      expect(wrapper.find('[data-test="passphrase-toggle"]').exists()).toBe(false);
+      expect((createNewWallet.mock.calls[0][8] as { bip39Passphrase?: string } | undefined)?.bip39Passphrase).toBeUndefined();
     } finally { wrapper.unmount(); }
   });
 

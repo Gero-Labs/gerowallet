@@ -203,7 +203,7 @@
 import { ref, reactive, computed, getCurrentInstance } from 'vue';
 import rules from '@/utils/rules';
 import assets from '@/utils/assets';
-import { Theme } from '@/models/types';
+import { Blockchain, Theme } from '@/models/types';
 import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -219,6 +219,8 @@ interface Props {
   securityMethod: 'prf' | 'password';
   name: string;
   mnemonic: string[];
+  /** Bitcoin only: the wallet's BIP-39 passphrase, empty for none. */
+  passphrase?: string;
   /** Multi-account: the accounts chosen, account #0 among them; the others are added under it. */
   accounts?: AccountXpub[];
 }
@@ -242,6 +244,9 @@ const walletIconSrc = computed(() => {
 
 // ─── Seed phrase as string ────────────────────────────────────────────────────
 const seedToStr = computed(() => props.mnemonic.join(' '));
+/** The passphrase the wallet is restored with: empty for none, and always empty off Bitcoin. */
+const bip39Passphrase = computed(() => (props.network?.blockchain === Blockchain.BITCOIN ? props.passphrase ?? '' : ''));
+const withPassphrase = (): { bip39Passphrase?: string } => (bip39Passphrase.value ? { bip39Passphrase: bip39Passphrase.value } : {});
 const prfFormValid = ref(false);
 const passwordFormValid = ref(false);
 
@@ -322,7 +327,8 @@ const walletCreationStep = async (): Promise<void> => {
       props.network.blockchain,
       props.network.network,
       undefined,  // addressType - use default based on chain
-      midnightAddresses
+      midnightAddresses,
+      bip39Passphrase.value,
     );
     const existingWallet = await findExistingWallet({
       chain: props.network.blockchain,
@@ -371,6 +377,7 @@ const walletCreationStep = async (): Promise<void> => {
             credentialTransports: transports,
             walletId: newWalletId, // CRITICAL: Must match ID used for PRF salt
             ...(midnightAddresses ? { midnightAddresses } : {}),
+            ...withPassphrase(),
           };
 
           wallet = await GeroStore.createNewWallet(
@@ -418,7 +425,7 @@ const walletCreationStep = async (): Promise<void> => {
         props.network.blockchain,
         props.network.network,
         undefined,  // addressType - use default based on chain
-        midnightAddresses ? { midnightAddresses } : undefined
+        { ...(midnightAddresses ? { midnightAddresses } : {}), ...withPassphrase() }
       );
     }
 
