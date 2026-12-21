@@ -472,7 +472,8 @@ import { getBlockchainDb } from '@/db';
 import { Blockchain, Network } from '@/models/types';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
-import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
+import { getCertificateBaseStatus, poolDelegationStatuses } from '@/modules/dashboard/utils/transactionStatus';
+import { POOL_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import {
   buildClassifyContext,
   buildTxTags,
@@ -586,11 +587,6 @@ const kindIcon = computed(() => TX_KIND_ICON[kind.value]);
 const kindTone = computed(() => TX_KIND_TONE[kind.value]);
 const tags = computed(() => buildTxTags(liveTx.value, classifyCtx.value, t, kind.value));
 
-const DELEGATION_CERTIFICATES = new Set<string>([
-  Cardano.CertificateType.StakeDelegation,
-  Cardano.CertificateType.StakeRegistrationDelegation,
-]);
-
 // Same title the history row shows, including "Delegating to TICKER" once the pool resolves
 const title = computed(() => {
   const tx = liveTx.value;
@@ -598,9 +594,9 @@ const title = computed(() => {
   const certificates: Cardano.Certificate[] = tx.body?.certificates ?? [];
   if (txPoolTicker.value && certificates.length) {
     return certificates
-      .map((certificate) => DELEGATION_CERTIFICATES.has(certificate.__typename)
-        ? t('transactions.delegatingTo', { pool: txPoolTicker.value })
-        : getCertificateBaseStatus(certificate.__typename, t))
+      .flatMap((certificate) => POOL_DELEGATION_CERTIFICATES.has(certificate.__typename)
+        ? poolDelegationStatuses(certificate.__typename, txPoolTicker.value ?? '', t)
+        : [getCertificateBaseStatus(certificate.__typename, t)])
       .filter(Boolean)
       .join(', ');
   }

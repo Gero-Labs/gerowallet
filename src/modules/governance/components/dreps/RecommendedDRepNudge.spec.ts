@@ -113,6 +113,7 @@ beforeEach(() => {
   walletStore.keys = null;
   account('');
   vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(true);
+  vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
 });
 
 afterEach(() => {

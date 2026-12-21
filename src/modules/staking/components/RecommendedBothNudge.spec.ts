@@ -118,6 +118,7 @@ beforeEach(() => {
   account(null, null);
   vi.spyOn(featureFlagsStore, 'isRecommendedPoolEnabled').mockReturnValue(true);
   vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(true);
+  vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -151,6 +152,44 @@ describe('the pool and the DRep in one line', () => {
   ])('leaves the single line that still applies when %s', async (_label, arrange, expected) => {
     arrange();
     expect(lines(await mountAll())).toEqual(expected);
+  });
+
+  it('offers the pool alone when the master governance flag is off', async () => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(false);
+    const { parseDRepId } = await import('@/shared/utils/drepId');
+    h.getDRepById.mockResolvedValue({
+      drep_id: DREP, hex: parseDRepId(DREP)!.credentialHex, has_script: false, registered: true, active: true,
+    });
+    expect(lines(await mountAll())).toEqual(['pool']);
+  });
+
+  it('never hands a different credential to the builder under the recommended DRep ID', async () => {
+    const { parseDRepId } = await import('@/shared/utils/drepId');
+    h.getDRepById.mockResolvedValue({
+      drep_id: DREP, hex: 'ab'.repeat(28), has_script: false, registered: true, active: true,
+    });
+    const w = await mountAll();
+    // Rejecting the inconsistent record or deriving the credential from the reviewed ID is safe.
+    if (!lines(w).includes('both')) {
+      expect(lines(w)).toEqual(['pool']);
+      return;
+    }
+    await press(w, 'toggle');
+    await press(w, 'both');
+    expect(h.delegate).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      id: DREP, hex: parseDRepId(DREP)!.credentialHex, has_script: false,
+    }));
+  });
+
+  it('rejects a lookup that returns another pool under the Gero recommendation', async () => {
+    const { parseDRepId } = await import('@/shared/utils/drepId');
+    h.getDRepById.mockResolvedValue({
+      drep_id: DREP, hex: parseDRepId(DREP)!.credentialHex, has_script: false, registered: true, active: true,
+    });
+    h.getPoolById.mockResolvedValue({
+      pool_id_bech32: 'pool1nmfr5j5rnqndprtazre802glpc3h865sy50mxdny65kfgf3e5eh', ros: 1, live_saturation: 1,
+    });
+    expect(lines(await mountAll())).toEqual(['drep']);
   });
 
   it('shows no single line while the other record is still being read', async () => {

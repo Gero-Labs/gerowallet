@@ -13,7 +13,7 @@ import snackbar from '@/plugins/snackbar';
 import networks from '@/utils/networks';
 import { WalletType } from '@/models/types';
 import { isStakeKeyRegistered, StakeAccountError } from '@/shared/utils/stakeRegistration';
-import { delegationCertificates, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
+import { delegationCertificates, POOL_DELEGATION_CERTIFICATES, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
 import { refreshStakeAccount, assertStakeWalletUnchanged } from '@/shared/composables/refreshStakeAccount';
 import type { DelegateTarget } from '@/modules/governance/composables/useDRepDelegation';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
@@ -38,14 +38,8 @@ export function useDelegation() {
   const txData = ref<Cardano.Tx | null>(null);
   const isDelegateDialogOpen = ref(false);
 
-  // Stake-pool delegation certificates (excludes DRep-only VoteDelegation /
-  // VoteRegistrationDelegation — those don't delegate stake to a pool).
-  const POOL_DELEGATION_CERTS: Cardano.CertificateType[] = [
-    Cardano.CertificateType.StakeDelegation,
-    Cardano.CertificateType.StakeRegistrationDelegation,
-    Cardano.CertificateType.StakeVoteRegistrationDelegation,
-    Cardano.CertificateType.StakeVoteDelegation,
-  ];
+  /** Counts the builds started. Only the newest may publish: see `delegate`. */
+  let latest = 0;
 
   /**
    * True while a stake-pool delegation transaction is submitted but not yet
@@ -58,7 +52,7 @@ export function useDelegation() {
       (tx) =>
         tx.pending &&
         isCardanoTx(tx) &&
-        (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTS.includes(c.__typename)),
+        (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTIFICATES.has(c.__typename)),
     ),
   );
 
@@ -86,14 +80,23 @@ export function useDelegation() {
   };
 
   /**
-   * Build and prepare delegation transaction for any pool
+   * Build and prepare delegation transaction for any pool. The last choice wins: a build that a
+   * newer one replaced publishes nothing, and the pool and vote the dialog names are set only
+   * together with the transaction made for them.
    * @param pool - The stake pool to delegate to
    * @param vote - Also delegate the vote to this DRep, in the same transaction. Only for a user
    *   who chose both (RecommendedBothNudge.vue)
    */
   const delegate = async (pool: DelegationPool, vote?: DelegateTarget) => {
-    selectedPool.value = pool;
-    selectedVote.value = vote ?? null;
+    const turn = ++latest;
+    const publish = (wallet: Parameters<typeof assertStakeWalletUnchanged>[0], tx: Cardano.Tx) => {
+      if (turn !== latest) return;
+      assertStakeWalletUnchanged(wallet, t);
+      selectedPool.value = pool;
+      selectedVote.value = vote ?? null;
+      txData.value = tx;
+      isDelegateDialogOpen.value = true;
+    };
 
     try {
       // Check if we have epoch parameters
@@ -116,7 +119,7 @@ export function useDelegation() {
       // registration when the key is new. The vote delegate is set in Governance
       // (`useDRepDelegation`); until it is, rewards build up but cannot be withdrawn, and the
       // withdraw gate offers one then.
-      const poolId = Cardano.PoolId(selectedPool.value.pool_id_bech32);
+      const poolId = Cardano.PoolId(pool.pool_id_bech32);
 
       if (vote && !vote.hex) throw new Error(t('governance.failedToInitiateDelegation'));
 
@@ -135,10 +138,8 @@ export function useDelegation() {
           },
           wallet.network
         );
-        assertStakeWalletUnchanged(wallet, t);
         if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
-        txData.value = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
-        isDelegateDialogOpen.value = true;
+        publish(wallet, Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore());
         return;
       }
 
@@ -154,10 +155,8 @@ export function useDelegation() {
           { ...nexusReq, poolId, includeStakeRegistration: !isRegistered },
           loggedWallet.value.network
         );
-        assertStakeWalletUnchanged(wallet, t);
         if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
-        txData.value = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
-        isDelegateDialogOpen.value = true;
+        publish(wallet, Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore());
         return;
       }
 
@@ -192,10 +191,9 @@ export function useDelegation() {
           keys: keys.value,
         }
       });
-      assertStakeWalletUnchanged(wallet, t);
-      txData.value = built;
-      isDelegateDialogOpen.value = true;
+      publish(wallet, built);
     } catch (error: unknown) {
+      if (turn !== latest) return;
       console.error('Error building delegation transaction:', error);
       const message = getErrorMessage(error, t('errors.unknownError'));
       if (message.includes('UTxO Balance Insufficient')) {

@@ -337,7 +337,8 @@ const confirmDRepDelegate = async () => {
         has_script: drep.has_script,
         delegators: drep.delegators,
         votes: drep.votes,
-        voting_power: drep.voting_power,
+        // chrome.storage.session drops a bigint without a word; the directory reads the string.
+        voting_power: drep.voting_power?.toString(),
       },
     });
     showDRepSheet.value = false;

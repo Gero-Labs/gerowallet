@@ -150,6 +150,7 @@ import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { networkStore } from '@/stores/networkStore';
+import governanceStoreActions from '@/stores/governanceStore';
 import filters from '@/shared/utils/filters';
 import { Cardano } from '@cardano-sdk/core';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -246,6 +247,8 @@ const {
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
   onSuccess: () => {
+    // The donation promised to the previous DRep ends with the vote, as in DRepDelegateDialog.
+    if (props.vote) governanceStoreActions.setCompensationBps(null);
     if (props.pool?.pool_id_bech32) emit('submitted', props.pool.pool_id_bech32);
     trackUsage({ type: 'feature_done', subject: 'stake_delegate' });
   },

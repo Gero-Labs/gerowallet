@@ -6,14 +6,16 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { Blockchain, WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
+import { governanceStore } from '@/stores/governanceStore';
 import { Cardano } from '@cardano-sdk/core';
 import DelegateDialog from './DelegateDialog.vue';
 import UnstakeDialog from './UnstakeDialog.vue';
 
 enableAutoUnmount(afterEach);
-const signing = vi.hoisted(() => ({ passkey: false, submitted: false, handleSign: vi.fn() }));
+const signing = vi.hoisted(() => ({ passkey: false, submitted: false, handleSign: vi.fn(), onSuccess: undefined as (() => void) | undefined }));
 vi.mock('@/shared/composables/useTransactionSigning', () => ({
-  useTransactionSigning: () => ({
+  useTransactionSigning: (request: { onSuccess?: () => void }) => ({
+    ...(signing.onSuccess = request.onSuccess, {}),
     isPrfWallet: signing.passkey,
     isSubmit: signing.submitted,
     valid: true,
@@ -79,6 +81,16 @@ describe('staking receipts', () => {
     const alone = show({});
     expect(alone.find('[data-test="delegate-vote-row"]').exists()).toBe(false);
     expect(alone.find('[data-test="delegate-vote-note"]').exists()).toBe(true);
+  });
+
+  it('ends the donation promised to the previous DRep only when the vote moves too', () => {
+    governanceStore.currentCompensationBps = 50;
+    mount(DelegateDialog, { props: { isOpen: true, pool, tx }, global: options() });
+    signing.onSuccess!();
+    expect(governanceStore.currentCompensationBps).toBe(50);
+    mount(DelegateDialog, { props: { isOpen: true, pool, tx, vote: { id: 'drep1gero' } }, global: options() });
+    signing.onSuccess!();
+    expect(governanceStore.currentCompensationBps).toBeNull();
   });
 
   it('keeps the single submit action for a signed unstake', () => {

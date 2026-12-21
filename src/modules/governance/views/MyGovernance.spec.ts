@@ -155,6 +155,8 @@ beforeEach(() => {
   // the baseline: it is the page with every affordance reachable. The gate that
   // turns the registration CTA off has its own cases below.
   vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
+  // Its own spec covers the suggestion (MyGovernance.recommended.spec.ts): here it would only add a lookup.
+  vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(false);
   vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(true);
 });
 

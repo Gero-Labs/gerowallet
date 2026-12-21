@@ -140,6 +140,10 @@ describe("Side panel governance: Gero's suggestion", () => {
       kind: 'drep',
       drep: expect.objectContaining({ id: ID, hex: HEX, name: 'Gero', has_script: false }),
     });
+    // chrome.storage.session drops bigint properties. Preserve every lovelace in a decimal string.
+    expect(h.setPending).toHaveBeenCalledWith(expect.objectContaining({
+      drep: expect.objectContaining({ voting_power: GERO.amount }),
+    }));
     await vi.waitFor(() => expect(h.openDashboard).toHaveBeenCalledWith('#/governance/dreps', true));
   });
 

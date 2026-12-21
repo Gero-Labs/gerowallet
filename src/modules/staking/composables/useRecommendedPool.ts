@@ -69,7 +69,9 @@ function lookup(id: string, chain: string, network: string): Promise<Recommended
       // Not through stakingStore: its `currentPool` is the pool the staking card shows as the user's.
       .then(() => blockchainApi.getPoolById(id, chain, network))
       .then((pool) => {
-        const found = (pool as RecommendedPool | null) ?? null;
+        const answer = pool as RecommendedPool | null;
+        // Another pool under Gero's name is no answer: the delegation is built from this record's id.
+        const found = answer?.pool_id_bech32 === id ? answer : null;
         if (!found) lookups.delete(key);
         return found;
       })

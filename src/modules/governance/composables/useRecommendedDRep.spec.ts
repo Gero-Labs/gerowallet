@@ -9,7 +9,7 @@ vi.mock('@/api/blockchain-api', () => ({ default: { getDRepById: (...args: unkno
 
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
-import { parseDRepId } from '@/shared/utils/drepId';
+import { parseDRepId, toCip129 } from '@/shared/utils/drepId';
 import { RECOMMENDED_DREP_MAINNET } from '@/utils/recommendedDRep';
 import {
   delegateTargetOf,
@@ -56,6 +56,7 @@ beforeEach(() => {
   walletStore.account = { drep_id: '' } as never;
   walletStore.keys = null;
   vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(true);
+  vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -84,6 +85,25 @@ describe('useRecommendedDRep', () => {
     expect(suggestion.value).toBeNull();
     expect(getDRepById).not.toHaveBeenCalled();
   });
+
+  it('suggests nothing and asks nothing while governance is off', async () => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(false);
+    expect((await ask()).suggestion.value).toBeNull();
+    expect(getDRepById).not.toHaveBeenCalled();
+  });
+
+  it('signs for the reviewed id whatever credential the directory names', async () => {
+    getDRepById.mockResolvedValue(gero({ hex: 'ab'.repeat(28), has_script: true }));
+    const { suggestion } = await ask();
+    expect(suggestion.value).toMatchObject({ drep_id: RECOMMENDED_DREP_MAINNET, hex: HEX, has_script: false });
+  });
+
+  it.each([['another DRep', toCip129('ab'.repeat(28))], ['no id', undefined]])(
+    'suggests nothing when the directory answers with %s', async (_label, drep_id) => {
+      getDRepById.mockResolvedValue(gero({ drep_id }));
+      expect((await ask()).suggestion.value).toBeNull();
+    },
+  );
 
   it('suggests nothing on a network with no reviewed DRep, or on another chain', async () => {
     walletStore.loggedWallet = { chain: 'Cardano', network: 'Preprod' } as never;

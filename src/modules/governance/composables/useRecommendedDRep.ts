@@ -6,8 +6,8 @@
  * DRep's own directory record or with nothing, and everything that could make the suggestion wrong
  * or unwelcome ends in nothing:
  *
- *  - the kill switch is off, the wallet is not a Cardano wallet, or the network has no entry;
- *  - the record could not be read, or says the DRep is retired or inactive (a suggestion to
+ *  - the kill switch or governance itself is off, the wallet is not a Cardano wallet, or the network has no entry;
+ *  - the record could not be read, is another DRep's, or says the DRep is retired or inactive (a suggestion to
  *    delegate to a DRep whose votes do not count would be a bad one, whoever runs it);
  *  - the wallet already delegates to it, or IS it (its own DRep key);
  *  - the user hid it. Hiding is offered wherever it is shown and honoured everywhere, on this
@@ -22,7 +22,7 @@ import { Blockchain } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { recommendedDRepId } from '@/utils/recommendedDRep';
-import { sameDRep } from '@/shared/utils/drepId';
+import { parseDRepId, sameDRep } from '@/shared/utils/drepId';
 import { drepStats, type DRepRecord } from '@/shared/utils/drepStats';
 import { drepDisplayName } from '@/shared/utils/drepView';
 import { drepImageSource } from '@/modules/governance/utils/govAnchor';
@@ -70,7 +70,7 @@ function lookup(id: string, chain: string, network: string): Promise<DRepRecord 
     pending = Promise.resolve()
       .then(() => blockchainApi.getDRepById(id, chain, network))
       .then((record) => {
-        const found = (record as DRepRecord | null) ?? null;
+        const found = underReviewedId(id, (record as DRepRecord | null) ?? null);
         // "No such DRep" for a reviewed id is the directory behind the chain, not a fact to keep
         // for the page's life: like a failed read, the next screen that asks may get the record.
         if (!found) lookups.delete(key);
@@ -85,6 +85,17 @@ function lookup(id: string, chain: string, network: string): Promise<DRepRecord 
     lookups.set(key, pending);
   }
   return pending;
+}
+
+/**
+ * The record under the reviewed id, or null when the directory answered with another DRep. What
+ * gets signed comes from the reviewed id alone: the record's own `hex` and `has_script` are
+ * replaced, so an answer that is wrong about them cannot point the vote at someone else.
+ */
+function underReviewedId(id: string, record: DRepRecord | null): DRepRecord | null {
+  const reviewed = parseDRepId(id);
+  if (!record || !reviewed || !sameDRep(record.drep_id, id)) return null;
+  return { ...record, drep_id: id, hex: reviewed.credentialHex, has_script: reviewed.credentialType === 'scriptHash' };
 }
 
 /** Registered and counting. Anything else, an unreadable flag included, is not worth suggesting. */
@@ -121,7 +132,8 @@ export function useRecommendedDRep(): UseRecommendedDRep {
   const reading = ref(false);
 
   const id = computed(() => {
-    if (!featureFlagsStore.isRecommendedDRepEnabled()) return null;
+    // With governance off, every page the suggestion leads to redirects home.
+    if (!featureFlagsStore.isRecommendedDRepEnabled() || !featureFlagsStore.isGovernanceEnabled()) return null;
     const wallet = walletStore.loggedWallet;
     if (!wallet || wallet.chain !== Blockchain.CARDANO) return null;
     return recommendedDRepId(wallet.network);
