@@ -278,7 +278,24 @@
               <span class="t-heading">{{ $t('governance.delegateToADRep') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.delegateChoiceDesc') }}</p>
               <p class="t-caption my-governance__choice-note">{{ $t('governance.delegateChoiceNote') }}</p>
-              <GButton tier="primary" block class="my-governance__choice-cta" @click="goToDReps()">
+              <!-- One DRep Gero suggests: its own, and the card says so. It sits beside the way
+                   to every other DRep, and with it on screen both buttons are the same tier, so
+                   neither is the page's "obvious" answer. Without it the card is as it was. -->
+              <RecommendedDRepCard
+                v-if="recommended"
+                stacked
+                :record="recommended"
+                :building="building === recommended.drep_id"
+                @delegate="delegateToRecommended"
+                @open="openDRepProfile"
+              />
+              <GButton
+                :tier="recommended ? 'secondary' : 'primary'"
+                block
+                class="my-governance__choice-cta"
+                data-test="my-governance-browse-dreps"
+                @click="goToDReps()"
+              >
                 {{ $t('governance.browseDReps') }}
               </GButton>
             </div>
@@ -489,6 +506,7 @@ import { useGovernanceStatus } from '@/shared/composables/useGovernanceStatus';
 import { usePendingVoteDelegation } from '@/shared/composables/usePendingVoteDelegation';
 import { governanceStore } from '@/stores/governanceStore';
 import type { DelegatedDRepRecord, DRepVoteRecord } from '@/shared/composables/useDelegationHealth';
+import type { DRepRecord } from '@/shared/utils/drepStats';
 import { useWithdrawal } from '@/shared/composables/useWithdrawal';
 import DelegationAlertsPanel from '@/modules/governance/components/alerts/DelegationAlertsPanel.vue';
 import DRepAvatar from '@/modules/governance/components/dreps/DRepAvatar.vue';
@@ -505,6 +523,8 @@ import AsOf from '@/modules/governance/components/actions/AsOf.vue';
 import WithdrawGateDialog from '@/modules/governance/dialogs/WithdrawGateDialog.vue';
 import DRepDelegateDialog from '@/modules/governance/dialogs/DRepDelegateDialog.vue';
 import { useDRepDelegation } from '@/modules/governance/composables/useDRepDelegation';
+import { delegateTargetOf, useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
 import RationaleDialog from '@/modules/governance/dialogs/RationaleDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
@@ -956,6 +976,22 @@ const ownStake = computed<'own' | 'other' | 'none'>(() => {
 
 function delegateToOwnDRep(drep: { id: string; name: string; hex: string; has_script: boolean }): void {
   void delegateToDRep(drep);
+}
+
+/**
+ * Gero's own DRep, suggested to a wallet that has none yet (utils/recommendedDRep.ts): one of the
+ * answers to the question this state of the page asks, next to "browse every DRep", abstain and
+ * no confidence. Hiding it is offered in the directory and honoured here.
+ */
+const { suggestion: recommended } = useRecommendedDRep();
+
+function delegateToRecommended(record: DRepRecord): void {
+  void delegateToDRep(delegateTargetOf(record));
+}
+
+function openDRepProfile(drepId: string): void {
+  if (!drepId) return;
+  void router.push({ name: 'governanceDRep', params: { drepId } });
 }
 
 /**

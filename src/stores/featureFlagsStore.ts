@@ -196,6 +196,9 @@ export interface FeatureFlags {
   // counter. The user's own switch (gero-db `usageCounters`) is separate and always wins.
   isUsageCountersEnabled: boolean;
   isRatingPromptEnabled: boolean;
+  // The "Gero recommends" suggestion of Gero's own DRep where the user chooses a DRep. Default ON
+  // and a remote KILL-SWITCH: only an explicit false hides it. UI-only; nothing is delegated by it.
+  isRecommendedDRepEnabled: boolean;
   // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
   // and for the on-unlock migration to it. Every release since the reader-only one
   // opens gpw2, so turning this off only stops new gpw2 writes. Read by the
@@ -278,6 +281,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
       isRatingPromptEnabled: true,
+      isRecommendedDRepEnabled: true,
     isKeyEnvelopeV2Enabled: false,
     collateralTrustedDapps: [],
   },
@@ -410,6 +414,9 @@ export const featureFlagsStore = {
       featureFlagService.getFlag<boolean>('isUsageCountersEnabled', true) !== false;
     featureFlagsState.flags.isRatingPromptEnabled =
       featureFlagService.getFlag<boolean>('isRatingPromptEnabled', true) !== false;
+    // The recommended DRep ships ON; only an explicit false from the service hides it.
+    featureFlagsState.flags.isRecommendedDRepEnabled =
+      featureFlagService.getFlag<boolean>('isRecommendedDRepEnabled', true) !== false;
     // gpw2 writer + migration ships DARK; writers read this mirror before each write.
     featureFlagsState.flags.isKeyEnvelopeV2Enabled = featureFlagService.getFlag('isKeyEnvelopeV2Enabled', false);
     featureFlagsState.flags.collateralTrustedDapps = featureFlagService.getFlag<string[]>('collateralTrustedDapps', []);
@@ -577,6 +584,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isRatingPromptEnabled', (newValue) => {
       featureFlagsState.flags['isRatingPromptEnabled'] = newValue !== false;
+    });
+    featureFlagService.onFlagChange('isRecommendedDRepEnabled', (newValue) => {
+      featureFlagsState.flags['isRecommendedDRepEnabled'] = newValue !== false;
     });
     featureFlagService.onFlagChange('isUsageCountersEnabled', (newValue) => {
       featureFlagsState.flags['isUsageCountersEnabled'] = newValue !== false;
@@ -941,6 +951,13 @@ export const featureFlagsStore = {
   isRatingPromptEnabled(): boolean {
     return featureFlagsState.flags.isRatingPromptEnabled;
   },
+  /**
+   * The "Gero recommends" suggestion of Gero's own DRep (utils/recommendedDRep.ts). Default ON:
+   * only an explicit `false` hides it. UI-only: it never delegates anything by itself.
+   */
+  isRecommendedDRepEnabled(): boolean {
+    return featureFlagsState.flags.isRecommendedDRepEnabled;
+  },
   isUsageCountersEnabled(): boolean {
     return featureFlagsState.flags.isUsageCountersEnabled;
   },
@@ -1066,6 +1083,7 @@ export const featureFlagsStore = {
       isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
       isRatingPromptEnabled: true,
+      isRecommendedDRepEnabled: true,
       isKeyEnvelopeV2Enabled: false,
       collateralTrustedDapps: [],
     };

@@ -1,0 +1,173 @@
+// Whether Gero's own DRep is suggested to this wallet right now. Every case that could make the
+// suggestion wrong or unwelcome has to end in "nothing to show": these are the rules listed in
+// utils/recommendedDRep.ts, held one by one.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { effectScope, nextTick, type EffectScope } from 'vue';
+
+const getDRepById = vi.fn();
+vi.mock('@/api/blockchain-api', () => ({ default: { getDRepById: (...args: unknown[]) => getDRepById(...args) } }));
+
+import { walletStore } from '@/stores/walletStore';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { parseDRepId } from '@/shared/utils/drepId';
+import { RECOMMENDED_DREP_MAINNET } from '@/utils/recommendedDRep';
+import {
+  delegateTargetOf,
+  resetRecommendedDRepForTests,
+  useRecommendedDRep,
+  type UseRecommendedDRep,
+} from './useRecommendedDRep';
+
+const HEX = parseDRepId(RECOMMENDED_DREP_MAINNET)!.credentialHex;
+
+function gero(over: Record<string, unknown> = {}) {
+  return {
+    drep_id: RECOMMENDED_DREP_MAINNET,
+    hex: HEX,
+    has_script: false,
+    registered: true,
+    active: true,
+    amount: '7000000',
+    votes: [{ proposal_id: 'p0', vote: 'Yes', block_time: 1_700_000_000 }],
+    delegators: [{ stake_address: 'stake1' }, { stake_address: 'stake2' }],
+    metadata: { meta_json: { body: { givenName: 'Gero', references: [{ '@type': 'Link', label: 'Website', uri: 'https://gerowallet.io/' }] } } },
+    ...over,
+  };
+}
+
+let scope: EffectScope | null = null;
+
+async function ask(): Promise<UseRecommendedDRep> {
+  scope = effectScope();
+  const answer = scope.run(() => useRecommendedDRep())!;
+  for (let i = 0; i < 4; i += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
+  return answer;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  resetRecommendedDRepForTests();
+  getDRepById.mockResolvedValue(gero());
+  walletStore.loggedWallet = { chain: 'Cardano', network: 'Mainnet' } as never;
+  walletStore.account = { drep_id: '' } as never;
+  walletStore.keys = null;
+  vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(true);
+});
+
+afterEach(() => {
+  scope?.stop();
+  scope = null;
+  vi.restoreAllMocks();
+});
+
+describe('useRecommendedDRep', () => {
+  it('suggests the reviewed DRep to a mainnet Cardano wallet with no DRep, from its directory record', async () => {
+    const { suggestion } = await ask();
+    expect(suggestion.value?.drep_id).toBe(RECOMMENDED_DREP_MAINNET);
+    expect(getDRepById).toHaveBeenCalledWith(RECOMMENDED_DREP_MAINNET, 'Cardano', 'Mainnet');
+  });
+
+  it('reads the record once, however many screens ask', async () => {
+    await ask();
+    scope?.stop();
+    await ask();
+    expect(getDRepById).toHaveBeenCalledTimes(1);
+  });
+
+  it('suggests nothing and asks nothing when the kill switch is off', async () => {
+    vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(false);
+    const { suggestion } = await ask();
+    expect(suggestion.value).toBeNull();
+    expect(getDRepById).not.toHaveBeenCalled();
+  });
+
+  it('suggests nothing on a network with no reviewed DRep, or on another chain', async () => {
+    walletStore.loggedWallet = { chain: 'Cardano', network: 'Preprod' } as never;
+    expect((await ask()).suggestion.value).toBeNull();
+    scope?.stop();
+    walletStore.loggedWallet = { chain: 'Bitcoin', network: 'Mainnet' } as never;
+    expect((await ask()).suggestion.value).toBeNull();
+    expect(getDRepById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['retired', { registered: false }],
+    ['inactive', { active: false }],
+    ['of unknown standing', { active: undefined }],
+  ])('never suggests a DRep that is %s', async (_label, over) => {
+    getDRepById.mockResolvedValue(gero(over));
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+
+  it('suggests nothing when the directory has no record of it', async () => {
+    getDRepById.mockResolvedValue(null);
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+
+  it('suggests nothing when the read fails, and tries again the next time a screen asks', async () => {
+    getDRepById.mockRejectedValueOnce(new Error('offline'));
+    expect((await ask()).suggestion.value).toBeNull();
+    scope?.stop();
+    expect((await ask()).suggestion.value?.drep_id).toBe(RECOMMENDED_DREP_MAINNET);
+  });
+
+  it('survives a client that throws before returning a promise', async () => {
+    getDRepById.mockImplementationOnce(() => {
+      throw new TypeError('not a function');
+    });
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+
+  it('suggests nothing to a wallet that already delegates to it, in whatever form the id is written', async () => {
+    walletStore.account = { drep_id: HEX } as never;
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+
+  it('still suggests it to a wallet that delegates elsewhere, abstains or chose no confidence', async () => {
+    for (const drepId of ['drep_always_abstain', 'drep_always_no_confidence']) {
+      walletStore.account = { drep_id: drepId } as never;
+      expect((await ask()).suggestion.value?.drep_id).toBe(RECOMMENDED_DREP_MAINNET);
+      scope?.stop();
+    }
+  });
+
+  it('suggests nothing to the wallet that is the DRep', async () => {
+    walletStore.keys = { drep129: [{ cred: HEX, address: RECOMMENDED_DREP_MAINNET }] } as never;
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+
+  it('stays hidden once hidden: on this screen, on the next one, and after a reload', async () => {
+    const first = await ask();
+    expect(first.suggestion.value).not.toBeNull();
+    first.hide();
+    expect(first.suggestion.value).toBeNull();
+
+    scope?.stop();
+    expect((await ask()).suggestion.value).toBeNull();
+
+    // A reload: the page state is gone, what the device remembers is not.
+    scope?.stop();
+    resetRecommendedDRepForTests();
+    expect((await ask()).suggestion.value).toBeNull();
+  });
+});
+
+describe('delegateTargetOf', () => {
+  it('hands the delegation dialog the record as the directory would', () => {
+    expect(delegateTargetOf(gero() as never)).toEqual({
+      id: RECOMMENDED_DREP_MAINNET,
+      name: 'Gero',
+      image: undefined,
+      delegators: 2,
+      votes: 1,
+      voting_power: 7_000_000n,
+      hex: HEX,
+      has_script: false,
+      links: [{ '@type': 'Link', label: 'Website', uri: 'https://gerowallet.io/' }],
+    });
+  });
+});

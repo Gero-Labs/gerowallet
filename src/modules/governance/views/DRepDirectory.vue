@@ -37,6 +37,19 @@
       </GButton>
     </div>
 
+    <!-- Gero's own DRep, as a suggestion. It stands ABOVE the register and outside it: the rows
+         below are facts in the order the reader chose, and this is an opinion, labelled as
+         Gero's, that the reader can hide for good. It never becomes a row and moves none. -->
+    <RecommendedDRepCard
+      v-if="recommended"
+      dismissible
+      :record="recommended"
+      :building="building === recommended.drep_id"
+      @delegate="onDelegate"
+      @open="openProfile"
+      @hide="hideRecommended()"
+    />
+
     <ErrorState v-if="error" :message="error" retryable @retry="reload()" />
 
     <!-- The waiting state is the table, drawn empty. It is built on the SAME grid
@@ -360,6 +373,8 @@ import DRepAvatar from '@/modules/governance/components/dreps/DRepAvatar.vue';
 import MatchPanel from '@/modules/governance/components/dreps/MatchPanel.vue';
 import DRepDelegateDialog from '@/modules/governance/dialogs/DRepDelegateDialog.vue';
 import { useDRepDelegation, type PredefinedDRep } from '@/modules/governance/composables/useDRepDelegation';
+import { useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
 
 /**
  * The DRep directory.
@@ -397,6 +412,11 @@ import { useDRepDelegation, type PredefinedDRep } from '@/modules/governance/com
  * When the register cannot be loaded the page still renders — from one server
  * page, with the order plainly labelled as page-local next to the headers.
  * A header never implies an order the data behind it does not deliver.
+ *
+ * ONE OPINION, KEPT OUT OF THE REGISTER. Gero suggests its own DRep in a card above the table
+ * (`RecommendedDRepCard`, rules in utils/recommendedDRep.ts). It is labelled as Gero's own, it can
+ * be hidden for good, and it is not a row: it has no rank, changes no order and is not counted.
+ * Nothing else on this page is a recommendation.
  */
 
 interface Column {
@@ -418,6 +438,8 @@ const { truncate, toCurrency } = filters;
 
 const { selectedDRep, tx, isDialogOpen, building, delegateToDRep, delegateToPredefined, closeDialog } =
   useDRepDelegation();
+
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
 
 const records = ref<DRepRecord[]>([]);
 const loading = ref(false);
