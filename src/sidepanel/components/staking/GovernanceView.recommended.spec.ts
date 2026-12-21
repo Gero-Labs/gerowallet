@@ -10,8 +10,8 @@ import * as Vue from 'vue';
 const h = vi.hoisted(() => ({
   suggestion: null as unknown as { value: unknown },
   hide: vi.fn(),
-  setPending: vi.fn(async () => undefined),
-  openDashboard: vi.fn(async () => undefined),
+  setPending: vi.fn(async (..._args: unknown[]) => undefined),
+  openDashboard: vi.fn(async (..._args: unknown[]) => undefined),
   loadDRepsPaginated: vi.fn(async () => undefined),
   loadDRepById: vi.fn(async () => undefined),
 }));
