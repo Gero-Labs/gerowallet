@@ -203,6 +203,18 @@ type AccountInfoUpdater = (stored: Readonly<AccountInfoRow> | undefined) => Acco
  */
 export const PROGRAMMABLE_SUBSCRIPTION_ADDRESS_CAP = 100;
 
+/** Keys a Cardano HD wallet derives per chain (external and internal) before it has grown. */
+export const INITIAL_CREDENTIAL_RANGE = 20;
+/** Keys per chain the range never grows past. */
+export const MAX_CREDENTIAL_RANGE = 500;
+/** Wait before the second try of an owed history back-fill; each later try waits twice as long. */
+export const HISTORY_BACKFILL_RETRY_MS = 15 * 60_000;
+/** Longest wait between tries of an owed history back-fill. */
+export const HISTORY_BACKFILL_MAX_RETRY_MS = 24 * 3_600_000;
+
+/** An owed history back-fill: how often it was asked for, and when last. */
+type HistoryBackfill = { attempts: number; lastAttemptAt: number };
+
 /** The credential in a CIP-113 address's stake (owner) slot, or null for any other shape. */
 function programmableOwner(address: string): string | null {
   try {
@@ -1938,8 +1950,101 @@ export class WalletBg {
     return getPaymentKeyInternal(this.publicKey, index);
   }
 
-  /** Current credential derivation range (indices 0..N-1 per chain) */
-  private credentialRange = 20;
+  /**
+   * Current credential derivation range (indices 0..N-1 per chain). Grown by
+   * expandCredentialsIfNeeded and stored per wallet (saveCredentialRange), so a restarted
+   * worker subscribes with it at once instead of growing, and re-subscribing, all over again.
+   */
+  private credentialRange = INITIAL_CREDENTIAL_RANGE;
+
+  /** History the addresses added by a grown range still owe, or null (see saveCredentialRange). */
+  private historyBackfill: HistoryBackfill | null = null;
+
+  private static readonly CREDENTIAL_RANGE_CONFIG_KEY = 'cardanoCredentialRange';
+  private static readonly HISTORY_BACKFILL_CONFIG_KEY = 'cardanoHistoryBackfill';
+
+  /**
+   * Restore the range a previous worker grew this wallet's keys to, and any history back-fill
+   * it still owed. Call before subscriptionCredentials() and the UTxO partition. Never shrinks
+   * the range, and ignores a stored value it cannot read.
+   */
+  async loadCredentialRange(): Promise<void> {
+    try {
+      const config = (await this.getDb()).table('config');
+      const [range, backfill] = await Promise.all([
+        config.where({ key: WalletBg.CREDENTIAL_RANGE_CONFIG_KEY }).first(),
+        config.where({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY }).first(),
+      ]);
+      const stored = Number(range?.value);
+      if (Number.isSafeInteger(stored) && stored > this.credentialRange) {
+        this.credentialRange = Math.min(stored, MAX_CREDENTIAL_RANGE);
+      }
+      const owed = backfill?.value ? JSON.parse(backfill.value) : null;
+      if (owed && Number.isSafeInteger(owed.attempts) && Number.isSafeInteger(owed.lastAttemptAt)) {
+        this.historyBackfill = { attempts: owed.attempts, lastAttemptAt: owed.lastAttemptAt };
+      }
+    } catch (e) {
+      debugLog('Could not restore the credential range', e);
+    }
+  }
+
+  /**
+   * Store the range expandCredentialsIfNeeded grew to. With `historyOwed` (the SUBSCRIBE set
+   * changed), also record that the addresses it added still owe their history: gero-sync sends
+   * an address's earlier transactions only in a replay from block 0. A back-fill already owed
+   * stays as it is, back-off included: whenever it runs, it replays with the whole current set.
+   * Never fails the sync: what cannot be stored still holds for this worker.
+   */
+  async saveCredentialRange(historyOwed: boolean): Promise<void> {
+    try {
+      await setWalletConfiguration(this.id, WalletBg.CREDENTIAL_RANGE_CONFIG_KEY, String(this.credentialRange));
+    } catch (e) {
+      debugLog('Could not store the credential range', e);
+    }
+    if (historyOwed && !this.historyBackfill) {
+      await this.storeHistoryBackfill({ attempts: 0, lastAttemptAt: 0 });
+    }
+  }
+
+  /**
+   * Whether an owed back-fill may be asked for now. The first try is at once; each later one
+   * waits HISTORY_BACKFILL_RETRY_MS, doubling up to HISTORY_BACKFILL_MAX_RETRY_MS. A replay
+   * that never finishes inside one worker lifetime is so retried a few times a day at most,
+   * never on every worker start.
+   */
+  historyBackfillDue(now = Date.now()): boolean {
+    const owed = this.historyBackfill;
+    if (!owed) return false;
+    if (owed.attempts === 0) return true;
+    const wait = Math.min(HISTORY_BACKFILL_RETRY_MS * 2 ** (owed.attempts - 1), HISTORY_BACKFILL_MAX_RETRY_MS);
+    return now >= owed.lastAttemptAt + wait;
+  }
+
+  /** Counts a back-fill try as its SUBSCRIBE goes out, so a worker killed mid-replay has used it. */
+  async noteHistoryBackfillStarted(now = Date.now()): Promise<void> {
+    const attempts = (this.historyBackfill?.attempts ?? 0) + 1;
+    await this.storeHistoryBackfill({ attempts, lastAttemptAt: now });
+  }
+
+  /** The back-fill's replay was stored: nothing is owed any more. */
+  async completeHistoryBackfill(): Promise<void> {
+    if (!this.historyBackfill) return;
+    this.historyBackfill = null;
+    try {
+      await (await this.getDb()).table('config').where({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY }).delete();
+    } catch (e) {
+      debugLog('Could not clear the owed history back-fill', e); // a later start replays once more
+    }
+  }
+
+  private async storeHistoryBackfill(owed: HistoryBackfill): Promise<void> {
+    this.historyBackfill = owed;
+    try {
+      await setWalletConfiguration(this.id, WalletBg.HISTORY_BACKFILL_CONFIG_KEY, JSON.stringify(owed));
+    } catch (e) {
+      debugLog('Could not store the owed history back-fill', e);
+    }
+  }
 
   /**
    * Derive payment credential hashes (blake2b-224) for external and internal chains.
@@ -2002,7 +2107,7 @@ export class WalletBg {
     }
 
     const currentCreds = new Set(this.derivePaymentCredentials());
-    let needsExpansion = false;
+    const uncovered = new Set<string>();
 
     for (const addr of serverAddresses) {
       try {
@@ -2014,24 +2119,32 @@ export class WalletBg {
         // wallet's stake credential can never be covered, and treating one as
         // "not yet derived" spins the range to its cap and resyncs forever.
         if (paymentCred.type === Cardano.CredentialType.ScriptHash) continue;
-        if (!currentCreds.has(paymentCred.hash)) {
-          needsExpansion = true;
-          break;
-        }
+        if (!currentCreds.has(paymentCred.hash)) uncovered.add(paymentCred.hash);
       } catch {
         continue;
       }
     }
 
-    if (!needsExpansion) return null;
+    if (uncovered.size === 0) return null;
 
     // At the cap, returning a set makes the caller resubscribe from block 0 forever.
-    const grown = Math.min(this.credentialRange * 2, 500);
-    if (grown === this.credentialRange) {
+    if (this.credentialRange >= MAX_CREDENTIAL_RANGE) {
       debugLog(`🔑 Credential range already at cap (${this.credentialRange}); not resubscribing`);
       return null;
     }
-    this.credentialRange = grown;
+    // One step to a range covering the highest key reported, so the SUBSCRIBE set changes once:
+    // each growth used to re-subscribe, and doubling took up to five rounds to reach a key.
+    // Still in doublings of the current range, which leaves room for the keys used next. A key
+    // not found below the cap (an address built with another wallet's payment key) takes it there.
+    let next = this.credentialRange;
+    while (uncovered.size > 0 && next < MAX_CREDENTIAL_RANGE) {
+      for (let i = next; i < next * 2 && i < MAX_CREDENTIAL_RANGE; i++) {
+        uncovered.delete(getPaymentKeyExternal(this.publicKey, i).hash().hex());
+        uncovered.delete(getPaymentKeyInternal(this.publicKey, i).hash().hex());
+      }
+      next = Math.min(next * 2, MAX_CREDENTIAL_RANGE);
+    }
+    this.credentialRange = next;
     debugLog(`🔑 Expanding credential range to ${this.credentialRange} per chain`);
     this.reaccountProgrammableHistory();
     return this.subscriptionCredentials();
