@@ -68,6 +68,8 @@ describe('BitcoinLabelsRow', () => {
     await wrapper.find('[data-test="btc-labels-save"]').trigger('click');
 
     expect(click).toHaveBeenCalledOnce();
+    expect(revoke).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 0));
     expect(revoke).toHaveBeenCalledWith('blob:labels');
     const lines = (await blobs[0].text()).trim().split('\n').map(line => JSON.parse(line));
     expect(lines).toEqual([

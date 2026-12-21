@@ -40,7 +40,7 @@ import { computed, ref } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { labelExport, labelRecords, type LabelExportInput } from '@/chains/bitcoin/bip329';
-import type { DescriptorAccount } from '@/chains/bitcoin/bitcoinDescriptor';
+import { abbreviatedDescriptor, descriptorKey, type DescriptorAccount } from '@/chains/bitcoin/bitcoinDescriptor';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
 
 defineOptions({ name: 'BitcoinLabelsRow' });
@@ -67,7 +67,9 @@ const account = computed<DescriptorAccount | null>(() => {
       accountIndex: resolveAccountIndex(wallet as Parameters<typeof resolveAccountIndex>[0]),
       masterFingerprint: wallet.xfp,
     };
-    labelRecords({ account: candidate, walletName: '', contacts: [] });
+    // Both throw for a key or address type the export cannot write
+    descriptorKey(candidate.xpub, candidate.network);
+    abbreviatedDescriptor(candidate);
     return candidate;
   } catch {
     return null;
@@ -109,7 +111,11 @@ function save() {
   } catch {
     failed.value = true;
   } finally {
-    if (url) URL.revokeObjectURL(url);
+    // Revoked on the next task, once the browser has taken the download
+    if (url) {
+      const done = url;
+      setTimeout(() => URL.revokeObjectURL(done), 0);
+    }
   }
 }
 </script>
