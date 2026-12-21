@@ -106,4 +106,20 @@ describe('useBoundedRecheck', () => {
     expect(check).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('sets no further timer when the view goes away while a check is still running', async () => {
+    let finish!: () => void;
+    const check = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const wrapper = host(ref(true), check);
+    await advance(1_000);
+    expect(check).toHaveBeenCalledTimes(1);
+
+    // Unmounted with that check still out. When it answers, nothing is left to look again for.
+    wrapper.unmount();
+    finish();
+    await flushPromises();
+    expect(vi.getTimerCount()).toBe(0);
+    await advance(10 * 60_000);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
 });

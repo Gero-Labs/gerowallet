@@ -10,6 +10,8 @@ export function useBoundedRecheck(active: Ref<boolean>, check: () => Promise<unk
   let timer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
   let onScreen = true;
+  /** The view is gone for good. A check that was running then must not schedule the next one. */
+  let disposed = false;
 
   const stop = (): void => {
     if (timer !== null) clearTimeout(timer);
@@ -19,7 +21,7 @@ export function useBoundedRecheck(active: Ref<boolean>, check: () => Promise<unk
 
   function schedule(): void {
     stop();
-    if (!active.value || !onScreen || hidden() || attempt >= delays.length) return;
+    if (disposed || !active.value || !onScreen || hidden() || attempt >= delays.length) return;
     timer = setTimeout(async () => {
       timer = null;
       attempt += 1;
@@ -49,6 +51,7 @@ export function useBoundedRecheck(active: Ref<boolean>, check: () => Promise<unk
     stop();
   });
   onBeforeUnmount(() => {
+    disposed = true;
     stop();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
   });
