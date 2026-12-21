@@ -27,6 +27,13 @@
       </v-list-item>
       <!-- A Bitcoin account's watch-only descriptor (BIP-380): its key, origin and script type -->
       <BitcoinDescriptorRow v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey" :wallet="loggedWallet" />
+      <!-- A Bitcoin account's names as a BIP-329 label file -->
+      <!-- OX Agent: [javascript-authorization-security] contacts and the account key are exported only while the wallet is unlocked -->
+      <BitcoinLabelsRow
+        v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey && !walletStore.isLocked"
+        :wallet="loggedWallet"
+        :contacts="walletStore.contacts"
+      />
       <v-list-item class="px-2 py-1" v-if="canBackup && !managedBy" @click="backupWalletDialog = true">
         <v-avatar class="my-0">
           <v-badge
@@ -512,6 +519,7 @@ import assets from '@/utils/assets';
 import { Options } from 'qr-code-styling';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import BitcoinDescriptorRow from '@/modules/dashboard/components/BitcoinDescriptorRow.vue';
+import BitcoinLabelsRow from '@/modules/dashboard/components/BitcoinLabelsRow.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import filters from '@/shared/utils/filters';
 import WalletStore, { walletStore } from '@/stores/walletStore';
