@@ -73,9 +73,13 @@ async function chooseImage(wrapper: VueWrapper, file: File): Promise<void> {
   const input = wrapper.get('[data-test="become-drep-image-input"]');
   Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
   await input.trigger('change');
-  // arrayBuffer, the digest and the preview's FileReader each take a turn.
-  for (let i = 0; i < 6; i++) await flushPromises();
-  await new Promise(resolve => setTimeout(resolve, 20));
+  // arrayBuffer, the digest and the preview's FileReader each take a turn, and how long that is
+  // depends on what else the machine is running: wait for the file to be named on the page (the
+  // last thing the form sets), not for a fixed number of milliseconds.
+  await vi.waitFor(
+    () => expect(wrapper.find('[data-test="become-drep-image-file"]').exists()).toBe(true),
+    { timeout: 5_000, interval: 10 },
+  );
   await flushPromises();
 }
 
