@@ -113,6 +113,7 @@ import { rememberVerifiedListing, watchListingsHandler, type ListingWatchDeps } 
 import { fetchListingUtxoProven } from '@/chrome/nftMarket/listingChainUtxo';
 import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
+import { antiFeeSnipingLocktime } from '@/chains/bitcoin/antiFeeSniping';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
@@ -4491,8 +4492,16 @@ async function buildBitcoinSendPsbt(
       xpub: walletBg.publicKey,
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
       masterFingerprint: walletBg.xfp,
-    }
+    },
+    // Anti-fee-sniping, as Bitcoin Core: the chain tip's height while the tip is current
+    antiFeeSnipingLocktime(bitcoinTipForLocktime(), Date.now()),
   );
+}
+
+/** The Bitcoin chain tip gero-sync last pushed, for a send's locktime. */
+function bitcoinTipForLocktime(): { height: number; time: number } | null {
+  const tip = NetworkStore.state.tip;
+  return isBitcoinTip(tip) ? { height: tip.height, time: tip.time } : null;
 }
 
 async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<string> {

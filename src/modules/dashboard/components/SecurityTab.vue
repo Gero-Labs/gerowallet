@@ -25,6 +25,8 @@
           <div ref="qrCodeRef" class="security-public-key-qr" style="width: 120px; height: 120px;"></div>
         </v-avatar>
       </v-list-item>
+      <!-- A Bitcoin account's watch-only descriptor (BIP-380): its key, origin and script type -->
+      <BitcoinDescriptorRow v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey" :wallet="loggedWallet" />
       <v-list-item class="px-2 py-1" v-if="canBackup && !managedBy" @click="backupWalletDialog = true">
         <v-avatar class="my-0">
           <v-badge
@@ -509,6 +511,7 @@ import QRCodeStyling from 'qr-code-styling';
 import assets from '@/utils/assets';
 import { Options } from 'qr-code-styling';
 import CopyButton from '@/shared/components/CopyButton.vue';
+import BitcoinDescriptorRow from '@/modules/dashboard/components/BitcoinDescriptorRow.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import filters from '@/shared/utils/filters';
 import WalletStore, { walletStore } from '@/stores/walletStore';
