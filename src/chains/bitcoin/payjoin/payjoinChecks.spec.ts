@@ -151,6 +151,8 @@ describe('checkProposal: each violation is refused', () => {
     ['outputsMissingOrShuffled', context(), () => proposalWith((p) => { p.outputs.reverse(); })],
     ['outputsMissingOrShuffled', context(), () => proposalWith((p) => { p.outputs[1].script = P2WPKH; })],
     ['paymentOutputChanged', context(), () => proposalWith((p) => { p.outputs[1].value = 1_999_999; })],
+    // A payment to the wallet's own change script: the fee output is never the payment output
+    ['paymentOutputChanged', context({ payeeScript: unsigned.txOutputs[0].script }), () => proposalWith(() => undefined)],
     ['outputValueDecreased', context({ feeContribution: undefined }), () => proposalWith(() => undefined)],
     ['feeContributionTooHigh', context(), () => proposalWith((p) => { p.outputs[0].value -= 1; })],
     ['contributionNotForFee', context(), () => proposalWith((p) => {

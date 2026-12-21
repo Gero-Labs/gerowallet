@@ -44,10 +44,13 @@ export interface PayjoinSendInput {
 
 /** The fee output and the largest amount it may give up: what one more input of the sender's type costs. */
 export function feeContributionFor(unsigned: bitcoin.Psbt, originalFee: bigint, originalVsize: number, isOwnScript: (s: Uint8Array) => boolean, payeeScript: Uint8Array): FeeContribution | undefined {
+  // A payment to one of the wallet's own scripts offers nothing: the change could not be told from the payment
+  const payee = Buffer.from(payeeScript);
+  if (isOwnScript(payeeScript)) return undefined;
   const first = unsigned.data.inputs[0]?.witnessUtxo?.script;
   const perInput = first ? inputVsize(scriptKind(first)) : null;
   if (!perInput || originalVsize <= 0) return undefined;
-  const vout = unsigned.txOutputs.findIndex((o) => isOwnScript(o.script) && !Buffer.from(o.script).equals(Buffer.from(payeeScript)));
+  const vout = unsigned.txOutputs.findIndex((o) => isOwnScript(o.script) && !Buffer.from(o.script).equals(payee));
   if (vout < 0) return undefined;
   const maxAmount = (originalFee * BigInt(perInput) + BigInt(originalVsize) - 1n) / BigInt(originalVsize);
   if (BigInt(unsigned.txOutputs[vout].value) - maxAmount < MIN_CHANGE_AFTER_CONTRIBUTION) return undefined;
@@ -104,6 +107,10 @@ async function payjoinTransaction(input: PayjoinSendInput): Promise<bitcoin.Tran
   return tx;
 }
 
+/** Thrown when neither transaction could be broadcast after the payjoin's own broadcast failed. */
+export const PAYJOIN_MAYBE_SENT_ERROR =
+  'The payment may have been sent with Payjoin. Check your transaction history before sending again.';
+
 /** Sends with Payjoin when the receiver gives a proposal the checks accept, else the Original. */
 export async function sendWithPayjoin(input: PayjoinSendInput): Promise<PayjoinResult> {
   let reason: string;
@@ -121,6 +128,14 @@ export async function sendWithPayjoin(input: PayjoinSendInput): Promise<PayjoinR
   }
   // OX Agent: [javascript-authorization-security] any failure falls back to the Original the user reviewed
   const txHex = input.signedOriginal.toHex();
-  const txId = await input.broadcast(txHex);
+  let txId: string;
+  try {
+    txId = await input.broadcast(txHex);
+  } catch (error) {
+    // A payjoin broadcast that failed for us may still have reached the network, and then the
+    // Original is refused as a conflict: say so instead of reporting a failed payment.
+    if (reason === 'broadcast') throw new Error(PAYJOIN_MAYBE_SENT_ERROR);
+    throw error;
+  }
   return { payjoin: 'fallback', txId, txHex, reason };
 }

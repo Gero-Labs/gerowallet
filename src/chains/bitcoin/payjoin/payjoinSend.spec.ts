@@ -13,7 +13,7 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 
 import { concatBytes, hkdfExpand, hkdfExtract, publicKeyOf, setupBaseReceiver } from './hpke';
 import { encodeVarint, type OhttpKey } from './ohttp';
-import { sendWithPayjoin, type PayjoinSendInput } from './payjoinSend';
+import { feeContributionFor, PAYJOIN_MAYBE_SENT_ERROR, sendWithPayjoin, type PayjoinSendInput } from './payjoinSend';
 import { openMessageA, sealMessageB } from './payjoinV2Messages';
 import type { PayjoinEndpoint } from './payjoinEndpoint';
 import type { FetchLike } from './payjoinTransport';
@@ -178,6 +178,22 @@ describe('BIP-78 (v1)', () => {
     const { input, signed } = baseInput(V1, fetch, broadcast);
     expect(await sendWithPayjoin(input)).toMatchObject({ payjoin: 'fallback', reason: 'broadcast', txHex: signed.toHex() });
     expect(broadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('says the payment may have gone out when neither broadcast is accepted after the payjoin\'s failed', async () => {
+    const fetch = vi.fn<FetchLike>(async (_url, init) => {
+      const base64 = new TextDecoder().decode(init.body as Uint8Array);
+      return respond(200, new TextEncoder().encode(receiverProposal(base64).toBase64()));
+    });
+    const broadcast = vi.fn(async (): Promise<string> => { throw new Error('txn-mempool-conflict'); });
+    const { input } = baseInput(V1, fetch, broadcast);
+    await expect(sendWithPayjoin(input)).rejects.toThrow(PAYJOIN_MAYBE_SENT_ERROR);
+  });
+
+  it('offers no fee contribution when the payment goes to one of the wallet\'s own scripts', () => {
+    const { unsigned } = original();
+    expect(feeContributionFor(unsigned, 300n, 141, () => true, SENDER_SCRIPT)).toBeUndefined();
+    expect(feeContributionFor(unsigned, 300n, 141, (s) => hex(s) === hex(SENDER_SCRIPT), RECEIVER_SCRIPT)).toEqual({ vout: 1, maxAmount: 145n });
   });
 });
 

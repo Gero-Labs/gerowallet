@@ -42,7 +42,12 @@ export type PayjoinEndpointResult =
 
 const refuse = (refusal: PayjoinEndpointRefusal): PayjoinEndpointResult => ({ ok: false, refusal });
 
-/** A host the worker may contact: a DNS name with a dot, not local, not .onion, not an IP literal. */
+/**
+ * A host the worker may contact: a DNS name with a dot, not local, not .onion, not an IP literal.
+ * Best effort and lexical only: a public name that resolves to a private address (`x.nip.io`, DNS
+ * rebinding) passes, and the extension cannot resolve names itself. What such a host gets is an
+ * https POST of an already-signed Original, with no credentials and no redirects followed.
+ */
 export function isPublicHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   if (!host || host.length > 253) return false;
@@ -104,8 +109,9 @@ function readV2(url: URL, fragment: string, now: number): PayjoinEndpointResult 
 /** Reads a `pj=` value (already percent-decoded once by the link reader). `now` in unix seconds. */
 export function parsePayjoinEndpoint(value: string, now: number = Math.floor(Date.now() / 1000)): PayjoinEndpointResult {
   if (typeof value !== 'string' || !value || value.length > PAYJOIN_ENDPOINT_MAX_LENGTH) return refuse('url');
-  // The fragment separator may still be percent-encoded once more (`%23`).
-  const text = value.trim().replace(/%23/i, '#');
+  // The fragment separator may still be percent-encoded once more (`%23`). Every one is decoded:
+  // a link with more than one then has `#` inside its fragment, which readFragment refuses.
+  const text = value.trim().replace(/%23/gi, '#');
   let url: URL;
   try {
     url = new URL(text);

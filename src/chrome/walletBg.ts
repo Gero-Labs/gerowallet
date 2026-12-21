@@ -2716,7 +2716,11 @@ export class WalletBg {
     return signed.extractTransaction(true);
   }
 
-  /** True for an output script that pays one of this wallet's watched Bitcoin addresses. */
+  /**
+   * True for an output script that pays one of this wallet's watched Bitcoin addresses (the derived
+   * set, which grows with use, `bitcoinWatchDepth.ts`). An address past that set reads as foreign;
+   * for Payjoin that only matters to `receiverInputIsOurs`, and the receiver cannot sign for it.
+   */
   isOwnBitcoinScript(script: Uint8Array): boolean {
     try {
       const address = bitcoin.address.fromOutputScript(Buffer.from(script), getBitcoinNetwork(this.network));

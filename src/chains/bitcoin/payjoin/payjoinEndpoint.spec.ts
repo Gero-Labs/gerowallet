@@ -25,7 +25,7 @@ describe('parsePayjoinEndpoint: v2 (BIP-77)', () => {
   });
 
   it('accepts the separator still percent-encoded, and the older `+` separator', () => {
-    expect(parsePayjoinEndpoint(V2.replace('#', '%23'), BEFORE_EXPIRY).ok).toBe(true);
+    expect(parsePayjoinEndpoint(V2.replace(/#/g, '%23'), BEFORE_EXPIRY).ok).toBe(true);
     expect(parsePayjoinEndpoint(V2.replace(/-/g, '+'), BEFORE_EXPIRY).ok).toBe(true);
   });
 

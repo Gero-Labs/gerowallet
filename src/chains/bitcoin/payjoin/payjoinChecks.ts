@@ -229,13 +229,15 @@ export function checkProposal(ctx: PayjoinCheckContext, proposal: bitcoin.Psbt):
     const value = BigInt(out.value);
     const expectedValue = BigInt(expected.value);
     const sameScript = sameBytes(out.script, expected.script);
-    if (ctx.feeContribution && nextOut === ctx.feeContribution.vout && sameScript) {
+    // The fee output is never the payment output, even when both pay the same script
+    const payeeExpected = sameBytes(expected.script, ctx.payeeScript);
+    if (ctx.feeContribution && nextOut === ctx.feeContribution.vout && sameScript && !payeeExpected) {
       if (value < expectedValue) {
         contribution = expectedValue - value;
         if (contribution > ctx.feeContribution.maxAmount) refuse('feeContributionTooHigh');
       }
       nextOut += 1;
-    } else if (sameScript && sameBytes(expected.script, ctx.payeeScript)) {
+    } else if (sameScript && payeeExpected) {
       // Output substitution is always disabled: the same script, the same or a larger value.
       // A payment output that is gone or moved is caught below (outputsMissingOrShuffled).
       if (value < expectedValue) refuse('paymentOutputChanged');

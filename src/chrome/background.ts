@@ -4651,6 +4651,7 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
         broadcast: (txHex) => broadcastBitcoinTx(walletBg, txHex),
         fetch: (input, init) => fetch(input, init),
       });
+      // Messaging from the page has no timeout, so the page waits for the receiver's answer too
       if (result.payjoin === 'fallback') debugLog(`Payjoin not used (${result.reason}); sent the Original`);
       startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
       sendResponse({
