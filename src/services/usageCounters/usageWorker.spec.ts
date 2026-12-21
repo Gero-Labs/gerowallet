@@ -78,6 +78,80 @@ describe('usageWorker', () => {
     expect(sent().map((e) => e['type'])).toEqual(['active_day']);
   });
 
+  describe('cohort', () => {
+    const cohorts = (): unknown[] => sent().filter((e) => 'cohort' in e).map((e) => e['cohort']);
+
+    it('is the week the installed event is sent in, not the week of onInstalled', async () => {
+      const { usageWorker } = await load();
+      // Installed on Sunday of W50, first opened on Monday of W51: the backend counts the install in W51.
+      vi.setSystemTime(new Date('2026-12-13T23:00:00Z'));
+      await usageWorker.noteInstall('install');
+      vi.setSystemTime(new Date('2026-12-14T08:00:00Z'));
+      await usageWorker.pageOpened(report());
+      expect(sent().map((e) => e['type'])).toEqual(['installed', 'active_day', 'active_week', 'active_month']);
+      expect(cohorts()).toEqual(['2026-W51', '2026-W51', '2026-W51']);
+      expect(state()).toMatchObject({ cohort: '2026-W51', pending: [] });
+    });
+
+    it('is settled once: later weeks, a worker restart and an update never move it', async () => {
+      const { usageWorker } = await load();
+      vi.setSystemTime(new Date('2026-12-13T23:00:00Z'));
+      await usageWorker.noteInstall('install');
+      vi.setSystemTime(new Date('2026-12-14T08:00:00Z'));
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      const again = await load();
+      vi.setSystemTime(new Date('2026-12-22T08:00:00Z'));
+      await again.usageWorker.pageOpened(report());
+      await again.usageWorker.noteInstall('update', '2.8.1');
+      vi.setSystemTime(new Date('2027-01-05T08:00:00Z'));
+      await again.usageWorker.pageOpened(report());
+      expect(sent().map((e) => e['type'])).toEqual(['active_day', 'active_week', 'updated', 'active_day', 'active_week', 'active_month']);
+      expect(new Set(cohorts())).toEqual(new Set(['2026-W51']));
+      expect(state()).toMatchObject({ cohort: '2026-W51' });
+    });
+
+    it('is settled by the first page open even when the worker restarted or an update came first', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      const again = await load();
+      vi.setSystemTime(new Date('2027-02-01T09:00:00Z'));
+      await again.usageWorker.noteInstall('update', '2.8.1');
+      await again.usageWorker.pageOpened(report());
+      expect(sent().map((e) => e['type'])).toEqual(['installed', 'updated', 'active_day', 'active_week', 'active_month']);
+      expect(cohorts()).toEqual(['2027-W05', '2027-W05', '2027-W05']);
+    });
+
+    it.each([
+      ['a privacy signal', (): void => {}, { privacySignal: true }],
+      ['the switch off', (): void => { h.switchOn = false; }, {}],
+    ])('is pre for good when the installed event could not be sent (%s)', async (_why, arrange, over) => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      arrange();
+      await usageWorker.pageOpened(report(over));
+      expect(fetchMock).not.toHaveBeenCalled();
+      // No install was counted for it, so no week may count it as an install that came back.
+      expect(state()).toMatchObject({ cohort: 'pre', pending: [] });
+      h.switchOn = true;
+      vi.setSystemTime(new Date('2026-12-21T09:00:00Z'));
+      await usageWorker.pageOpened(report());
+      expect(sent().map((e) => e['type'])).toEqual(['active_day', 'active_week']);
+      expect(cohorts()).toEqual(['pre', 'pre']);
+      // Nor is it a new install for the funnel.
+      fetchMock.mockClear();
+      await usageWorker.funnel({ type: 'first_send_done' }, report());
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('stays pre for an install that predates the counters', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.pageOpened(report());
+      expect(cohorts()).toEqual(['pre', 'pre', 'pre']);
+      expect(state()).toMatchObject({ cohort: 'pre' });
+    });
+  });
+
   it('update without state sets cohort pre and sends updated', async () => {
     const { usageWorker } = await load();
     await usageWorker.noteInstall('update', '2.8.1');
@@ -168,6 +242,41 @@ describe('usageWorker', () => {
         { type: 'hardware_started', subject: 'ledger', ...base },
       ]);
       expect(sent().some((e) => 'cohort' in e)).toBe(false);
+    });
+
+    it('counts each step once per install, however often onboarding is opened again', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('network_chosen', 'cardano'), fresh());
+      await usageWorker.funnel(step('create_started'), fresh());
+      fetchMock.mockClear();
+      // The tab is closed and onboarding opened again: a new page, whose own memory of what it sent is gone,
+      // and a worker that was restarted in between.
+      const again = await load();
+      await again.usageWorker.funnel(step('onboarding_start'), fresh());
+      await again.usageWorker.funnel(step('network_chosen', 'bitcoin'), fresh());
+      await again.usageWorker.funnel(step('create_started'), fresh());
+      await again.usageWorker.funnel(step('restore_started'), fresh());
+      await again.usageWorker.funnel(step('hardware_started', 'ledger'), fresh());
+      await again.usageWorker.funnel(step('hardware_started', 'trezor'), fresh());
+      // Only the steps this install had not reached before. A second network or device is the same step.
+      expect(sent()).toEqual([
+        { type: 'restore_started', ...base },
+        { type: 'hardware_started', subject: 'ledger', ...base },
+      ]);
+      expect(state()).toMatchObject({ steps: ['onboarding_start', 'network_chosen', 'create_started', 'restore_started', 'hardware_started'] });
+    });
+
+    it('marks a step as counted even when it could not be sent, so it is never sent late', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      h.switchOn = false;
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      h.switchOn = true;
+      await usageWorker.funnel(step('onboarding_start'), fresh());
+      await usageWorker.funnel(step('create_started'), fresh());
+      expect(sent().map((e) => e['type'])).toEqual(['create_started']);
     });
 
     it('funnel sends nothing for cohort pre', async () => {
@@ -275,6 +384,7 @@ describe('usageWorker', () => {
       await usageWorker.funnel(step('wallet_ready', 'create'), null);
       expect(fetchMock).not.toHaveBeenCalled();
       expect(state()).not.toHaveProperty('onboarded');
+      expect(state()).not.toHaveProperty('steps');
     });
   });
 
