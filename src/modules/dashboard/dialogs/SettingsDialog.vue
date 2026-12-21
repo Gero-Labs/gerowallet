@@ -176,15 +176,6 @@ function loadingChange(val: boolean) {
   loading.value = val
 }
 </script>
-<style scoped>
-.wallet-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--g-s-3);
-  margin: var(--g-s-2) 0 var(--g-s-4);
-}
-.wallet-settings-actions > * { flex: 1 1 auto; }
-</style>
 <style>
 .v-tabs-border-bottom {
   border-bottom: 2px var(--g-line-333) solid;
