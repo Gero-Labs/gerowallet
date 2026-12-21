@@ -15,6 +15,7 @@ import { fromHex, sealFrame } from '@/chrome/agentBridge/protocol';
 import { agentBridgeHandler, startAgentBridge } from '@/chrome/agentBridge/service';
 import { unconfirmedFundsOf } from '@/chrome/utxoProofGate';
 import { Blockchain, Network } from '@/models/types';
+import AgentDashboard from '@/modules/dashboard/agentAccess/AgentDashboard.vue';
 import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import { readFeatureFlagMirror, writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -45,6 +46,15 @@ vi.mock('@/services/featureFlag.service', () => ({
     isReady: () => true,
   },
 }));
+// Stub the chart canvas in jsdom. The page reads real worker activity through its settings client.
+vi.mock('lightweight-charts', () => ({
+  AreaSeries: {}, ColorType: { Solid: 'solid' },
+  createChart: () => ({
+    addSeries: () => ({ applyOptions: vi.fn(), setData: vi.fn() }),
+    applyOptions: vi.fn(), subscribeCrosshairMove: vi.fn(), timeScale: () => ({ fitContent: vi.fn() }), remove: vi.fn(),
+  }),
+}));
+vi.mock('@/shared/components/InfoTooltip.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -92,6 +102,7 @@ beforeEach(async () => {
     isLocked: false, isSyncing: false, account: null, tokens: {}, transactions: [], utxos: [],
     unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   });
+  featureFlagsStore.state.flags.isAgentAccessEnabled = true;
   await writeFeatureFlagMirror({ isAgentAccessEnabled: true });
   expect(await settings('AGENT_SET_ENABLED', { enabled: true })).toMatchObject({ success: true });
 });
@@ -219,8 +230,8 @@ it('shows the row to another chain\'s wallet only when there is a pairing to rem
     await vi.waitFor(() => expect(row.text()).toContain('settings.agentAccess.title'));
     expect(row.findAll('button').some(b => b.text().includes('common.remove'))).toBe(true);
     // No pairing can be made for this wallet.
-    const pairButton = row.findAll('button').find(b => b.text().includes('settings.agentAccess.pair'));
-    expect(pairButton?.attributes('disabled')).toBeDefined();
+    expect(row.find('[data-test="pair"]').exists()).toBe(false);
+    expect(row.text()).not.toContain('agentWallet.manage');
   } finally {
     row.unmount();
   }
@@ -229,7 +240,7 @@ it('shows the row to another chain\'s wallet only when there is a pairing to rem
 it('shows a card of another wallet with its ticks narrowable but not widenable', async () => {
   await pair();
   walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8 };
-  const row = mount(AgentAccessSettingsRow, { global: { plugins: [createTestVuetify()] } });
+  const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
     await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(6));
     // balance, tokens, history, address, staking, unlock: the two that are off cannot be ticked.
@@ -244,13 +255,33 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
 
 it('lets the open wallet\'s own card be widened', async () => {
   await pair();
-  const row = mount(AgentAccessSettingsRow, { global: { plugins: [createTestVuetify()] } });
+  const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
     await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(6));
     expect(row.findAll('input[type="checkbox"]').every(box => box.attributes('disabled') === undefined)).toBe(true);
     expect(row.text()).not.toContain('settings.agentAccess.otherWalletHint');
   } finally {
     row.unmount();
+  }
+});
+
+it('shows real bridge outcomes and writes permission changes back to the paired wallet', async () => {
+  const { call } = await pair();
+  expect(await call('wallet_status')).toMatchObject({ ok: true });
+  expect(await call('list_transactions')).toMatchObject({ code: 'SCOPE_DENIED' });
+  const page = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
+  try {
+    await vi.waitFor(() => expect(page.get('.portfolio-amount').text()).toBe('2'));
+    expect(page.get('.recent').text()).toContain('list_transactions');
+    expect(page.get('.recent').text()).toContain('agentWallet.result.blocked');
+    expect(page.get('.recent').text()).toContain('wallet_status');
+    expect(page.findAll('.stat strong').map(node => node.text())).toEqual(['50%', '1', '0']);
+    const history = page.findAll('.v-checkbox').find(box => box.text().includes('scope.history'))!;
+    await history.get('input').setValue(true);
+    await vi.waitFor(() => expect((history.get('input').element as HTMLInputElement).checked).toBe(true));
+    expect(await call('list_transactions')).toMatchObject({ ok: true });
+  } finally {
+    page.unmount();
   }
 });
 

@@ -272,6 +272,20 @@ describe('NavigationDrawer: the Governance section', () => {
   });
 });
 
+describe('NavigationDrawer: Agentic Wallet', () => {
+  it.each([
+    ['Cardano', false, false],
+    ['Midnight', true, false],
+    ['Cardano', true, true],
+  ] as const)('chain %s, flag %s', (chain, flag, shown) => {
+    vi.spyOn(featureFlagsStore, 'isAgentAccessEnabled').mockReturnValue(flag);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, chain } as never;
+    wrapper = mountDrawer('/');
+    const row = wrapper.findAll('.menuItem').find(item => linkOf(item) === '/agentic-wallet');
+    expect(!!row && (row.element as HTMLElement).style.display !== 'none').toBe(shown);
+  });
+});
+
 describe('NavigationDrawer: the GeroVault item', () => {
   const vaultsRow = (w: VueWrapper) => w.findAll('.menuItem').find(row => linkOf(row) === '/vaults');
   const visible = (row: DOMWrapper<Element> | undefined) => !!row && (row.element as HTMLElement).style.display !== 'none';

@@ -60,7 +60,7 @@
         <ConnectedDappsTab />
         <SecurityTab ref="security" :active="isOpen && tab === securityTabIndex" @import-wallets="openImports" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
-        <AdvancedSettingsTab @loading="loadingChange" />
+        <AdvancedSettingsTab @loading="loadingChange" @manage-agent="manageAgent" />
       </v-window>
     </v-card-text>
   </BaseDialog>
@@ -94,6 +94,12 @@ async function openBackup() {
   tab.value = securityTabIndex.value;
   await nextTick();
   await security.value?.openBackup();
+}
+
+async function manageAgent() {
+  if (!props.isOpen || walletStore.isLocked || !walletStore.loggedWallet) return;
+  emit('close');
+  await router.push('/agentic-wallet');
 }
 
 async function openImports() {

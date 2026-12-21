@@ -114,7 +114,7 @@
       <!-- AI assistant connector (src/chrome/agentBridge/): read-only, offered to Cardano wallets
            only. With another chain's wallet open the row still shows the pairings that exist, so
            they can be removed from here too. -->
-      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" />
+      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" @manage="emit('manage-agent')" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -213,7 +213,7 @@ import cardStore from '@/stores/modules/card';
 import { clearCachedValues } from '@/services/walletLibrary/walletValues';
 
 // Define emits
-const emit = defineEmits(['loading']);
+const emit = defineEmits(['loading', 'manage-agent']);
 
 // Get reactive store properties
 const { loggedWallet, config } = toRefs(walletStore);
