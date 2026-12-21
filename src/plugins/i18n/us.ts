@@ -115,7 +115,6 @@ export default {
   'walletBackup.failed': 'Couldn’t prepare the file. Reload the list and try again.',
   'walletBackup.details': 'Entries marked “Details only” or “Watch-only” contain no signing keys.',
   'welcome.eternl.title': 'Import from Eternl',
-  'welcome.eternl.method': 'Use an encrypted backup file and protect your wallet with a passkey.',
   'welcome.eternl.sample': 'Sample preview',
   'welcome.eternl.scenarios': 'Preview a result with sample data',
   'welcome.eternl.normal': 'Default example',

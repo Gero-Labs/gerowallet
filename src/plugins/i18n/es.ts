@@ -115,7 +115,6 @@ export default {
   'walletBackup.failed': 'No se pudo preparar el archivo. Actualiza la lista e inténtalo de nuevo.',
   'walletBackup.details': 'Las entradas de solo datos o de solo lectura no contienen claves de firma.',
   'welcome.eternl.title': 'Importar desde Eternl',
-  'welcome.eternl.method': 'Usa una copia cifrada y protege tu billetera con una llave de acceso.',
   'welcome.eternl.sample': 'Vista de ejemplo',
   'welcome.eternl.scenarios': 'Ver un resultado con datos de ejemplo',
   'welcome.eternl.normal': 'Ejemplo normal',

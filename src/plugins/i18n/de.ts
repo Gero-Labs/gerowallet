@@ -115,7 +115,6 @@ export default {
   'walletBackup.failed': 'Datei konnte nicht erstellt werden. Laden Sie die Liste neu und versuchen Sie es erneut.',
   'walletBackup.details': 'Einträge mit „Nur Daten“ oder Beobachtungsadressen enthalten keine Signaturschlüssel.',
   'welcome.eternl.title': 'Aus Eternl importieren',
-  'welcome.eternl.method': 'Eine verschlüsselte Sicherung mit einem Passkey schützen.',
   'welcome.eternl.sample': 'Beispielvorschau',
   'welcome.eternl.scenarios': 'Ergebnis mit Beispieldaten anzeigen',
   'welcome.eternl.normal': 'Standardbeispiel',
