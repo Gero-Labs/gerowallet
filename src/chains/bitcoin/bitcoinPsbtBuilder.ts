@@ -194,6 +194,10 @@ export function buildPsbt(
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
   const locktime = options.locktime || 0;
+  // A locktime binds only while an input is not final: refuse one it would not bind
+  if (locktime > 0 && sequence === 0xffffffff) {
+    throw new Error('A locktime needs inputs that are not final');
+  }
 
   // Create PSBT
   const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });
@@ -201,7 +205,7 @@ export function buildPsbt(
   // Set transaction version (2 = supports BIP68 relative timelocks)
   psbt.setVersion(2);
 
-  // Set locktime if specified (inputs are never final, so it binds: BIP-125 / 0xfffffffe)
+  // Set locktime if specified (inputs are not final, checked above, so it binds)
   if (locktime > 0) {
     psbt.setLocktime(locktime);
   }
