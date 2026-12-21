@@ -39,6 +39,15 @@ describe('RecommendedDRepCard', () => {
     expect(card.text()).toContain('governance.recommended.reason');
   });
 
+  it("shows Gero's own mark from the wallet, whatever picture the directory has or lacks", () => {
+    const withPicture = { ...RECORD, metadata: { meta_json: { body: { givenName: 'Gero', image: { contentUrl: 'https://example.org/a.png' } } } } };
+    for (const record of [RECORD, withPicture]) {
+      const mark = mountCard({ record }).get('[data-test="recommended-drep-mark"]');
+      expect(mark.attributes('src')).toContain('gero-notext');
+      expect(mark.attributes('src')).not.toContain('example.org');
+    }
+  });
+
   it('offers delegating at an ordinary weight: never the gradient button', () => {
     const button = mountCard().get('[data-test="recommended-drep-delegate"]');
     expect(button.text()).toContain('governance.recommended.delegate:{"name":"Gero"}');

@@ -26,6 +26,20 @@
       </div>
     </div>
 
+    <!-- Gero's own DRep, as a suggestion (utils/recommendedDRep.ts): labelled as Gero's, never
+         selected for the user, and hidden for good on request. Its Delegate opens the same
+         confirm sheet as any row of the list below. -->
+    <RecommendedDRepCard
+      v-if="recommended"
+      stacked
+      dismissible
+      class="mb-3"
+      :record="recommended"
+      @delegate="selectRecommended"
+      @open="openRecommendedRecord"
+      @hide="hideRecommended()"
+    />
+
     <!-- Quick Delegation -->
     <div class="quick-delegate mb-3">
       <v-select item-title="text"
@@ -181,6 +195,9 @@ import { useChainContext } from '../../composables/useChainContext';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 import { setPendingDRepDelegation, PendingDRep, PendingDRepDelegation } from '@/shared/utils/pendingDelegation';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
+import { delegateTargetOf, useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import type { DRepRecord } from '@/shared/utils/drepStats';
 import debounce from 'lodash/debounce';
 
 const { t } = useTranslation();
@@ -275,6 +292,20 @@ watch(search, () => {
 const selectDRep = (drep: PendingDRep) => {
   selectedDRep.value = drep;
   showDRepSheet.value = true;
+};
+
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
+
+/** The suggested DRep takes the list's own path: the confirm sheet, then the hand-off. */
+const selectRecommended = (record: DRepRecord) => {
+  const { id, name, image, hex, has_script, delegators, votes, voting_power } = delegateTargetOf(record);
+  selectDRep({ id, name, image, hex, has_script, delegators, votes, voting_power });
+};
+
+/** Its record is a dashboard page: the place to check it before delegating. */
+const openRecommendedRecord = (drepId: string) => {
+  if (!drepId) return;
+  void openFullDashboard(`#/governance/dreps/${drepId}`, true);
 };
 
 // The panel can't sign a certificate transaction (hardware, PassKey and Keystone
