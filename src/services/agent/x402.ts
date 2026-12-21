@@ -84,7 +84,10 @@ export function parseChallenge(raw: string | null, url: string, now: number): Ch
   if (typeof payTo !== 'string' || !keyAddress(payTo) || typeof amount !== 'string' || !/^[1-9]\d{0,7}$/.test(amount)
     || BigInt(amount) > MAX_PAYMENT || !Number.isSafeInteger(maxTimeoutSeconds) || Number(maxTimeoutSeconds) < 30
     || (extra != null && (!object(extra) || (extra['assetTransferMethod'] !== undefined && extra['assetTransferMethod'] !== 'default')
-      || Object.keys(extra).some(k => !['assetTransferMethod', 'confirmationPolicy'].includes(k))))) throw Error('UNSUPPORTED');
+      // The Cardano facilitator explicitly advertises self-funded fees. The
+      // wallet builds and charges its own fee, so accept only absent or false.
+      || (extra['areFeesSponsored'] !== undefined && extra['areFeesSponsored'] !== false)
+      || Object.keys(extra).some(k => !['assetTransferMethod', 'confirmationPolicy', 'areFeesSponsored'].includes(k))))) throw Error('UNSUPPORTED');
   const policy = object(extra) ? extra['confirmationPolicy'] : undefined;
   if (policy !== undefined) {
     const confirmations = object(policy) ? policy['l1Confirmations'] : undefined;

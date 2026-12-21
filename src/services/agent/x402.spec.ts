@@ -40,6 +40,15 @@ describe('x402 direct payments', () => {
     'rejects unsupported requirements %o', changes => expect(() => parseChallenge(challenge(changes), url, now)).toThrow(),
   );
 
+  it('accepts the direct payment metadata sent by the Cardano Preprod facilitator', () => {
+    const extra = { areFeesSponsored: false, confirmationPolicy: { l1Confirmations: 1 } };
+    expect(parseChallenge(challenge({ extra }), url, now).accepted).toEqual({ ...req, extra });
+  });
+
+  it.each([true, 'false', 0, null, {}])('refuses sponsored or malformed fee metadata %j', areFeesSponsored => {
+    expect(() => parseChallenge(challenge({ extra: { areFeesSponsored } }), url, now)).toThrow();
+  });
+
   it('binds the merchant, scheme and exact resource', () => {
     expect(() => parseChallenge(challenge(), url + '/other', now)).toThrow();
     expect(() => parseChallenge(encode({ x402Version: 2, resource: { url }, accepts: [req, req] }), url, now)).toThrow();
