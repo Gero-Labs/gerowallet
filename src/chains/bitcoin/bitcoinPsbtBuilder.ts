@@ -201,7 +201,7 @@ export function buildPsbt(
   // Set transaction version (2 = supports BIP68 relative timelocks)
   psbt.setVersion(2);
 
-  // Set locktime if specified
+  // Set locktime if specified (inputs are never final, so it binds: BIP-125 / 0xfffffffe)
   if (locktime > 0) {
     psbt.setLocktime(locktime);
   }
@@ -282,6 +282,7 @@ export function buildPsbt(
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
+ * @param locktime The transaction's locktime (anti-fee-sniping: antiFeeSniping.ts), 0 for none
  * @returns Unsigned transaction with PSBT
  */
 export function buildSimpleSendPsbt(
@@ -291,7 +292,8 @@ export function buildSimpleSendPsbt(
   changeAddress: string,
   feeRate: number,
   network: string,
-  account?: PsbtAccount
+  account?: PsbtAccount,
+  locktime = 0,
 ): BitcoinUnsignedTx {
   const outputs: IOutput[] = [
     {
@@ -312,6 +314,7 @@ export function buildSimpleSendPsbt(
     changeAddress,
     rbfEnabled: true, // Enable RBF by default
     account,
+    locktime,
   };
 
   return buildPsbt(params, network, options);

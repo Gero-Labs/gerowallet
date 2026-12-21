@@ -184,6 +184,22 @@ describe('PSBT derivation metadata (BIP174)', () => {
     expect(signerKeys(signed)).toEqual([pubkeyAt(1, 5).toString('hex')]);
   });
 
+  it('carries an anti-fee-sniping locktime into the signed transaction, with inputs that are not final', () => {
+    const utxo = { txHash: '22'.repeat(32), index: 1, address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 5), value: 40_000n, confirmed: true, derivationChain: 1, derivationIndex: 5 };
+    const unsigned = buildSimpleSendPsbt([utxo], deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 0, 9), 10_000n,
+      deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 6), 2, 'Testnet', { xpub, path: "m/84'/1'/0'" }, 123_456);
+    const psbt = bitcoin.Psbt.fromHex(unsigned.raw.hex);
+
+    expect(psbt.locktime).toBe(123_456);
+    expect(psbt.txInputs.every((input) => input.sequence === 0xfffffffd)).toBe(true);
+    const signed = signAndFinalizePsbt(unsigned.raw.hex, PHRASE, 'Testnet');
+    expect(bitcoin.Transaction.fromHex(signed.hex).locktime).toBe(123_456);
+  });
+
+  it('leaves the locktime at 0 when none is given', () => {
+    expect(bitcoin.Psbt.fromHex(send('deadbeef')).locktime).toBe(0);
+  });
+
   it('reads the master fingerprint as BIP32 defines it', () => {
     const root = deriveBitcoinRootKey('abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about');
 
