@@ -10256,6 +10256,7 @@ export default {
   'earn.hub.preview': 'Sample data',
   'earn.hub.external': 'Opens {site} in a new tab',
   'earn.hub.logoAlt': '{name} logo',
+  'earn.hub.comingSoon': 'Coming soon',
   'earn.hub.unavailable.network': 'Not available on this network',
   'earn.hub.unavailable.mainnetOnly': 'Cardano mainnet only',
   'earn.hub.realfi.kind': 'Stablecoin yield',

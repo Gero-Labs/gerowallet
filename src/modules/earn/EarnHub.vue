@@ -66,7 +66,7 @@
             <v-icon v-if="p.state.kind === 'external'" size="small" end aria-hidden="true">mdi-open-in-new</v-icon>
           </GButton>
           <p v-else class="t-body-sm earn-hub__muted earn-hub__status">
-            {{ p.state.kind === 'comingSoon' ? $t('common.comingSoon') : $t(`earn.hub.unavailable.${p.state.reason}`) }}
+            {{ p.state.kind === 'comingSoon' ? $t('earn.hub.comingSoon') : $t(`earn.hub.unavailable.${p.state.reason}`) }}
           </p>
         </div>
       </article>
@@ -147,6 +147,8 @@ function act(state: EarnProductState): void {
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--g-s-2);
+  /* One fixed height, the logo's: the chips never push the title down, so every card's title lines up. */
+  height: 48px;
   margin-bottom: var(--g-s-2);
 }
 /* A logo tile, a control-sized solid so every partner's mark reads on the same ground. */
@@ -170,11 +172,15 @@ function act(state: EarnProductState): void {
 }
 .earn-hub__chips {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   justify-content: flex-end;
   gap: var(--g-s-1);
 }
+/* On one row: a chip that does not fit is shortened with an ellipsis instead of wrapping. */
 .earn-hub__chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px var(--g-s-2);
   white-space: nowrap;
   border-radius: var(--g-r-pill);

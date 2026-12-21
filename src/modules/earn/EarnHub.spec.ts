@@ -57,7 +57,7 @@ describe('EarnHub', () => {
   it('shows Gero Drops as coming soon on mainnet while it is off, with no button', () => {
     const card = mountHub().find('[data-test="earn-hub-drops"]');
     expect(card.find('button').exists()).toBe(false);
-    expect(card.text()).toContain('common.comingSoon');
+    expect(card.text()).toContain('earn.hub.comingSoon');
   });
 
   it('opens RealFi inside Gero', async () => {
@@ -69,7 +69,7 @@ describe('EarnHub', () => {
   it('shows FluidTokens as coming soon with no button', () => {
     const card = mountHub().find('[data-test="earn-hub-fluid"]');
     expect(card.find('button').exists()).toBe(false);
-    expect(card.text()).toContain('common.comingSoon');
+    expect(card.text()).toContain('earn.hub.comingSoon');
   });
 
   it('opens DripDropz in a new tab with no opener', async () => {

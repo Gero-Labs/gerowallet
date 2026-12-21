@@ -10151,6 +10151,7 @@ export default {
   'earn.hub.preview': 'Beispieldaten',
   'earn.hub.external': 'Öffnet {site} in einem neuen Tab',
   'earn.hub.logoAlt': '{name}-Logo',
+  'earn.hub.comingSoon': 'Demnächst',
   'earn.hub.unavailable.network': 'In diesem Netzwerk nicht verfügbar',
   'earn.hub.unavailable.mainnetOnly': 'Nur im Cardano-Mainnet',
   'earn.hub.realfi.kind': 'Stablecoin-Rendite',

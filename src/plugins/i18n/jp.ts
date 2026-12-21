@@ -9907,6 +9907,7 @@ export default {
   "earn.hub.preview": "サンプルデータ",
   "earn.hub.external": "{site}を新しいタブで開きます",
   "earn.hub.logoAlt": "{name}のロゴ",
+  "earn.hub.comingSoon": "近日公開",
   "earn.hub.unavailable.network": "このネットワークでは利用できません",
   "earn.hub.unavailable.mainnetOnly": "Cardanoメインネットのみ",
   "earn.hub.realfi.kind": "ステーブルコイン利回り",
