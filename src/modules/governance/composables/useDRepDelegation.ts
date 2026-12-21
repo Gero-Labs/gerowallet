@@ -12,6 +12,7 @@ import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import snackbar from '@/plugins/snackbar';
+import { buildFailureText } from '@/shared/utils/txErrors';
 import { debugLog } from '@/utils/debug';
 
 /**
@@ -147,9 +148,8 @@ export function useDRepDelegation(): UseDRepDelegation {
       isDialogOpen.value = true;
     } catch (error) {
       console.error('Error building DRep delegation transaction:', error);
-      snackbar.setError(
-        t('errors.buildTransactionFailedReason', { reason: error instanceof Error ? error.message : t('errors.unknownError') }),
-      );
+      // In the wallet's own words where it has them (too little ADA, ...), never a bare builder error.
+      snackbar.setError(buildFailureText(error));
     } finally {
       building.value = null;
     }

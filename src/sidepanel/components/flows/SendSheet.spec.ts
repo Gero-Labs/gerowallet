@@ -345,6 +345,18 @@ describe('side-panel submission dismissal', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]]);
   });
 
+  it('words a refusal by the network for the user, never in the node\'s own text', async () => {
+    const { view } = await openSheet();
+    mocks.send.mockResolvedValueOnce({ data: { success: true } })
+      .mockResolvedValueOnce({ data: { witnesses: 'witness' } })
+      .mockResolvedValueOnce({ data: { error: 'Wallet could not send the tx. Ogmios rejected tx: The transaction is outside of its validity interval. '
+        + 'It was either submitted too early or too late. | data={"validityInterval":{"invalidAfter":205711209},"currentSlot":206315340}' } });
+    await view.signAndSubmit();
+    await flushPromises();
+    expect(view.passwordError).toBe('errors.txExpired');
+    expect(view.txSuccess).toBe(false);
+  });
+
   it.each([
     ['disconnected message port', { error: 'The message port closed before a response was received.' }],
     ['absent reply', undefined],
