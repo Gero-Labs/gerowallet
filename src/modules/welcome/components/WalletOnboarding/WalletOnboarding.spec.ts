@@ -61,24 +61,24 @@ afterEach(() => {
 });
 
 describe('Eternl preview entry points', () => {
-  it('returns a method-picker import to the methods', async () => {
-    const wrapper = render(null);
-    await wrapper.setProps({ allowEternlPreview: true });
-    wrapper.getComponent({ name: 'StepStart' }).vm.$emit('preview-eternl');
+  const direct = (onNetwork = network) => mount(WalletOnboarding, {
+    props: { network: onNetwork, addAccountTo: null, allowEternlPreview: true, startEternlPreview: true },
+    global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) } },
+  });
+
+  it('returns a direct import to the welcome screen', async () => {
+    const wrapper = direct();
     await flushPromises();
     wrapper.getComponent({ name: 'StepEternlPreview' }).vm.$emit('back');
     await flushPromises();
-    expect(wrapper.findComponent({ name: 'StepStart' }).exists()).toBe(true);
-    expect(wrapper.emitted('exit-eternl-preview')).toBeUndefined();
+    expect(wrapper.emitted('exit-eternl-preview')).toHaveLength(1);
   });
 
   it('keeps the preview out of Add Account and non-Cardano onboarding', async () => {
     const device = render();
     await device.setProps({ allowEternlPreview: true });
     expect(device.findComponent({ name: 'StepConnect' }).exists()).toBe(true);
-    const other = render(null, networks.resolveNetwork(Blockchain.BITCOIN, Network.MAINNET));
-    await other.setProps({ allowEternlPreview: true });
-    other.getComponent({ name: 'StepStart' }).vm.$emit('preview-eternl');
+    const other = direct(networks.resolveNetwork(Blockchain.BITCOIN, Network.MAINNET));
     await flushPromises();
     expect(other.findComponent({ name: 'StepEternlPreview' }).exists()).toBe(false);
     expect(other.findComponent({ name: 'StepStart' }).exists()).toBe(true);
