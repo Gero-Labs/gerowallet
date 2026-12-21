@@ -1,21 +1,31 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
 
 const wallet = { network: 'Mainnet', chain: 'Cardano', stakeAddress: 'stake1test' };
-const drops = vi.hoisted(() => ({ on: false, getDropBalances: vi.fn() }));
+// `on` is backed by a Vue ref (made in the earnAvailability mock), so flipping it is seen as the real flag store's change.
+const drops = vi.hoisted(() => ({
+  getDropBalances: vi.fn(),
+  flag: null as { value: boolean } | null,
+  get on(): boolean { return this.flag?.value ?? false; },
+  set on(value: boolean) { if (this.flag) this.flag.value = value; },
+}));
 vi.mock('@/api/drops-api', () => ({ getDropBalances: drops.getDropBalances }));
 vi.mock('@/stores/walletStore', () => ({
   walletStore: { get loggedWallet() { return wallet; } },
   default: { state: { get loggedWallet() { return wallet; } } },
 }));
-vi.mock('./earnAvailability', () => ({
-  realFiAvailable: () => true,
-  fluidLendingAvailable: () => false,
-  dripDropzAvailable: () => false,
-  geroDropsAvailable: () => drops.on,
-}));
+vi.mock('./earnAvailability', async () => {
+  const { ref } = await vi.importActual<typeof import('vue')>('vue');
+  drops.flag = ref(false);
+  return {
+    realFiAvailable: () => true,
+    fluidLendingAvailable: () => false,
+    dripDropzAvailable: () => false,
+    geroDropsAvailable: () => drops.on,
+  };
+});
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 
 import EarnHubSfc from './EarnHub.vue';
@@ -38,6 +48,9 @@ function mountHub() {
 }
 
 describe('EarnHub', () => {
+  // Each test's hub goes away before the next flips the flag, so only the current one reacts.
+  enableAutoUnmount(afterEach);
+
   afterEach(() => {
     vi.restoreAllMocks();
     drops.on = false;
@@ -123,6 +136,17 @@ describe('EarnHub', () => {
       await flushPromises();
       expect(hub.find('[data-test="earn-hub-drops-status"]').text()).toBe('earn.drops.empty');
       expect(hub.find('[data-test="earn-hub-open-drops"]').text()).toContain('earn.hub.open');
+    });
+
+    it('reads the balance when the flag arrives after the hub is shown', async () => {
+      drops.getDropBalances.mockResolvedValue({ projects: [project(1_000_000n)], claimFeeLovelace: 1_000_000 });
+      const hub = mountHub();
+      await flushPromises();
+      expect(drops.getDropBalances).not.toHaveBeenCalled();
+      drops.on = true;
+      await flushPromises();
+      expect(drops.getDropBalances).toHaveBeenCalledTimes(1);
+      expect(hub.find('[data-test="earn-hub-drops-status"]').text()).toContain('earn.hub.drops.ready');
     });
 
     it('says the balance could not be read when the request fails, and keeps the button', async () => {

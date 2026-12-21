@@ -42,12 +42,13 @@ export function useDropsClaimable() {
     const value = walletStore.loggedWallet?.network;
     return typeof value === 'string' ? value : '';
   });
+  // Also follows the flag, which may arrive after the card is shown (flags read their fallback until then).
+  const available = computed(() => geroDropsAvailable(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network));
 
   async function load(): Promise<void> {
-    const wallet = walletStore.loggedWallet;
     const mine = ++request;
     balances.value = null;
-    if (!geroDropsAvailable(wallet?.chain, wallet?.network) || !stakeAddress.value || !network.value) {
+    if (!available.value || !stakeAddress.value || !network.value) {
       status.value = 'off';
       return;
     }
@@ -68,7 +69,7 @@ export function useDropsClaimable() {
 
   onMounted(() => { void load(); });
   // The network too, so the read never depends on stake addresses being network-specific.
-  watch([stakeAddress, network], () => { void load(); });
+  watch([available, stakeAddress, network], () => { void load(); });
 
   return { status, rows };
 }
