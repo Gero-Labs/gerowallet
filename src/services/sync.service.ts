@@ -912,8 +912,13 @@ export class SyncService {
         .anyOf(this.stakeAccountExpectations.ids())
         .toArray();
       const confirmed = new Set(rows.filter(row => row?.id && !row.pending).map(row => row!.id as string));
-      if (!this.stakeAccountExpectations.onPush(confirmed, Date.now())) return;
+      const due = this.stakeAccountExpectations.onPush(confirmed, Date.now());
+      if (due.length === 0) return;
+      // A read already in flight may have started before the block was indexed: let it
+      // finish, then read again, rather than join it.
+      await this.stakeAccountRefreshInFlight?.catch(() => undefined);
       await this.refreshStakeAccountInfo();
+      this.stakeAccountExpectations.refreshed(due);
     } catch (error) {
       debugLog('Could not refresh the stake account after a certificate:', error);
     }

@@ -299,6 +299,8 @@ describe('stake account after a certificate transaction', () => {
       expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
       expect(wallet.setAccountInfo).toHaveBeenLastCalledWith(expect.objectContaining({ drep_id: 'drep1new' }));
 
+      // A read that fails (provider still lagging) is not counted: the next one still runs.
+      api.getAccountInfo.mockRejectedValueOnce(new Error('offline'));
       vi.advanceTimersByTime(20_000);
       await push();
       await flushRefresh();
@@ -307,7 +309,12 @@ describe('stake account after a certificate transaction', () => {
       vi.advanceTimersByTime(20_000);
       await push();
       await flushRefresh();
-      expect(api.getAccountInfo).toHaveBeenCalledTimes(3); // done with tx1
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(4);
+
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(4); // done with tx1
     } finally {
       vi.useRealTimers();
     }
