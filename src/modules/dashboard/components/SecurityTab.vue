@@ -548,6 +548,7 @@ function openImportWallets() {
   markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
   emit('import-wallets');
 }
+defineExpose({ openBackup: handleBackupExportClick });
 const WalletBackupDialog = defineAsyncComponent(() => import('@/modules/dashboard/dialogs/WalletBackupDialog.vue'));
 const exportOpen = ref(false);
 const loadingBackup = ref(false);
