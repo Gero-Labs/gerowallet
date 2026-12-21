@@ -17,17 +17,18 @@
       <div class="px-4 py-2">
         <div class="caption grey--text mb-1">{{ $t('walletConnect.requestedChains') }}</div>
         <v-chip
-          v-for="chain in requestedChainNames"
-          :key="chain"
+          v-for="chain in assessment.chains"
+          :key="chain.id"
           size="small"
           variant="outlined"
-          color="primary"
+          :color="chain.active ? 'primary' : chain.required ? 'error' : undefined"
           class="mr-1 mb-1"
+          :data-test="`wc-chain-${chain.id}`"
         >
-          {{ chain }}
+          {{ chain.active ? chain.label : $t('walletConnect.chainNotConnected', { chain: chain.label }) }}
         </v-chip>
-        <div v-if="hasUnsupportedChains" class="caption error--text mt-1">
-          {{ $t('walletConnect.unsupportedChain') }}
+        <div v-if="blockMessage" class="caption error--text mt-1" data-test="wc-block-reason">
+          {{ $t(blockMessage.key, blockMessage.params) }}
         </div>
       </div>
 
@@ -51,7 +52,7 @@
           </v-btn>
         </v-col>
         <v-col cols="6">
-          <v-btn block class="geroButton" :disabled="!consent || hasUnsupportedChains" @click="approve" :loading="loading">
+          <v-btn block class="geroButton" :disabled="!consent || !assessment.canApprove" @click="approve" :loading="loading">
             {{ $t('walletConnect.approve') }}
           </v-btn>
         </v-col>
@@ -62,10 +63,11 @@
 
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, toRefs } from 'vue';
 import PopupHeader from '@/popup/modules/components/PopupHeader.vue';
 import { Messaging } from '@/chrome/messaging';
-import { resolveGeroChain } from '@/services/walletConnect/chainUtils';
+import { assessProposal, proposalBlockMessage, type ProposalNamespaces } from '@/services/walletConnect/proposalChains';
+import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
@@ -77,35 +79,20 @@ const controller = ref<ReturnType<typeof Messaging.createInternalController> | n
 interface SessionProposal {
   id: number;
   proposer?: { metadata?: { name?: string; url?: string; icons?: string[] } };
-  requiredNamespaces?: Record<string, { chains?: string[] }>;
-  optionalNamespaces?: Record<string, { chains?: string[] }>;
+  requiredNamespaces?: ProposalNamespaces;
+  optionalNamespaces?: ProposalNamespaces;
 }
 const proposalData = ref<SessionProposal | null>(null);
+const { loggedWallet } = toRefs(walletStore);
 
 const peerName = computed(() => proposalData.value?.proposer?.metadata?.name || 'Unknown dApp');
 const peerUrl = computed(() => proposalData.value?.proposer?.metadata?.url || '');
 const peerIcon = computed(() => proposalData.value?.proposer?.metadata?.icons?.[0] || '');
 
-const requestedChains = computed(() => {
-  if (!proposalData.value) return [];
-  const chains: string[] = [];
-  const ns = { ...proposalData.value.requiredNamespaces, ...proposalData.value.optionalNamespaces };
-  for (const namespace of Object.values(ns)) {
-    if (namespace.chains) chains.push(...namespace.chains);
-  }
-  return [...new Set(chains)];
-});
-
-const requestedChainNames = computed(() => {
-  return requestedChains.value.map(c => {
-    const info = resolveGeroChain(c);
-    return info ? `${info.chain} ${info.network}` : c;
-  });
-});
-
-const hasUnsupportedChains = computed(() => {
-  return requestedChains.value.some(c => !resolveGeroChain(c));
-});
+// One rule for every surface and the worker (proposalChains.ts): required chains must
+// be the active wallet's, and one requested chain must be. Other chains show as not connected.
+const assessment = computed(() => assessProposal(proposalData.value, loggedWallet.value));
+const blockMessage = computed(() => (proposalData.value ? proposalBlockMessage(assessment.value) : null));
 
 const reject = async () => {
   try {

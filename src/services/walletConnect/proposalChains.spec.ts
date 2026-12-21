@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { assessProposal, proposalBlockMessage, type ProposalLike } from './proposalChains';
+import { BITCOIN_MAINNET, CARDANO_MAINNET, CARDANO_PREPROD } from './chainUtils';
+
+const EIP155 = 'eip155:1';
+const MAINNET = { chain: 'Cardano', network: 'Mainnet' };
+const PREPROD = { chain: 'Cardano', network: 'Preprod' };
+const ns = (...chains: string[]) => ({ chains, methods: [], events: [] });
+
+describe('assessProposal: the approval table', () => {
+  it.each<[string, ProposalLike, { chain: string; network: string }, boolean, string | null]>([
+    ['optional eip155 + cip34 mainnet', { optionalNamespaces: { eip155: ns(EIP155), cip34: ns(CARDANO_MAINNET) } }, MAINNET, true, null],
+    ['required eip155, optional cip34', { requiredNamespaces: { eip155: ns(EIP155) }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET, false, 'REQUIRED_UNSUPPORTED'],
+    ['optional eip155 only', { optionalNamespaces: { eip155: ns(EIP155) } }, MAINNET, false, 'NO_MATCHING_CHAIN'],
+    ['optional cip34 mainnet on a preprod wallet', { optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, PREPROD, false, 'NO_MATCHING_CHAIN'],
+    ['required cip34 mainnet, optional cip34 preprod', { requiredNamespaces: { cip34: ns(CARDANO_MAINNET) }, optionalNamespaces: { cip34: ns(CARDANO_PREPROD) } }, MAINNET, true, null],
+    ['no chains at all', { requiredNamespaces: {}, optionalNamespaces: {} }, MAINNET, false, 'NO_CHAINS'],
+  ])('%s', (_name, proposal, wallet, canApprove, reason) => {
+    const result = assessProposal(proposal, wallet);
+    expect(result.canApprove).toBe(canApprove);
+    expect(result.reason).toBe(reason);
+  });
+
+  it('refuses a proposal with no chains for any wallet, and with no wallet', () => {
+    expect(assessProposal({}, PREPROD).reason).toBe('NO_CHAINS');
+    expect(assessProposal({}, { chain: 'Bitcoin', network: 'Mainnet' }).reason).toBe('NO_CHAINS');
+    expect(assessProposal({}, null).reason).toBe('NO_CHAINS');
+  });
+});
+
+describe('assessProposal: details', () => {
+  it('reads chains given as the namespace key', () => {
+    const result = assessProposal({ optionalNamespaces: { [EIP155]: { methods: [] }, [CARDANO_MAINNET]: { methods: [] } } }, MAINNET);
+    expect(result.canApprove).toBe(true);
+    expect(result.chains.map(c => c.id)).toEqual([EIP155, CARDANO_MAINNET]);
+  });
+
+  it('enforces a required chain given as the namespace key', () => {
+    const result = assessProposal({ requiredNamespaces: { [EIP155]: {} }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET);
+    expect(result.reason).toBe('REQUIRED_UNSUPPORTED');
+  });
+
+  it('never lets an optional entry hide a required one under the same key', () => {
+    // The old spread merge kept only the optional cip34 entry: preprod, not mainnet.
+    const result = assessProposal({ requiredNamespaces: { cip34: ns(CARDANO_MAINNET) }, optionalNamespaces: { cip34: ns(CARDANO_PREPROD) } }, PREPROD);
+    expect(result.canApprove).toBe(false);
+    expect(result.reason).toBe('REQUIRED_OTHER_CHAIN');
+    expect(result.chains).toEqual([
+      expect.objectContaining({ id: CARDANO_MAINNET, required: true, supported: true, active: false }),
+      expect.objectContaining({ id: CARDANO_PREPROD, required: false, supported: true, active: true }),
+    ]);
+  });
+
+  it('counts a chain both required and optional as required', () => {
+    const result = assessProposal({ requiredNamespaces: { cip34: ns(CARDANO_MAINNET) }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET);
+    expect(result.chains).toEqual([expect.objectContaining({ id: CARDANO_MAINNET, required: true })]);
+    expect(result.canApprove).toBe(true);
+  });
+
+  it('refuses a required chain Gero supports but the active wallet does not serve', () => {
+    const result = assessProposal({ requiredNamespaces: { bip122: ns(BITCOIN_MAINNET) }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET);
+    expect(result.reason).toBe('REQUIRED_OTHER_CHAIN');
+  });
+
+  it('accepts a proposal whose required chains the SDK moved into optional (sign-client >= 2.21)', () => {
+    const result = assessProposal({ requiredNamespaces: {}, optionalNamespaces: { eip155: ns(EIP155), cip34: ns(CARDANO_MAINNET, CARDANO_PREPROD) } }, PREPROD);
+    expect(result.canApprove).toBe(true);
+    expect(result.activeChain).toBe(CARDANO_PREPROD);
+  });
+
+  it('treats a required namespace that names no chain as an unsupported requirement', () => {
+    const result = assessProposal({ requiredNamespaces: { eip155: { methods: ['eth_sign'] } }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET);
+    expect(result.reason).toBe('REQUIRED_UNSUPPORTED');
+    expect(result.chains[0]).toMatchObject({ id: 'eip155', required: true, supported: false });
+  });
+
+  it('refuses when no wallet, or a wallet on a chain WalletConnect cannot serve, is active', () => {
+    const proposal = { optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } };
+    expect(assessProposal(proposal, null).reason).toBe('NO_WALLET');
+    expect(assessProposal(proposal, { chain: 'Midnight', network: 'Mainnet' }).reason).toBe('NO_WALLET');
+  });
+
+  it('marks each chain for display: supported, active and its Gero name', () => {
+    const result = assessProposal({ optionalNamespaces: { eip155: ns(EIP155), cip34: ns(CARDANO_MAINNET, CARDANO_PREPROD) } }, MAINNET);
+    expect(result.chains).toEqual([
+      { id: EIP155, required: false, supported: false, active: false, label: EIP155 },
+      { id: CARDANO_MAINNET, required: false, supported: true, active: true, label: 'Cardano Mainnet' },
+      { id: CARDANO_PREPROD, required: false, supported: true, active: false, label: 'Cardano Preprod' },
+    ]);
+  });
+
+  it('ignores malformed entries instead of throwing', () => {
+    const proposal = { optionalNamespaces: { cip34: { chains: [CARDANO_MAINNET, 7, null] }, junk: null } } as unknown as ProposalLike;
+    expect(assessProposal(proposal, MAINNET).canApprove).toBe(true);
+    expect(assessProposal(null, MAINNET).reason).toBe('NO_CHAINS');
+  });
+});
+
+describe('proposalBlockMessage', () => {
+  it('is null when Approve is on', () => {
+    expect(proposalBlockMessage(assessProposal({ optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET))).toBeNull();
+  });
+
+  it('names the required chains Gero does not support', () => {
+    const result = assessProposal({ requiredNamespaces: { eip155: ns(EIP155, 'eip155:137') }, optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, MAINNET);
+    expect(proposalBlockMessage(result)).toEqual({ key: 'walletConnect.block.requiredUnsupported', params: { chains: 'eip155:1, eip155:137' } });
+  });
+
+  it('names the required network the wallet is not on', () => {
+    const result = assessProposal({ requiredNamespaces: { cip34: ns(CARDANO_MAINNET) } }, PREPROD);
+    expect(proposalBlockMessage(result)).toEqual({ key: 'walletConnect.block.requiredOtherChain', params: { chains: 'Cardano Mainnet' } });
+  });
+
+  it('names the active wallet\'s network when the dApp does not offer it', () => {
+    const result = assessProposal({ optionalNamespaces: { eip155: ns(EIP155) } }, MAINNET);
+    expect(proposalBlockMessage(result)).toEqual({ key: 'walletConnect.block.noMatchingChain', params: { chain: 'Cardano Mainnet' } });
+  });
+
+  it('has a message for no chains and no wallet', () => {
+    expect(proposalBlockMessage(assessProposal({}, MAINNET))?.key).toBe('walletConnect.block.noChains');
+    expect(proposalBlockMessage(assessProposal({ optionalNamespaces: { cip34: ns(CARDANO_MAINNET) } }, null))?.key).toBe('walletConnect.block.noWallet');
+  });
+});

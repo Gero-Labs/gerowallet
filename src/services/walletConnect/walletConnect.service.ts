@@ -11,6 +11,7 @@ import {
 } from './chainUtils';
 import type { WCSession } from './types';
 import { WC_ERROR, WcError, classifyPairFailure, type WcErrorCode } from './wcErrors';
+import { assessProposal } from './proposalChains';
 
 // Derived from WalletKit's own signatures rather than imported from
 // @walletconnect/types, which is only a transitive dependency here. The package
@@ -146,6 +147,16 @@ class WalletConnectService {
 
     const caip2 = resolveCAIP2Chain(chain, network);
     if (!caip2) throw new Error(`Unsupported chain: ${chain} ${network}`);
+
+    // The same rule the approval screens apply (proposalChains.ts), held here too so
+    // that no caller can approve a proposal whose required chains this wallet does
+    // not serve, or one that names none of its chain at all.
+    // Typed as a record by id, but WalletKit returns signClient.proposal.getAll(), an
+    // array: look the proposal up by its id, which works for either shape.
+    const proposal = Object.values(this.walletKit.getPendingSessionProposals()).find(p => p.id === id);
+    if (!proposal) throw new Error('Unknown session proposal');
+    const verdict = assessProposal(proposal, { chain, network });
+    if (!verdict.canApprove) throw new Error(`Session proposal cannot be approved: ${verdict.reason}`);
 
     const namespaces: Record<string, WCNamespace> = {};
 

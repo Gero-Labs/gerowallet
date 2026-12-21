@@ -67,3 +67,52 @@ describe('walletConnectService pairing errors', () => {
     expect(logged()).not.toContain('project-id-4242');
   });
 });
+
+describe('walletConnectService.approveSession', () => {
+  const MAINNET = 'cip34:1-764824073';
+  const ADDR = 'addr1qexample';
+
+  // WalletKit types getPendingSessionProposals() as a record by id, but at runtime it
+  // returns signClient.proposal.getAll(): an array of proposals that each carry an id.
+  async function serviceWith(proposals: unknown[]) {
+    vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
+    const approve = vi.fn().mockResolvedValue({ topic: 't' });
+    init.mockResolvedValue({ on: vi.fn(), getActiveSessions: () => ({}), getPendingSessionProposals: () => proposals, approveSession: approve });
+    const service = await freshService();
+    await service.initialize();
+    return { service, approve };
+  }
+
+  beforeEach(() => {
+    init.mockReset();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('approves only the active chain when the proposal allows it', async () => {
+    const { service, approve } = await serviceWith([{ id: 7, optionalNamespaces: { eip155: { chains: ['eip155:1'] }, cip34: { chains: [MAINNET] } } }]);
+    await service.approveSession(7, { cardano: [ADDR] }, 'Cardano', 'Mainnet');
+    expect(approve).toHaveBeenCalledWith({ id: 7, namespaces: { cip34: expect.objectContaining({ chains: [MAINNET], accounts: [`${MAINNET}:${ADDR}`] }) } });
+  });
+
+  it('refuses a proposal that requires a chain this wallet does not serve', async () => {
+    const { service, approve } = await serviceWith([{ id: 7, requiredNamespaces: { eip155: { chains: ['eip155:1'] } }, optionalNamespaces: { cip34: { chains: [MAINNET] } } }]);
+    await expect(service.approveSession(7, { cardano: [ADDR] }, 'Cardano', 'Mainnet')).rejects.toThrow('REQUIRED_UNSUPPORTED');
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a proposal that does not name the wallet\'s network', async () => {
+    const { service, approve } = await serviceWith([{ id: 7, optionalNamespaces: { cip34: { chains: [MAINNET] } } }]);
+    await expect(service.approveSession(7, { cardano: ['addr_test1x'] }, 'Cardano', 'Preprod')).rejects.toThrow('NO_MATCHING_CHAIN');
+    expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a proposal id it does not hold', async () => {
+    const { service, approve } = await serviceWith([{ id: 8, optionalNamespaces: { cip34: { chains: [MAINNET] } } }]);
+    await expect(service.approveSession(7, { cardano: [ADDR] }, 'Cardano', 'Mainnet')).rejects.toThrow('Unknown session proposal');
+    expect(approve).not.toHaveBeenCalled();
+  });
+});

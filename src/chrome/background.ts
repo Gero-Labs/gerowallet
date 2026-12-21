@@ -52,6 +52,7 @@ import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpc
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
 import { WC_ERROR, wcErrorCode } from '@/services/walletConnect/wcErrors';
+import { assessProposal } from '@/services/walletConnect/proposalChains';
 import { embeddingSite, promptSite } from '@/chrome/originBinding';
 import { answerBalanceUnsealedTransaction } from '@/chrome/midnightBalanceUnsealed';
 import { replyOnce } from '@/chrome/connectorReply';
@@ -6375,6 +6376,15 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         const loggedWallet = WalletStore.state.loggedWallet;
         if (!loggedWallet) {
           await wcService.rejectSession(proposalData.id, 'No wallet logged in');
+          return;
+        }
+        // Checked again against the wallet active NOW (it can change while the prompt
+        // is open), not only by the prompt: every required chain must be this
+        // wallet's, and one requested chain must be (proposalChains.ts).
+        const verdict = assessProposal(proposalData, loggedWallet);
+        if (!verdict.canApprove) {
+          console.log('🔗 WC proposal refused:', verdict.reason);
+          await wcService.rejectSession(proposalData.id, `Unsupported chains (${verdict.reason})`);
           return;
         }
 

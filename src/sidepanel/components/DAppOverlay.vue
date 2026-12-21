@@ -1295,13 +1295,15 @@
         <div class="permissions-section mb-3">
           <p class="white--text text-body-2 font-weight-medium mb-2">{{ $t('walletConnect.requestedChains') }}</p>
           <v-chip
-            v-for="chain in wcRequestedChainNames"
-            :key="chain"
-            size="small" variant="outlined" :color="primaryColor"
+            v-for="chain in wcAssessment.chains"
+            :key="chain.id"
+            size="small" variant="outlined"
+            :color="chain.active ? primaryColor : chain.required ? 'error' : undefined"
             class="mr-1 mb-1"
-          >{{ chain }}</v-chip>
-          <div v-if="wcHasUnsupportedChains" class="decode-error text-caption mt-1">
-            {{ $t('walletConnect.unsupportedChain') }}
+            :data-test="`wc-chain-${chain.id}`"
+          >{{ chain.active ? chain.label : $t('walletConnect.chainNotConnected', { chain: chain.label }) }}</v-chip>
+          <div v-if="wcBlockMessage" class="decode-error text-caption mt-1" data-test="wc-block-reason">
+            {{ $t(wcBlockMessage.key, wcBlockMessage.params) }}
           </div>
           <div class="permission-row mt-2">
             <v-icon size="14" class="permission-check">mdi-check</v-icon>
@@ -1311,11 +1313,12 @@
 
         <div class="action-buttons">
           <v-btn variant="outlined" rounded @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
-          <!-- The consent gate is gone, the CAPABILITY gate stays: an unsupported
-               chain means we genuinely cannot honour the session. -->
+          <!-- The consent gate is gone, the CAPABILITY gate stays: required chains
+               the active wallet does not serve, or no chain of its own, mean we
+               genuinely cannot honour the session (proposalChains.ts). -->
           <v-btn
             class="geroButton" rounded variant="flat"
-            :disabled="wcHasUnsupportedChains"
+            :disabled="!wcAssessment.canApprove"
             @click="approveWcSession"
           >{{ $t('walletConnect.approve') }}</v-btn>
         </div>
@@ -1532,7 +1535,7 @@ import { midnightStore } from '@/stores/midnightStore';
 import { hasMidnightProvingConsent } from '@/chains/midnight/midnightProvingConsent';
 import { walletProverFor, type WalletProver } from '@/chains/midnight/midnightProvingTarget';
 import ShieldedProvingConsentDialog from '@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue';
-import { resolveGeroChain } from '@/services/walletConnect/chainUtils';
+import { assessProposal, proposalBlockMessage, type ProposalNamespaces } from '@/services/walletConnect/proposalChains';
 
 interface BackgroundResponse<T> { data: T }
 interface SignTxResponse { success: boolean; error?: string; signatures?: Array<[string, string]> }
@@ -4390,8 +4393,8 @@ function openProofServerSettings() {
 interface WcSessionProposalPayload {
   id: number;
   proposer?: { metadata?: { name?: string; url?: string; icons?: string[] } };
-  requiredNamespaces?: Record<string, { chains?: string[] }>;
-  optionalNamespaces?: Record<string, { chains?: string[] }>;
+  requiredNamespaces?: ProposalNamespaces;
+  optionalNamespaces?: ProposalNamespaces;
 }
 const wcProposal = computed(() =>
   currentRequest.value?.method === 'wcSessionProposal'
@@ -4400,25 +4403,12 @@ const wcProposal = computed(() =>
 );
 const wcPeerName = computed(() => wcProposal.value?.proposer?.metadata?.name || 'Unknown dApp');
 const wcPeerUrl = computed(() => wcProposal.value?.proposer?.metadata?.url || '');
-const wcRequestedChains = computed(() => {
-  if (!wcProposal.value) return [];
-  const chains: string[] = [];
-  const ns = { ...wcProposal.value.requiredNamespaces, ...wcProposal.value.optionalNamespaces };
-  for (const namespace of Object.values(ns)) {
-    if (namespace?.chains) chains.push(...namespace.chains);
-  }
-  return [...new Set(chains)];
-});
-const wcRequestedChainNames = computed(() =>
-  wcRequestedChains.value.map((c) => {
-    const info = resolveGeroChain(c);
-    return info ? `${info.chain} ${info.network}` : c;
-  })
-);
-const wcHasUnsupportedChains = computed(() => wcRequestedChains.value.some((c) => !resolveGeroChain(c)));
+// Same rule as the popup and the worker (proposalChains.ts).
+const wcAssessment = computed(() => assessProposal(wcProposal.value, loggedWallet.value));
+const wcBlockMessage = computed(() => (wcProposal.value ? proposalBlockMessage(wcAssessment.value) : null));
 
 function approveWcSession() {
-  if (!wcProposal.value) return;
+  if (!wcProposal.value || !wcAssessment.value.canApprove) return;
   approve({ approved: true, proposalId: wcProposal.value.id });
 }
 </script>
