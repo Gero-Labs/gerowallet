@@ -200,7 +200,7 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning'];
+  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning', '/sign-message'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
     '/swap', '/cashback', '/media-player', '/pool-operator',
@@ -235,7 +235,7 @@ describe('chain isolation', () => {
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',
     ]);
     expect(offeredPages(bitcoinMainnet)).toEqual([
-      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/blog',
+      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/sign-message', '/blog',
       '/copilot-feed', '/nexus',
     ]);
   });

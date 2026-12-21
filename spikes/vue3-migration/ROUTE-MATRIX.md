@@ -19,14 +19,14 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 
 ## Summary
 
-- 59 routes: 50 options, 9 sidepanel.
-- By owner: V04 7, V08 11, V09 8, V10 4, V11 29.
-- 52 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 39 of the 52 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 60 routes: 51 options, 9 sidepanel.
+- By owner: V04 7, V08 11, V09 8, V10 4, V11 30.
+- 53 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 40 of the 53 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
 - 13 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
-- 38 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
+- 39 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
 
 ## Options page
 
@@ -81,6 +81,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/thorchain` | `thorchain` | V10 | auth, `isBitcoinEnabled`, network | unit: `modules/thorchain/ThorchainSwap.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | Quote a BTC to ADA swap on mainnet (no submit). |
 | `/mempool` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Mempool Explorer page was removed: redirect to the dashboard (/)._ | - |
 | `/lightning` | `lightning` | V09 | auth, `isBitcoinEnabled`, network | - | Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment). |
+| `/sign-message` | `bitcoinMessage` | V11 | auth, `isBitcoinEnabled`, network | unit: `modules/bitcoin-message/BitcoinMessage.spec.ts`<br>unit: `chains/bitcoin/bitcoinMessage.spec.ts` | Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note. |
 | `/:pathMatch(.*)*` | `other` | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/navigation-dao-retired.spec.ts`<br>_Catch-all: unknown paths land on the dashboard._ | - |
 
 ## Side panel
