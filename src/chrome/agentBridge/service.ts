@@ -25,6 +25,7 @@ import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { AgentSettingsError, createAgentSettings } from './settings';
+import { createResearch } from './research';
 
 const SWITCH_KEY = 'agentAccess:enabled';
 
@@ -196,7 +197,18 @@ watch(() => walletStore.isLocked, (locked) => {
   if (locked === false) void assistantLock.forget().catch(() => undefined);
 }, { flush: 'sync' });
 
+const research = createResearch(async id => {
+  if (!(await enabled())) throw new AgentSettingsError('NOT_AVAILABLE');
+  const wallet = loggedWallet();
+  if (!wallet || wallet.isLocked || id !== wallet.id || unservedReason(wallet)) throw new AgentSettingsError('WRONG_WALLET');
+});
+watch([
+  () => walletStore.loggedWallet?.id, () => walletStore.loggedWallet?.accountIndex,
+  () => walletStore.loggedWallet?.network, () => walletStore.isLocked,
+], () => research.clear(), { flush: 'sync' });
+
 const bridge = createAgentBridge({
+  research: research.read,
   pairings, activity, now, random, enabled, wallet: loggedWallet,
   lock: lockForAssistant,
   openUnlock,
@@ -242,13 +254,20 @@ const settings = createAgentSettings({
   bridge,
   flagOn,
   switchOn,
-  setSwitch: (on) => setPrivate(SWITCH_KEY, on),
+  research: research.owner,
+  setSwitch: (on) => {
+    if (!on) research.clear();
+    return setPrivate(SWITCH_KEY, on);
+  },
   unlockedWallet: () => {
     const wallet = loggedWallet();
     return wallet && !wallet.isLocked ? { id: wallet.id, unserved: unservedReason(wallet) } : null;
   },
   linkStates: links.states,
-  refresh: links.refresh,
+  refresh: async () => {
+    if (!(await enabled())) research.clear();
+    await links.refresh();
+  },
   restart: links.restart,
 });
 

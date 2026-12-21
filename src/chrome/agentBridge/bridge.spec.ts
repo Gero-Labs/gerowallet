@@ -421,6 +421,7 @@ describe('agent bridge', () => {
   it('keeps no secret and no key outside the pairing record', async () => {
     const views = await pairings.list();
     expect(JSON.stringify(views)).not.toContain('keyHex');
-    expect(AGENT_METHODS).toEqual(['wallet_status', 'lock_wallet', 'request_unlock', 'get_balance', 'list_tokens', 'list_transactions', 'get_receive_address', 'get_staking']);
+    expect(AGENT_METHODS).toEqual(['wallet_status', 'lock_wallet', 'request_unlock', 'get_balance', 'list_tokens', 'list_transactions',
+      'get_receive_address', 'get_staking', 'find_market_assets', 'compare_swap_quotes', 'get_x402_status']);
   });
 });

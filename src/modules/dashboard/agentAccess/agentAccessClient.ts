@@ -3,6 +3,8 @@
  * `src/chrome/agentBridge/settings.ts`). The pairing code arrives once, in `pair()`'s answer.
  */
 import { Messaging } from '@/chrome/messaging';
+import type { Comparison, MarketAsset, MarketReport } from '@/chrome/agentBridge/market';
+import type { Checkout } from '@/services/agent/x402';
 import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import type { LinkState } from '@/chrome/agentBridge/link';
@@ -39,6 +41,11 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     return answer.result as T;
   }
   return {
+    assets: (walletId: number) => call<MarketAsset[]>('AGENT_RESEARCH', { walletId, action: 'assets' }),
+    compare: (walletId: number, pair: Comparison) => call<MarketReport>('AGENT_RESEARCH', { walletId, action: 'compare', pair }),
+    checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge',
+      fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string } = {}) =>
+      call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
     status: () => call<AgentAccessStatus>('AGENT_STATUS'),
     setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),
     pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),

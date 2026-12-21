@@ -24,6 +24,9 @@ const icons: Record<string, string> = {
   wallet_status: 'information-outline',
   request_unlock: 'lock-open-outline',
   lock_wallet: 'lock-outline',
+  find_market_assets: 'magnify',
+  compare_swap_quotes: 'chart-line',
+  get_x402_status: 'receipt-text-outline',
 };
 const category = { success: 'var(--g-success)', blocked: 'var(--g-warning)', error: 'var(--g-error)' };
 </script>

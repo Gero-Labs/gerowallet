@@ -22,6 +22,18 @@ async function paired(pairings: ReturnType<typeof createPairingStore>): Promise<
 }
 
 describe('pairing store writes', () => {
+  it('requires separate opt-ins for both new and existing pairings', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ trading: false, x402: false });
+    const row = [...kv.data.values()][0] as { scopes: Record<string, boolean> };
+    delete row.scopes['trading'];
+    delete row.scopes['x402'];
+    expect((await pairings.list())[0].scopes).toMatchObject({ trading: false, x402: false });
+    await pairings.setScopes(id, { trading: true }, freely);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ trading: true, x402: false });
+  });
+
   it('keeps a pairing removed when a usage time is written at the same moment', async () => {
     for (const order of ['use first', 'remove first'] as const) {
       const { pairings, kv } = setup();

@@ -22,11 +22,13 @@ export interface AgentScopes {
   address: boolean;
   staking: boolean;
   unlock: boolean;
+  trading: boolean;
+  x402: boolean;
 }
 
-export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'] as const;
+export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock', 'trading', 'x402'] as const;
 /** Scopes added after the first records were written: a record without one reads it as off. */
-const LATER_SCOPE_KEYS: readonly string[] = ['unlock'];
+const LATER_SCOPE_KEYS: readonly string[] = ['unlock', 'trading', 'x402'];
 export type AgentScope = (typeof AGENT_SCOPE_KEYS)[number];
 
 export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
@@ -36,6 +38,8 @@ export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
   address: true,
   staking: true,
   unlock: false,
+  trading: false,
+  x402: false,
 });
 
 export interface PairingRecord {

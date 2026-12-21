@@ -61,8 +61,15 @@
         {{ t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS }) }}
       </GNote>
       <GNote v-if="!hidden && capped" tone="info" icon="mdi-history">{{ t('agentWallet.retention', retention) }}</GNote>
+      <v-tabs v-if="toolsAvailable" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
+        <v-tab value="overview">{{ t('market.overview') }}</v-tab>
+        <v-tab value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
+        <v-tab value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
+      </v-tabs>
+      <AgentTrading v-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
+      <AgentCheckout v-else-if="toolsAvailable && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
       <AgentUsage
-        v-if="!incomplete"
+        v-if="section === 'overview' && !incomplete"
         v-model:period="period"
         v-model:app="selected"
         :log="periodLog"
@@ -72,7 +79,7 @@
         @inspect="openLog"
       />
 
-      <div class="panels">
+      <div v-if="section === 'overview'" class="panels">
         <section class="glass-panel paired">
           <div class="heading">
             <h2 class="t-body-lg">{{ t('agentWallet.apps') }}</h2>
@@ -127,6 +134,7 @@
                 </div>
                 <AgentPermissions
                   :pairing="app"
+                  :research="status.flag"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"
@@ -263,6 +271,8 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AgentPairDialog from './AgentPairDialog.vue';
 import AgentPermissions from './AgentPermissions.vue';
 import AgentUsage from './AgentUsage.vue';
+import AgentTrading from './AgentTrading.vue';
+import AgentCheckout from './AgentCheckout.vue';
 import AgentCalls from './AgentCalls.vue';
 import AgentActivityLog from './AgentActivityLog.vue';
 import {
@@ -301,6 +311,9 @@ const {
   entries,
 } = useAgentAccess(true);
 const hidden = computed(() => !!walletStore.config?.hideBalances);
+const section = ref('overview');
+const toolsAvailable = computed(() => runs.value && !hidden.value && status.value?.canPair && status.value.walletId != null);
+watch(toolsAvailable, available => { if (!available) section.value = 'overview'; });
 const period = ref<Period>('7D');
 const selected = ref('');
 const expanded = ref('');

@@ -29,6 +29,7 @@ export interface AgentSettingsDeps {
   refresh: () => Promise<void>;
   /** Closes one pairing's connection (or every one) and dials again. */
   restart: (pairingId?: string) => Promise<void>;
+  research?: (data: Record<string, unknown>) => Promise<unknown>;
 }
 
 export class AgentSettingsError extends Error {
@@ -119,6 +120,13 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       });
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
       return { pairing: view };
+    },
+
+    async AGENT_RESEARCH(data) {
+      if (!deps.research || !(await deps.flagOn()) || !(await deps.switchOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      const wallet = deps.unlockedWallet();
+      if (!wallet || wallet.unserved || wallet.id !== (data as Record<string, unknown>)['walletId']) throw new AgentSettingsError('WRONG_WALLET');
+      return deps.research(data);
     },
 
     async AGENT_ACTIVITY(data) {

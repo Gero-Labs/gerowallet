@@ -57,6 +57,7 @@ export interface AgentBridgeDeps {
   /** Flag mirror AND the person's switch. */
   enabled: () => Promise<boolean>;
   wallet: () => AgentLoggedWallet | null;
+  research?: (walletId: number, method: string, args: unknown) => Promise<AgentResponseBody>;
   /**
    * Locks this wallet the way the lock button does, if it is still the logged one. False: another
    * wallet (or none) was open by the time the lock would have been set, and nothing was locked.
@@ -100,7 +101,8 @@ export type FrameOutcome =
   | { close: FrameRejection };
 
 /** The methods the bridge answers, for the tripwire spec and the helper's tool list. */
-export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS)]);
+const RESEARCH = { find_market_assets: 'trading', compare_swap_quotes: 'trading', get_x402_status: 'x402' } as const;
+export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS), ...Object.keys(RESEARCH)]);
 
 export function createAgentBridge(deps: AgentBridgeDeps) {
   const windows = new Map<string, number[]>();
@@ -232,15 +234,27 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     }
 
     const tool = Object.prototype.hasOwnProperty.call(READ_TOOLS, method) ? READ_TOOLS[method] : undefined;
-    if (!tool) return fail('UNKNOWN_METHOD');
+    const scope = tool?.scope ?? (Object.prototype.hasOwnProperty.call(RESEARCH, method) ? RESEARCH[method as keyof typeof RESEARCH] : undefined);
+    if (!scope) return fail('UNKNOWN_METHOD');
     if (!wallet) return fail('NO_WALLET');
     if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
     if (wallet.isLocked) return fail('LOCKED');
     const unserved = unservedReason(wallet);
     if (unserved) return fail(unserved);
-    if (!pairing.scopes[tool.scope]) return fail('SCOPE_DENIED');
+    if (!pairing.scopes[scope]) return fail('SCOPE_DENIED');
     if (!allowRead(pairingId)) return fail('RATE_LIMITED');
-    return tool.run(wallet.snapshot(), args);
+    if (tool) return tool.run(wallet.snapshot(), args);
+    if (!deps.research) return fail('UNKNOWN_METHOD');
+    const response = await deps.research(wallet.id, method, args);
+    // A network read may outlive a revocation, lock, account change or flag change.
+    const latest = await deps.pairings.get(pairingId);
+    if (!latest) return fail('NOT_PAIRED');
+    if (!latest.scopes[scope]) return fail('SCOPE_DENIED');
+    if (!(await deps.enabled())) return fail('NOT_ENABLED');
+    const open = deps.wallet();
+    if (!open || open.id !== wallet.id || open.accountIndex !== wallet.accountIndex || open.network !== wallet.network
+      || !latest.walletIds.includes(open.id) || unservedReason(open)) return fail('WALLET_NOT_ALLOWED');
+    return open.isLocked ? fail('LOCKED') : response;
   }
 
   return {

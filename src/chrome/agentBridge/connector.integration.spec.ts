@@ -15,6 +15,7 @@ import { fromHex, sealFrame } from '@/chrome/agentBridge/protocol';
 import { agentBridgeHandler, startAgentBridge } from '@/chrome/agentBridge/service';
 import { unconfirmedFundsOf } from '@/chrome/utxoProofGate';
 import { Blockchain, Network } from '@/models/types';
+import { swapAxiosInstance } from '@/api/nexus-swap.api';
 import AgentDashboard from '@/modules/dashboard/agentAccess/AgentDashboard.vue';
 import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import { readFeatureFlagMirror, writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
@@ -80,8 +81,8 @@ async function pair() {
   const key = fromHex((await pairings.get(id))!.keyHex);
   const conn = bridge.openSession(id);
   let seq = 0;
-  async function call(m: string) {
-    const outcome = await bridge.handle(conn, sealFrame(key, 'a2w', id, conn.id, ++seq, { m }));
+  async function call(m: string, a?: unknown) {
+    const outcome = await bridge.handle(conn, sealFrame(key, 'a2w', id, conn.id, ++seq, { m, a }));
     if ('close' in outcome) throw new Error(outcome.close);
     return JSON.parse(outcome.reply.body);
   }
@@ -114,6 +115,44 @@ afterEach(async () => {
   await removePrivate('agentAccess:enabled');
   await removePrivate('featureFlags');
   vi.unstubAllGlobals();
+});
+
+it('keeps the owner checkout private and hides both new tools until explicitly granted', async () => {
+  const { id, call } = await pair();
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  for (const method of ['find_market_assets', 'compare_swap_quotes', 'get_x402_status']) {
+    expect(await call(method)).toMatchObject({ code: 'SCOPE_DENIED' });
+  }
+  await settings('AGENT_SET_SCOPES', { id, scopes: { x402: true } });
+  expect(await call('get_x402_status')).toEqual({ ok: true, result: {
+    network: 'cardano:preprod', asset: 'lovelace', offer: null, latestPayment: null,
+  } });
+  expect(await call('get_x402_status', { url: 'https://injected.example/' })).toMatchObject({ code: 'BAD_REQUEST' });
+  expect(await call('redeem')).toMatchObject({ code: 'UNKNOWN_METHOD' });
+  const request = { walletId: 7, action: 'inspect', url: 'https://merchant.example/' };
+  expect(await settings('AGENT_RESEARCH', { ...request, walletId: 8 })).toMatchObject({ success: false });
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: false });
+  expect(await settings('AGENT_RESEARCH', request)).toMatchObject({ success: false });
+  expect(await call('get_x402_status')).toMatchObject({ code: 'NOT_ENABLED' });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('discards a market response if the pairing loses permission in flight', async () => {
+  const { id, call } = await pair();
+  await settings('AGENT_SET_SCOPES', { id, scopes: { trading: true } });
+  const query = { tokenIn: 'lovelace', tokenOut: 'ab'.repeat(28), amounts: ['1000000'] };
+  const quote = vi.spyOn(swapAxiosInstance, 'post').mockImplementationOnce(async () => {
+    await settings('AGENT_SET_SCOPES', { id, scopes: { trading: false } });
+    return { data: '{"routes":[]}' };
+  });
+  try {
+    expect(await call('compare_swap_quotes', { ...query, senderAddress: 'forbidden' })).toMatchObject({ code: 'BAD_REQUEST' });
+    expect(await call('compare_swap_quotes', query)).toMatchObject({ code: 'SCOPE_DENIED' });
+    expect(quote).toHaveBeenCalledTimes(1);
+  } finally {
+    quote.mockRestore();
+  }
 });
 
 it('keeps a pairing removed when its first use overlaps Remove', async () => {
@@ -242,10 +281,10 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
   walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8 };
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(6));
-    // balance, tokens, history, address, staking, unlock: the two that are off cannot be ticked.
+    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
+    // balance, tokens, history, address, staking, unlock, trading, x402: the four that are off cannot be ticked.
     const disabled = row.findAll('input[type="checkbox"]').map(box => box.attributes('disabled') !== undefined);
-    expect(disabled).toEqual([false, false, true, false, false, true]);
+    expect(disabled).toEqual([false, false, true, false, false, true, true, true]);
     expect(row.text()).toContain('settings.agentAccess.otherWalletHint');
     expect(row.findAll('button').some(b => b.text().includes('common.remove'))).toBe(true);
   } finally {
@@ -257,7 +296,7 @@ it('lets the open wallet\'s own card be widened', async () => {
   await pair();
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(6));
+    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
     expect(row.findAll('input[type="checkbox"]').every(box => box.attributes('disabled') === undefined)).toBe(true);
     expect(row.text()).not.toContain('settings.agentAccess.otherWalletHint');
   } finally {

@@ -3,7 +3,8 @@
  *
  * Phase 1 is read-only: an AI assistant (an MCP client) runs the Gero bridge (`gero-agent`) on this
  * computer, the worker dials it at `ws://127.0.0.1:<pairing port>`, and the assistant may read what
- * the person allowed. Nothing is hosted. Nothing here can build, sign or submit a transaction.
+ * the person allowed. No MCP method can build, sign or submit a transaction. x402 checkout is
+ * a separate owner action in the wallet UI. The assistant can only read its redacted status.
  */
 import { Network } from '@/models/types';
 
@@ -94,7 +95,7 @@ export const AGENT_LINK_ALARM_MINUTES = 0.5;
  */
 export const MIN_BRIDGE_VERSION = '0.2.0';
 /** Newest bridge this build knows; Settings suggests an update below it. */
-export const RECOMMENDED_BRIDGE_VERSION = '0.2.0';
+export const RECOMMENDED_BRIDGE_VERSION = '0.3.0';
 
 /** The bridge's npm package, as the pairing steps name it. */
 export const AGENT_BRIDGE_PACKAGE = '@gerowallet/agent-bridge';

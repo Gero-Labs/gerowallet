@@ -1,7 +1,7 @@
 <template>
   <div class="agent-access-scopes">
     <v-checkbox
-      v-for="scope in SCOPE_KEYS"
+      v-for="scope in (research ? AGENT_SCOPE_KEYS : originalScopes)"
       :key="scope"
       :model-value="pairing.scopes[scope]"
       :label="t(`settings.agentAccess.scope.${scope}`)"
@@ -15,13 +15,13 @@
 </template>
 
 <script setup lang="ts">
-import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
+import { AGENT_SCOPE_KEYS, type AgentScopes, type PairingView } from '@/chrome/agentBridge/pairings';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
-defineProps<{ pairing: PairingView; busy: boolean; canGrant: boolean }>();
+defineProps<{ pairing: PairingView; busy: boolean; canGrant: boolean; research?: boolean }>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
-const SCOPE_KEYS: readonly (keyof AgentScopes)[] = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock'];
+const originalScopes = AGENT_SCOPE_KEYS.filter(key => key !== 'trading' && key !== 'x402');
 </script>
 
 <style scoped>
