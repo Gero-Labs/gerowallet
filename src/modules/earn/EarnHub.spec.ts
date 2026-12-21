@@ -1,8 +1,11 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
-const wallet = { network: 'Mainnet', chain: 'Cardano' };
+const wallet = { network: 'Mainnet', chain: 'Cardano', stakeAddress: 'stake1test' };
+const drops = vi.hoisted(() => ({ on: false, getDropBalances: vi.fn() }));
+vi.mock('@/api/drops-api', () => ({ getDropBalances: drops.getDropBalances }));
 vi.mock('@/stores/walletStore', () => ({
   walletStore: { get loggedWallet() { return wallet; } },
   default: { state: { get loggedWallet() { return wallet; } } },
@@ -11,7 +14,7 @@ vi.mock('./earnAvailability', () => ({
   realFiAvailable: () => true,
   fluidLendingAvailable: () => false,
   dripDropzAvailable: () => false,
-  geroDropsAvailable: () => false,
+  geroDropsAvailable: () => drops.on,
 }));
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 
@@ -27,6 +30,7 @@ function mountHub() {
       }) },
       stubs: {
         'v-icon': true,
+        'v-progress-circular': { template: '<span class="spinner" />' },
         'v-btn': { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot /></button>' },
       },
     },
@@ -36,6 +40,8 @@ function mountHub() {
 describe('EarnHub', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    drops.on = false;
+    drops.getDropBalances.mockReset();
   });
 
   it('shows a card with a logo and description for each product', () => {
@@ -71,5 +77,61 @@ describe('EarnHub', () => {
     const hub = mountHub();
     await hub.find('[data-test="earn-hub-open-drip"]').trigger('click');
     expect(open).toHaveBeenCalledWith('https://dripdropz.io', '_blank', 'noopener,noreferrer');
+  });
+
+  describe('Gero Drops claimable status', () => {
+    const project = (total: bigint) => ({
+      projectId: 2, name: 'tGERO', policyId: 'aa', assetNameHex: 'bb', decimals: 6, total, epochs: [],
+    });
+
+    it('asks nothing while Gero Drops is not available', async () => {
+      const hub = mountHub();
+      await flushPromises();
+      expect(drops.getDropBalances).not.toHaveBeenCalled();
+      expect(hub.find('[data-test="earn-hub-drops-status"]').exists()).toBe(false);
+    });
+
+    it('shows a spinner by the name while it reads', async () => {
+      drops.on = true;
+      drops.getDropBalances.mockReturnValue(new Promise(() => {}));
+      const hub = mountHub();
+      await nextTick();
+      const card = hub.find('[data-test="earn-hub-drops"]');
+      expect(card.find('[data-test="earn-hub-drops-loading"]').exists()).toBe(true);
+      expect(card.find('[data-test="earn-hub-drops-status"]').exists()).toBe(false);
+    });
+
+    it('shows what is ready to claim and turns the button into Claim rewards', async () => {
+      drops.on = true;
+      drops.getDropBalances.mockResolvedValue({ projects: [project(544_000_000n), project(0n)], claimFeeLovelace: 1_000_000 });
+      const hub = mountHub();
+      await flushPromises();
+      expect(drops.getDropBalances).toHaveBeenCalledWith('stake1test', 'Mainnet');
+      const status = hub.find('[data-test="earn-hub-drops-status"]');
+      expect(status.text()).toContain('earn.hub.drops.ready');
+      expect(status.findAll('.earn-hub__claimable-amount')).toHaveLength(1);
+      expect(status.text()).toContain('"name":"tGERO"');
+      expect(hub.find('[data-test="earn-hub-open-drops"]').text()).toBe('earn.drops.claim');
+      await hub.find('[data-test="earn-hub-open-drops"]').trigger('click');
+      expect(hub.emitted('open')).toEqual([['drops']]);
+    });
+
+    it('says nothing is ready when every balance is zero', async () => {
+      drops.on = true;
+      drops.getDropBalances.mockResolvedValue({ projects: [], claimFeeLovelace: 0 });
+      const hub = mountHub();
+      await flushPromises();
+      expect(hub.find('[data-test="earn-hub-drops-status"]').text()).toBe('earn.drops.empty');
+      expect(hub.find('[data-test="earn-hub-open-drops"]').text()).toContain('earn.hub.open');
+    });
+
+    it('says the balance could not be read when the request fails, and keeps the button', async () => {
+      drops.on = true;
+      drops.getDropBalances.mockRejectedValue(new Error('down'));
+      const hub = mountHub();
+      await flushPromises();
+      expect(hub.find('[data-test="earn-hub-drops-status"]').text()).toBe('earn.hub.drops.unknown');
+      expect(hub.find('[data-test="earn-hub-open-drops"]').exists()).toBe(true);
+    });
   });
 });
