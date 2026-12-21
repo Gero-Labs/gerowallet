@@ -23,6 +23,7 @@ vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: vi.fn(), setError
 import BackupWalletDialog from './BackupWalletDialog.vue';
 import { walletStore } from '@/stores/walletStore';
 import { sealableSeedText } from '@/shared/utils/seedSecret';
+import { bitcoinSeedFingerprint } from '@/chains/bitcoin/bitcoinKeyManager';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -112,6 +113,8 @@ describe('a Bitcoin wallet with a BIP-39 passphrase', () => {
     const passphrase = wrapper.get('[data-test="backup-passphrase"]');
     expect(passphrase.text()).toContain('TREZOR');
     expect(passphrase.text()).toContain('wallet.backupPassphraseNote');
+    expect(wrapper.get('[data-test="backup-fingerprint"]').text()).toBe(bitcoinSeedFingerprint({ mnemonic: PHRASE, passphrase: 'TREZOR' }));
+    expect(passphrase.text()).toContain('wallet.backupPassphraseFingerprint');
   });
 
   it('shows no passphrase block for a wallet without one', async () => {
@@ -122,5 +125,6 @@ describe('a Bitcoin wallet with a BIP-39 passphrase', () => {
 
     expect(seed(wrapper)).toEqual(PHRASE.split(' '));
     expect(wrapper.find('[data-test="backup-passphrase"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="backup-fingerprint"]').exists()).toBe(false);
   });
 });

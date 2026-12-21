@@ -18,6 +18,7 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 
 import {
   bitcoinMasterFingerprint,
+  bitcoinSeedFingerprint,
   deriveBitcoinAccountXpub,
   deriveBitcoinAccountXpubs,
   deriveBitcoinAddress,
@@ -73,6 +74,13 @@ describe('BIP-39 passphrase: seed and root key', () => {
     const independent = HDKey.fromMasterSeed(scureMnemonicToSeed(ABANDON, 'TREZOR')).fingerprint.toString(16).padStart(8, '0');
     expect(withPassphrase).toBe(independent);
     expect(withPassphrase).not.toBe(bitcoinMasterFingerprint(deriveBitcoinRootKey(ABANDON)));
+  });
+
+  it('shows the fingerprint a typed phrase and passphrase give, so a typo can be caught before restoring', () => {
+    const independent = HDKey.fromMasterSeed(scureMnemonicToSeed(ABANDON, 'TREZOR')).fingerprint.toString(16).padStart(8, '0');
+    expect(bitcoinSeedFingerprint({ mnemonic: ABANDON, passphrase: 'TREZOR' })).toBe(independent);
+    expect(bitcoinSeedFingerprint(sealableSeedText(ABANDON, 'TREZOR'))).toBe(independent);
+    expect(bitcoinSeedFingerprint({ mnemonic: ABANDON, passphrase: 'TREZRO' })).not.toBe(independent);
   });
 
   it('takes the passphrase exactly as typed: a trailing space is another wallet', () => {

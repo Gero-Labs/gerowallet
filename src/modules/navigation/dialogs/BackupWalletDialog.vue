@@ -164,6 +164,11 @@
                     <div class="t-label">{{ t('wallet.backupPassphraseLabel') }}</div>
                     <div class="g-mono backup-passphrase__value">{{ seedPassphrase }}</div>
                     <p class="t-body-sm backup-passphrase__note">{{ t('wallet.backupPassphraseNote') }}</p>
+                    <template v-if="seedFingerprint">
+                      <div class="t-label mt-3">{{ t('welcome.reviewFingerprint') }}</div>
+                      <div class="g-mono backup-passphrase__value" data-test="backup-fingerprint">{{ seedFingerprint }}</div>
+                      <p class="t-body-sm backup-passphrase__note">{{ t('wallet.backupPassphraseFingerprint') }}</p>
+                    </template>
                   </div>
                   <v-checkbox
                     class="mt-0"
@@ -263,6 +268,7 @@ import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness'
 import { secretsWalletId } from '@/shared/utils/walletAccount';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { openSeedText } from '@/shared/utils/seedSecret';
+import { bitcoinSeedFingerprint } from '@/chains/bitcoin/bitcoinKeyManager';
 
 const { t } = useTranslation();
 
@@ -283,6 +289,15 @@ const loading = ref<boolean>(false);
 const seedPhrase = ref<string[]>(bip39.generateMnemonic(256).split(' '));
 /** A Bitcoin wallet's BIP-39 passphrase, opened with its phrase; empty for none. Never part of the words quiz. */
 const seedPassphrase = ref<string>('');
+/** With a passphrase: the master fingerprint it gives, to write down and check at restore. */
+const seedFingerprint = computed(() => {
+  if (!seedPassphrase.value || !seedPhrase.value.length) return '';
+  try {
+    return bitcoinSeedFingerprint({ mnemonic: seedPhrase.value.join(' '), passphrase: seedPassphrase.value });
+  } catch {
+    return '';
+  }
+});
 // A shuffled seed word in the confirm grid: `state` false once the user has placed it.
 type SeedWord = { word: string; state: boolean };
 // Confirm slots hold either an empty-string placeholder or a placed SeedWord.

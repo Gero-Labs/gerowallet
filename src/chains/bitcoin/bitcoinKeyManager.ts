@@ -57,6 +57,21 @@ export function bitcoinMasterFingerprint(rootKey: HDKey): string {
 }
 
 /**
+ * The master fingerprint a phrase (with its passphrase, if any) gives, for the user to
+ * compare against the one they wrote down: a mistyped passphrase gives another, valid
+ * wallet, and this is how they can tell. The root key is wiped before returning.
+ */
+export function bitcoinSeedFingerprint(source: BitcoinSeedSource): string {
+  const rootKey = deriveBitcoinRootKey(source);
+  try {
+    return bitcoinMasterFingerprint(rootKey);
+  } finally {
+    // OX Agent: [javascript-sensitive-data-protection] wipe the derived root private key once the fingerprint is read
+    rootKey.wipePrivateData();
+  }
+}
+
+/**
  * Derive account extended public key (xpub/ypub/zpub)
  * Path: m/purpose'/coin'/account'
  *
