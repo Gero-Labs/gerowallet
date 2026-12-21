@@ -76,6 +76,12 @@ describe('verifyBitcoinMessage: BIP-322 vectors', () => {
     expect(verifyBitcoinMessage(v.address, v.message, 'pofcHNidP8=')).toEqual({ status: 'unsupported', reason: 'full' });
   });
 
+  it('reads no oversized signature or message', () => {
+    const v = vectors.simple[0];
+    expect(verifyBitcoinMessage(v.address, v.message, 'A'.repeat(8 * 1024 + 4))).toEqual({ status: 'invalid', reason: 'malformed' });
+    expect(verifyBitcoinMessage(v.address, 'x'.repeat(64 * 1024 + 1), v.bip322_signatures[0])).toEqual({ status: 'invalid', reason: 'malformed' });
+  });
+
   it('refuses something that is not an address', () => {
     expect(verifyBitcoinMessage('not-an-address', 'x', 'AA==')).toEqual({ status: 'invalid', reason: 'address' });
   });

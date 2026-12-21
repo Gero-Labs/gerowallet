@@ -695,6 +695,19 @@
       "checks": [],
       "manual": "Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment)."
     },
+    "options:/sign-message": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/modules/bitcoin-message/BitcoinMessage.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/chains/bitcoin/bitcoinMessage.spec.ts"
+        }
+      ],
+      "manual": "Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note."
+    },
     "options:/signing-ceremony": {
       "checks": [
         {

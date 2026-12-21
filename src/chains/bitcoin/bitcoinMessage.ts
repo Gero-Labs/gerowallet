@@ -33,6 +33,9 @@ export type MessageVerdict =
 /** Longest message the screen signs or checks (UTF-8 bytes). */
 export const MAX_MESSAGE_BYTES = 64 * 1024;
 
+/** Longest signature text read (base64; a BIP-322 simple witness is far shorter). */
+export const MAX_SIGNATURE_CHARS = 8 * 1024;
+
 const NETWORKS = [bitcoin.networks.bitcoin, bitcoin.networks.testnet, bitcoin.networks.regtest];
 const VALID_ECDSA_HASH_TYPES = new Set([0x01, 0x02, 0x03, 0x81, 0x82, 0x83]);
 
@@ -286,6 +289,10 @@ export function verifyBitcoinMessage(address: string, message: string, signature
   const kind = scriptKind(scriptPubKey);
 
   let text = signature.trim();
+  // A simple signature is a few hundred characters: never hash or decode a huge paste
+  if (text.length > MAX_SIGNATURE_CHARS || new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) {
+    return { status: 'invalid', reason: 'malformed' };
+  }
   if (text.startsWith('ful') || text.startsWith('pof')) return { status: 'unsupported', reason: 'full' };
   // A BIP-137 signature is 88 base64 characters; "smp" can only start a prefixed simple one.
   const prefixed = text.startsWith('smp');

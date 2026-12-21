@@ -164,12 +164,9 @@ import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED } from '@/chrome/config';
 import type { BitcoinAddressTypeName } from '@/chains/bitcoin/bitcoinKeyManager';
+import { MAX_MESSAGE_BYTES, MAX_SIGNATURE_CHARS } from '@/chains/bitcoin/bitcoinMessage';
 import { formatLabel, signingAddresses, verdictView, type VerdictTone } from './bitcoinMessageView';
 
-/** Longest message signed here (UTF-8 bytes); the worker holds the same limit. */
-const MAX_MESSAGE_BYTES = 64 * 1024;
-/** Longest pasted signature read (a BIP-322 simple witness is far shorter). */
-const MAX_SIGNATURE_CHARS = 8 * 1024;
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
