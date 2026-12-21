@@ -112,9 +112,10 @@ export function useDelegation() {
       const isTrezorWallet = loggedWallet.value?.type === WalletType.Trezor;
       const separate = signsSeparateStakeCertificates(loggedWallet.value?.type);
       // Staking with a pool and delegating the vote are separate actions: unless the caller passes
-      // the `vote` the user chose with it, a delegation carries the pool only, with the stake key registration when the key is new. The vote delegate is
-      // set in Governance (`useDRepDelegation`); until it is, rewards build up but cannot be
-      // withdrawn, and the withdraw gate offers one then.
+      // the `vote` the user chose with it, a delegation carries the pool only, with the stake key
+      // registration when the key is new. The vote delegate is set in Governance
+      // (`useDRepDelegation`); until it is, rewards build up but cannot be withdrawn, and the
+      // withdraw gate offers one then.
       const poolId = Cardano.PoolId(selectedPool.value.pool_id_bech32);
 
       if (vote && !vote.hex) throw new Error(t('governance.failedToInitiateDelegation'));
