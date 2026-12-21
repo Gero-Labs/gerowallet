@@ -149,8 +149,6 @@ function loadingChange(val: boolean) {
   loading.value = val
 }
 </script>
-<style scoped>
-</style>
 <style>
 .v-tabs-border-bottom {
   border-bottom: 2px var(--g-line-333) solid;

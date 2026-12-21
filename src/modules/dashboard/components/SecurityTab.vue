@@ -528,7 +528,6 @@ import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // The settings window keeps inactive tabs mounted. End the session on exit.
 const props = defineProps<{ active?: boolean }>();
-defineExpose({ openBackup: handleBackupExportClick });
 const WalletBackupDialog = defineAsyncComponent(() => import('@/modules/dashboard/dialogs/WalletBackupDialog.vue'));
 const exportOpen = ref(false);
 const loadingBackup = ref(false);
