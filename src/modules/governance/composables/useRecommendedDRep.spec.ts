@@ -103,9 +103,14 @@ describe('useRecommendedDRep', () => {
     expect((await ask()).suggestion.value).toBeNull();
   });
 
-  it('suggests nothing when the directory has no record of it', async () => {
-    getDRepById.mockResolvedValue(null);
+  it('suggests nothing when the directory has no record of it, and asks again the next time a screen asks', async () => {
+    getDRepById.mockResolvedValueOnce(null);
     expect((await ask()).suggestion.value).toBeNull();
+
+    // The directory has caught up by the next screen: the earlier "not found" was not kept.
+    scope?.stop();
+    expect((await ask()).suggestion.value?.drep_id).toBe(RECOMMENDED_DREP_MAINNET);
+    expect(getDRepById).toHaveBeenCalledTimes(2);
   });
 
   it('suggests nothing when the read fails, and tries again the next time a screen asks', async () => {
@@ -180,6 +185,43 @@ describe('useRecommendedDRep', () => {
     scope?.stop();
     resetRecommendedDRepForTests();
     expect((await ask()).suggestion.value).toBeNull();
+  });
+});
+
+describe('useRecommendedDRep across open pages', () => {
+  const HIDDEN_KEY = 'gero.recommendedDRep.hidden.v1';
+  /** What this page hears when ANOTHER open page of the extension writes to the shared storage. */
+  const fromAnotherPage = (key: string | null): void => {
+    window.dispatchEvent(new StorageEvent('storage', { key }));
+  };
+
+  it('is hidden here at once when another open page hides it, with no reload', async () => {
+    const here = await ask();
+    expect(here.suggestion.value).not.toBeNull();
+
+    localStorage.setItem(HIDDEN_KEY, '1');
+    fromAnotherPage(HIDDEN_KEY);
+    expect(here.hidden.value).toBe(true);
+    expect(here.suggestion.value).toBeNull();
+    expect(here.audience.value).toBeNull();
+  });
+
+  it('takes no notice of another key changing', async () => {
+    const here = await ask();
+    localStorage.setItem(HIDDEN_KEY, '1');
+    fromAnotherPage('gero.walletListValues.v1');
+    expect(here.suggestion.value).not.toBeNull();
+  });
+
+  it('follows the storage when it is cleared as a whole', async () => {
+    localStorage.setItem(HIDDEN_KEY, '1');
+    resetRecommendedDRepForTests();
+    const here = await ask();
+    expect(here.suggestion.value).toBeNull();
+
+    localStorage.clear();
+    fromAnotherPage(null);
+    expect(here.suggestion.value).not.toBeNull();
   });
 });
 

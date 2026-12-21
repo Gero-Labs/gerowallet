@@ -42,7 +42,17 @@ function readHidden(): boolean {
 
 const hidden = ref(readHidden());
 
-/** One read per network for the page's life, shared by every screen that asks. */
+// Closing it in one open page closes it in the others at once, not at their next reload: the
+// dashboard and the side panel share this storage, and a `storage` event reaches every OTHER open
+// page of the extension (the page that made the change has set `hidden` itself). A cleared
+// storage arrives with no key.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === null || event.key === HIDDEN_KEY) hidden.value = readHidden();
+  });
+}
+
+/** One read per network for the page's life, shared by every screen that asks, once it found the record. */
 const lookups = new Map<string, Promise<DRepRecord | null>>();
 
 function lookup(id: string, chain: string, network: string): Promise<DRepRecord | null> {
@@ -53,7 +63,13 @@ function lookup(id: string, chain: string, network: string): Promise<DRepRecord 
     // suggestion" like any other failed read, and never in a broken page.
     pending = Promise.resolve()
       .then(() => blockchainApi.getDRepById(id, chain, network))
-      .then((record) => (record as DRepRecord | null) ?? null)
+      .then((record) => {
+        const found = (record as DRepRecord | null) ?? null;
+        // "No such DRep" for a reviewed id is the directory behind the chain, not a fact to keep
+        // for the page's life: like a failed read, the next screen that asks may get the record.
+        if (!found) lookups.delete(key);
+        return found;
+      })
       .catch((error: unknown) => {
         debugLog('useRecommendedDRep: lookup failed', error);
         // Not remembered: the next screen that asks may reach the directory.
