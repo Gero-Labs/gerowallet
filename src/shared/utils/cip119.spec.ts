@@ -5,8 +5,12 @@ import {
   buildCip119Document,
   encodeCip119,
   isAnchorUrl,
+  isImageUrl,
   isPaymentAddress,
+  isSha256Hex,
+  referenceIssue,
   serializeCip119,
+  sha256Hex,
   validateCip119Profile,
   verifyUploadedBytes,
   MAX_ANCHOR_URL_LENGTH,
@@ -385,5 +389,66 @@ describe('validateCip119Profile', () => {
     expect(
       validateCip119Profile({ ...PROFILE, image: { contentUrl: 'javascript:alert(1)' } })
     ).toEqual([{ field: 'image', code: 'invalidUri' }]);
+  });
+
+  it('requires the SHA-256 beside a linked image, as CIP-119 does', () => {
+    const sha256 = 'a'.repeat(64);
+    const linked = (image: Cip119Profile['image']) => validateCip119Profile({ ...PROFILE, image });
+    expect(linked({ contentUrl: 'https://example.org/a.png' })).toEqual([{ field: 'image', code: 'missingHash' }]);
+    // Not a digest: too short to be one.
+    expect(linked({ contentUrl: 'https://example.org/a.png', sha256: 'abc' })).toEqual([
+      { field: 'image', code: 'missingHash' },
+    ]);
+    expect(linked({ contentUrl: 'https://example.org/a.png', sha256 })).toEqual([]);
+    expect(linked({ contentUrl: 'ipfs://bafy', sha256: sha256.toUpperCase() })).toEqual([]);
+  });
+
+  it('asks no hash of a data: image, which carries its own bytes', () => {
+    expect(
+      validateCip119Profile({ ...PROFILE, image: { contentUrl: 'data:image/png;base64,iVBORw0KGgo=' } })
+    ).toEqual([]);
+  });
+
+  it('flags a fingerprint that has no link, instead of dropping the picture', () => {
+    expect(
+      validateCip119Profile({ ...PROFILE, image: { contentUrl: ' ', sha256: 'a'.repeat(64) } })
+    ).toEqual([{ field: 'image', code: 'required' }]);
+    expect(validateCip119Profile({ ...PROFILE, image: { contentUrl: '' } })).toEqual([]);
+  });
+});
+
+describe('referenceIssue', () => {
+  it('names what is wrong with one row, and nothing for an empty or complete one', () => {
+    expect(referenceIssue({ label: '', uri: ' ' })).toBeNull();
+    expect(referenceIssue({ label: 'X', uri: 'https://x.com/example' })).toBeNull();
+    expect(referenceIssue({ label: 'X', uri: '' })).toBe('required');
+    expect(referenceIssue({ label: '', uri: 'https://x.com/example' })).toBe('required');
+    expect(referenceIssue({ label: 'X', uri: 'x.com/example' })).toBe('invalidUri');
+  });
+});
+
+describe('image link and fingerprint helpers', () => {
+  it('takes http(s) and ipfs links for a picture, and nothing else', () => {
+    expect(isImageUrl('https://example.org/logo.png')).toBe(true);
+    expect(isImageUrl('ipfs://bafybeigdyrzt5')).toBe(true);
+    expect(isImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(false);
+    expect(isImageUrl('javascript:alert(1)')).toBe(false);
+    expect(isImageUrl('')).toBe(false);
+  });
+
+  it('recognises a SHA-256 digest in either case', () => {
+    expect(isSha256Hex('A'.repeat(64))).toBe(true);
+    expect(isSha256Hex('a'.repeat(63))).toBe(false);
+    expect(isSha256Hex('g'.repeat(64))).toBe(false);
+    expect(isSha256Hex(undefined)).toBe(false);
+  });
+
+  it('hashes bytes to the published SHA-256 test vectors', async () => {
+    expect(await sha256Hex(new Uint8Array())).toBe(
+      'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    );
+    expect(await sha256Hex(new TextEncoder().encode('abc'))).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+    );
   });
 });

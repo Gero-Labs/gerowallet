@@ -151,6 +151,7 @@
                   :counter="MAX_GIVEN_NAME_LENGTH"
                   :error-messages="errorFor('givenName')"
                   persistent-hint
+                  data-test="become-drep-name"
                   @blur="touch('givenName')"
                 />
 
@@ -165,6 +166,7 @@
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('objectives')"
                   persistent-hint
+                  data-test="become-drep-objectives"
                   @blur="touch('objectives')"
                 />
 
@@ -179,6 +181,7 @@
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('motivations')"
                   persistent-hint
+                  data-test="become-drep-motivations"
                   @blur="touch('motivations')"
                 />
 
@@ -193,6 +196,7 @@
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('qualifications')"
                   persistent-hint
+                  data-test="become-drep-qualifications"
                   @blur="touch('qualifications')"
                 />
 
@@ -234,6 +238,147 @@
                     <span class="t-caption">{{ $t('governance.drepHandlePublishesAddress') }}</span>
                   </span>
                 </div>
+
+                <!-- Profile picture (CIP-119 `image`).
+                     A link plus the fingerprint of the file behind it: the
+                     standard requires both, so that a reader can tell the hosted
+                     picture was not swapped. The wallet never opens the link
+                     (see `verifyUploadedBytes`), so the fingerprint comes from
+                     the same file, chosen here. -->
+                <section class="become-drep__group" data-test="become-drep-picture">
+                  <div class="become-drep__panel-head">
+                    <h3 class="t-body-lg">{{ $t('governance.drepPictureTitle') }}</h3>
+                    <p class="t-body-sm">{{ $t('governance.drepPictureHint') }}</p>
+                  </div>
+                  <v-text-field
+                    v-model="imageUrl"
+                    variant="outlined"
+                    density="compact"
+                    :label="$t('governance.drepImageUrl')"
+                    :hint="$t('governance.drepImageUrlHint')"
+                    :error-messages="imageUrlErrors"
+                    persistent-hint
+                    data-test="become-drep-image-url"
+                    @blur="touch('image')"
+                  />
+                  <div class="become-drep__hosting-row">
+                    <GButton tier="secondary" compact data-test="become-drep-image-pick" @click="pickImage()">
+                      <v-icon start size="16">mdi-image-outline</v-icon>
+                      {{ imageFile ? $t('governance.drepImageChangeFile') : $t('governance.drepImageChooseFile') }}
+                    </GButton>
+                    <!-- One status in one place, so the row never changes shape:
+                         the chosen file, what is still missing, or nothing yet. -->
+                    <span v-if="imageFile" class="t-caption become-drep__picture-file" data-test="become-drep-image-file">
+                      {{ $t('governance.drepImageFileChosen', { name: imageFile.name, hash: shortImageHash }) }}
+                    </span>
+                    <span v-else-if="imageFileMissing" class="t-body-sm become-drep__bad" role="alert" data-test="become-drep-image-missing">
+                      <v-icon size="14" color="error">mdi-alert-circle-outline</v-icon>
+                      {{ $t('governance.drepImageFileMissing') }}
+                    </span>
+                    <span v-else class="t-caption">{{ $t('governance.drepImageNoFile') }}</span>
+                    <GButton
+                      v-if="imageFile || imageUrl"
+                      tier="tertiary"
+                      compact
+                      data-test="become-drep-image-remove"
+                      @click="removeImage()"
+                    >
+                      {{ $t('governance.drepImageRemove') }}
+                    </GButton>
+                  </div>
+                  <p class="t-caption become-drep__host-note">{{ $t('governance.drepImageFileHint') }}</p>
+                  <input
+                    ref="imageInput"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    class="become-drep__file-input"
+                    data-test="become-drep-image-input"
+                    @change="onImageChosen"
+                  />
+                </section>
+
+                <!-- Links (CIP-119 `references`): where else this DRep can be
+                     found, and optionally one that proves who they are. -->
+                <section class="become-drep__group" data-test="become-drep-links">
+                  <div class="become-drep__panel-head">
+                    <h3 class="t-body-lg">{{ $t('governance.drepLinksTitle') }}</h3>
+                    <p class="t-body-sm">{{ $t('governance.drepLinksHint') }}</p>
+                  </div>
+                  <div
+                    v-for="(link, index) in links"
+                    :key="link.id"
+                    class="become-drep__link"
+                    data-test="become-drep-link-row"
+                  >
+                    <v-select
+                      v-model="link.type"
+                      attach
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                      :items="linkTypes"
+                      item-title="title"
+                      item-value="value"
+                      :label="$t('common.type')"
+                    />
+                    <v-text-field
+                      v-model="link.label"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                      :label="$t('governance.drepLinkLabel')"
+                      :error-messages="linkErrors(link).label"
+                      data-test="become-drep-link-label"
+                      @blur="touch(linkField(link))"
+                    />
+                    <v-text-field
+                      v-model="link.uri"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                      :label="$t('governance.drepLinkUrl')"
+                      :error-messages="linkErrors(link).uri"
+                      data-test="become-drep-link-uri"
+                      @blur="touch(linkField(link))"
+                    />
+                    <v-btn
+                      icon
+                      variant="text"
+                      size="small"
+                      :aria-label="$t('governance.drepRemoveLink')"
+                      data-test="become-drep-link-remove"
+                      @click="removeLink(index)"
+                    >
+                      <v-icon size="18">mdi-close</v-icon>
+                    </v-btn>
+                  </div>
+                  <div class="become-drep__hosting-row">
+                    <GButton
+                      tier="tertiary"
+                      compact
+                      :disabled="linksFull"
+                      data-test="become-drep-link-add"
+                      @click="addLink()"
+                    >
+                      <v-icon start size="16">mdi-plus</v-icon>
+                      {{ $t('governance.drepAddLink') }}
+                    </GButton>
+                    <!-- A disabled button says why. -->
+                    <span v-if="linksFull" class="t-caption">{{ $t('governance.drepLinksMax', { max: MAX_REFERENCES }) }}</span>
+                  </div>
+                  <!-- What makes a proof of identity a proof: the page it points
+                       to has to show this DRep ID. Shown with the ID to copy,
+                       because that is the next thing the reader has to do. -->
+                  <div v-if="hasIdentityLink" class="become-drep__handle" data-test="become-drep-identity-note">
+                    <v-icon size="16" color="var(--g-text-3)">mdi-shield-account-outline</v-icon>
+                    <span class="become-drep__handle-text">
+                      <span class="t-body-sm">{{ $t('governance.drepIdentityHint') }}</span>
+                      <span class="t-caption g-mono become-drep__handle-address">
+                        {{ drepIdDisplay }}<CopyButton x-small :value="drepIdDisplay" />
+                      </span>
+                    </span>
+                  </div>
+                </section>
               </div>
             </v-stepper-window-item>
 
@@ -510,7 +655,9 @@
             <div class="become-drep__preview">
               <div class="become-drep__preview-head">
                 <span class="become-drep__avatar">
-                  <v-icon size="16">mdi-account-outline</v-icon>
+                  <!-- The file chosen on this device, never the link: the wallet does not open it. -->
+                  <img v-if="imagePreview" :src="imagePreview" alt="" class="become-drep__avatar-img" data-test="become-drep-preview-picture" />
+                  <v-icon v-else size="16">mdi-account-outline</v-icon>
                 </span>
                 <span class="become-drep__preview-name">
                   <span class="t-body">{{ previewName }}</span>
@@ -518,6 +665,12 @@
                 </span>
               </div>
               <p class="t-caption become-drep__preview-blurb">{{ previewBlurb }}</p>
+              <ul v-if="previewLinks.length" class="become-drep__preview-links" data-test="become-drep-preview-links">
+                <li v-for="link in previewLinks" :key="link.id" class="t-caption">
+                  <v-icon size="12">{{ link.type === 'Identity' ? 'mdi-shield-account-outline' : 'mdi-link-variant' }}</v-icon>
+                  {{ link.label }}
+                </li>
+              </ul>
               <div class="become-drep__preview-tags">
                 <span class="t-caption become-drep__chip">{{ $t('governance.drepNewBadge') }}</span>
                 <span class="t-caption">{{ $t('governance.drepNewBadgeHint') }}</span>
@@ -581,11 +734,16 @@ import { handleName, looksLikeHandle, readHandleResponse } from '@/modules/gover
 import {
   buildCip119Anchor,
   isAnchorUrl,
+  isReferenceUri,
+  referenceIssue,
+  sha256Hex,
   validateCip119Profile,
   verifyUploadedBytes,
   MAX_ANCHOR_URL_LENGTH,
   MAX_GIVEN_NAME_LENGTH,
+  MAX_IMAGE_FILE_BYTES,
   MAX_PROSE_LENGTH,
+  MAX_REFERENCES,
   type Cip119Profile,
   type Cip119Verification,
 } from '@/shared/utils/cip119';
@@ -676,6 +834,9 @@ const profile = reactive<Cip119Profile>({
   motivations: '',
   qualifications: '',
   paymentAddress: '',
+  // Both optional. Left blank they are omitted from the document, never emitted empty.
+  image: { contentUrl: '' },
+  references: [],
 });
 
 const issues = computed(() => validateCip119Profile(profile));
@@ -697,10 +858,10 @@ function touch(field: string): void {
   touched[field] = true;
 }
 
-// Only the codes this form can actually produce. `invalidUri` and `tooMany`
-// belong to the image and references fields, which cip119.ts supports but this
-// form does not collect; if either ever surfaces here the fallback fires rather
-// than a key nobody wrote.
+// The codes of the fields `errorFor` serves: the name, the three texts and the
+// payment address. The picture and the links have their own messages below
+// (`imageUrlErrors`, `linkErrors`), because theirs depend on which half of the
+// field is missing and, for a link, on which row.
 const ISSUE_KEYS: Record<string, string> = {
   required: 'common.required',
   tooLong: 'governance.drepFieldTooLong',
@@ -841,9 +1002,170 @@ const paymentPending = computed(
   () => handleState.value === 'resolving' || !!HANDLE_ERROR_KEYS[handleState.value]
 );
 
+// ---------------------------------------------------------------------------
+// Profile picture: a link, and the fingerprint of the file behind it
+// ---------------------------------------------------------------------------
+
+/**
+ * CIP-119 publishes a linked picture as its URL plus the SHA-256 of the file, so
+ * that anyone reading the profile can tell the hosted picture was not swapped.
+ *
+ * The wallet never opens an author-controlled link (the reason is on
+ * `verifyUploadedBytes`), so it cannot hash the hosted picture itself. The owner
+ * picks the same file here instead: it is read on this device, hashed, and never
+ * sent anywhere. A pasted hash was considered and left out: nobody has a
+ * picture's SHA-256 to hand, and a mistyped one publishes a profile whose
+ * picture every tool reports as tampered with.
+ */
+const imageUrl = ref('');
+const imageFile = ref<{ name: string; sha256: string } | null>(null);
+/** The chosen file as a data: URL, for the preview only. Never published. */
+const imagePreview = ref('');
+const imageInput = ref<HTMLInputElement | null>(null);
+
+/** Past this the preview is skipped (a data: URL of it would sit in memory); the fingerprint is still taken. */
+const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+const PREVIEW_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'];
+
+watch([imageUrl, imageFile], () => {
+  const contentUrl = imageUrl.value.trim();
+  const sha256 = imageFile.value?.sha256;
+  profile.image = sha256 ? { contentUrl, sha256 } : { contentUrl };
+});
+
+const shortImageHash = computed(() => {
+  const hash = imageFile.value?.sha256 ?? '';
+  return hash.length > 14 ? `${hash.slice(0, 6)}…${hash.slice(-4)}` : hash;
+});
+
+const imageIssue = computed(() => issues.value.find((issue) => issue.field === 'image')?.code ?? null);
+const imageNudged = computed(() => showErrors.value || !!touched['image']);
+
+const imageUrlErrors = computed<string[]>(() => {
+  // A link that cannot work is said at once; a link that is merely missing only
+  // after the reader has been to the field or tried to continue.
+  if (imageIssue.value === 'invalidUri') return [t('governance.drepLinkInvalid')];
+  if (imageIssue.value === 'required' && imageNudged.value) return [t('governance.drepImageUrlMissing')];
+  return [];
+});
+
+/** A usable link with no file chosen: the fingerprint is the missing half. */
+const imageFileMissing = computed(() => imageIssue.value === 'missingHash' && imageNudged.value);
+
+function pickImage(): void {
+  imageInput.value?.click();
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    // The preview is a convenience: a file that cannot be drawn still gets its fingerprint.
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
+async function onImageChosen(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // Clear immediately so re-picking the same file fires `change` again.
+  input.value = '';
+  if (!file) return;
+  if (file.size > MAX_IMAGE_FILE_BYTES) {
+    snackbar.setError(t('governance.drepImageTooLarge', { max: MAX_IMAGE_FILE_BYTES / (1024 * 1024) }));
+    return;
+  }
+  try {
+    const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
+    const drawable = PREVIEW_TYPES.includes(file.type) && file.size <= MAX_PREVIEW_BYTES;
+    imagePreview.value = drawable ? await readAsDataUrl(file) : '';
+    imageFile.value = { name: file.name, sha256 };
+  } catch (error) {
+    debugLog('BecomeDRep: could not read the picture file', error);
+    snackbar.setError(t('governance.drepVerifyReadFailed'));
+  }
+}
+
+function removeImage(): void {
+  imageUrl.value = '';
+  imageFile.value = null;
+  imagePreview.value = '';
+  touched['image'] = false;
+}
+
+// ---------------------------------------------------------------------------
+// Links: where else this DRep can be found, and a proof of who they are
+// ---------------------------------------------------------------------------
+
+interface LinkRow {
+  /** Stable across removals, so a row keeps its own touched state and its own inputs. */
+  id: number;
+  type: 'Link' | 'Identity';
+  label: string;
+  uri: string;
+}
+
+let nextLinkId = 1;
+const links = ref<LinkRow[]>([]);
+const linksFull = computed(() => links.value.length >= MAX_REFERENCES);
+const hasIdentityLink = computed(() => links.value.some((link) => link.type === 'Identity'));
+
+const linkTypes = computed(() => [
+  { title: t('governance.drepLinkTypeLink'), value: 'Link' },
+  { title: t('governance.drepLinkTypeIdentity'), value: 'Identity' },
+]);
+
+watch(
+  links,
+  (rows) => {
+    profile.references = rows.map(({ type, label, uri }) => ({ type, label, uri }));
+  },
+  { deep: true }
+);
+
+function addLink(): void {
+  if (linksFull.value) return;
+  links.value.push({ id: nextLinkId++, type: 'Link', label: '', uri: '' });
+}
+
+function removeLink(index: number): void {
+  links.value.splice(index, 1);
+}
+
+function linkField(link: LinkRow): string {
+  return `link-${link.id}`;
+}
+
+/**
+ * What to say under one row. The rule is `referenceIssue`, the same one the
+ * whole profile is validated with; this only decides WHERE the message goes and
+ * when: an address that cannot work is said at once, a missing half only after
+ * the reader has been to the row or tried to continue.
+ */
+function linkErrors(link: LinkRow): { label: string[]; uri: string[] } {
+  const label = link.label.trim();
+  const uri = link.uri.trim();
+  const nudged = showErrors.value || !!touched[linkField(link)];
+  const unfinished = referenceIssue(link) === 'required' && nudged;
+  let uriErrors: string[] = [];
+  if (uri && !isReferenceUri(uri)) uriErrors = [t('governance.drepLinkInvalid')];
+  else if (unfinished && !uri) uriErrors = [t('governance.drepLinkUrlRequired')];
+  return {
+    label: unfinished && !label ? [t('governance.drepLinkLabelRequired')] : [],
+    uri: uriErrors,
+  };
+}
+
 const previewName = computed(() => profile.givenName.trim() || t('governance.drepPreviewNamePlaceholder'));
 const previewBlurb = computed(
   () => profile.objectives.trim() || t('governance.drepPreviewBlurbPlaceholder')
+);
+/** Only the rows that will be published: a finished label and a usable address. */
+const previewLinks = computed(() =>
+  links.value
+    .filter((link) => link.label.trim() !== '' && link.uri.trim() !== '' && referenceIssue(link) === null)
+    .map((link) => ({ id: link.id, type: link.type, label: link.label.trim() }))
 );
 
 // ---------------------------------------------------------------------------
@@ -947,7 +1269,12 @@ const blockingReasons = computed<string[]>(() => {
   if (currentStep.value === 1) {
     if (handleState.value === 'resolving') reasons.push(t('governance.drepBlockedHandleResolving') as string);
     else if (paymentPending.value) reasons.push(t('governance.drepBlockedHandleUnresolved') as string);
-    if (!profileValid.value) reasons.push(t('governance.drepBlockedProfile') as string);
+    // The picture and the links are optional, so "fill in the required fields"
+    // would send the reader looking for a field that is not the problem.
+    const optional = (field: string): boolean => field === 'image' || field === 'references';
+    if (issues.value.some((issue) => !optional(issue.field))) reasons.push(t('governance.drepBlockedProfile') as string);
+    if (issues.value.some((issue) => issue.field === 'image')) reasons.push(t('governance.drepBlockedPicture') as string);
+    if (issues.value.some((issue) => issue.field === 'references')) reasons.push(t('governance.drepBlockedLinks') as string);
     return reasons;
   }
   if (currentStep.value !== 2) return reasons;
@@ -1612,6 +1939,44 @@ watch(vaultContext, context => { if (context) void loadRegistration(); });
   margin-top: calc(-1 * var(--g-s-1));
 }
 
+/* The two optional parts of the profile (picture, links), each set off from
+   what is above it by a hairline rather than by a card of its own. */
+.become-drep__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-4);
+  border-top: 1px solid var(--g-hairline-1);
+}
+
+/* A file name is the owner's own text and can be any length. */
+.become-drep__picture-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* One link per row: what it is, what it is called, where it goes. Aligned to
+   the top so a message under one field does not move its neighbours. */
+.become-drep__link {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  gap: var(--g-s-2);
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .become-drep__link {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .become-drep__link > :not(.v-btn) {
+    grid-column: 1;
+  }
+  .become-drep__link > .v-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
 /* The resolved handle. Deliberately shows the ADDRESS in full rather than
    truncating it: it is what will be published, and a reader confirming their own
    payment address needs to see all of it. */
@@ -1665,10 +2030,35 @@ watch(vaultContext, context => { if (context) void loadRegistration(); });
   flex: none;
 }
 
+.become-drep__avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
 .become-drep__preview-name {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.become-drep__preview-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-1) var(--g-s-3);
+  color: var(--g-text-2);
+}
+
+.become-drep__preview-links li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--g-s-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .become-drep__preview-blurb {
