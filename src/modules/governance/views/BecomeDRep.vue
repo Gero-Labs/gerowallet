@@ -1212,6 +1212,14 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+/**
+ * Counts what the owner last did with the picture (a file chosen, the picture removed). Reading
+ * and hashing a file takes a moment, and a large file takes longer than a small one: without
+ * this, a first file still being read when a second is chosen would finish last and put ITS
+ * name and fingerprint beside the link, and the profile would publish a hash for the wrong file.
+ */
+let imageChoice = 0;
+
 async function onImageChosen(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
@@ -1222,18 +1230,25 @@ async function onImageChosen(event: Event): Promise<void> {
     snackbar.setError(t('governance.drepImageTooLarge', { max: MAX_IMAGE_FILE_BYTES / (1024 * 1024) }));
     return;
   }
+  const choice = ++imageChoice;
   try {
     const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
     const drawable = PREVIEW_TYPES.includes(file.type) && file.size <= MAX_PREVIEW_BYTES;
-    imagePreview.value = drawable ? await readAsDataUrl(file) : '';
+    const preview = drawable ? await readAsDataUrl(file) : '';
+    // Something newer happened while this file was read: its result is not the owner's choice.
+    if (choice !== imageChoice) return;
+    imagePreview.value = preview;
     imageFile.value = { name: file.name, sha256 };
   } catch (error) {
+    if (choice !== imageChoice) return;
     debugLog('BecomeDRep: could not read the picture file', error);
     snackbar.setError(t('governance.drepVerifyReadFailed'));
   }
 }
 
 function removeImage(): void {
+  // A file still being read must not bring the picture back after it was removed.
+  imageChoice += 1;
   imageUrl.value = '';
   imageFile.value = null;
   imagePreview.value = '';

@@ -83,6 +83,32 @@ async function chooseImage(wrapper: VueWrapper, file: File): Promise<void> {
   await flushPromises();
 }
 
+/** A file whose bytes are not handed over until `release()`: a large picture still being read. */
+function slowFile(name: string, text: string): { file: File; release: () => void } {
+  // Not a type the preview draws, so the read ends with the digest and nothing after it.
+  const file = new File([new TextEncoder().encode(text)], name, { type: 'application/octet-stream' });
+  const read = file.arrayBuffer.bind(file);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => { await gate; return read(); } });
+  return { file, release };
+}
+
+/** Choose a file and return at once, without waiting for it to be read. */
+async function startChoosing(wrapper: VueWrapper, file: File): Promise<void> {
+  const input = wrapper.get('[data-test="become-drep-image-input"]');
+  Object.defineProperty(input.element, 'files', { value: [file], configurable: true });
+  await input.trigger('change');
+}
+
+/** Wait until the form has finished with the `nth` digest it asked for, whatever it then did. */
+async function digestDone(digest: { mock: { calls: unknown[]; results: Array<{ value: unknown }> } }, nth: number): Promise<void> {
+  await vi.waitFor(() => expect(digest.mock.calls.length).toBeGreaterThanOrEqual(nth), { timeout: 5_000, interval: 10 });
+  await digest.mock.results[nth - 1].value;
+  await flushPromises();
+  await flushPromises();
+}
+
 async function addLink(wrapper: VueWrapper, label: string, uri: string): Promise<void> {
   await wrapper.get('[data-test="become-drep-link-add"]').trigger('click');
   const row = wrapper.findAll('[data-test="become-drep-link-row"]').at(-1)!;
@@ -170,6 +196,38 @@ describe('Become a DRep: profile picture and links', () => {
     expect(continueButton(wrapper).attributes('disabled')).toBeUndefined();
     const { body } = await hostedDocument(wrapper);
     expect('image' in body).toBe(false);
+  });
+
+  it('keeps the file chosen last when an earlier one is still being read', async () => {
+    const wrapper = await mountPage();
+    const digest = vi.spyOn(crypto.subtle, 'digest');
+    const first = slowFile('first.bin', 'first');
+    await startChoosing(wrapper, first.file);
+    await chooseImage(wrapper, new File([new TextEncoder().encode('second')], 'second.png', { type: 'image/png' }));
+    const named = () => wrapper.get('[data-test="become-drep-image-file"]').text();
+    const second = named();
+    expect(second).toContain('second.png');
+
+    // The first file finishes now, after the second: its name and fingerprint must not replace
+    // the ones beside the link, or the profile would publish a hash for the wrong file.
+    first.release();
+    await digestDone(digest, 2);
+    expect(named()).toBe(second);
+    expect(named()).not.toContain('first.bin');
+  });
+
+  it('does not bring a removed picture back when its file finishes reading', async () => {
+    const wrapper = await mountPage();
+    const digest = vi.spyOn(crypto.subtle, 'digest');
+    await type(wrapper, 'become-drep-image-url', 'https://gerowallet.io/logo.png');
+    const slow = slowFile('logo.bin', 'abc');
+    await startChoosing(wrapper, slow.file);
+    await wrapper.get('[data-test="become-drep-image-remove"]').trigger('click');
+
+    slow.release();
+    await digestDone(digest, 1);
+    expect(wrapper.find('[data-test="become-drep-image-file"]').exists()).toBe(false);
+    expect((wrapper.get('[data-test="become-drep-image-url"] input').element as HTMLInputElement).value).toBe('');
   });
 
   it('refuses a picture link with an unusable scheme at once', async () => {
