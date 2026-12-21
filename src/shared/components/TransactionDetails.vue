@@ -557,6 +557,9 @@ const txPoolTicker = ref<string | null>(null);
 const txDRep = ref<any>(null);
 // The DRep's CIP-119 avatar, the same way DRepAvatar loads one (IPFS or https, through Gero's proxies).
 const txDRepImage = computed(() => toInAppImageUrl(drepImageSource(txDRep.value)));
+// The CIP-129 id txDRep was resolved for: only the first vote certificate is resolved, so a
+// title names another certificate's DRep by its id, never by this one's name.
+const txDRepId = ref<string | null>(null);
 
 const openSections = ref<Record<string, boolean>>({});
 const showAllInputs = ref(false);
@@ -600,11 +603,12 @@ const VOTE_DELEGATION_CERTIFICATES = new Set<string>([
 /** The DRep a vote delegation names: its given name once resolved, else its id; the two predefined options by name. */
 const dRepLabel = (drep: Cardano.DelegateRepresentative): string => {
   if ('__typename' in drep) {
-    return drep.__typename === 'AlwaysAbstain' ? t('governance.alwaysAbstain') : t('governance.noConfidence');
+    return drep.__typename === 'AlwaysAbstain' ? t('governance.alwaysAbstain') : t('governance.alwaysNoConfidence');
   }
-  const givenName = txDRep.value?.metadata?.meta_json?.body?.givenName;
+  const id = getDRepCip129(drep);
+  const givenName = id && id === txDRepId.value ? txDRep.value?.metadata?.meta_json?.body?.givenName : undefined;
   if (typeof givenName === 'string' && givenName.trim()) return givenName.trim();
-  return filters.truncate(getDRepCip129(drep));
+  return filters.truncate(id);
 };
 
 // Same title the history row shows, plus "Delegating to TICKER" once the pool resolves and
@@ -1220,6 +1224,7 @@ watch(
     const value = liveTx.value;
     if (!value) return;
     txDRep.value = null;
+    txDRepId.value = null;
     currentPoolMeta.value = null;
     txPoolTicker.value = null;
     const certificates: Cardano.Certificate[] = value.body?.certificates ?? [];
@@ -1234,6 +1239,7 @@ watch(
     if (liveTx.value?.id !== value.id) return;
     currentPoolMeta.value = poolMeta;
     txDRep.value = resolvedDRep;
+    txDRepId.value = dRepCert ? getDRepCip129(dRepCert.dRep) || null : null;
     txPoolTicker.value = pool?.ticker ?? null;
   },
   { immediate: true }

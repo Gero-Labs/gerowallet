@@ -85,6 +85,27 @@ describe('vote delegation title', () => {
     }
   });
 
+  it('shows the DRep id until a name resolves', async () => {
+    vi.mocked(getBlockchainDb).mockResolvedValue({ dreps: { get: vi.fn().mockResolvedValue(null) } } as never);
+    const wrapper = mountTx(voteDelegation({ type: Cardano.CredentialType.KeyHash, hash: 'c'.repeat(56) } as Cardano.DelegateRepresentative));
+    try {
+      await nextTick();
+      expect(wrapper.find('.tx-hero__title').text()).toMatch(/transactions\.delegatingVotesTo \{"drep":"drep1.+\.\.\..+"\}/);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('names No Confidence as the certificate section does', async () => {
+    const wrapper = mountTx(voteDelegation({ __typename: 'AlwaysNoConfidence' } as Cardano.DelegateRepresentative));
+    try {
+      await nextTick();
+      expect(wrapper.find('.tx-hero__title').text()).toContain('governance.alwaysNoConfidence');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('names a predefined option instead of an id', async () => {
     const wrapper = mountTx(voteDelegation({ __typename: 'AlwaysAbstain' } as Cardano.DelegateRepresentative));
     try {
