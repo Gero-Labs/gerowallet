@@ -125,22 +125,27 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
   );
 }
 
-/* The light on the border: one soft arc of the accent gradient that goes round once every few
-   seconds. The one decorative loop on these screens, asked for by name, and it is drawn only in
-   the 1px ring (the mask cuts the middle out), so nothing moves over the text or the buttons.
-   Reduced motion stops it (baseline.css) and leaves the resting border. */
+/* The light on the border: two soft arcs of the accent gradient, opposite each other, that go
+   round once every few seconds. The one decorative loop on these screens, asked for by name, and
+   it is drawn only in a 2px ring over the border (the mask cuts the middle out), so nothing moves
+   over the text or the buttons. Reduced motion stops it (baseline.css) and leaves the resting
+   border. */
 .recommended-drep::before {
   content: '';
   position: absolute;
   inset: -1px;
-  padding: 1px;
+  padding: 2px;
   border-radius: inherit;
   background: conic-gradient(
     from var(--g-recommended-turn),
     transparent 0deg,
-    transparent 200deg,
-    var(--g-grad-1) 285deg,
-    var(--g-grad-2) 330deg,
+    var(--g-grad-1) 55deg,
+    var(--g-grad-2) 90deg,
+    transparent 150deg,
+    transparent 180deg,
+    var(--g-grad-2) 235deg,
+    var(--g-grad-1) 270deg,
+    transparent 330deg,
     transparent 360deg
   );
   /* Any opaque colour does for a mask; a token keeps raw colours out of the component. */
@@ -153,7 +158,7 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
     linear-gradient(var(--g-canvas) 0 0);
   mask-composite: exclude;
   pointer-events: none;
-  animation: recommended-drep-turn 6s linear infinite;
+  animation: recommended-drep-turn 7s linear infinite;
 }
 
 @keyframes recommended-drep-turn {
@@ -186,8 +191,9 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
   min-width: 0;
 }
 
-/* A fixed box, so nothing on the row moves while the mark loads. Solid on purpose: it is a
-   small plate for a logo, which needs a steady ground to be recognised on. */
+/* A fixed box, so nothing on the row moves while the mark loads. Solid and dark in BOTH themes on
+   purpose: the mark is Gero's bright cyan, which needs the dark ground of the app icon to read,
+   and on a light plate it washed out. `--g-on-grad` is the theme-invariant dark ink. */
 .recommended-drep__mark {
   width: 40px;
   height: 40px;
@@ -196,8 +202,8 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
   align-items: center;
   justify-content: center;
   border-radius: var(--g-r-control);
-  background: var(--g-raised);
-  border: 1px solid var(--g-hairline-2);
+  background: var(--g-on-grad);
+  border: 1px solid color-mix(in srgb, var(--g-accent) 40%, transparent);
 }
 
 .recommended-drep__mark-img {
