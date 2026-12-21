@@ -115,7 +115,6 @@ export default {
   'walletBackup.failed': 'バックアップを作成できません。ウォレットを再読み込みしてください。',
   'walletBackup.details': '情報のみと閲覧専用の項目には署名鍵がありません。',
   'welcome.eternl.title': 'Eternlからインポート',
-  'welcome.eternl.method': '暗号化されたバックアップを選び、パスキーで保護します。',
   'welcome.eternl.sample': 'サンプルプレビュー',
   'welcome.eternl.scenarios': 'サンプルデータで結果を確認',
   'welcome.eternl.normal': '標準の例',
