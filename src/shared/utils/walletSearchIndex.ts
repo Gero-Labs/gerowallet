@@ -41,6 +41,7 @@ export type SearchGate =
   | 'ordinals'
   | 'thorchain'
   | 'lightning'
+  | 'bitcoinMessage'
   | 'cashback'
   | 'mediaPlayer'
   | 'blog'
@@ -139,6 +140,7 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
     thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
     lightning: !!networks.resolveLightningSupport(chain, network) && bitcoin,
+    bitcoinMessage: chain === Blockchain.BITCOIN && bitcoin,
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
     // NFTs, so search names the chain it can come from.
@@ -228,6 +230,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
   { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
   { route: '/lightning', titleKey: 'navigation.lightning', subtitleKey: 'navigation.financialHub', icon: 'mdi-lightning-bolt', requires: 'lightning', keywords: ['lightning', 'lnurl', 'lightning network', 'invoice', 'rechnung', 'factura', 'ライトニング', 'インボイス'] },
+  { route: '/sign-message', titleKey: 'navigation.bitcoinMessage', subtitleKey: 'navigation.financialHub', icon: 'mdi-draw-pen', requires: 'bitcoinMessage', keywords: ['sign message', 'verify message', 'signature', 'bip322', 'bip-322', 'bip137', 'proof of funds', 'prove address', 'signatur', 'nachricht signieren', 'firmar mensaje', 'firma', 'メッセージ署名', '署名', '検証'] },
   { route: '/swap', titleKey: 'navigation.swap', icon: 'mdi-swap-horizontal', requires: 'swap', keywords: ['swap', 'exchange', 'trade', 'dex', 'convert', 'pending orders', 'tauschen', 'handeln', 'intercambiar', 'convertir', 'órdenes pendientes', 'スワップ', '交換', '注文'] },
   { route: '/cashback', titleKey: 'navigation.cashback', subtitleKey: 'navigation.activitiesRewards', icon: 'mdi-shopping', requires: 'cashback', keywords: ['cashback', 'shop', 'shopping', 'stores', 'bring', 'einkaufen', 'prämien', 'compras', 'tiendas', 'キャッシュバック', 'ショッピング'] },
   { route: '/media-player', titleKey: 'navigation.mediaPlayer', subtitleKey: 'navigation.media', icon: 'mdi-music-box-multiple-outline', requires: 'mediaPlayer', keywords: ['media player', 'music', 'audio', 'songs', 'playlist', 'musik', 'música', 'reproductor', 'canciones', 'メディアプレーヤー', '音楽'] },

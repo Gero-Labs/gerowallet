@@ -16,7 +16,7 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 });
 
 import { signAndFinalizePsbt, signPsbtWithMnemonic, taprootKeyPathSigner } from './bitcoinSigner';
-import { buildSimpleSendPsbt } from './bitcoinPsbtBuilder';
+import { buildPsbt, buildSimpleSendPsbt } from './bitcoinPsbtBuilder';
 import { bitcoinMasterFingerprint, deriveBitcoinAccountXpub, deriveBitcoinAddress, deriveBitcoinRootKey } from './bitcoinKeyManager';
 
 const { Buffer: NodeBuffer } = createRequire(import.meta.url)('node:buffer') as typeof import('node:buffer');
@@ -182,6 +182,33 @@ describe('PSBT derivation metadata (BIP174)', () => {
     const signed = signPsbtWithMnemonic(send('deadbeef'), PHRASE, 'Testnet');
 
     expect(signerKeys(signed)).toEqual([pubkeyAt(1, 5).toString('hex')]);
+  });
+
+  it('carries an anti-fee-sniping locktime into the signed transaction, with inputs that are not final', () => {
+    const utxo = { txHash: '22'.repeat(32), index: 1, address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 5), value: 40_000n, confirmed: true, derivationChain: 1, derivationIndex: 5 };
+    const unsigned = buildSimpleSendPsbt([utxo], deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 0, 9), 10_000n,
+      deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 6), 2, 'Testnet', { xpub, path: "m/84'/1'/0'" }, 123_456);
+    const psbt = bitcoin.Psbt.fromHex(unsigned.raw.hex);
+
+    expect(psbt.locktime).toBe(123_456);
+    expect(psbt.txInputs.every((input) => input.sequence === 0xfffffffd)).toBe(true);
+    const signed = signAndFinalizePsbt(unsigned.raw.hex, PHRASE, 'Testnet');
+    expect(bitcoin.Transaction.fromHex(signed.hex).locktime).toBe(123_456);
+  });
+
+  it('refuses a locktime with final inputs, which would not bind it', () => {
+    const utxo = { txHash: '22'.repeat(32), index: 1, address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 5), value: 40_000n, confirmed: true, derivationChain: 1, derivationIndex: 5 };
+    const params = { outputs: [{ address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 0, 9), value: 10_000n }], utxos: [utxo], changeAddress: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 6), feeRate: 2 };
+    const changeAddress = params.changeAddress;
+
+    expect(() => buildPsbt(params, 'Testnet', { feeRate: 2, changeAddress, sequence: 0xffffffff, locktime: 123_456 }))
+      .toThrow('A locktime needs inputs that are not final');
+    expect(bitcoin.Psbt.fromHex(buildPsbt(params, 'Testnet', { feeRate: 2, changeAddress, sequence: 0xffffffff }).raw.hex).locktime).toBe(0);
+    expect(bitcoin.Psbt.fromHex(buildPsbt(params, 'Testnet', { feeRate: 2, changeAddress, rbfEnabled: false, locktime: 123_456 }).raw.hex).locktime).toBe(123_456);
+  });
+
+  it('leaves the locktime at 0 when none is given', () => {
+    expect(bitcoin.Psbt.fromHex(send('deadbeef')).locktime).toBe(0);
   });
 
   it('reads the master fingerprint as BIP32 defines it', () => {

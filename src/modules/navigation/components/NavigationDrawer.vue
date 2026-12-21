@@ -488,6 +488,12 @@ const items = computed((): NavigationItemUnion[] => {
       link: '/lightning',
       enabled: networks.resolveLightningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
     },
+    {
+      title: t('navigation.bitcoinMessage'),
+      icon: 'mdi-draw-pen',
+      link: '/sign-message',
+      enabled: loggedWallet.value?.chain === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
+    },
     // ── Governance ───────────────────────────────────────────────────────
     // A section of its own rather than one expandable row. `governanceEnabled`
     // mirrors the router's `governance` guard exactly (network support AND the

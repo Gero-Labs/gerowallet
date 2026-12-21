@@ -15,6 +15,7 @@ vi.mock('@/chains/bitcoin/bitcoinKeyManager', async (importOriginal) => ({
 }));
 
 import { WalletBg } from './walletBg';
+import { signBip137 } from '@/chains/bitcoin/bitcoinMessage';
 import WalletStore from '@/stores/walletStore';
 import { InvalidAccountIndexError } from '@/shared/utils/walletAccount';
 import { SecretPurpose } from '@/shared/utils/crypto';
@@ -52,9 +53,9 @@ async function bitcoinWallet(accountIndex: number, publicKey = xpubAt(accountInd
 }
 
 /** The signature `message` gets from the given account's first receive key, made the same way. */
-async function signatureOf(bg: WalletBg, accountIndex: number, message: string): Promise<string> {
+async function signatureOf(_bg: WalletBg, accountIndex: number, message: string): Promise<string> {
   const key = deriveBitcoinRootKey(PHRASE).derive(`m/84'/1'/${accountIndex}'/0/0`);
-  return (bg as unknown as { _signEcdsaMessage(m: string, k: Buffer): Promise<string> })._signEcdsaMessage(message, Buffer.from(key.privateKey!));
+  return signBip137(message, { privateKey: key.privateKey!, publicKey: key.publicKey! });
 }
 
 describe('WalletBg on an added Bitcoin account', () => {

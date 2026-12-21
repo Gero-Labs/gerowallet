@@ -45,6 +45,7 @@ const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
 const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
 const LightningLnurl = lazyPage(() => import('@/modules/lightning/LightningLnurl.vue'));
+const BitcoinMessage = lazyPage(() => import('@/modules/bitcoin-message/BitcoinMessage.vue'));
 const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue');
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
@@ -525,6 +526,15 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/sign-message',
+    name: 'bitcoinMessage',
+    component: BitcoinMessage,
+    meta: {
+      layout: ContentLayout,
+      requiresAuth: true,
+    },
+  },
+  {
     path: '/:pathMatch(.*)*',
     name: 'other',
     redirect: '/',
@@ -688,6 +698,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       lightning: (c, n) => networks.resolveLightningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
+      // Sign and verify a message: any Bitcoin wallet (verifying needs no key; the page says when signing is not offered).
+      bitcoinMessage: (c) => c === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
       // live values (not a hard false) so gero-sync can turn it on without a release;

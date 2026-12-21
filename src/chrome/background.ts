@@ -115,6 +115,7 @@ import { rememberVerifiedListing, watchListingsHandler, type ListingWatchDeps } 
 import { fetchListingUtxoProven } from '@/chrome/nftMarket/listingChainUtxo';
 import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
+import { antiFeeSnipingLocktime } from '@/chains/bitcoin/antiFeeSniping';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
@@ -4524,8 +4525,16 @@ async function buildBitcoinSendPsbt(
       xpub: walletBg.publicKey,
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
       masterFingerprint: walletBg.xfp,
-    }
+    },
+    // Anti-fee-sniping, as Bitcoin Core: the chain tip's height while the tip is current
+    antiFeeSnipingLocktime(bitcoinTipForLocktime(), Date.now()),
   );
+}
+
+/** The Bitcoin chain tip gero-sync last pushed, for a send's locktime. */
+function bitcoinTipForLocktime(): { height: number; time: number } | null {
+  const tip = NetworkStore.state.tip;
+  return isBitcoinTip(tip) ? { height: tip.height, time: tip.time } : null;
 }
 
 async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<string> {
@@ -6276,6 +6285,33 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
     const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret);
     sendResponse({ id: request.id, data: { success: true, signature }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse) => {
+  try {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
+    const { address, message, password, privateKeyBytes } = request.data ?? {};
+    if (typeof address !== 'string' || typeof message !== 'string') {
+      sendResponse({ id: request.id, data: { success: false, error: 'Invalid request' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
+    try {
+      const result = await walletBg.signBitcoinMessageWithAddress(
+        address, message, typeof password === 'string' ? password : undefined, prfSecret,
+      );
+      sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+    } finally {
+      prfSecret?.fill(0);
+    }
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
   }
