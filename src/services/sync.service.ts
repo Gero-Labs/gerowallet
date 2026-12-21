@@ -70,6 +70,7 @@ export class SyncService {
   private lastStakeAccountRepairAt: number | null = null;
   private lastStakeAccountRefreshAt: number | null = null;
   private readonly stakeAccountExpectations = new StakeAccountExpectations();
+  private stakeCertificateRefreshRunning = false;
 
   constructor(walletBg: WalletBg) {
     this.walletBg = walletBg;
@@ -903,7 +904,10 @@ export class SyncService {
   }
 
   private async refreshAfterStakeCertificates(): Promise<void> {
-    if (this.stakeAccountExpectations.size === 0) return;
+    // One run at a time: a slow read must not let a later push start a second attempt
+    // for the same ids and count one read twice.
+    if (this.stakeAccountExpectations.size === 0 || this.stakeCertificateRefreshRunning) return;
+    this.stakeCertificateRefreshRunning = true;
     try {
       const db = await this.walletBg.getDb();
       const rows: Array<{ id?: string; pending?: boolean } | undefined> = await db
@@ -921,6 +925,8 @@ export class SyncService {
       this.stakeAccountExpectations.refreshed(due);
     } catch (error) {
       debugLog('Could not refresh the stake account after a certificate:', error);
+    } finally {
+      this.stakeCertificateRefreshRunning = false;
     }
   }
 

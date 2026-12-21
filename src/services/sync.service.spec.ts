@@ -320,6 +320,47 @@ describe('stake account after a certificate transaction', () => {
     }
   });
 
+  it('starts no second attempt while a slow read for the same confirmation is still running', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, wallet, push, api } = setup();
+      Object.assign(wallet, {
+        getDb: async () => ({
+          table: () => ({
+            where: () => ({ anyOf: (ids: string[]) => ({ toArray: async () => ids.map(id => ({ id, pending: false })) }) }),
+          }),
+        }),
+      });
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1);
+
+      service.expectStakeAccountChange('tx1');
+      let finish: (value: unknown) => void = () => {};
+      api.getAccountInfo.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+
+      // Past the 15 s gap, the slow read still running: no second attempt.
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+
+      finish({ active: true, pool_id: 'pool1existing', drep_id: 'drep1new' });
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2); // the later push did not queue a read behind it
+      // That read counted once: one more is still owed.
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('expects nothing for an enterprise address, which has no stake account', () => {
     const { service } = setup(Blockchain.CARDANO, true);
     service.expectStakeAccountChange('tx1');
