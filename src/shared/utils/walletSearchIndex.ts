@@ -131,10 +131,10 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    // The Earn page: RealFi, or FluidTokens lending (earnAvailability.ts; the sample-data
-    // development build is left out of search).
-    realfi: (!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled())
-      || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
+    // The Earn page: RealFi, or FluidTokens lending, on Cardano mainnet only (earnAvailability.ts;
+    // the development build's preprod and sample data are left out of search).
+    realfi: chain === Blockchain.CARDANO && network === Network.MAINNET
+      && ((!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled()) || flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
