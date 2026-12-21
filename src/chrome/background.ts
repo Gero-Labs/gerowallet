@@ -113,7 +113,6 @@ import { rememberVerifiedListing, watchListingsHandler, type ListingWatchDeps } 
 import { fetchListingUtxoProven } from '@/chrome/nftMarket/listingChainUtxo';
 import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
-import { antiFeeSnipingLocktime } from '@/chains/bitcoin/antiFeeSniping';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
@@ -4493,8 +4492,9 @@ async function buildBitcoinSendPsbt(
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
       masterFingerprint: walletBg.xfp,
     },
-    // Anti-fee-sniping, as Bitcoin Core: the chain tip's height while the tip is current
-    antiFeeSnipingLocktime(bitcoinTipForLocktime(), Date.now()),
+    // Anti-fee-sniping from the chain tip while it is current: a locktime as Bitcoin Core
+    // sets, or for Taproot coins sometimes one input's relative lock (BIP-326)
+    { tip: bitcoinTipForLocktime(), now: Date.now() },
   );
 }
 

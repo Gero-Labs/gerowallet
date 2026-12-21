@@ -12,6 +12,7 @@ import { assertFeeRateWithinLimits, assertFeeWithinLimits, spendableUtxos } from
 import { HDKey } from '@scure/bip32';
 import type { IUnifiedUtxo, IOutput, IBuildTxParams, IUnsignedTx } from '@/chains/common/interfaces';
 import { selectCoins, CoinSelectionStrategy, calculateTxSize } from './bitcoinCoinSelection';
+import { antiFeeSniping, type SnipingInput, type TipForLocktime } from './antiFeeSniping';
 
 /** The unsigned PSBT in the three forms callers use. */
 export interface BitcoinPsbtRaw {
@@ -41,11 +42,36 @@ export interface PsbtBuildOptions {
   /** Locktime (default: 0) */
   locktime?: number;
 
+  /**
+   * Anti-fee-sniping from the chain tip, chosen once the inputs are known (BIP-326: a
+   * locktime, or for Taproot coins sometimes one input's relative lock). Replaces `locktime`.
+   */
+  antiFeeSniping?: AntiFeeSnipingContext;
+
   /** Enable Replace-By-Fee (RBF) */
   rbfEnabled?: boolean;
 
   /** The account whose keys spend the inputs, for their derivation metadata (improves signing accuracy) */
   account?: PsbtAccount;
+}
+
+/** What a send's anti-fee-sniping fields are chosen from (antiFeeSniping.ts). */
+export interface AntiFeeSnipingContext {
+  tip: TipForLocktime | null;
+  now: number;
+  /** A number in [0, 1), as `Math.random` returns (tests fix it). */
+  random?: () => number;
+}
+
+/**
+ * The height of the block holding a coin, from the sync server's status (Esplora shape),
+ * or null when it is unconfirmed or the status does not say.
+ */
+export function utxoBlockHeight(utxo: IUnifiedUtxo): number | null {
+  if (!utxo.confirmed) return null;
+  const status = (utxo.raw as { status?: { block_height?: unknown } } | null | undefined)?.status;
+  const height = status?.block_height;
+  return typeof height === 'number' && Number.isSafeInteger(height) && height > 0 ? height : null;
 }
 
 /**
@@ -193,7 +219,21 @@ export function buildPsbt(
     ? options.sequence
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
-  const locktime = options.locktime || 0;
+  // Anti-fee-sniping (BIP-326) needs the inputs, so it is chosen after coin selection. Only
+  // the default RBF sequence may become one input's relative lock: a caller's own stays.
+  const sniping = options.antiFeeSniping
+    ? antiFeeSniping(
+      options.antiFeeSniping.tip,
+      selection.selectedUtxos.map((utxo): SnipingInput => ({
+        taproot: isTaprootScript(bitcoin.address.toOutputScript(utxo.address, bitcoinNetwork)),
+        height: utxoBlockHeight(utxo),
+      })),
+      options.antiFeeSniping.now,
+      options.sequence === undefined && sequence === 0xfffffffd,
+      options.antiFeeSniping.random,
+    )
+    : null;
+  const locktime = sniping ? sniping.locktime : options.locktime || 0;
   // A locktime binds only while an input is not final: refuse one it would not bind
   if (locktime > 0 && sequence === 0xffffffff) {
     throw new Error('A locktime needs inputs that are not final');
@@ -211,8 +251,10 @@ export function buildPsbt(
   }
 
   // Add inputs from selected UTXOs
-  for (const utxo of selection.selectedUtxos) {
-    const input = utxoToPsbtInput(utxo, bitcoinNetwork, sequence, options.account);
+  for (const [i, utxo] of selection.selectedUtxos.entries()) {
+    // A relative lock in blocks (BIP-68) is below 0xfffffffd, so it still signals RBF
+    const inputSequence = sniping?.relative?.input === i ? sniping.relative.sequence : sequence;
+    const input = utxoToPsbtInput(utxo, bitcoinNetwork, inputSequence, options.account);
     psbt.addInput(input);
   }
 
@@ -286,7 +328,8 @@ export function buildPsbt(
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
- * @param locktime The transaction's locktime (anti-fee-sniping: antiFeeSniping.ts), 0 for none
+ * @param locktime The transaction's locktime, 0 for none, or the tip to choose anti-fee-sniping
+ *   fields from once the inputs are known (antiFeeSniping.ts, BIP-326)
  * @returns Unsigned transaction with PSBT
  */
 export function buildSimpleSendPsbt(
@@ -297,7 +340,7 @@ export function buildSimpleSendPsbt(
   feeRate: number,
   network: string,
   account?: PsbtAccount,
-  locktime = 0,
+  locktime: number | AntiFeeSnipingContext = 0,
 ): BitcoinUnsignedTx {
   const outputs: IOutput[] = [
     {
@@ -318,7 +361,7 @@ export function buildSimpleSendPsbt(
     changeAddress,
     rbfEnabled: true, // Enable RBF by default
     account,
-    locktime,
+    ...(typeof locktime === 'number' ? { locktime } : { antiFeeSniping: locktime }),
   };
 
   return buildPsbt(params, network, options);
