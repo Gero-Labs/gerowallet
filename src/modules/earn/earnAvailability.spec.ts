@@ -11,7 +11,28 @@ vi.mock('@/stores/featureFlagsStore', () => ({
 }));
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 
-const { geroDropsAvailable, earnFlagsAllOff, earnAvailable } = await import('./earnAvailability');
+const { geroDropsAvailable, earnFlagsAllOff, earnAvailable, earnNetworkOpen } = await import('./earnAvailability');
+
+describe('earnAvailability: networks', () => {
+  it('opens Earn on Cardano mainnet only in a release build', () => {
+    expect(earnNetworkOpen('Cardano', 'Mainnet', false)).toBe(true);
+    expect(earnNetworkOpen('Cardano', 'Preprod', false)).toBe(false);
+    expect(earnNetworkOpen('Cardano', 'Preview', false)).toBe(false);
+    expect(earnNetworkOpen('Bitcoin', 'Mainnet', false)).toBe(false);
+  });
+
+  it('also opens Cardano preprod in a development build, and nothing else', () => {
+    expect(earnNetworkOpen('Cardano', 'Mainnet', true)).toBe(true);
+    expect(earnNetworkOpen('Cardano', 'Preprod', true)).toBe(true);
+    expect(earnNetworkOpen('Cardano', 'Preview', true)).toBe(false);
+    expect(earnNetworkOpen('Bitcoin', 'Mainnet', true)).toBe(false);
+    expect(earnNetworkOpen(undefined, undefined, true)).toBe(false);
+  });
+
+  it('reads the specs as a development build', () => {
+    expect(earnNetworkOpen('Cardano', 'Preprod')).toBe(true);
+  });
+});
 
 describe('earnAvailability: Gero Drops', () => {
   beforeEach(() => {

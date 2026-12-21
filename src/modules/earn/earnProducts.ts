@@ -1,5 +1,5 @@
 import { Blockchain, Network } from '@/models/types';
-import { dripDropzAvailable, fluidLendingAvailable, geroDropsAvailable, realFiAvailable } from './earnAvailability';
+import { dripDropzAvailable, earnNetworkOpen, fluidLendingAvailable, geroDropsAvailable, realFiAvailable } from './earnAvailability';
 import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingClient';
 
 /** A product the Earn hub lists. `tab` products open inside Gero; `url` ones open a partner's site. */
@@ -58,7 +58,7 @@ export function earnProducts(chain: string | undefined, network: string | undefi
       // On a network Gero Drops serves, a card that is not open yet (its flag off) is coming soon, not unavailable.
       state: geroDropsAvailable(chain, network)
         ? { kind: 'open', tab: 'drops' }
-        : cardano && (network === Network.MAINNET || network === Network.PREPROD)
+        : earnNetworkOpen(chain, network)
           ? { kind: 'comingSoon' }
           : { kind: 'unavailable', reason: 'network' },
       preview: false,

@@ -6,6 +6,8 @@ vi.mock('./earnAvailability', () => ({
   fluidLendingAvailable: () => avail.fluid,
   dripDropzAvailable: () => avail.drip,
   geroDropsAvailable: () => avail.drops,
+  // A development build: Cardano mainnet and preprod.
+  earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && (network === 'Mainnet' || network === 'Preprod'),
 }));
 const sample = { on: false };
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({

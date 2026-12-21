@@ -24,6 +24,7 @@ vi.mock('./earnAvailability', async () => {
     fluidLendingAvailable: () => false,
     dripDropzAvailable: () => false,
     geroDropsAvailable: () => drops.on,
+    earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && (network === 'Mainnet' || network === 'Preprod'),
   };
 });
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
