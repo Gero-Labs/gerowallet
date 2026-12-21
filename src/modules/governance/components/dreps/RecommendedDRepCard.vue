@@ -13,7 +13,7 @@
       <span class="recommended-drep__text">
         <span class="recommended-drep__name">
           <span class="t-body recommended-drep__name-text">{{ name }}</span>
-          <!-- Who is recommending is the first thing said, in the tag itself. -->
+          <!-- The tag says what this is. Whose DRep it is, is said in the line under it. -->
           <span class="t-caption recommended-drep__tag">{{ $t('governance.recommended.tag') }}</span>
         </span>
         <span class="t-caption recommended-drep__reason">{{ $t('governance.recommended.reason') }}</span>
@@ -57,8 +57,8 @@
  * Gero's own DRep, offered as a suggestion (utils/recommendedDRep.ts has the rules).
  *
  * One card, the same on every screen that shows it, so the suggestion always reads the same way:
- * who it is, that Gero is the one recommending its own DRep, one line on what it votes for, and
- * two things to do: delegate, or look at its record first. It decides nothing. The host puts it
+ * who it is, that it is recommended, one line that says it is Gero's own DRep and what it votes
+ * for, and two things to do: delegate, or look at its record first. It decides nothing. The host puts it
  * next to the other choices and performs whatever the user picks.
  *
  * It is meant to be noticed (an accent tint, a filled tag and a slow light travelling round the
@@ -98,90 +98,35 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
 </script>
 
 <style scoped lang="scss">
-/* The angle the border light has travelled. A registered property, so it can be animated. */
-@property --g-recommended-turn {
-  syntax: '<angle>';
-  inherits: false;
-  initial-value: 0deg;
-}
+@import '@/shared/styles/recommended';
+
+/* The accent border, the wash and the light on the border are the suggestion's look on every
+   screen: shared with the dashboard and staking line (shared/styles/_recommended.scss). */
+@include g-recommended-motion;
 
 .recommended-drep {
-  position: relative;
+  @include g-recommended-surface;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-4);
   padding: var(--g-s-4);
-  /* A resting border in the accent, so the card is set apart in both themes even with motion
-     off, and a faint wash of the same colour over the glass. Both read off the theme's own
-     accent tokens: brighter on dark, deeper on light. */
-  border: 1px solid color-mix(in srgb, var(--g-accent) 40%, transparent);
   border-radius: var(--g-r-card);
-  background-image: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--g-grad-1) 12%, transparent),
-    color-mix(in srgb, var(--g-grad-2) 4%, transparent) 55%,
-    transparent
-  );
 }
 
-/* The light on the border: two soft arcs of the accent gradient, opposite each other, that go
-   round once every few seconds. The one decorative loop on these screens, asked for by name, and
-   it is drawn only in a 2px ring over the border (the mask cuts the middle out), so nothing moves
-   over the text or the buttons. Reduced motion stops it (baseline.css) and leaves the resting
-   border. */
 .recommended-drep::before {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  padding: 2px;
-  border-radius: inherit;
-  background: conic-gradient(
-    from var(--g-recommended-turn),
-    transparent 0deg,
-    var(--g-grad-1) 55deg,
-    var(--g-grad-2) 90deg,
-    transparent 150deg,
-    transparent 180deg,
-    var(--g-grad-2) 235deg,
-    var(--g-grad-1) 270deg,
-    transparent 330deg,
-    transparent 360deg
-  );
-  /* Any opaque colour does for a mask; a token keeps raw colours out of the component. */
-  -webkit-mask:
-    linear-gradient(var(--g-canvas) 0 0) content-box,
-    linear-gradient(var(--g-canvas) 0 0);
-  -webkit-mask-composite: xor;
-  mask:
-    linear-gradient(var(--g-canvas) 0 0) content-box,
-    linear-gradient(var(--g-canvas) 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  animation: recommended-drep-turn 7s linear infinite;
-}
-
-@keyframes recommended-drep-turn {
-  to {
-    --g-recommended-turn: 360deg;
-  }
+  @include g-recommended-light;
 }
 
 /* In a narrow column: a nested surface, laid out top to bottom. */
 .recommended-drep--stacked {
   @include g-glass-tier(false);
+  @include g-recommended-surface(160deg, 60%);
   flex-direction: column;
   align-items: stretch;
   gap: var(--g-s-3);
   padding: var(--g-s-3);
-  border: 1px solid color-mix(in srgb, var(--g-accent) 40%, transparent);
   border-radius: var(--g-r-control);
-  background-image: linear-gradient(
-    160deg,
-    color-mix(in srgb, var(--g-grad-1) 12%, transparent),
-    color-mix(in srgb, var(--g-grad-2) 4%, transparent) 60%,
-    transparent
-  );
 }
 
 .recommended-drep__who {

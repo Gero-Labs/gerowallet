@@ -85,7 +85,8 @@ export default { inheritAttrs: false };
  * Gero's own DRep, mentioned on a screen where the user is NOT choosing a DRep: the dashboard and
  * the staking page (utils/recommendedDRep.ts has the rules).
  *
- * One quiet line, and it says different things to two wallets:
+ * One line, with the suggestion's own look (the accent border and the light that travels round
+ * it), and it says different things to two wallets:
  *
  *  - a wallet with no DRep is told so, and that Gero recommends its own;
  *  - a wallet that delegates elsewhere is asked to consider it.
@@ -162,9 +163,20 @@ function browse(): void {
 </script>
 
 <style scoped lang="scss">
+@import '@/shared/styles/recommended';
+
+/* The same accent border, wash and border light as the suggestion card on the governance screens
+   (shared/styles/_recommended.scss), so it is recognisably the same thing here. */
+@include g-recommended-motion;
+
 .drep-nudge {
+  @include g-recommended-surface;
   border-radius: var(--g-r-card);
   min-width: 0;
+}
+
+.drep-nudge::before {
+  @include g-recommended-light;
 }
 
 .drep-nudge--nested {

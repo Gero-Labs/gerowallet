@@ -2232,7 +2232,7 @@ export default {
   'governance.belowThreshold': 'Unter dem Schwellenwert',
   'governance.bluetooth': 'Bluetooth',
   'governance.browseDReps': 'DReps durchsuchen',
-  'governance.recommended.tag': 'Gero empfiehlt',
+  'governance.recommended.tag': 'Empfohlen',
   'governance.recommended.reason': 'Unser eigener DRep. Er stimmt für das, was Cardano für Nutzer, Institutionen und Entwickler voranbringt.',
   'governance.recommended.delegate': 'An {name} delegieren',
   'governance.recommended.record': 'Bilanz ansehen',

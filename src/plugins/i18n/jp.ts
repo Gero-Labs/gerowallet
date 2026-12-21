@@ -1971,7 +1971,7 @@ export default {
   "governance.belowThreshold": "しきい値未満",
   "governance.bluetooth": "Bluetooth",
   "governance.browseDReps": "DRep一覧を見る",
-  "governance.recommended.tag": "ジェロのおすすめ",
+  "governance.recommended.tag": "おすすめ",
   "governance.recommended.reason": "ジェロ自身のDRepです。ユーザー、機関、開発者にとってCardanoを成長させる提案に投票します。",
   "governance.recommended.delegate": "{name}に委任",
   "governance.recommended.record": "実績を見る",

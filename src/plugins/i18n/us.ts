@@ -2084,7 +2084,7 @@ export default {
   'governance.belowThreshold': 'Below threshold',
   'governance.bluetooth': 'Bluetooth',
   'governance.browseDReps': 'Browse DReps',
-  'governance.recommended.tag': 'Gero recommends',
+  'governance.recommended.tag': 'Recommended',
   'governance.recommended.reason': 'Our own DRep. It votes for what grows Cardano for users, institutions and builders.',
   'governance.recommended.delegate': 'Delegate to {name}',
   'governance.recommended.record': 'See its record',

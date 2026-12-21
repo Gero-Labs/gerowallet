@@ -2,7 +2,7 @@
  * The DRep Gero recommends: its own.
  *
  * A reviewed constant, NOT env config and NOT a flag value. Whatever is listed here is shown to
- * users as "Gero recommends" beside a Delegate button, so a wrong id would point people's voting
+ * users as "Recommended" beside a Delegate button, so a wrong id would point people's voting
  * power at someone else under Gero's name. One id per network; a network with none has no
  * recommendation (fails closed).
  *
@@ -12,7 +12,9 @@
  * wallet with no DRep is told so and a wallet that delegates elsewhere is asked to consider it.
  * The rules, which the specs hold:
  *
- *  - It always says it is Gero's own DRep. A recommendation that hides who benefits is an ad.
+ *  - It always says it is Gero's own DRep: the card's line starts "Our own DRep", and the line on
+ *    the dashboard and the staking card names Gero. The tag alone ("Recommended") does not say
+ *    it, so neither of those may be dropped. A recommendation that hides who benefits is an ad.
  *  - It is never preselected and never delegated to without the user pressing Delegate and
  *    signing, like any other DRep.
  *  - It never enters, reorders or sits inside the directory's ranked rows: those are facts off

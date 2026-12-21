@@ -196,7 +196,7 @@ export interface FeatureFlags {
   // counter. The user's own switch (gero-db `usageCounters`) is separate and always wins.
   isUsageCountersEnabled: boolean;
   isRatingPromptEnabled: boolean;
-  // The "Gero recommends" suggestion of Gero's own DRep where the user chooses a DRep. Default ON
+  // The "Recommended" suggestion of Gero's own DRep where the user chooses a DRep. Default ON
   // and a remote KILL-SWITCH: only an explicit false hides it. UI-only; nothing is delegated by it.
   isRecommendedDRepEnabled: boolean;
   // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
@@ -952,7 +952,7 @@ export const featureFlagsStore = {
     return featureFlagsState.flags.isRatingPromptEnabled;
   },
   /**
-   * The "Gero recommends" suggestion of Gero's own DRep (utils/recommendedDRep.ts). Default ON:
+   * The "Recommended" suggestion of Gero's own DRep (utils/recommendedDRep.ts). Default ON:
    * only an explicit `false` hides it. UI-only: it never delegates anything by itself.
    */
   isRecommendedDRepEnabled(): boolean {
