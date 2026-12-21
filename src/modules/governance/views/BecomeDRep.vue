@@ -4,10 +4,11 @@
     <header class="become-drep__header">
       <p class="t-caption become-drep__crumbs">
         {{ $t('navigation.governance') }} · {{ $t('navigation.governanceMe') }} ·
-        <span class="become-drep__crumb-current">{{ $t('navigation.becomeDRep') }}</span>
+        <span class="become-drep__crumb-current">{{ $t(ownRegistered ? 'navigation.myDRep' : 'navigation.becomeDRep') }}</span>
       </p>
-      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t(ownUpdate ? 'governance.drepUpdateTitle' : 'navigation.becomeDRep') }}</h1>
-      <p class="t-body become-drep__intro">
+      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t(ownUpdate ? 'governance.drepUpdateTitle' : ownRegistered ? 'navigation.myDRep' : 'navigation.becomeDRep') }}</h1>
+      <!-- A registered DRep is not invited to register: its panel says where it stands. -->
+      <p v-if="!ownRegistered || ownUpdate" class="t-body become-drep__intro">
         {{ vaultMode ? $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) : $t(ownUpdate ? 'governance.drepUpdateIntro' : 'governance.becomeDRepIntro') }}
       </p>
     </header>
@@ -73,6 +74,12 @@
         <p v-if="updateInFlight" class="t-body-sm become-drep__ok" role="status" data-test="become-drep-update-pending">
           <v-icon size="14" color="success">mdi-check-circle-outline</v-icon>
           {{ $t('governance.drepUpdatePending') }}
+        </p>
+        <!-- In a block, by this wallet's own history, while the directory still shows what was
+             there before. Said here so that no other tool's older answer reads as a failure. -->
+        <p v-else-if="directoryBehind" class="t-body-sm become-drep__ok" role="status" data-test="become-drep-directory-lag">
+          <v-icon size="14" color="success">mdi-check-circle-outline</v-icon>
+          {{ $t('governance.drepDirectoryLag') }}
         </p>
 
         <div class="become-drep__footer">
@@ -175,7 +182,7 @@
                 <div v-if="ownUpdate" class="become-drep__handle" role="status" data-test="become-drep-update-source">
                   <v-icon size="16" color="var(--g-text-3)">mdi-information-outline</v-icon>
                   <span class="become-drep__handle-text">
-                    <span class="t-body-sm">{{ $t(startedFromCurrent ? 'governance.drepUpdateFromCurrent' : 'governance.drepUpdateStartsEmpty') }}</span>
+                    <span class="t-body-sm">{{ $t(startedFromCurrent ? 'governance.drepUpdateFromCurrent' : startedBehind ? 'governance.drepUpdateDirectoryBehind' : 'governance.drepUpdateStartsEmpty') }}</span>
                     <span v-if="notCarried.length" class="t-caption" data-test="become-drep-update-not-carried">
                       {{ $t('governance.drepUpdateNotCarried', { fields: notCarried.join(', ') }) }}
                     </span>
@@ -788,8 +795,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 
@@ -797,7 +804,6 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { useTransactionSigning } from '@/shared/composables/useTransactionSigning';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
-import blockchainApi from '@/api/blockchain-api';
 import {
   nexusTxApi,
   walletUtxosToNexusInputs,
@@ -837,6 +843,9 @@ import {
   signedFeeLovelace,
   type CurrentDRepProfile,
 } from '@/modules/governance/views/becomeDRep.state';
+import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
+import { useBoundedRecheck } from '@/modules/governance/composables/useBoundedRecheck';
+import { isConfirmedInHistory, RECHECK_DELAYS_MS, type OwnDRepAct } from '@/modules/governance/utils/ownDRep';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { useVaultGovProposal } from '@/modules/gerovault/governance/useVaultGovProposal';
@@ -877,6 +886,7 @@ const loggedWallet = computed(() => walletStore.loggedWallet);
  * DRep key. Only with the GeroVault flag on, and only for a vault this wallet holds.
  */
 const route = useRoute();
+const router = useRouter();
 const vaultQuery = route.query['vault'];
 const vaultMode = typeof vaultQuery === 'string' && /^[0-9a-f]{64}$/.test(vaultQuery) && featureFlagsStore.isVaultsEnabled();
 const vaultUpdate = vaultMode && route.query['update'] === '1';
@@ -902,17 +912,22 @@ const vaultRefund = ref<bigint | null>(null);
 const ownUpdate = ref(false);
 /** Either update: the vault's (`?update=1`) or this wallet's own. What the steps say differs from a registration. */
 const updateMode = computed(() => vaultUpdate || ownUpdate.value);
-/** The profile the directory holds for this DRep, read when its registration was looked up. */
-const currentProfile = ref<CurrentDRepProfile | null>(null);
-/** Whether the update form was filled in from that profile, and what of it the form could not hold. */
+/**
+ * The profile signed here last. It is this DRep's profile from the moment its transaction confirms,
+ * hours before the directory shows it, so the next update in this session starts from it.
+ */
+const signedProfile = ref<CurrentDRepProfile | null>(null);
+/** Whether the update form was filled in from a current profile, and what of it the form could not hold. */
 const startedFromCurrent = ref(false);
+/** It was not, because the directory still shows the profile from before this wallet's newest certificate. */
+const startedBehind = ref(false);
 const notCarried = ref<string[]>([]);
 /** The payment address the form was filled in with, to tell it from one the owner typed. */
 const carriedAddress = ref('');
 /** The picture link the form was filled in with: the carried-over fingerprint belongs to that link only. */
 const carriedImageUrl = ref('');
-/** Set when an update was submitted here, until its transaction is seen to confirm. */
-const updateSubmitted = ref(false);
+/** The transaction of an update submitted here, until the wallet's history holds it as confirmed. */
+const updateSubmitted = ref('');
 
 /**
  * Why this wallet cannot sign a profile update, or empty when it can. The Trezor firmware has no
@@ -1468,7 +1483,8 @@ const buildError = ref('');
 const estimatedFee = ref('');
 /** Set once a retirement has been built, so the panel swaps to the auth section. */
 const retireTx = ref(false);
-const submitted = ref(false);
+/** A registration or retirement submitted here, until it is seen to have happened. */
+const submitted = ref<{ txId: string; act: OwnDRepAct } | null>(null);
 
 /**
  * The anchor the built registration was built FOR. Empty when nothing is built.
@@ -1636,7 +1652,12 @@ function fillFrom(current: CurrentDRepProfile | null): void {
 function startUpdate(): void {
   if (vaultMode || !alreadyRegistered.value || updateRefusal.value || updatePending.value) return;
   resetFlow();
-  fillFrom(currentProfile.value);
+  // What was signed here is newest. Otherwise the directory's copy, unless this wallet's own history
+  // shows a later certificate than the directory has caught up with: filling the form from that
+  // older profile would publish it again over the newer one.
+  const behind = own.standing.value.directoryBehind;
+  fillFrom(signedProfile.value ?? (behind ? null : currentDRepProfile(own.record.value)));
+  startedBehind.value = !signedProfile.value && behind;
   ownUpdate.value = true;
 }
 
@@ -1683,13 +1704,15 @@ async function startRetire(): Promise<void> {
 const signingOptions = {
   tx: txData,
   successMessageKey: 'governance.drepRegistrationTxSubmitted',
-  onSuccess: () => {
+  onSuccess: (txId: string) => {
+    const act: OwnDRepAct = ownUpdate.value ? 'update' : retireTx.value ? 'retire' : 'register';
+    // The wallet's own note of what this transaction does: for the minutes after it confirms the
+    // stored row has no body, and the directory will not show it for hours (ownDRep.ts).
+    own.noteSubmission({ txId, act, at: Date.now(), ...(act === 'retire' ? {} : { anchorHash: anchor.value.hash }) });
     // An update leaves the DRep registered: back to its panel, which says the update is on its way.
-    if (ownUpdate.value) {
-      updateSubmitted.value = true;
-      // What was just signed is this DRep's profile now, and the directory will lag behind it:
-      // the next update in this session starts from this copy, never from the older one.
-      currentProfile.value = {
+    if (act === 'update') {
+      updateSubmitted.value = txId;
+      signedProfile.value = {
         profile: {
           givenName: profile.givenName,
           objectives: profile.objectives,
@@ -1704,7 +1727,7 @@ const signingOptions = {
       leaveUpdate();
       return;
     }
-    submitted.value = true;
+    submitted.value = { txId, act };
   },
   /**
    * Asked before every signature, whatever asks for it (the button, a PassKey, a device). The
@@ -1767,9 +1790,28 @@ if (vaultGov) {
 // Registration state: on-chain lookup plus the pending-tx scan
 // ---------------------------------------------------------------------------
 
-const alreadyRegistered = ref(false);
-const checkingRegistration = ref(true);
-const registrationLookupFailed = ref(false);
+/** This wallet's own DRep: its own history first, the directory when that is silent (ownDRep.ts). */
+const own = useOwnDRep();
+
+// A vault's DRep is read from the chain's record alone.
+const vaultRegistered = ref(false);
+const vaultChecking = ref(vaultMode);
+const vaultLookupFailed = ref(false);
+
+const alreadyRegistered = computed(() => (vaultMode ? vaultRegistered.value : own.standing.value.registered === true));
+/** Nothing says either way yet. */
+const checkingRegistration = computed(() =>
+  vaultMode ? vaultChecking.value : own.standing.value.registered === null && !own.lookup.value.failed
+);
+/**
+ * Unknown is neither registered nor unregistered: with no answer from the directory and nothing in
+ * the wallet's own history, no transaction flow is offered, only a retry.
+ */
+const registrationLookupFailed = computed(() =>
+  vaultMode ? vaultLookupFailed.value : own.standing.value.registered === null && own.lookup.value.failed
+);
+/** The directory still shows this DRep as it was before this wallet's newest certificate. */
+const directoryBehind = computed(() => !vaultMode && own.standing.value.directoryBehind);
 
 /**
  * The DRep certificate each of this wallet's pending transactions carries, if any. Mirrors the
@@ -1791,67 +1833,108 @@ const registrationPending = computed(() => pendingDRepCertificates.value.include
  * update back until this one is in a block.
  */
 const updatePending = computed(() => pendingDRepCertificates.value.includes('update'));
-/** Also right after the submit here, before the pending transaction reaches this page's store. */
-const updateInFlight = computed(() => updateSubmitted.value || updatePending.value);
-watch(updatePending, (pending, was) => {
-  if (was && !pending) updateSubmitted.value = false;
+/** Also from the submit here until the wallet's history holds the transaction, pending row or not. */
+const updateInFlight = computed(
+  () => updatePending.value || (!!updateSubmitted.value && !isConfirmedInHistory(walletStore.transactions, updateSubmitted.value))
+);
+watch(updateInFlight, (inFlight) => {
+  if (!inFlight) updateSubmitted.value = '';
 });
 
+/** Submitted here, and the wallet's own history does not hold it as confirmed yet. */
+const awaitingOwn = computed(() => !!submitted.value && !isConfirmedInHistory(walletStore.transactions, submitted.value.txId));
+
 /**
- * Optimistic: the indexer lags the chain by a block or two, so the moment the
- * transaction is accepted the flow switches to "syncing" rather than bouncing
- * the user back to a form they already completed.
+ * The waiting state of a registration or retirement: from the submit (or a pending transaction found
+ * on load) until the wallet's own history holds it as confirmed. It ends by itself. It used to be
+ * a flag nothing ever cleared, and the only thing that could have cleared it was a directory that
+ * takes hours to show a registration.
  */
-const showSyncing = computed(() => submitted.value || registrationPending.value);
+const showSyncing = computed(() => !vaultMode && (registrationPending.value || awaitingOwn.value));
+
+/** What was submitted has happened: the panel that follows is decided by `alreadyRegistered`. */
+function settleSubmitted(): void {
+  if (!submitted.value) return;
+  submitted.value = null;
+  resetFlow();
+}
+watch(awaitingOwn, (waiting) => {
+  if (!waiting) settleSubmitted();
+});
+
+/** A registered DRep of this wallet, on its own panel: the page is "My DRep", not an invitation. */
+const ownRegistered = computed(() => !vaultMode && alreadyRegistered.value && !showSyncing.value && !checkingRegistration.value);
+
+let lastLookupAt = 0;
 
 async function loadRegistration(): Promise<void> {
-  checkingRegistration.value = true;
-  registrationLookupFailed.value = false;
   const wallet = loggedWallet.value;
   if (vaultMode) {
+    vaultChecking.value = true;
+    vaultLookupFailed.value = false;
     // The chain's record of the vault's DRep (Koios), as the vault's Governance tab reads it.
     if (!wallet || !drepIdDisplay.value) {
-      checkingRegistration.value = false;
+      vaultChecking.value = false;
       return;
     }
     try {
       const status = vaultDRepStatusOf(await koiosDRepSource(wallet.network)(drepIdDisplay.value));
-      alreadyRegistered.value = status.registered;
+      vaultRegistered.value = status.registered;
       vaultRefund.value = status.depositLovelace;
     } catch (error) {
       debugLog('BecomeDRep: vault DRep lookup failed', error);
-      registrationLookupFailed.value = true;
+      vaultLookupFailed.value = true;
     } finally {
-      checkingRegistration.value = false;
+      vaultChecking.value = false;
     }
     return;
   }
-  if (!wallet || !drepIdDisplay.value) {
-    checkingRegistration.value = false;
-    return;
-  }
-  try {
-    const record = await blockchainApi.getDRepById(drepIdDisplay.value, wallet.chain, wallet.network);
-    // Not `!!record`: a RETIRED DRep still has a row, carrying registered:false.
-    // Keying off the row's existence alone stranded a retired user on the retire
-    // panel with no way to register again. See isRegisteredDRep for the polarity.
-    alreadyRegistered.value = isRegisteredDRep(record);
-    // The same row carries the published profile, which is what "Update profile" starts from.
-    // Kept only until an update is signed here: after that the form's own copy is newer.
-    if (!updateSubmitted.value) currentProfile.value = alreadyRegistered.value ? currentDRepProfile(record) : null;
-  } catch (error) {
-    // Unknown is neither registered nor unregistered. Keep transaction flows
-    // hidden until a successful read, and allow the user to retry.
-    debugLog('BecomeDRep: DRep lookup failed', error);
-    registrationLookupFailed.value = true;
-  } finally {
-    checkingRegistration.value = false;
+  if (!wallet || !drepIdDisplay.value) return;
+  lastLookupAt = Date.now();
+  // Never blanks the page: what is shown stays until the answer is in. A RETIRED DRep still has a
+  // row, carrying registered:false (see isRegisteredDRep for the polarity).
+  await own.refresh();
+  // The directory agreeing with what was submitted ends the wait as well as the wallet's own history does.
+  const waiting = submitted.value;
+  if (waiting && own.lookup.value.loaded && !own.lookup.value.failed && isRegisteredDRep(own.record.value) === (waiting.act !== 'retire')) {
+    settleSubmitted();
   }
 }
 
 onMounted(loadRegistration);
 // Vault mode: the vault's DRep id is known once the vault has loaded.
 watch(vaultContext, context => { if (context) void loadRegistration(); });
+
+// While something is unresolved (a submitted transaction, or a directory that has not caught up),
+// look again with growing delays; never on a fixed interval, and not while the page is hidden.
+const unresolved = computed(() => !vaultMode && (showSyncing.value || directoryBehind.value));
+useBoundedRecheck(unresolved, () => loadRegistration(), RECHECK_DELAYS_MS);
+
+// This view is kept alive: coming back to it is when its answer is most likely out of date.
+let onScreen = true;
+onActivated(() => {
+  onScreen = true;
+  if (!vaultMode && Date.now() - lastLookupAt > 30_000) void loadRegistration();
+  followUpdateLink();
+});
+onDeactivated(() => {
+  onScreen = false;
+});
+
+/**
+ * `?update=1` (My governance's "Update profile"): straight into the update, once it is known that
+ * this DRep is registered. The mark is taken off the address so that Back, and a return to this
+ * view, show the panel and not the form again.
+ */
+function followUpdateLink(): void {
+  if (vaultMode || !onScreen || route.query['update'] !== '1') return;
+  if (!alreadyRegistered.value || showSyncing.value || checkingRegistration.value) return;
+  const query = { ...route.query };
+  delete query['update'];
+  void Promise.resolve(router.replace({ query })).catch(() => undefined);
+  if (!ownUpdate.value) startUpdate();
+}
+watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegistration], () => followUpdateLink(), { immediate: true });
 </script>
 
 <style scoped lang="scss">

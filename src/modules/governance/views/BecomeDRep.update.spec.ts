@@ -15,6 +15,7 @@ import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import { anchorHashOfBytes, encodeCip119 } from '@/shared/utils/cip119';
 import us from '@/plugins/i18n/us';
+import { resetOwnDRepForTests } from '@/modules/governance/composables/useOwnDRep';
 
 const DREP_ID = 'drep1ytestkeyhashtestkeyhashtestkeyhashtestkeyhashtestkey';
 const DREP_HASH = 'ab'.repeat(28);
@@ -114,6 +115,7 @@ let buildUpdate: ReturnType<typeof vi.spyOn>;
 let buildRegistration: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
+  resetOwnDRepForTests();
   signing.options = null;
   signing.signed = [];
   signing.refused = [];

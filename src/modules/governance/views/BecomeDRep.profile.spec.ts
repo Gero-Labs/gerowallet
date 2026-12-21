@@ -11,6 +11,7 @@ import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import { MAX_REFERENCES } from '@/shared/utils/cip119';
 import us from '@/plugins/i18n/us';
+import { resetOwnDRepForTests } from '@/modules/governance/composables/useOwnDRep';
 
 const DREP_ID = 'drep1ytestkeyhashtestkeyhashtestkeyhashtestkeyhashtestkey';
 /** SHA-256 of the three bytes "abc": the published test vector. */
@@ -33,6 +34,7 @@ const $t = (key: string, params?: Record<string, unknown>): string => (params ? 
 const english = (key: string): string => (us as Record<string, string>)[key];
 
 beforeEach(() => {
+  resetOwnDRepForTests();
   walletStore.loggedWallet = { id: 7, chain: 'Cardano', network: 'Preprod', type: 'Normal' } as never;
   walletStore.keys = { drep129: [{ cred: 'ab'.repeat(28), address: DREP_ID }], payment: [] } as never;
   networkStore.epochParams = { dRepDeposit: 500_000_000 } as never;
