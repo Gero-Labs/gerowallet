@@ -5,12 +5,15 @@ import type { FluidLendingSnapshot } from './types';
  *
  * FluidTokens' partner API does not exist yet (they are building it; Gero will read it
  * through gero-backend, which holds the partner key, as RealFi goes through Nexus). Until
- * then a development build shows sample data so the screens can be reviewed, and every
- * other build answers `api-not-ready`: never sample figures in front of a real user.
+ * then every build answers `api-not-ready`: never sample figures in front of a real user.
  */
 
-/** A development build only: `npm run dev`, never a beta or production build. */
-export const FLUID_LENDING_SAMPLE_MODE: boolean = import.meta.env.MODE === 'development';
+/**
+ * Off in every build, so a development build shows what production shows. To review the
+ * lending screens with sample data, set it to `true` locally (never commit that); the
+ * sample branch still only runs in a development or test build (`SAMPLE_ALLOWED`).
+ */
+export const FLUID_LENDING_SAMPLE_MODE: boolean = false;
 
 export type FluidLendingUnavailable = 'api-not-ready' | 'request-failed';
 

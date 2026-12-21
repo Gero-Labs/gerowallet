@@ -10,20 +10,12 @@ import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingCl
  */
 
 /**
- * Folds to `false` in a production or beta build. Earn is a Cardano mainnet page for users;
- * a development build (and the specs) also opens it on preprod, where Gero Drops and the
- * RealFi deployment are tested.
+ * Whether the Earn page may open at all on this chain and network: Cardano mainnet only, in
+ * every build (a development build shows what production shows). Every product below is held
+ * to it, so the hub, the tabs, the route, the navigation item and search agree.
  */
-const DEV_BUILD: boolean = import.meta.env.MODE === 'development' || import.meta.env.MODE === 'test';
-
-/**
- * Whether the Earn page may open at all on this chain and network: Cardano mainnet, and in a
- * development build Cardano preprod too. Every product below is held to it, so the hub, the
- * tabs, the route and the navigation item agree. `devBuild` is for specs.
- */
-export function earnNetworkOpen(chain: string | undefined, network: string | undefined, devBuild: boolean = DEV_BUILD): boolean {
-  if (chain !== Blockchain.CARDANO) return false;
-  return network === Network.MAINNET || (devBuild && network === Network.PREPROD);
+export function earnNetworkOpen(chain: string | undefined, network: string | undefined): boolean {
+  return chain === Blockchain.CARDANO && network === Network.MAINNET;
 }
 
 /** RealFi: network support AND its master flag. */
@@ -33,9 +25,8 @@ export function realFiAvailable(chain: string | undefined, network: string | und
 }
 
 /**
- * FluidTokens lending: a Cardano mainnet wallet AND its flag. A development build also
- * shows it on preprod, filled with sample data (`FLUID_LENDING_SAMPLE_MODE`), so the screens
- * can be reviewed before FluidTokens' partner API exists.
+ * FluidTokens lending: a Cardano mainnet wallet AND its flag, or the local sample mode
+ * (`FLUID_LENDING_SAMPLE_MODE`, off unless set by hand to review the screens).
  */
 export function fluidLendingAvailable(chain: string | undefined, network: string | undefined): boolean {
   if (!earnNetworkOpen(chain, network)) return false;
@@ -54,7 +45,7 @@ export function dripDropzAvailable(chain: string | undefined, network: string | 
 
 /**
  * Gero Drops (claim GERO rewards earned by delegating to the GERO pool): a Cardano mainnet wallet
- * (preprod too in a development build, `earnNetworkOpen`) AND its flag. The flag only gates the
+ * (`earnNetworkOpen`) AND its flag. The flag only gates the
  * card; Nexus has its own `drops.enabled`.
  */
 export function geroDropsAvailable(chain: string | undefined, network: string | undefined): boolean {

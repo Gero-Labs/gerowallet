@@ -6,8 +6,7 @@ vi.mock('./earnAvailability', () => ({
   fluidLendingAvailable: () => avail.fluid,
   dripDropzAvailable: () => avail.drip,
   geroDropsAvailable: () => avail.drops,
-  // A development build: Cardano mainnet and preprod.
-  earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && (network === 'Mainnet' || network === 'Preprod'),
+  earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && network === 'Mainnet',
 }));
 const sample = { on: false };
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({
@@ -35,14 +34,14 @@ describe('earnProducts', () => {
     expect(earnProducts('Cardano', 'Mainnet').map((p) => p.id)).toEqual(['realfi', 'fluid', 'drip', 'drops']);
   });
 
-  it('lists Gero Drops as coming soon on its networks while its flag is off, open when available', () => {
+  it('lists Gero Drops as coming soon on mainnet while its flag is off, open when available', () => {
     expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'comingSoon' });
-    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'comingSoon' });
     avail.drops = true;
-    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'open', tab: 'drops' });
+    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'open', tab: 'drops' });
   });
 
   it('lists Gero Drops as unavailable on a network it does not serve', () => {
+    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
     expect(byId('Cardano', 'Preview').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
     expect(byId('Bitcoin', 'Mainnet').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
   });
