@@ -248,6 +248,14 @@ describe('PSBT derivation metadata (BIP174)', () => {
     expect(psbt.txInputs.every((input) => input.sequence === 0xfffffffd)).toBe(true);
   });
 
+  it('refuses a fixed locktime together with anti-fee-sniping', () => {
+    const utxo = { txHash: '22'.repeat(32), index: 1, address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 5), value: 40_000n, confirmed: true, derivationChain: 1, derivationIndex: 5 };
+    const params = { outputs: [{ address: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 0, 9), value: 10_000n }], utxos: [utxo], changeAddress: deriveBitcoinAddress(xpub, 'Testnet', 'segwit', 1, 6), feeRate: 2 };
+
+    expect(() => buildPsbt(params, 'Testnet', { feeRate: 2, changeAddress: params.changeAddress, locktime: 123_456, antiFeeSniping: { tip: { height: 130_000, time: 1_000 }, now: 2_000 } }))
+      .toThrow('Give a locktime or anti-fee-sniping, not both');
+  });
+
   it('leaves the locktime at 0 when none is given', () => {
     expect(bitcoin.Psbt.fromHex(send('deadbeef')).locktime).toBe(0);
   });

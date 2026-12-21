@@ -219,6 +219,10 @@ export function buildPsbt(
     ? options.sequence
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
+  // One source for the locktime: a fixed one, or one chosen from the tip, never both
+  if (options.antiFeeSniping && options.locktime) {
+    throw new Error('Give a locktime or anti-fee-sniping, not both');
+  }
   // Anti-fee-sniping (BIP-326) needs the inputs, so it is chosen after coin selection. Only
   // the default RBF sequence may become one input's relative lock: a caller's own stays.
   const sniping = options.antiFeeSniping
