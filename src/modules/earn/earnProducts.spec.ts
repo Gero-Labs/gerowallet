@@ -33,10 +33,16 @@ describe('earnProducts', () => {
     expect(earnProducts('Cardano', 'Mainnet').map((p) => p.id)).toEqual(['realfi', 'fluid', 'drip', 'drops']);
   });
 
-  it('lists Gero Drops as unavailable while its flag is off, open when available', () => {
-    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
+  it('lists Gero Drops as coming soon on its networks while its flag is off, open when available', () => {
+    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'comingSoon' });
+    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'comingSoon' });
     avail.drops = true;
     expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'open', tab: 'drops' });
+  });
+
+  it('lists Gero Drops as unavailable on a network it does not serve', () => {
+    expect(byId('Cardano', 'Preview').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
+    expect(byId('Bitcoin', 'Mainnet').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
   });
 
   it('opens RealFi and lending inside Gero when available', () => {

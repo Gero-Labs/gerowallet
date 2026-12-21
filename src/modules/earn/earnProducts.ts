@@ -55,7 +55,12 @@ export function earnProducts(chain: string | undefined, network: string | undefi
     {
       id: 'drops',
       name: 'Gero Drops',
-      state: geroDropsAvailable(chain, network) ? { kind: 'open', tab: 'drops' } : { kind: 'unavailable', reason: 'network' },
+      // On a network Gero Drops serves, a card that is not open yet (its flag off) is coming soon, not unavailable.
+      state: geroDropsAvailable(chain, network)
+        ? { kind: 'open', tab: 'drops' }
+        : cardano && (network === Network.MAINNET || network === Network.PREPROD)
+          ? { kind: 'comingSoon' }
+          : { kind: 'unavailable', reason: 'network' },
       preview: false,
     },
   ];

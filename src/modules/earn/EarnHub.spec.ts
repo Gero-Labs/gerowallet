@@ -54,10 +54,10 @@ describe('EarnHub', () => {
     }
   });
 
-  it('shows Gero Drops as unavailable on a network it does not run on, with no button', () => {
+  it('shows Gero Drops as coming soon on mainnet while it is off, with no button', () => {
     const card = mountHub().find('[data-test="earn-hub-drops"]');
     expect(card.find('button').exists()).toBe(false);
-    expect(card.text()).toContain('earn.hub.unavailable.network');
+    expect(card.text()).toContain('common.comingSoon');
   });
 
   it('opens RealFi inside Gero', async () => {
