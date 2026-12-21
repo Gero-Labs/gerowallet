@@ -267,6 +267,20 @@
              asks the user to do the thing they just did — the exact complaint
              this fixes. The hero's qualifier above carries the state instead. -->
         <template v-if="status.status === 'registeredNoDRep' && !delegationPending">
+          <!-- One DRep Gero suggests: its own, and the card says so. A row of its own ABOVE the
+               three choices, never inside one: inside the first card it made that card twice as
+               tall as its neighbours, and their buttons stretched to fill the difference. Here the
+               three choices keep the same size and standing, and this stays what it is, a
+               suggestion that can be closed. -->
+          <RecommendedDRepCard
+            v-if="recommended"
+            dismissible
+            :record="recommended"
+            :building="building === recommended.drep_id"
+            @delegate="delegateToRecommended"
+            @open="openDRepProfile"
+            @hide="hideRecommended()"
+          />
           <div class="my-governance__choices">
             <div class="my-governance__choice my-governance__choice--featured glass-panel">
               <div class="my-governance__choice-top">
@@ -278,17 +292,9 @@
               <span class="t-heading">{{ $t('governance.delegateToADRep') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.delegateChoiceDesc') }}</p>
               <p class="t-caption my-governance__choice-note">{{ $t('governance.delegateChoiceNote') }}</p>
-              <!-- One DRep Gero suggests: its own, and the card says so. It sits beside the way
-                   to every other DRep, and with it on screen both buttons are the same tier, so
-                   neither is the page's "obvious" answer. Without it the card is as it was. -->
-              <RecommendedDRepCard
-                v-if="recommended"
-                stacked
-                :record="recommended"
-                :building="building === recommended.drep_id"
-                @delegate="delegateToRecommended"
-                @open="openDRepProfile"
-              />
+              <!-- With Gero's suggestion on screen (the row above the three choices) this drops
+                   to the same tier as that row's Delegate, so neither is the page's "obvious"
+                   answer. Without it the card is as it was. -->
               <GButton
                 :tier="recommended ? 'secondary' : 'primary'"
                 block
@@ -979,11 +985,10 @@ function delegateToOwnDRep(drep: { id: string; name: string; hex: string; has_sc
 }
 
 /**
- * Gero's own DRep, suggested to a wallet that has none yet (utils/recommendedDRep.ts): one of the
- * answers to the question this state of the page asks, next to "browse every DRep", abstain and
- * no confidence. Hiding it is offered in the directory and honoured here.
+ * Gero's own DRep, suggested to a wallet that has none yet (utils/recommendedDRep.ts), in a row
+ * above the three choices. Hiding it here hides it on every screen, and the other way round.
  */
-const { suggestion: recommended } = useRecommendedDRep();
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
 
 function delegateToRecommended(record: DRepRecord): void {
   void delegateToDRep(delegateTargetOf(record));
@@ -1301,8 +1306,12 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 .my-governance__choice-note {
   margin: 0;
 }
+/* Pinned to the bottom of its card at its own height. `block` makes a Vuetify button
+   `flex: 1 0 auto`, which in this column means "grow to fill the card": in a card shorter than
+   its neighbours the button became a slab as tall as the difference. */
 .my-governance__choice-cta {
   margin-top: auto;
+  flex: 0 0 auto;
 }
 
 /* ---- Honesty strip ---- */

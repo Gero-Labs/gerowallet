@@ -141,19 +141,37 @@ afterEach(() => {
 });
 
 describe('My governance: Gero suggests its own DRep to a wallet with none', () => {
-  it('shows it inside the DRep choice, labelled as Gero\'s own, with all three choices still there', async () => {
+  it('shows it in a row of its own above the three choices, labelled as Gero\'s own', async () => {
     noDRepYet();
     const page = await mountPage();
 
-    expect(choices(page)).toHaveLength(3);
-    const suggestion = choices(page)[0].get('[data-test="recommended-drep"]');
+    const suggestion = card(page);
     expect(suggestion.text()).toContain('Gero');
     expect(suggestion.text()).toContain('governance.recommended.tag');
     expect(suggestion.text()).toContain('governance.recommended.reason');
-    // Abstain and no confidence are untouched and carry no suggestion.
-    expect(choices(page)[1].find('[data-test="recommended-drep"]').exists()).toBe(false);
+    // The wide row, as in the directory: not the narrow stacked card.
+    expect(suggestion.classes()).not.toContain('recommended-drep--stacked');
+
+    // Outside every choice, so the three stay the same size and standing, and before them.
+    expect(choices(page)).toHaveLength(3);
+    for (const choice of choices(page)) expect(choice.find('[data-test="recommended-drep"]').exists()).toBe(false);
+    const grid = page.get('.my-governance__choices').element;
+    expect(suggestion.element.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(choices(page)[0].text()).toContain('governance.delegateToADRep');
     expect(choices(page)[1].text()).toContain('governance.alwaysAbstain');
     expect(choices(page)[2].text()).toContain('governance.alwaysNoConfidence');
+  });
+
+  it('can be closed, which leaves the page as it was and is remembered', async () => {
+    noDRepYet();
+    const page = await mountPage();
+    await page.get('[data-test="recommended-drep-hide"]').trigger('click');
+
+    expect(card(page).exists()).toBe(false);
+    expect(choices(page)).toHaveLength(3);
+    expect(page.get('[data-test="my-governance-browse-dreps"]').classes()).toContain('g-btn--primary');
+    expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBe('1');
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
   });
 
   it('chooses nothing for the user', async () => {
@@ -171,6 +189,7 @@ describe('My governance: Gero suggests its own DRep to a wallet with none', () =
     expect(delegate.classes()).toContain('g-btn--secondary');
     expect(browse.classes()).toContain('g-btn--secondary');
     expect(page.find('.my-governance__choices .g-btn--primary').exists()).toBe(false);
+    expect(card(page).find('.g-btn--primary').exists()).toBe(false);
   });
 
   it('delegates to it only when its button is pressed, and still lets the user browse instead', async () => {
