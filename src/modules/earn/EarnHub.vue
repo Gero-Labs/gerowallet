@@ -170,13 +170,15 @@ function act(state: EarnProductState): void {
   height: 100%;
   object-fit: contain;
 }
+/* Chips stack on the right, inside the logo's height (two fit), so the card's width never cuts them. */
 .earn-hub__chips {
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
   min-width: 0;
-  justify-content: flex-end;
   gap: var(--g-s-1);
 }
-/* On one row: a chip that does not fit is shortened with an ellipsis instead of wrapping. */
+/* A chip wider than the space left beside the logo is shortened with an ellipsis. */
 .earn-hub__chip {
   min-width: 0;
   overflow: hidden;
