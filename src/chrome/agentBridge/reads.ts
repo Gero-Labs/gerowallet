@@ -163,30 +163,43 @@ function roleAndIndex(path: unknown): { role: number; index: number } | null {
 type TxLike = Partial<Record<'tx_hash' | 'tx_timestamp' | 'pending' | 'ada' | 'assets' | 'auxiliaryData', unknown>>;
 type AssetLike = Partial<Record<'unit' | 'quantity', unknown>>;
 
+/** The most token lines and message characters one transaction's entry carries. */
+const MAX_TX_ASSETS = 50;
+const MAX_TX_MESSAGE_CHARS = 2048;
+
 function txMessage(tx: TxLike): string | null {
   try {
     const aux = tx.auxiliaryData as { blob?: unknown } | null | undefined;
     const lines = readPublicMessage(aux?.blob);
-    return lines ? publicMessageText(lines).slice(0, 2048) : null;
+    return lines ? publicMessageText(lines) : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * One transaction. Its token list and its message are cut to keep an entry small, and each says
+ * so (`assetsTruncated`, `messageTruncated`): an assistant told nothing would report a transaction
+ * that moved 51 tokens as one that moved 50. The bridge's `list_transactions` description names
+ * both, so a flag added here must be named there.
+ */
 function txView(raw: unknown) {
   const tx = (raw ?? {}) as TxLike;
-  const assets = Array.isArray(tx.assets) ? tx.assets : [];
+  const assets = (Array.isArray(tx.assets) ? tx.assets : [])
+    .map(asset => (asset ?? {}) as AssetLike)
+    .filter(asset => typeof asset.unit === 'string' && asset.unit !== 'lovelace');
+  const message = txMessage(tx);
   return {
     id: text(tx.tx_hash, 64),
     time: typeof tx.tx_timestamp === 'number' && tx.tx_timestamp > 0 && tx.tx_timestamp < 1e11 ? new Date(tx.tx_timestamp * 1000).toISOString() : null,
     pending: tx.pending === true,
     netLovelace: signed(tx.ada),
     assets: assets
-      .map(asset => (asset ?? {}) as AssetLike)
-      .filter(asset => typeof asset.unit === 'string' && asset.unit !== 'lovelace')
-      .slice(0, 50)
+      .slice(0, MAX_TX_ASSETS)
       .map(asset => ({ unit: text(asset.unit, 120), netQuantity: signed(asset.quantity) })),
-    message: txMessage(tx),
+    assetsTruncated: assets.length > MAX_TX_ASSETS,
+    message: message === null ? null : message.slice(0, MAX_TX_MESSAGE_CHARS),
+    messageTruncated: message !== null && message.length > MAX_TX_MESSAGE_CHARS,
   };
 }
 

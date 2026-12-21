@@ -19,12 +19,12 @@ import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessS
 import { readFeatureFlagMirror, writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
-import { getPrivateEntries, removePrivate } from '@/utils/privateStore';
+import { getPrivate, getPrivateEntries, removePrivate } from '@/utils/privateStore';
 
 const fixture = vi.hoisted(() => ({
   link: {} as { bridge: AgentBridge; pairings: PairingStore; ready?: () => boolean },
   popup: vi.fn(),
-  lock: vi.fn(async () => undefined),
+  lock: vi.fn(async (_walletId: number): Promise<boolean> => true),
   onFlag: new Map<string, (value: boolean) => void>(),
 }));
 
@@ -313,3 +313,110 @@ it('reserves the shared prompt while the first login window is opening', async (
   expect(fixture.popup).toHaveBeenCalledTimes(1);
   expect(response).toEqual({ ok: false, code: 'UNLOCK_PENDING' });
 });
+
+it.each(['switch', 'flag', 'other wallet', 'locked'])(
+  'keeps balance revoked if an overlapping enable would be refused (%s)',
+  async (reason) => {
+    const { id } = await pair();
+    if (reason === 'switch') {
+      expect(await settings('AGENT_SET_ENABLED', { enabled: false })).toMatchObject({ success: true });
+    }
+    if (reason === 'flag') await writeFeatureFlagMirror({ isAgentAccessEnabled: false });
+    if (reason === 'other wallet') walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8 };
+    if (reason === 'locked') walletStore.isLocked = true;
+    const change = (balance: boolean) => settings('AGENT_SET_SCOPES', { id, scopes: { balance } });
+    const [revocation] = await Promise.all([change(false), change(true)]);
+    expect(revocation).toMatchObject({ success: true });
+    const saved = (await fixture.link.pairings.get(id))?.scopes.balance;
+
+    // Control for the same two requests with no overlap.
+    expect(await change(false)).toMatchObject({ success: true });
+    expect(await change(true)).toMatchObject({ success: false });
+    expect(saved).toBe(false);
+  },
+);
+
+// Keep the actual IDB write and control just the timing of the wallet change.
+const afterLockNote = vi.hoisted(() => vi.fn());
+vi.mock('@/utils/privateStore', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/utils/privateStore')>();
+  return {
+    ...original,
+    async setPrivate(key: string, value: unknown) {
+      await original.setPrivate(key, value);
+      if (key === 'agentAccess:lock') afterLockNote();
+    },
+  };
+});
+
+it('aborts lock_wallet when the active wallet changes during the lock note write', async () => {
+  const { call } = await pair();
+  const locked: number[] = [];
+  fixture.lock.mockImplementationOnce(async () => {
+    locked.push(walletStore.loggedWallet!.id);
+    walletStore.isLocked = true;
+    return true;
+  });
+  afterLockNote.mockImplementationOnce(() => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8, network: Network.MAINNET };
+  });
+  try {
+    const reply = await call('lock_wallet');
+    expect(locked).toEqual([]);
+    expect(reply).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    // No note is left of a lock that did not happen.
+    expect(await getPrivate('agentAccess:lock')).toBeUndefined();
+  } finally {
+    await removePrivate('agentAccess:lock');
+    fixture.lock.mockReset();
+    afterLockNote.mockReset();
+  }
+});
+
+it('includes every transaction asset or explicitly marks an incomplete asset list', async () => {
+  const { id, call } = await pair();
+  expect(await settings('AGENT_SET_SCOPES', { id, scopes: { history: true } })).toMatchObject({ success: true });
+  const assets = Array.from({ length: 51 }, (_, index) => ({
+    unit: index.toString(16).padStart(64, 'a'), quantity: 10n,
+  }));
+  walletStore.transactions = [{ tx_hash: '1'.repeat(64), tx_timestamp: 1700123456, ada: 1000000n, assets }];
+  const reply = await call('list_transactions');
+  expect(reply.ok).toBe(true);
+  const tx = reply.result.transactions[0];
+  if (tx.assetsTruncated !== true) expect(tx.assets).toHaveLength(assets.length);
+});
+
+it('allows enabling in the open Settings row when the worker flag comes back on', async () => {
+  await pair();
+  await settings('AGENT_SET_ENABLED', { enabled: false });
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: false });
+  const flags = featureFlagsStore.state.flags;
+  const previous = flags.isAgentAccessEnabled;
+  flags.isAgentAccessEnabled = false;
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const row = mount(AgentAccessSettingsRow, { global: { plugins: [createTestVuetify()] } });
+  try {
+    await vi.waitFor(() => expect(row.text()).toContain('settings.agentAccess.unavailable'));
+    Object.defineProperty(row.element, 'offsetParent', { value: document.body, configurable: true });
+    expect(row.get('.agent-access-toggle').attributes('disabled')).toBe('true');
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true });
+    flags.isAgentAccessEnabled = true;
+    expect(await settings('AGENT_STATUS')).toMatchObject({ result: { flag: true, enabled: false } });
+    // A newly opened row sees the same worker and can be switched on.
+    const fresh = mount(AgentAccessSettingsRow, { global: { plugins: [createTestVuetify()] } });
+    try {
+      await vi.waitFor(() => expect(fresh.text()).toContain('settings.agentAccess.switchedOff'));
+      expect(fresh.get('.agent-access-toggle').attributes('disabled')).not.toBe('true');
+    } finally {
+      fresh.unmount();
+    }
+    // Allow a full status poll while the original row remains visible.
+    await vi.waitFor(() => {
+      expect(row.get('.agent-access-toggle').attributes('disabled')).not.toBe('true');
+    }, { timeout: 3600, interval: 100 });
+  } finally {
+    row.unmount();
+    flags.isAgentAccessEnabled = previous;
+    visibility.mockRestore();
+  }
+}, 7000);

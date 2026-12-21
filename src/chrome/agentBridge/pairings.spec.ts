@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { createPairingStore } from './pairings';
-import { countingRandom, memoryKv } from './testKit';
+import { countingRandom, freely, memoryKv } from './testKit';
 
 /**
  * A pairing row is read and written back in separate private-store calls. These run two writers
@@ -39,8 +39,8 @@ describe('pairing store writes', () => {
       const { pairings } = setup();
       const id = await paired(pairings);
       await Promise.all(order === 'scope first'
-        ? [pairings.setScopes(id, { balance: false }), pairings.markUsed(id)]
-        : [pairings.markUsed(id), pairings.setScopes(id, { balance: false })]);
+        ? [pairings.setScopes(id, { balance: false }, freely), pairings.markUsed(id)]
+        : [pairings.markUsed(id), pairings.setScopes(id, { balance: false }, freely)]);
       const record = await pairings.get(id);
       expect(record?.scopes.balance).toBe(false);
       expect(record?.usedAt).toBe(1_000);
@@ -50,14 +50,50 @@ describe('pairing store writes', () => {
   it('keeps both of two permission changes made at the same moment', async () => {
     const { pairings } = setup();
     const id = await paired(pairings);
-    await Promise.all([pairings.setScopes(id, { balance: false }), pairings.setScopes(id, { tokens: false })]);
+    await Promise.all([pairings.setScopes(id, { balance: false }, freely), pairings.setScopes(id, { tokens: false }, freely)]);
     expect((await pairings.get(id))?.scopes).toMatchObject({ balance: false, tokens: false });
+  });
+
+  it('asks before a permission is turned on, judging by the row as it is when the change is written', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    const asked: unknown[] = [];
+    const refuse = async (pairing: unknown) => {
+      asked.push(pairing);
+      throw new Error('refused');
+    };
+    // Balance starts on. Asked for at the same moment as it is taken away, "on" would turn it back
+    // on once the other change is written: that is giving, and it is asked about.
+    const [taken, given] = await Promise.allSettled([
+      pairings.setScopes(id, { balance: false }, refuse),
+      pairings.setScopes(id, { balance: true }, refuse),
+    ]);
+    expect(taken.status).toBe('fulfilled');
+    expect(given.status).toBe('rejected');
+    expect((await pairings.get(id))?.scopes.balance).toBe(false);
+    // Asked once, with the pairing as a page sees it: no key.
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ id, walletIds: [7], scopes: { balance: false } });
+    expect(JSON.stringify(asked[0])).not.toContain('keyHex');
+  });
+
+  it('asks nothing about a change that turns nothing on', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    const refuse = async () => {
+      throw new Error('refused');
+    };
+    // Tokens is on already and staking is taken away.
+    expect((await pairings.setScopes(id, { tokens: true, staking: false }, refuse))?.scopes).toMatchObject({ tokens: true, staking: false });
+    // A refused change writes none of its parts.
+    await expect(pairings.setScopes(id, { balance: false, history: true }, refuse)).rejects.toThrow('refused');
+    expect((await pairings.get(id))?.scopes).toMatchObject({ balance: true, history: false });
   });
 
   it('answers a permission change for a removed pairing with nothing, and writes nothing', async () => {
     const { pairings, kv } = setup();
     const id = await paired(pairings);
-    const [, changed] = await Promise.all([pairings.remove(id), pairings.setScopes(id, { history: true })]);
+    const [, changed] = await Promise.all([pairings.remove(id), pairings.setScopes(id, { history: true }, freely)]);
     expect(changed).toBeNull();
     expect([...kv.data.keys()]).toEqual([]);
   });

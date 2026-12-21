@@ -14,7 +14,7 @@ import {
 import { createPairingStore } from './pairings';
 import { type AgentFrame, deriveMacKey, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
 import type { AgentWalletSnapshot } from './reads';
-import { countingRandom, memoryKv } from './testKit';
+import { countingRandom, freely, memoryKv } from './testKit';
 
 const snapshot: AgentWalletSnapshot = {
   // The stake-level total holds the rewards too: the spendable figure must not be read from it.
@@ -63,7 +63,7 @@ describe('agent bridge', () => {
   let pairingId: string;
   let conn: AgentSession;
   let seq: number;
-  let lock: Mock<() => Promise<void>>;
+  let lock: Mock<(walletId: number) => Promise<boolean>>;
   let closeWindow: () => void;
   let openUnlock: Mock<(pairingId: string) => Promise<{ closed: Promise<void> }>>;
 
@@ -79,7 +79,10 @@ describe('agent bridge', () => {
   beforeEach(async () => {
     clock = 1_000_000;
     wallet = walletOf();
-    lock = vi.fn(async () => { if (wallet) wallet = { ...wallet, isLocked: true }; });
+    lock = vi.fn(async () => {
+      if (wallet) wallet = { ...wallet, isLocked: true };
+      return true;
+    });
     closeWindow = () => undefined;
     openUnlock = vi.fn(async () => ({ closed: new Promise<void>((resolve) => { closeWindow = resolve; }) }));
     enabled = true;
@@ -132,7 +135,7 @@ describe('agent bridge', () => {
 
   it('keeps history off until the person allows it, then pages newest first', async () => {
     expect(await call('list_transactions')).toEqual({ ok: false, code: 'SCOPE_DENIED' });
-    await pairings.setScopes(pairingId, { history: true });
+    await pairings.setScopes(pairingId, { history: true }, freely);
     const first = await call('list_transactions', { limit: 1 });
     expect(first.result).toMatchObject({ transactions: [{ id: 'new', pending: true, netLovelace: '5000000', assets: [{ unit: 'aabb', netQuantity: '3' }] }], nextCursor: '1' });
     const second = await call('list_transactions', { limit: 1, cursor: '1' });
@@ -159,7 +162,7 @@ describe('agent bridge', () => {
   });
 
   it('holds the network list for status, lock and unlock too, not only for reads', async () => {
-    await pairings.setScopes(pairingId, { unlock: true });
+    await pairings.setScopes(pairingId, { unlock: true }, freely);
     for (const [overrides, code] of [
       [{ network: Network.MAINNET }, 'NETWORK_NOT_ALLOWED'],
       [{ chain: Blockchain.BITCOIN }, 'CHAIN_NOT_SUPPORTED'],
@@ -203,7 +206,7 @@ describe('agent bridge', () => {
   });
 
   it('cuts a history page to what one frame carries and resumes at the first one left out', async () => {
-    await pairings.setScopes(pairingId, { history: true });
+    await pairings.setScopes(pairingId, { history: true }, freely);
     const transactions = Array.from({ length: 60 }, (_, i) => ({
       tx_hash: i.toString(16).padStart(64, '0'), tx_timestamp: 1_700_000_000 + i, ada: 1_000_000n,
       assets: Array.from({ length: 15 }, (_, j) => ({ unit: j.toString(16).padStart(64, 'a'), quantity: 12n })),
@@ -227,8 +230,8 @@ describe('agent bridge', () => {
   it('opens one login window when two pairings ask while the first is still opening', async () => {
     const other = await pairings.create(7);
     if (!other.ok) throw new Error(other.code);
-    await pairings.setScopes(pairingId, { unlock: true });
-    await pairings.setScopes(other.view.id, { unlock: true });
+    await pairings.setScopes(pairingId, { unlock: true }, freely);
+    await pairings.setScopes(other.view.id, { unlock: true }, freely);
     const otherKey = deriveMacKey(parsePairingCode(other.code)!.secret, other.view.id);
     const otherConn = bridge.openSession(other.view.id);
     wallet = walletOf({ isLocked: true });
@@ -244,7 +247,7 @@ describe('agent bridge', () => {
   });
 
   it('gives the prompt back when the login window could not be opened', async () => {
-    await pairings.setScopes(pairingId, { unlock: true });
+    await pairings.setScopes(pairingId, { unlock: true }, freely);
     wallet = walletOf({ isLocked: true });
     openUnlock.mockRejectedValueOnce(new Error('no window'));
     expect(await call('request_unlock')).toEqual({ ok: false, code: 'INTERNAL' });
@@ -318,16 +321,38 @@ describe('agent bridge', () => {
     expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'no_wallet' } });
     expect(await call('lock_wallet', { wallet: 7 })).toEqual({ ok: false, code: 'BAD_REQUEST' });
     expect(lock).toHaveBeenCalledTimes(1);
+    // The lock is asked for the wallet the request was checked for, never "whatever is open".
+    expect(lock).toHaveBeenCalledWith(7);
+  });
+
+  it('reports a lock that was held back because the person switched wallets meanwhile', async () => {
+    await pairings.setScopes(pairingId, { unlock: true }, freely);
+    // Another wallet is open by the time the lock would be set: nothing is locked.
+    lock.mockImplementationOnce(async () => {
+      wallet = walletOf({ id: 8, network: Network.MAINNET });
+      return false;
+    });
+    expect(await call('lock_wallet')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    // The person logged out instead.
+    wallet = walletOf();
+    lock.mockImplementationOnce(async () => {
+      wallet = null;
+      return false;
+    });
+    expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'no_wallet' } });
+    // It locked nothing, so its own-lock wait before asking to unlock has not started.
+    wallet = walletOf({ isLocked: true });
+    expect(await call('request_unlock')).toMatchObject({ ok: true, result: { status: 'prompted' } });
   });
 
   describe('request_unlock', () => {
     beforeEach(async () => {
       wallet = walletOf({ isLocked: true });
-      await pairings.setScopes(pairingId, { unlock: true });
+      await pairings.setScopes(pairingId, { unlock: true }, freely);
     });
 
     it('is off until the person allows it', async () => {
-      await pairings.setScopes(pairingId, { unlock: false });
+      await pairings.setScopes(pairingId, { unlock: false }, freely);
       expect(await call('request_unlock')).toEqual({ ok: false, code: 'SCOPE_DENIED' });
       expect(openUnlock).not.toHaveBeenCalled();
     });
@@ -382,7 +407,7 @@ describe('agent bridge', () => {
     it('keeps one prompt open at a time across pairings', async () => {
       const other = await pairings.create(7);
       if (!other.ok) throw new Error('pairing');
-      await pairings.setScopes(other.view.id, { unlock: true });
+      await pairings.setScopes(other.view.id, { unlock: true }, freely);
       await call('request_unlock');
       const parsed = parsePairingCode(other.code)!;
       const otherKey = deriveMacKey(parsed.secret, parsed.pairingId);

@@ -228,8 +228,16 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return exclusive(() => kv.remove(keyOf(id)));
     },
 
-    /** Changes what a pairing may read. Only known scope names with boolean values are taken. */
-    async setScopes(id: string, patch: unknown): Promise<PairingView | null> {
+    /**
+     * Changes what a pairing may read. Only known scope names with boolean values are taken.
+     *
+     * `mayWiden` is asked when the change would turn on something that is off, and refuses by
+     * throwing: nothing is written then. It is asked here, inside the write queue, about the row as
+     * it is when this change is written. Asked before the queue, a request that overlaps one taking
+     * the same permission away would see it still on, count as giving nothing, and then turn it
+     * back on unasked.
+     */
+    async setScopes(id: string, patch: unknown, mayWiden: (pairing: PairingView) => Promise<void>): Promise<PairingView | null> {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
       const changes = Object.entries(patch);
       for (const [key, value] of changes) {
@@ -238,6 +246,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return exclusive(async () => {
         const record = await read(id);
         if (!record) return null;
+        if (changes.some(([key, value]) => value === true && !record.scopes[key as AgentScope])) await mayWiden(viewOf(record));
         const scopes = { ...record.scopes };
         for (const [key, value] of changes) scopes[key as AgentScope] = value as boolean;
         const next = { ...record, scopes };

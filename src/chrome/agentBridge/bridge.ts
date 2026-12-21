@@ -57,8 +57,11 @@ export interface AgentBridgeDeps {
   /** Flag mirror AND the person's switch. */
   enabled: () => Promise<boolean>;
   wallet: () => AgentLoggedWallet | null;
-  /** Locks the logged wallet the way the lock button does. */
-  lock: () => Promise<void>;
+  /**
+   * Locks this wallet the way the lock button does, if it is still the logged one. False: another
+   * wallet (or none) was open by the time the lock would have been set, and nothing was locked.
+   */
+  lock: (walletId: number) => Promise<boolean>;
   /**
    * Opens Gero's own login window for this pairing's request. `closed` settles when the person
    * closes it. The assistant puts no text in it.
@@ -205,7 +208,12 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       const unserved = unservedReason(wallet);
       if (unserved) return fail(unserved);
       if (wallet.isLocked) return { ok: true, result: { status: 'already_locked' } };
-      await deps.lock();
+      // The checks above are for this wallet, and locking takes a moment: the lock is asked for
+      // this wallet by id, never for "whatever is open" once it lands.
+      if (!(await deps.lock(wallet.id))) {
+        // The person switched wallets or logged out meanwhile. Nothing was locked.
+        return deps.wallet() ? fail('WALLET_NOT_ALLOWED') : { ok: true, result: { status: 'no_wallet' } };
+      }
       lockedAt.set(pairingId, deps.now());
       return { ok: true, result: { status: 'locked' } };
     }

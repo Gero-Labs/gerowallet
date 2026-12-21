@@ -143,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -343,15 +343,28 @@ async function toggleActivity(id: string): Promise<void> {
  * app opened after the page would stay "Waiting" until a reload. Asks again while the row is on
  * screen, the connector is on and nothing else is in flight. A hidden tab or a closed Settings
  * dialog asks nothing, so this never keeps the worker awake on its own.
+ *
+ * With the switch off it asks only while what it shows is known to be behind (`behind`): the
+ * worker has not answered, or its answer and this page disagree about Gero's flag. Without that a
+ * row drawn while the flag was off kept its switch disabled after the flag came back on, until
+ * Settings was opened again.
  */
 function onScreen(): boolean {
   const el = root.value?.$el;
   return document.visibilityState === 'visible' && !!el && el.offsetParent !== null;
 }
 
+/**
+ * The worker reads Gero's flag from the mirror a page writes after the page itself has heard of a
+ * change, so for a moment the two can differ. They settle on the same value.
+ */
+function behind(): boolean {
+  return !status.value || status.value.flag !== featureFlagsStore.isAgentAccessEnabled();
+}
+
 function schedulePoll(): void {
   poll = setTimeout(async () => {
-    if (status.value?.enabled && busy.value === null && onScreen()) {
+    if ((status.value?.enabled || behind()) && busy.value === null && onScreen()) {
       await refresh();
       const open = openActivity.value;
       if (open) {
@@ -366,6 +379,12 @@ function schedulePoll(): void {
     if (poll !== null) schedulePoll();
   }, STATUS_POLL_MS);
 }
+
+// Gero's flag changed while the row is open: ask the worker now. If its mirror is not written yet
+// the answer is still the old one, and the poll above asks again until the two agree.
+watch(() => featureFlagsStore.isAgentAccessEnabled(), () => {
+  void refresh();
+});
 
 onMounted(() => {
   void refresh();

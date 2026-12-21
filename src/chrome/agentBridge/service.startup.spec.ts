@@ -33,9 +33,12 @@ vi.mock('@/chrome/agentBridge/link', () => ({
   },
 }));
 
-const lock = vi.fn(async (): Promise<void> => undefined);
+const lock = vi.fn(async (_walletId: number): Promise<boolean> => true);
 /** The worker's own lock, as far as the connector sees it. */
-const locks = async () => { walletStore.isLocked = true; };
+const locks = async () => {
+  walletStore.isLocked = true;
+  return true;
+};
 
 async function settings(method: AgentBridgeMessage, data: object = {}) {
   let reply: Record<string, unknown> = {};
@@ -203,6 +206,21 @@ describe('the connector and the worker start', () => {
     expect(await assistantLockHolds(7)).toBe(false);
   });
 
+  it('asks the worker to lock the wallet the request was checked for, and keeps no note of a lock it held back', async () => {
+    const assistant = await pairedAssistant();
+    // The worker's lock found another wallet open in the step that would have set it.
+    lock.mockImplementationOnce(async () => {
+      walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8, network: Network.MAINNET } as typeof walletStore.loggedWallet;
+      return false;
+    });
+    expect(await assistant.call('lock_wallet')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    expect(lock).toHaveBeenCalledWith(7);
+    expect(walletStore.isLocked).toBe(false);
+    await settled();
+    expect(await assistantLockHolds(7)).toBe(false);
+    expect(await assistantLockHolds(8)).toBe(false);
+  });
+
   it('is asked by the worker start before it clears a lock as a stray one', () => {
     const source = readFileSync(join(__dirname, '..', 'background.ts'), 'utf8');
     const rule = source.indexOf('isStrayLock({');
@@ -229,7 +247,9 @@ describe('the connector and the worker start', () => {
     const open = at('settleSessionChecked(autoLockChecked);');
     expect([stored, network, autoLock, login, open]).toEqual([stored, network, autoLock, login, open].sort((a, b) => a - b));
     expect(at('settleSessionChecked(false);')).toBeGreaterThan(open);
-    expect(source).toContain('startAgentBridge({ lock: () => lockWallet(), sessionChecked });');
+    expect(source).toContain('startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });');
+    // An assistant's lock names its wallet all the way down to the step that sets it.
+    expect(source).toContain('await walletManager.lockIfLogged(walletId)');
     // Every settle is one of the three reviewed ones.
     expect(source.match(/settleSessionChecked\(/g)).toHaveLength(3);
   });

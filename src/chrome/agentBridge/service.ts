@@ -140,9 +140,10 @@ const pairings = createPairingStore(kv, { now, random });
 const activity = createActivityLog(kv, now);
 const enabled = async () => (await flagOn()) && (await switchOn());
 
-// Set by startAgentBridge: the worker's own lock (background.ts `lockWallet`), so a lock asked for
-// by an assistant also answers waiting dApp approvals, like every other lock.
-let lockWallet: () => Promise<void> = () => Promise.reject(new Error('agent bridge not started'));
+// Set by startAgentBridge: the worker's own lock for one named wallet (background.ts
+// `lockWalletForAssistant`), so a lock asked for by an assistant also answers waiting dApp
+// approvals, like every other lock. False: that wallet was no longer the logged one.
+let lockWallet: (walletId: number) => Promise<boolean> = () => Promise.reject(new Error('agent bridge not started'));
 
 /** Gero's login window (the side panel page in a popup), told which pairing asked. */
 async function openUnlock(pairingId: string): Promise<{ closed: Promise<void> }> {
@@ -167,17 +168,25 @@ const assistantLock = createAssistantLock(kv);
 export const assistantLockHolds = (walletId: number): Promise<boolean> => assistantLock.holds(walletId);
 
 /**
- * `lock_wallet`: noted first, so no worker start finds the lock without the note and clears it as
- * a stray one. A lock that did not happen leaves no note.
+ * `lock_wallet` for the wallet the bridge checked the request against: noted first, so no worker
+ * start finds the lock without the note and clears it as a stray one. A lock that did not happen
+ * leaves no note.
+ *
+ * Writing the note takes a moment, and the person may switch wallets in it (to one this pairing
+ * may not touch, on a network the connector does not serve). So the lock is for `walletId` only:
+ * not asked for at all when another wallet is open once the note is written, and checked again
+ * by the worker's lock in the step that sets it. False: nothing was locked.
  */
-async function lockForAssistant(): Promise<void> {
-  const id = walletStore.loggedWallet?.id;
-  if (typeof id === 'number') await assistantLock.keep(id);
+async function lockForAssistant(walletId: number): Promise<boolean> {
+  await assistantLock.keep(walletId);
+  let locked = false;
   try {
-    await lockWallet();
-  } catch (error) {
-    if (walletStore.isLocked !== true) await assistantLock.forget().catch(() => undefined);
-    throw error;
+    locked = walletStore.loggedWallet?.id === walletId && await lockWallet(walletId);
+    return locked;
+  } finally {
+    // A lock that failed after it was set keeps its note.
+    const lockedAnyway = walletStore.loggedWallet?.id === walletId && walletStore.isLocked === true;
+    if (!locked && !lockedAnyway) await assistantLock.forget().catch(() => undefined);
   }
 }
 
@@ -251,7 +260,7 @@ const settings = createAgentSettings({
  * a worker woken by the alarm needs it; a tick before the check is done dials nothing and leaves
  * the alarm as it is. A check that fails or never settles leaves the connector shut.
  */
-export function startAgentBridge(deps: { lock: () => Promise<void>; sessionChecked: Promise<boolean> }): void {
+export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean> }): void {
   lockWallet = deps.lock;
   sessionOpen = false;
   sessionSettled = false;

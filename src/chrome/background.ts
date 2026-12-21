@@ -3415,7 +3415,7 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 // Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
-startAgentBridge({ lock: () => lockWallet(), sessionChecked });
+startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
@@ -5400,6 +5400,22 @@ async function lockWallet(): Promise<void> {
     await walletManager.lock();
   } finally {
     Messaging.declinePopupApprovalsOnLock();
+  }
+}
+
+/**
+ * `lock_wallet` from a paired AI assistant: the same lock, for the one wallet the request was
+ * checked for. The person may switch wallets while it is on its way, so it locks only while that
+ * wallet is still the logged one (asked in the step that sets the lock) and says whether it did.
+ * A lock that was held back leaves the open wallet's waiting approvals alone.
+ */
+async function lockWalletForAssistant(walletId: number): Promise<boolean> {
+  let heldBack = false;
+  try {
+    heldBack = !(await walletManager.lockIfLogged(walletId));
+    return !heldBack;
+  } finally {
+    if (!heldBack) Messaging.declinePopupApprovalsOnLock();
   }
 }
 

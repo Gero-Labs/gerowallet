@@ -102,22 +102,21 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
      * the switch say. Giving one is held back like a pairing while either is off, and needs the
      * pairing's own wallet open and unlocked: otherwise the row of another wallet, still listed
      * after a switch, could be widened by whoever sits at the wallet that is open now.
+     *
+     * Whether a change gives anything is judged by the pairing store, in the same queued step
+     * that writes it, and these checks run there: two requests sent at the same moment (one
+     * taking a permission away, one naming it as on) are then judged one after the other, so the
+     * second cannot give back what the first took without passing them.
      */
     async AGENT_SET_SCOPES(data) {
       const id = pairingIdOf(data);
-      const patch = data.scopes;
-      const grants = !!patch && typeof patch === 'object' && !Array.isArray(patch) && Object.values(patch).some(value => value === true);
-      if (grants) {
-        const pairing = await deps.pairings.get(id);
-        if (!pairing) throw new AgentSettingsError('BAD_REQUEST');
+      const view = await deps.pairings.setScopes(id, data.scopes, async (pairing) => {
+        if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+        if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
+        // Read last, with nothing awaited between it and the write.
         const wallet = deps.unlockedWallet();
-        const widens = Object.entries(patch as Record<string, unknown>)
-          .some(([key, value]) => value === true && (pairing.scopes as unknown as Record<string, unknown>)[key] !== true);
-        if (widens && !(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
-        if (widens && !(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
-        if (widens && (!wallet || !pairing.walletIds.includes(wallet.id))) throw new AgentSettingsError('WRONG_WALLET');
-      }
-      const view = await deps.pairings.setScopes(id, patch);
+        if (!wallet || !pairing.walletIds.includes(wallet.id)) throw new AgentSettingsError('WRONG_WALLET');
+      });
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
       return { pairing: view };
     },

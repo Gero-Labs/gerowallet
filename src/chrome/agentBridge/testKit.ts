@@ -25,3 +25,6 @@ export function countingRandom(): (length: number) => Uint8Array {
   let next = 1;
   return (length) => Uint8Array.from({ length }, () => next++ & 255);
 }
+
+/** A permission change nobody refuses (the third argument of `PairingStore.setScopes`). */
+export const freely = async (): Promise<void> => undefined;

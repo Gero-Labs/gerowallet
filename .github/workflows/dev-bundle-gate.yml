@@ -143,7 +143,7 @@ jobs:
       # Read access to a wallet for a program outside the browser: the pairing store's write
       # queue, the gates, the worker-start check and the Settings row decide who may read what.
       - name: AI assistant connector (pairings, gates, worker start)
-        run: npx vitest run --maxWorkers=2 src/chrome/agentBridge src/modules/dashboard/agentAccess src/chrome/unlockGuards.spec.ts src/stores/walletStore.alarms.spec.ts
+        run: npx vitest run --maxWorkers=2 src/chrome/agentBridge src/modules/dashboard/agentAccess src/chrome/unlockGuards.spec.ts src/stores/walletStore.alarms.spec.ts src/services/walletManager.unlock.spec.ts
 
       - name: Token metadata persistence regressions
         run: npx vitest run src/stores/tokenMetadataPersistence.spec.ts src/utils/storePersistence.spec.ts

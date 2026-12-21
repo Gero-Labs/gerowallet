@@ -69,7 +69,7 @@ describe('agent links', () => {
     const bridge = createAgentBridge({
       pairings, activity: createActivityLog(kv, now), now, random,
       enabled: async () => enabled, wallet: () => null,
-      lock: async () => undefined, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }),
+      lock: async () => true, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }),
     });
     const created = await pairings.create(7);
     if (!created.ok) throw new Error('pairing');

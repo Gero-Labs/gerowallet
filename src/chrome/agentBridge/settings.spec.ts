@@ -16,7 +16,7 @@ function setup(state: State = {}) {
   const pairings = createPairingStore(kv, { now, random });
   const activity = createActivityLog(kv, now);
   const bridge = createAgentBridge({ pairings, activity, now, random, enabled: async () => true, wallet: () => null,
-    lock: async () => undefined, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }) });
+    lock: async () => true, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }) });
   let on = state.on ?? true;
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);
@@ -149,6 +149,27 @@ describe('agent settings messages', () => {
     await settings.AGENT_SET_ENABLED({ enabled: true });
     expect(await widen()).toBe('none');
     expect((await pairings.list())[0].scopes.history).toBe(true);
+  });
+
+  it.each([
+    ['Gero has the connector off', 'NOT_AVAILABLE'],
+    ['the person has it switched off', 'NOT_ENABLED'],
+    ['another wallet is open', 'WRONG_WALLET'],
+    ['the wallet is locked', 'WRONG_WALLET'],
+  ] as const)('does not turn a permission back on beside a request taking it away while %s', async (why, refusal) => {
+    const state: State = {};
+    const { settings, pairings } = setup(state);
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    if (why === 'Gero has the connector off') state.flag = false;
+    if (why === 'the person has it switched off') await settings.AGENT_SET_ENABLED({ enabled: false });
+    if (why === 'another wallet is open') state.walletId = 8;
+    if (why === 'the wallet is locked') state.walletId = null;
+    const change = (balance: boolean) => code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance } }));
+
+    // Balance is on, so "on" alone gives nothing. Sent at the same moment as "off", it is written
+    // after it, and would give the permission back.
+    expect(await Promise.all([change(false), change(true)])).toEqual(['none', refusal]);
+    expect((await pairings.list())[0].scopes.balance).toBe(false);
   });
 
   it('reads the gates again when a page says the flag mirror changed', async () => {
