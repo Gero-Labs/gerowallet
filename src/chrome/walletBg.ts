@@ -156,6 +156,18 @@ import { localProvingOffersFor } from '@/chains/midnight/midnightProvingFlags';
 import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
+import { deriveSilentPaymentKeys, publicKeyOf, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
+import {
+  enableSilentPayments,
+  foundSilentPaymentAddresses,
+  foundSilentPaymentTweaks,
+  readFoundSilentPayments,
+  readSilentPaymentState,
+  silentPaymentAddressOfState,
+  subscribeFieldOf,
+} from '@/chains/bitcoin/silentPaymentStore';
+import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsReceiveOffered } from '@/chains/bitcoin/silentPaymentFlag';
+import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
 import {
   assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
 } from '@/chains/midnight/midnightBuiltTxGuard';
@@ -214,6 +226,7 @@ function programmableOwner(address: string): string | null {
     return null;
   }
 }
+
 
 export class WalletBg {
   api: Api;
@@ -2608,14 +2621,21 @@ export class WalletBg {
    * @param psbtHex PSBT in hexadecimal format
    * @param password Wallet password (for password wallets)
    * @param prfSecret PRF secret from WebAuthn (for PRF wallets)
+   * @param silentPaymentRecipients BIP-352 recipients the PSBT pays through placeholder outputs
    * @returns Signed transaction with hex and txid
    */
   async signBitcoinTransaction(
     psbtHex: string,
     password?: string,
-    prfSecret?: Uint8Array
+    prfSecret?: Uint8Array,
+    silentPaymentRecipients?: readonly SilentPaymentRecipient[],
   ): Promise<{ txHex: string; txId: string }> {
     const { signAndFinalizePsbt } = await import('@/chains/bitcoin/bitcoinSigner');
+    // Found silent payment outputs this wallet may spend, verified when they were stored
+    const silentPayments = {
+      recipients: silentPaymentRecipients,
+      found: await foundSilentPaymentTweaks(this.id),
+    };
 
     try {
       debugLog('🔐 Signing Bitcoin transaction...');
@@ -2652,7 +2672,8 @@ export class WalletBg {
           mnemonic,
           this.network,
           this.addressType,
-          this.accountIndex
+          this.accountIndex,
+          silentPayments,
         );
 
         debugLog('✅ Bitcoin transaction signed with PRF');
@@ -2681,7 +2702,8 @@ export class WalletBg {
           decryptedMnemonic,
           this.network,
           this.addressType,
-          this.accountIndex
+          this.accountIndex,
+          silentPayments,
         );
 
         debugLog('✅ Bitcoin transaction signed with password');
@@ -2920,6 +2942,60 @@ export class WalletBg {
     }
     // ECDSA: the Bitcoin Core signmessage format (BIP-137, compressed key)
     return signBip137(message, key);
+  }
+
+  /**
+   * Turns on BIP-352 silent payment receiving for this account (software wallets: password or
+   * PassKey). The scan and spend keys come from the recovery phrase at m/352'/coin'/account'/1'/0
+   * and /0'/0; the worker keeps the scan key and the spend PUBLIC key, never the spend key.
+   * Payments are scanned from a few blocks below the current tip, or from a "received since"
+   * time (`sinceMs`, user decision 2b), at most 30 days back.
+   *
+   * OX Agent: held by the release flag, read from the private-store mirror: the address must not
+   * be offered before gero-sync scans for it.
+   */
+  async enableBitcoinSilentPayments(password?: string, prfSecret?: Uint8Array, sinceMs: number | null = null): Promise<{ address: string }> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    if (!(await silentPaymentsReceiveOffered())) throw new Error(SILENT_PAYMENTS_UNAVAILABLE);
+    const tip = NetworkStore.state.tip;
+    if (!isBitcoinTip(tip) || tip.height <= 0) throw new Error('The Bitcoin tip is not known yet');
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    const mnemonic = await this.openBitcoinMnemonic(password, prfSecret);
+    await this.assertBitcoinAccount(mnemonic);
+    const keys = deriveSilentPaymentKeys(deriveBitcoinRootKey(mnemonic), this.network, this.accountIndex);
+    try {
+      const state = await enableSilentPayments(
+        this.id,
+        this.network,
+        { scan: keys.scan, spendPublicKey: publicKeyOf(keys.spend) },
+        silentPaymentBirthday(tip.height, Date.now(), sinceMs),
+      );
+      return { address: silentPaymentAddressOfState(state) };
+    } finally {
+      keys.scan.fill(0);
+      keys.spend.fill(0);
+    }
+  }
+
+  /** The silent payment receiving state a page may see: never a key. */
+  async bitcoinSilentPaymentStatus(): Promise<{ offered: boolean; enabled: boolean; address?: string; found: number }> {
+    const offered = this.chain === Blockchain.BITCOIN && await silentPaymentsReceiveOffered();
+    const state = this.chain === Blockchain.BITCOIN ? await readSilentPaymentState(this.id) : null;
+    const found = this.chain === Blockchain.BITCOIN ? (await readFoundSilentPayments(this.id)).length : 0;
+    if (!offered || !state || state.network !== this.network) return { offered, enabled: false, found };
+    return { offered, enabled: true, address: silentPaymentAddressOfState(state), found };
+  }
+
+  /**
+   * The Bitcoin SUBSCRIBE's silent payment extras: found addresses are always watched (their coins
+   * stay visible and spendable with the flag off); the scan is asked for only while the flag is on.
+   */
+  async silentPaymentSubscribeExtras(): Promise<BitcoinSubscribeExtras> {
+    if (this.chain !== Blockchain.BITCOIN) return {};
+    const extraAddresses = await foundSilentPaymentAddresses(this.id);
+    const state = await readSilentPaymentState(this.id);
+    const scan = !!state && state.network === this.network && await silentPaymentsReceiveOffered();
+    return { extraAddresses, silentPayments: scan && state ? subscribeFieldOf(state) : null };
   }
 
   /**

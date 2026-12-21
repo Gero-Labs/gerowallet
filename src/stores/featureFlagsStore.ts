@@ -176,6 +176,11 @@ export interface FeatureFlags {
   // backup). Default OFF, only an exact true shows it. Gates the UI only; nothing in the worker
   // reads it. Added in 2.8.4 after 2.8.3 shipped the hardware part with no switch.
   isEternlImportEnabled: boolean;
+  // BIP-352 silent payment RECEIVING on a Bitcoin software wallet (the sp1… address on Receive, the
+  // scan key in the SUBSCRIBE). Default OFF, only an exact true opens it, and it stays off until
+  // gero-sync's scanner is deployed. The worker reads it from the mirror (enable, SUBSCRIBE).
+  // Sending to a silent payment address and spending found outputs never read it.
+  isBtcSilentPaymentsEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -271,6 +276,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsMainnetEnabled: false,
     isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isBtcSilentPaymentsEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -395,6 +401,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
     // Import from Eternl stays HIDDEN until the service says true, exactly.
     featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
+    // Silent payment receiving stays CLOSED until the service says true, exactly.
+    featureFlagsState.flags.isBtcSilentPaymentsEnabled = (featureFlagService.getFlag('isBtcSilentPaymentsEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -561,6 +569,11 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isEternlImportEnabled', (newValue) => {
       featureFlagsState.flags['isEternlImportEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isBtcSilentPaymentsEnabled', (newValue) => {
+      featureFlagsState.flags['isBtcSilentPaymentsEnabled'] = newValue === true;
+      // The worker reads it from the mirror (silentPaymentFlag.ts): keep it in step.
+      persistFlagsForBackground();
     });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
@@ -998,6 +1011,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * BIP-352 silent payment receiving on a Bitcoin software wallet (default false, and false until
+   * the flags load; only an exact true opens it).
+   */
+  isBtcSilentPaymentsEnabled(): boolean {
+    return featureFlagsState.flags.isBtcSilentPaymentsEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -1059,6 +1080,7 @@ export const featureFlagsStore = {
       isVaultsMainnetEnabled: false,
       isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isBtcSilentPaymentsEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,
