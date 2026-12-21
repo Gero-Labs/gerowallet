@@ -3167,6 +3167,11 @@ export class WalletBg {
       debugLog(`Submitted ${txIdResponse} is not this wallet's own: no pending row`);
       return;
     }
+    // A certificate changes what the stake account delegates to, which Gero Sync's account
+    // push never carries: have the sync read the account again once this one is confirmed.
+    if (txDeserialized.body.certificates?.length) {
+      this.syncService?.expectStakeAccountChange(txIdResponse);
+    }
     const pendingTx = {
       id: txIdResponse, // Required for a database key path
       tx_hash: txIdResponse,

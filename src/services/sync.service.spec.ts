@@ -267,6 +267,59 @@ describe('stake account recovery and preflight', () => {
   });
 });
 
+describe('stake account after a certificate transaction', () => {
+  it('reads the account again once the submitted certificate is confirmed, so a new DRep shows', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, wallet, push, api } = setup();
+      const txRows = new Map<string, { id: string; pending: boolean }>([['tx1', { id: 'tx1', pending: true }]]);
+      Object.assign(wallet, {
+        getDb: async () => ({
+          table: () => ({
+            where: () => ({
+              anyOf: (ids: string[]) => ({ toArray: async () => ids.map(id => txRows.get(id)) }),
+            }),
+          }),
+        }),
+      });
+      // The first push runs the hourly background repair; later pushes leave it alone.
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1);
+
+      service.expectStakeAccountChange('tx1');
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1); // still pending
+
+      txRows.set('tx1', { id: 'tx1', pending: false });
+      api.getAccountInfo.mockResolvedValue({ active: true, pool_id: 'pool1existing', drep_id: 'drep1new' });
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+      expect(wallet.setAccountInfo).toHaveBeenLastCalledWith(expect.objectContaining({ drep_id: 'drep1new' }));
+
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(3);
+
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(3); // done with tx1
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expects nothing for an enterprise address, which has no stake account', () => {
+    const { service } = setup(Blockchain.CARDANO, true);
+    service.expectStakeAccountChange('tx1');
+    expect((service as unknown as { stakeAccountExpectations: { size: number } }).stakeAccountExpectations.size).toBe(0);
+  });
+});
+
 describe('Bitcoin UTxOs from Gero Sync', () => {
   it('carry the chain and index of the wallet address they sit at, so signing uses its key', async () => {
     const wallet = {

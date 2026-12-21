@@ -43,6 +43,7 @@ import {
 } from '@/chains/bitcoin/bitcoinWireSync';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { getStakeRegistrationState, StakeAccountError } from '@/shared/utils/stakeRegistration';
+import { StakeAccountExpectations } from '@/services/stakeAccountExpectations';
 
 /** A Solana message that changes nothing but the sync time rewrites the store at most this often. */
 export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
@@ -68,6 +69,7 @@ export class SyncService {
   private stakeAccountRefreshInFlight: Promise<unknown> | null = null;
   private lastStakeAccountRepairAt: number | null = null;
   private lastStakeAccountRefreshAt: number | null = null;
+  private readonly stakeAccountExpectations = new StakeAccountExpectations();
 
   constructor(walletBg: WalletBg) {
     this.walletBg = walletBg;
@@ -345,6 +347,7 @@ export class SyncService {
       if (accountIsEmpty || getStakeRegistrationState(syncObject.account) === undefined) {
         this.repairStakeAccountInfo();
       }
+      void this.refreshAfterStakeCertificates();
       debugLog('setSync', syncObject);
       // Heal any "thin" tx records (stored without CBOR) in the background —
       // deliberately not awaited so it never delays tip/sync processing.
@@ -886,6 +889,33 @@ export class SyncService {
       return await this.stakeAccountRefreshInFlight;
     } finally {
       this.stakeAccountRefreshInFlight = null;
+    }
+  }
+
+  /**
+   * Expect a submitted transaction of this wallet that carries a certificate. Once Gero Sync
+   * confirms it, the account is read again through REST (see stakeAccountExpectations.ts),
+   * since the push never names the DRep or pool the certificate changed.
+   */
+  expectStakeAccountChange(txId: string): void {
+    if (this.walletBg?.chain !== Blockchain.CARDANO || this.walletBg.isEnterpriseAddress()) return;
+    this.stakeAccountExpectations.expect(txId, Date.now());
+  }
+
+  private async refreshAfterStakeCertificates(): Promise<void> {
+    if (this.stakeAccountExpectations.size === 0) return;
+    try {
+      const db = await this.walletBg.getDb();
+      const rows: Array<{ id?: string; pending?: boolean } | undefined> = await db
+        .table('transactions')
+        .where('id')
+        .anyOf(this.stakeAccountExpectations.ids())
+        .toArray();
+      const confirmed = new Set(rows.filter(row => row?.id && !row.pending).map(row => row!.id as string));
+      if (!this.stakeAccountExpectations.onPush(confirmed, Date.now())) return;
+      await this.refreshStakeAccountInfo();
+    } catch (error) {
+      debugLog('Could not refresh the stake account after a certificate:', error);
     }
   }
 
