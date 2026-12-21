@@ -6272,6 +6272,7 @@ export default {
   "transactions.blockHeight": "ブロック高",
   "transactions.confirmed": "ブロックに記録済み",
   "transactions.delegatingTo": "{pool}への委任",
+  "transactions.delegatingVotesTo": "{drep}への投票の委任",
   "transactions.delegatingToPool": "プールへの委任",
   "transactions.delegation": "委任",
   "transactions.swap": "スワップ",

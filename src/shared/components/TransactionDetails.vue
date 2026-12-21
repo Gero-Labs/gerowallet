@@ -591,16 +591,40 @@ const DELEGATION_CERTIFICATES = new Set<string>([
   Cardano.CertificateType.StakeRegistrationDelegation,
 ]);
 
-// Same title the history row shows, including "Delegating to TICKER" once the pool resolves
+// Certificates that only delegate votes: their title names the DRep, as a pool delegation names the pool.
+const VOTE_DELEGATION_CERTIFICATES = new Set<string>([
+  Cardano.CertificateType.VoteDelegation,
+  Cardano.CertificateType.VoteRegistrationDelegation,
+]);
+
+/** The DRep a vote delegation names: its given name once resolved, else its id; the two predefined options by name. */
+const dRepLabel = (drep: Cardano.DelegateRepresentative): string => {
+  if ('__typename' in drep) {
+    return drep.__typename === 'AlwaysAbstain' ? t('governance.alwaysAbstain') : t('governance.noConfidence');
+  }
+  const givenName = txDRep.value?.metadata?.meta_json?.body?.givenName;
+  if (typeof givenName === 'string' && givenName.trim()) return givenName.trim();
+  return filters.truncate(getDRepCip129(drep));
+};
+
+// Same title the history row shows, plus "Delegating to TICKER" once the pool resolves and
+// "Delegating votes to NAME" for a vote delegation.
 const title = computed(() => {
   const tx = liveTx.value;
   if (isPendingTooLong(tx)) return t('transactions.failedTransaction');
   const certificates: Cardano.Certificate[] = tx.body?.certificates ?? [];
-  if (txPoolTicker.value && certificates.length) {
+  const namesVotes = certificates.some((certificate) => VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename));
+  if ((txPoolTicker.value || namesVotes) && certificates.length) {
     return certificates
-      .map((certificate) => DELEGATION_CERTIFICATES.has(certificate.__typename)
-        ? t('transactions.delegatingTo', { pool: txPoolTicker.value })
-        : getCertificateBaseStatus(certificate.__typename, t))
+      .map((certificate) => {
+        if (txPoolTicker.value && DELEGATION_CERTIFICATES.has(certificate.__typename)) {
+          return t('transactions.delegatingTo', { pool: txPoolTicker.value });
+        }
+        if (VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename) && 'dRep' in certificate) {
+          return t('transactions.delegatingVotesTo', { drep: dRepLabel(certificate.dRep) });
+        }
+        return getCertificateBaseStatus(certificate.__typename, t);
+      })
       .filter(Boolean)
       .join(', ');
   }

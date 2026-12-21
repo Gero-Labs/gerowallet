@@ -13,13 +13,17 @@ vi.mock('@/stores/priceStore', () => ({ priceStore: Vue.reactive({ adaUsd: null 
 vi.mock('@/stores/stakingStore', () => ({ default: { loadPoolById: vi.fn().mockResolvedValue(null), state: {} } }));
 vi.mock('@/api/blockchain-api', () => ({ default: { getPoolById: vi.fn(), getDRepById: vi.fn() } }));
 vi.mock('@/db', () => ({ getBlockchainDb: vi.fn() }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('@/shared/composables/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key) }),
+}));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({ useCurrencyConverter: () => ({ convertFiat: (n: number) => n, getCurrencySymbol: () => '$' }) }));
 vi.mock('@/shared/composables/useCnightDustRegistration', () => ({ DUST_MAPPING_VALIDATOR: {} }));
 vi.mock('@/shared/dialogs/ReportDialog.vue', () => ({ default: { template: '<div />' } }));
 
 import TransactionDetails from './TransactionDetails.vue';
 import { walletStore } from '@/stores/walletStore';
+import { getBlockchainDb } from '@/db';
+import { Cardano } from '@cardano-sdk/core';
 
 const pending = {
   id: 'tx-pending-then-confirmed', tx_hash: 'tx-pending-then-confirmed', pending: true,
@@ -44,6 +48,48 @@ describe('transaction details', () => {
 
       expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
       expect(wrapper.text()).toContain('4,100,000');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+describe('vote delegation title', () => {
+  const voteDelegation = (dRep: Cardano.DelegateRepresentative) => ({
+    id: 'tx-vote-delegation', tx_hash: 'tx-vote-delegation', pending: false, block_height: 1,
+    tx_timestamp: Math.floor(Date.now() / 1000) - 60, ada: -180_000, assets: [], sentAssets: [], receivedAssets: [], utxo: null,
+    body: {
+      inputs: [], outputs: [], fee: 180000,
+      certificates: [{
+        __typename: Cardano.CertificateType.VoteDelegation,
+        stakeCredential: { type: Cardano.CredentialType.KeyHash, hash: 'a'.repeat(56) },
+        dRep,
+      }],
+    },
+  });
+  const mountTx = (tx: ReturnType<typeof voteDelegation>) => {
+    walletStore.transactions = [tx];
+    return mount(TransactionDetails, { props: { transactionInfo: tx }, global: { config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) } } });
+  };
+
+  it('names the DRep the stake now follows, by its given name once resolved', async () => {
+    vi.mocked(getBlockchainDb).mockResolvedValue({
+      dreps: { get: vi.fn().mockResolvedValue({ metadata: { meta_json: { body: { givenName: 'Alice DRep' } } } }) },
+    } as never);
+    const wrapper = mountTx(voteDelegation({ type: Cardano.CredentialType.KeyHash, hash: 'b'.repeat(56) } as Cardano.DelegateRepresentative));
+    try {
+      await vi.waitFor(() => expect(wrapper.find('.tx-hero__title').text()).toContain('Alice DRep'));
+      expect(wrapper.find('.tx-hero__title').text()).toContain('transactions.delegatingVotesTo');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('names a predefined option instead of an id', async () => {
+    const wrapper = mountTx(voteDelegation({ __typename: 'AlwaysAbstain' } as Cardano.DelegateRepresentative));
+    try {
+      await nextTick();
+      expect(wrapper.find('.tx-hero__title').text()).toContain('governance.alwaysAbstain');
     } finally {
       wrapper.unmount();
     }

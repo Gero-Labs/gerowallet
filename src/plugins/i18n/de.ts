@@ -6939,6 +6939,7 @@ export default {
   'transactions.blockHeight': 'Blockhöhe',
   'transactions.confirmed': 'Bestätigt',
   'transactions.delegatingTo': 'Delegiere an {pool}',
+  'transactions.delegatingVotesTo': 'Stimmen delegiert an {drep}',
   'transactions.delegatingToPool': 'An Pool delegieren',
   'transactions.delegation': 'Delegation',
   'transactions.swap': 'Swap',
