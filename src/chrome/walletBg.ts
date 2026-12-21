@@ -156,6 +156,8 @@ import { localProvingOffersFor } from '@/chains/midnight/midnightProvingFlags';
 import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
+import { getBitcoinNetwork } from '@/chains/bitcoin/bitcoinPsbtBuilder';
+import * as bitcoin from 'bitcoinjs-lib';
 import {
   assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
 } from '@/chains/midnight/midnightBuiltTxGuard';
@@ -2691,6 +2693,36 @@ export class WalletBg {
       console.error('Failed to sign Bitcoin transaction:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new Error(`Transaction signing failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Payjoin (chains/bitcoin/payjoin/payjoinSend.ts): signs and finalizes only `inputIndices` of a
+   * proposal the worker already checked (`checkProposal`), with this account's keys, and answers
+   * the whole transaction. The receiver's inputs are already final and are never signed here.
+   */
+  async signBitcoinPayjoinInputs(
+    psbt: bitcoin.Psbt,
+    inputIndices: readonly number[],
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<bitcoin.Transaction> {
+    const { signPsbtWithMnemonic } = await import('@/chains/bitcoin/bitcoinSigner');
+    const mnemonic = await this.openBitcoinMnemonic(password, prfSecret);
+    await this.assertBitcoinAccount(mnemonic);
+    const signed = signPsbtWithMnemonic(psbt, mnemonic, this.network, this.addressType, this.accountIndex, inputIndices);
+    for (const i of inputIndices) signed.finalizeInput(i);
+    // The fee is held by the Payjoin checks and the send guards, not by bitcoinjs' own rule
+    return signed.extractTransaction(true);
+  }
+
+  /** True for an output script that pays one of this wallet's watched Bitcoin addresses. */
+  isOwnBitcoinScript(script: Uint8Array): boolean {
+    try {
+      const address = bitcoin.address.fromOutputScript(Buffer.from(script), getBitcoinNetwork(this.network));
+      return Object.hasOwn(this.deriveBitcoinAddressSet().derivationMap, address);
+    } catch {
+      return false;
     }
   }
 

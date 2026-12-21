@@ -34,6 +34,8 @@ vi.mock('@/stores/walletStore', async () => {
     }),
   };
 });
+const flags = vi.hoisted(() => ({ payjoin: false }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isBitcoinPayjoinEnabled: () => flags.payjoin } }));
 const prices = vi.hoisted(() => ({ btcUsd: null as null | { lastPrice: number } }));
 vi.mock('@/stores/priceStore', () => ({ priceStore: prices }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
@@ -409,7 +411,7 @@ describe('BitcoinSendDialog bitcoin: payment links (BIP-21/321)', () => {
   }
 
   it('fills the address and the amount, and says they came from a link', async () => {
-    await typeLink('bitcoin:bc1qmerchant?amount=0.0015&label=Coffee%20Shop&lightning=lnbc1dummy&pj=x');
+    await typeLink('bitcoin:bc1qmerchant?amount=0.0015&label=Coffee%20Shop&lightning=lnbc1dummy&unknownparam=x');
     expect(addressInput().element.value).toBe('bc1qmerchant');
     expect(amountInput().element.value).toBe('0.0015');
     expect(note().exists()).toBe(true);
@@ -463,6 +465,75 @@ describe('BitcoinSendDialog bitcoin: payment links (BIP-21/321)', () => {
     await addressInput().setValue('bc1qsomeoneelse');
     await settle();
     expect(note().exists()).toBe(false);
+  });
+});
+
+describe('BitcoinSendDialog Payjoin (BIP-78/77)', () => {
+  const addressInput = () => wrapper.find<HTMLInputElement>('input.g-mono');
+  const PJ_LINK = 'bitcoin:bc1qmerchant?amount=0.0015&pj=https%3A%2F%2Fpay.example.org%2Fpj';
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+  afterEach(() => { vi.useRealTimers(); flags.payjoin = false; });
+
+  async function typeLink(link: string) {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await addressInput().setValue(link);
+    vi.advanceTimersByTime(800);
+    await import('@/shared/utils/bip21');
+    await settle();
+    await import('@/chains/bitcoin/payjoin/payjoinEndpoint');
+    await settle();
+    await settle();
+  }
+
+  async function reviewAndSend() {
+    await button('common.continue').trigger('click');
+    await settle();
+    await button('common.continue').trigger('click');
+    await settle();
+    const review = wrapper.find('[data-test="payjoin-row"]').exists();
+    await wrapper.find('input[type="password"]').setValue('pw');
+    send.mockResolvedValue({ data: { success: true, txId: 'ab'.repeat(32), payjoin: 'used' } });
+    await button('send.send').trigger('click');
+    await settle();
+    return review;
+  }
+
+  it('says the link offers Payjoin, shows it on the review, and hands the endpoint to the worker', async () => {
+    flags.payjoin = true;
+    await typeLink(PJ_LINK);
+    expect(wrapper.find('[data-test="payment-link-payjoin"]').exists()).toBe(true);
+    expect(await reviewAndSend()).toBe(true);
+    expect(send).toHaveBeenCalledWith({
+      method: MessageTypes.SEND_BITCOIN,
+      data: { recipientAddress: 'bc1qmerchant', amount: 150_000, feeRate: 17, password: 'pw', payjoin: 'https://pay.example.org/pj' },
+    });
+    expect(wrapper.text()).toContain('send.payjoin.sent');
+  });
+
+  it('offers nothing while the flag is off', async () => {
+    await typeLink(PJ_LINK);
+    expect(wrapper.find('[data-test="payment-link-payjoin"]').exists()).toBe(false);
+    expect(await reviewAndSend()).toBe(false);
+    expect(send.mock.calls[0][0]).toMatchObject({ data: { recipientAddress: 'bc1qmerchant' } });
+    expect((send.mock.calls[0][0] as { data: Record<string, unknown> }).data).not.toHaveProperty('payjoin');
+  });
+
+  it('offers nothing for an endpoint it cannot use', async () => {
+    flags.payjoin = true;
+    await typeLink('bitcoin:bc1qmerchant?amount=0.0015&pj=http%3A%2F%2Fpay.example.org%2Fpj');
+    expect(wrapper.find('[data-test="payment-link-payjoin"]').exists()).toBe(false);
+  });
+
+  it('drops Payjoin once the address is typed over', async () => {
+    flags.payjoin = true;
+    await typeLink(PJ_LINK);
+    await addressInput().setValue('bc1qsomeoneelse');
+    await settle();
+    expect(await reviewAndSend()).toBe(false);
+    expect((send.mock.calls[0][0] as { data: Record<string, unknown> }).data).not.toHaveProperty('payjoin');
   });
 });
 
