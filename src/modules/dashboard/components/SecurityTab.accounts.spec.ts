@@ -47,7 +47,6 @@ const seen = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/composables/useFeatureNotifications', () => ({
   isFeatureNew: () => false,
   markFeatureAsSeen: seen,
-  IMPORT_WALLETS_FEATURE: 'settings.security.importWallets',
   BACKUP_WALLETS_FEATURE: 'settings.security.backupWallets',
 }));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
@@ -150,6 +149,15 @@ describe('wallet file export from Security', () => {
     await flushPromises();
     return wrapper;
   }
+
+  it('offers Back up wallets but no Import wallets row: importing starts from Add wallet', async () => {
+    env.profile.mockResolvedValue(profile);
+    const wrapper = render({ ...added, secretsWalletId: 1 });
+    await flushPromises();
+    expect(wrapper.find('[data-test="security-back-up-wallets"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="security-import-wallets"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('walletImport.title');
+  });
 
   it('asks for the parent lock before reading the profile', async () => {
     env.config = { 1: { unlockMethod: 'pin', pinLength: 6 } };

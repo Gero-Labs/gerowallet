@@ -44,71 +44,38 @@
 <!--        :disabled="true"-->
 <!--      />-->
 
-      <div v-if="(tab === 0 || tab == null) && walletStore.loggedWallet" class="wallet-settings-actions">
-        <GButton tier="secondary" class="import-wallets" :disabled="walletStore.isLocked" @click="openImports">
-          <v-icon start>mdi-file-import-outline</v-icon>{{ t('walletImport.title') }}
-        </GButton>
-        <GButton tier="secondary" class="back-up-wallets" :disabled="walletStore.isLocked" @click="openBackup">
-          <v-icon start>mdi-shield-lock-outline</v-icon>{{ t('walletBackup.title') }}
-        </GButton>
-      </div>
       <v-window v-model="tab" class="transparent settings-tabs" style="overflow: visible">
         <ProfileTab @close="$emit('close')" />
 <!--        <PasswordTab />-->
         <CollateralTab />
         <ContactsTab />
         <ConnectedDappsTab />
-        <SecurityTab ref="security" :active="isOpen && tab === securityTabIndex" @import-wallets="openImports" />
+        <SecurityTab :active="isOpen && tab === securityTabIndex" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
-        <AdvancedSettingsTab @loading="loadingChange" @manage-agent="manageAgent" />
+        <AdvancedSettingsTab @loading="loadingChange" @close="$emit('close')" />
       </v-window>
     </v-card-text>
   </BaseDialog>
 </template>
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { ref, computed, watch, nextTick } from 'vue'
-import { useRouter } from 'vue-router';
-import GButton from '@/shared/components/GButton/GButton.vue';
+import { ref, computed, watch } from 'vue'
 import BaseDialog             from '@/shared/dialogs/BaseDialog.vue'
 import ContactsTab            from '@/modules/dashboard/components/ContactsTab.vue'
 import CollateralTab          from '@/modules/dashboard/components/CollateralTab.vue'
 import ProfileTab             from '@/modules/dashboard/components/ProfileTab.vue'
 import ConnectedDappsTab      from '@/modules/dashboard/components/ConnectedDappsTab.vue'
 import AdvancedSettingsTab    from '@/modules/dashboard/components/AdvancedSettingsTab.vue'
-import walletStoreDefault, { walletStore } from '@/stores/walletStore';
+import walletStoreDefault from '@/stores/walletStore';
 import SecurityTab from '@/modules/dashboard/components/SecurityTab.vue';
 import NotificationsTab from '@/modules/dashboard/components/NotificationsTab.vue';
-import { hasNewFeaturesInPath, IMPORT_WALLETS_FEATURE, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
+import { hasNewFeaturesInPath, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
 
 const { t } = useTranslation();
 
 // Props & Emitting
 const props = defineProps<{ isOpen: boolean; initialTab?: string }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
-const router = useRouter();
-const security = ref<{ openBackup: () => Promise<void> } | null>(null);
-
-async function openBackup() {
-  if (!props.isOpen || walletStore.isLocked || !walletStore.loggedWallet) return;
-  tab.value = securityTabIndex.value;
-  await nextTick();
-  await security.value?.openBackup();
-}
-
-async function manageAgent() {
-  if (!props.isOpen || walletStore.isLocked || !walletStore.loggedWallet) return;
-  emit('close');
-  await router.push('/agentic-wallet');
-}
-
-async function openImports() {
-  if (!props.isOpen || walletStore.isLocked || !walletStore.loggedWallet) return;
-  markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
-  // Reuse the signed-in Add Wallet route. No wallet data is passed in the URL.
-  const failure = await router.push({ path: '/welcome', query: { addWallet: '1', importWallets: '1' } });
-  if (!failure) emit('close');
-}
+defineEmits<{ (e: 'close'): void }>()
 
 // Derive whether we've ever loaded a backup setting
 const hasBackup = computed(() => walletStoreDefault.hasBackup())
@@ -182,15 +149,6 @@ function loadingChange(val: boolean) {
   loading.value = val
 }
 </script>
-<style scoped>
-.wallet-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--g-s-3);
-  margin: var(--g-s-2) 0 var(--g-s-4);
-}
-.wallet-settings-actions > * { flex: 1 1 auto; }
-</style>
 <style>
 .v-tabs-border-bottom {
   border-bottom: 2px var(--g-line-333) solid;
