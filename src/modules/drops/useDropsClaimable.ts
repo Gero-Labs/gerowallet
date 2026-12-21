@@ -38,19 +38,22 @@ export function useDropsClaimable() {
     const value = walletStore.loggedWallet?.stakeAddress;
     return typeof value === 'string' ? value : '';
   });
+  const network = computed(() => {
+    const value = walletStore.loggedWallet?.network;
+    return typeof value === 'string' ? value : '';
+  });
 
   async function load(): Promise<void> {
     const wallet = walletStore.loggedWallet;
-    const network = typeof wallet?.network === 'string' ? wallet.network : '';
     const mine = ++request;
     balances.value = null;
-    if (!geroDropsAvailable(wallet?.chain, wallet?.network) || !stakeAddress.value || !network) {
+    if (!geroDropsAvailable(wallet?.chain, wallet?.network) || !stakeAddress.value || !network.value) {
       status.value = 'off';
       return;
     }
     status.value = 'loading';
     try {
-      const read = await getDropBalances(stakeAddress.value, network);
+      const read = await getDropBalances(stakeAddress.value, network.value);
       // A later wallet's answer wins: an earlier request that returns last is dropped.
       if (mine !== request) return;
       balances.value = read;
@@ -64,7 +67,8 @@ export function useDropsClaimable() {
   const rows = computed(() => claimableRows(balances.value));
 
   onMounted(() => { void load(); });
-  watch(stakeAddress, () => { void load(); });
+  // The network too, so the read never depends on stake addresses being network-specific.
+  watch([stakeAddress, network], () => { void load(); });
 
-  return { status, rows, load };
+  return { status, rows };
 }
