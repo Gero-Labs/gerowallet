@@ -85,6 +85,7 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import assets from '@/utils/assets';
+import { pairErrorKey } from '@/services/walletConnect/wcErrors';
 
 const walletConnectLogo = assets.walletConnectLogo;
 
@@ -136,13 +137,12 @@ const pair = async () => {
     if (response.data?.success) {
       emit('paired');
       close();
-    } else if (response.data?.error === 'locked') {
-      errorMessage.value = t('walletConnect.unlockToPair');
     } else {
-      errorMessage.value = response.data?.error || t('walletConnect.pairingFailed');
+      // The worker answers a fixed code (or 'locked'); anything else reads as a plain failure.
+      errorMessage.value = t(pairErrorKey(response.data?.error));
     }
-  } catch (error) {
-    errorMessage.value = (error instanceof Error && error.message) || t('walletConnect.pairingFailed');
+  } catch {
+    errorMessage.value = t('walletConnect.pairingFailed');
   } finally {
     loading.value = false;
   }

@@ -51,6 +51,7 @@ import { UnlockThrottledError, mustLockAfterLogin, preLoginGrants, setUnlockThro
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
+import { WC_ERROR, wcErrorCode } from '@/services/walletConnect/wcErrors';
 import { embeddingSite, promptSite } from '@/chrome/originBinding';
 import { answerBalanceUnsealedTransaction } from '@/chrome/midnightBalanceUnsealed';
 import { replyOnce } from '@/chrome/connectorReply';
@@ -6654,7 +6655,7 @@ app.addToOptions(MessageTypes.WC_PAIR, async (request, sendResponse) => {
     // A `wc:` link clicked on any page lands here (content.ts): no pairing starts behind the lock screen.
     if (refuseSettingsWhileLocked(request, sendResponse)) return;
     if (!(await isWalletConnectEnabled())) {
-      sendResponse({ id: request.id, data: { success: false, error: 'WalletConnect is disabled' }, target: TARGET, sender: SENDER.extension });
+      sendResponse({ id: request.id, data: { success: false, error: WC_ERROR.DISABLED }, target: TARGET, sender: SENDER.extension });
       return;
     }
     const { walletConnectService } = await import('@/services/walletConnect/walletConnect.service');
@@ -6666,7 +6667,8 @@ app.addToOptions(MessageTypes.WC_PAIR, async (request, sendResponse) => {
     await walletConnectService.pair(request.data.uri);
     sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+    // A fixed code, never the SDK's text: it can carry the pairing URI (wcErrors.ts).
+    sendResponse({ id: request.id, data: { success: false, error: wcErrorCode(error) }, target: TARGET, sender: SENDER.extension });
   }
 });
 

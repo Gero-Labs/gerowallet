@@ -10,6 +10,7 @@ import {
   resolveCAIP2Chain, buildCAIP10Account,
 } from './chainUtils';
 import type { WCSession } from './types';
+import { WC_ERROR, WcError, classifyPairFailure, type WcErrorCode } from './wcErrors';
 
 // Derived from WalletKit's own signatures rather than imported from
 // @walletconnect/types, which is only a transitive dependency here. The package
@@ -30,6 +31,8 @@ class WalletConnectService {
   private walletKit: WalletKitInstance | null = null;
   private initMutex = new Mutex();
   private _initialized = false;
+  /** Why the last initialize() left no WalletKit: pair() reports it instead of a generic error. */
+  private _initError: WcErrorCode | null = null;
 
   // Callbacks set by background.ts to handle events
   public onSessionProposal: ((proposal: WalletKitTypes.SessionProposal) => void) | null = null;
@@ -48,8 +51,9 @@ class WalletConnectService {
       if (this._initialized && this.walletKit) return;
 
       try {
-        const projectId = import.meta.env['VITE_WALLETCONNECT_PROJECT_ID'];
+        const projectId = (import.meta.env['VITE_WALLETCONNECT_PROJECT_ID'] ?? '').trim();
         if (!projectId) {
+          this._initError = WC_ERROR.NO_PROJECT_ID;
           console.warn('⚠️ WalletConnect: No project ID configured');
           return;
         }
@@ -76,14 +80,17 @@ class WalletConnectService {
 
         this.registerEventHandlers();
         this._initialized = true;
+        this._initError = null;
 
         const sessions = this.walletKit.getActiveSessions();
         const count = Object.keys(sessions).length;
         console.log(`✅ WalletConnect: Initialized (${count} active session${count !== 1 ? 's' : ''})`);
       } catch (error) {
-        console.error('❌ WalletConnect: Initialization failed:', error);
+        // The name only: an SDK or relay message can echo the project ID.
+        console.error('❌ WalletConnect: Initialization failed:', error instanceof Error ? error.name : typeof error);
         this.walletKit = null;
         this._initialized = false;
+        this._initError = WC_ERROR.INIT_FAILED;
       }
     });
   }
@@ -117,9 +124,14 @@ class WalletConnectService {
 
   // ---- Pairing ----
 
+  /** Throws a WcError only: an SDK message can carry the URI, whose symKey opens the pairing. */
   async pair(uri: string): Promise<void> {
-    if (!this.walletKit) throw new Error('WalletConnect not initialized');
-    await this.walletKit.pair({ uri });
+    if (!this.walletKit) throw new WcError(this._initError ?? WC_ERROR.INIT_FAILED);
+    try {
+      await this.walletKit.pair({ uri });
+    } catch (error) {
+      throw new WcError(classifyPairFailure(error));
+    }
   }
 
   // ---- Session Management ----
@@ -259,6 +271,7 @@ class WalletConnectService {
   destroy(): void {
     this.walletKit = null;
     this._initialized = false;
+    this._initError = null;
   }
 }
 

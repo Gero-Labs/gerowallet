@@ -34,6 +34,8 @@ export const VARIABLES = [
   'VITE_IS_BETA',
   'VITE_CIP45_DEFAULT_ENABLED',
   'VITE_OWNERSHIP_GUIDE_PUBLISHED',
+  // Public (WalletConnect ships it in every request), so a variable: without it WalletConnect cannot start.
+  'VITE_WALLETCONNECT_PROJECT_ID',
 ];
 
 export const SECRETS = ['VITE_MOONPAY_API_KEY'];
