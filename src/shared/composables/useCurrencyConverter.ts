@@ -23,13 +23,13 @@ let nextRequestAt = 0;
 const usable = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
 /** Units of a currency per 1 USD, or 0 while unknown. ADA has a live price; the daily table stands in. */
-function rateOf(currency: DisplayCurrency): number {
+function rateOf(currency: DisplayCurrency, table = rates.value): number {
   if (currency === 'usd') return 1;
   if (currency === 'ada') {
     const price = adaPriceUsd();
     if (price > 0) return 1 / price;
   }
-  const rate = rates.value[currency];
+  const rate = table[currency];
   return usable(rate) ? rate : 0;
 }
 
@@ -73,9 +73,10 @@ async function requestRates(wallet: NonNullable<typeof walletStore.loggedWallet>
     const answer: unknown = await new Api(wallet, wallet.provider).fetchFiatRates();
     const known = Object.entries(answer && typeof answer === 'object' ? answer : {}).filter(([, rate]) => usable(rate));
     if (!known.length) throw new Error('No exchange rates in the answer');
-    // A currency missing from this answer keeps the rate it had.
-    rates.value = { ...rates.value, ...Object.fromEntries(known) as Record<string, number> };
-    nextRequestAt = Date.now() + (rateOf(currentCurrency.value) > 0 ? REFRESH_AFTER_MS : RETRY_AFTER_MS);
+    // Keep old rates for display, but only the new answer can extend the refresh interval.
+    const received = Object.fromEntries(known) as Record<string, number>;
+    rates.value = { ...rates.value, ...received };
+    nextRequestAt = Date.now() + (rateOf(currentCurrency.value, received) > 0 ? REFRESH_AFTER_MS : RETRY_AFTER_MS);
   } catch {
     error.value = 'Failed to load current exchange rate';
     nextRequestAt = Date.now() + RETRY_AFTER_MS;

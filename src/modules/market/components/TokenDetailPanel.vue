@@ -665,14 +665,16 @@ const candles: Ref<CandlestickDataPoint[]> = ref([]);
 const candlesLoading = ref(true);
 
 /** The backend answers candles in ADA, USD or EUR. Another fiat is the USD ones at today's rate. */
-function candleSource(): { currency: 'ada' | 'usd' | 'eur'; rate: number } {
-  if (selectedCurrency.value === 'NATIVE') return { currency: 'ada', rate: 1 };
-  if (selectedCurrency.value === 'USD') return { currency: 'usd', rate: 1 };
-  const { code, rate } = fiat.value;
-  return code === 'eur' ? { currency: 'eur', rate: 1 } : { currency: 'usd', rate };
-}
+const candleCurrency = computed(() => {
+  if (selectedCurrency.value === 'NATIVE') return 'ada';
+  if (selectedCurrency.value === 'FIAT' && fiat.value.code === 'eur') return 'eur';
+  return 'usd';
+});
 
-const convertedCandles = computed(() => candles.value.map(candle => ({ ...candle, time: candle.time as Time })));
+const convertedCandles = computed(() => {
+  const rate = selectedCurrency.value === 'FIAT' && candleCurrency.value === 'usd' ? fiat.value.rate : 1;
+  return scaleCandles(candles.value, rate).map(candle => ({ ...candle, time: candle.time as Time }));
+});
 
 const staleDataWarning = computed(() => {
   if (!candles.value.length) return '';
@@ -692,12 +694,12 @@ async function loadCandles() {
 
   try {
     const unit = props.token.unit === 'lovelace' ? 'lovelace' : props.token.unit;
-    const { currency, rate } = candleSource();
+    const currency = candleCurrency.value;
     const result = selectedTimeframe.value === FOUR_HOUR_TIMEFRAME
       ? await loadFourHourCandles(unit, currency)
       : await getTokenCandles(unit, selectedTimeframe.value, currency);
     if (requestId === candleRequestId) {
-      candles.value = scaleCandles(result, rate);
+      candles.value = result;
     }
   } finally {
     if (requestId === candleRequestId) {
@@ -817,12 +819,13 @@ watch(() => props.token, () => {
   loadCandles();
 });
 
-// Reload candles when timeframe or currency changes
-watch(selectedTimeframe, () => {
-  loadCandles();
-});
-
-watch([selectedCurrency, () => fiat.value.code], () => {
+// The EUR history fallback inside getTokenCandles uses the current rate. Other fiat
+// charts can reuse their USD candles when the rate changes.
+const eurHistoryRate = computed(() =>
+  candleCurrency.value === 'eur' && selectedTimeframe.value !== FOUR_HOUR_TIMEFRAME ? fiat.value.rate : null,
+);
+watch([selectedTimeframe, candleCurrency, eurHistoryRate], ([, currency], [, previousCurrency]) => {
+  if (currency !== previousCurrency) candles.value = [];
   loadCandles();
 });
 </script>

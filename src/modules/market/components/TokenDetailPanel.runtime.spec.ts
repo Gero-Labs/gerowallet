@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { reactive } from 'vue';
 import { VTabs } from 'vuetify/components';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { MarketToken } from '../composables/useMarketData';
@@ -507,6 +508,39 @@ describe('TokenDetailPanel currency', () => {
     expect(wrapper.get('.text-h5').text()).toBe('¥160.00');
     expect(mocks.candles).toHaveBeenLastCalledWith(token().unit, '1h', 'usd');
     expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 160, high: 480, low: 80, close: 320 }]);
+  });
+
+  it('reprices the open chart with the quote when the same fiat rate changes', async () => {
+    const fiat = reactive({ code: 'jpy', symbol: '¥', rate: 150 });
+    Object.assign(mocks, { shown: 'jpy', fiat });
+    const wrapper = render();
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 150, high: 450, low: 75, close: 300 }]);
+
+    fiat.rate = 160;
+    await flushPromises();
+    expect(wrapper.get('.text-h5').text()).toBe('¥160.00');
+    expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 160, high: 480, low: 80, close: 320 }]);
+
+    await wrapper.findAll('.currency-pill')[1].trigger('click');
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([CANDLE]);
+    expect(mocks.candles).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads EUR history at the new rate without scaling the EUR candles again', async () => {
+    const fiat = reactive({ code: 'eur', symbol: '€', rate: 0.9 });
+    Object.assign(mocks, { shown: 'eur', fiat });
+    const wrapper = render();
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([CANDLE]);
+
+    const refreshed = { ...CANDLE, close: 1.7 };
+    mocks.candles.mockResolvedValue([refreshed]);
+    fiat.rate = 0.85;
+    await flushPromises();
+    expect(mocks.candles).toHaveBeenLastCalledWith(token().unit, '1h', 'eur');
+    expect(drawn(wrapper)).toEqual([refreshed]);
   });
 
   it('opens a token on ADA in plain ADA, and ADA itself on USD', async () => {

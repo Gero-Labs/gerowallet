@@ -100,6 +100,24 @@ describe('useCurrencyConverter', () => {
     expect(converter.getCurrencySymbol() + converter.convertFiat(10)).toBe('C$14');
   });
 
+  it.each([{ eur: 0.9 }, { eur: 0.9, cad: 0 }])('keeps cached CAD but retries a partial refresh after one minute (%j)', async (answer) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { converter } = await setup('cad');
+    h.fetchFiatRates.mockResolvedValueOnce(answer).mockResolvedValue({ cad: 1.5 });
+    vi.setSystemTime(Date.now() + 4 * 3600_000);
+    await converter.loadExchangeRate();
+
+    vi.setSystemTime(Date.now() + 59_999);
+    expect(converter.convertFiat(10)).toBeCloseTo(14);
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(Date.now() + 1);
+    converter.convertFiat(10);
+    await flushPromises();
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(3);
+    expect(converter.convertFiat(10)).toBeCloseTo(15);
+  });
+
   it('sends one request for callers that ask at the same time', async () => {
     const { converter } = await setup('cad', { load: false });
     await Promise.all([converter.loadExchangeRate(), converter.loadExchangeRate()]);
