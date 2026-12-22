@@ -33,8 +33,6 @@
           v-else-if="currentStep.key === 'start'"
           :import-only="importOnly"
           @exit-import="$emit('exit-import')"
-          :allow-eternl-preview="allowPreview"
-          @preview-eternl="previewRequested = true"
           :network="network"
           :dev-mode="devMode"
           @change="onNetworkChange"

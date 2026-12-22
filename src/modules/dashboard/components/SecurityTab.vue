@@ -27,6 +27,13 @@
       </v-list-item>
       <!-- A Bitcoin account's watch-only descriptor (BIP-380): its key, origin and script type -->
       <BitcoinDescriptorRow v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey" :wallet="loggedWallet" />
+      <!-- A Bitcoin account's names as a BIP-329 label file -->
+      <!-- OX Agent: [javascript-authorization-security] contacts and the account key are exported only while the wallet is unlocked -->
+      <BitcoinLabelsRow
+        v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey && !walletStore.isLocked"
+        :wallet="loggedWallet"
+        :contacts="walletStore.contacts"
+      />
       <v-list-item class="px-2 py-1" v-if="canBackup && !managedBy" @click="backupWalletDialog = true">
         <v-avatar class="my-0">
           <v-badge
@@ -79,22 +86,8 @@
         </div>
       </v-list-item>
 
-      <!-- Import wallets and Back up wallets: new in 2.8.3, so each carries the new-feature dot
-           until it has been opened once. Built like the rows around them. -->
-      <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-import-wallets" @click="openImportWallets">
-        <v-avatar class="my-0">
-          <NotificationDot :show="isFeatureNew(IMPORT_WALLETS_FEATURE)" color="error" overlap bordered>
-            <v-icon>mdi-file-import-outline</v-icon>
-          </NotificationDot>
-        </v-avatar>
-        <div class="py-0 g-list-content">
-          <v-list-item-title class="text-left">
-            <h3 style="color: var(--g-text-0); font-size: 16px;">{{ t('walletImport.title') }}</h3>
-          </v-list-item-title>
-          <v-list-item-subtitle class="text-left text-wrap">{{ t('walletImport.subtitle') }}</v-list-item-subtitle>
-        </div>
-        <div class="my-0 g-list-icon" style="align-self: center"><v-icon size="large">mdi-chevron-right</v-icon></div>
-      </v-list-item>
+      <!-- Back up wallets: new in 2.8.3, so it carries the new-feature dot until it has been
+           opened once. Built like the rows around it. -->
       <v-list-item v-if="loggedWallet" class="px-2 py-1" :disabled="walletStore.isLocked || loadingBackup" data-test="security-back-up-wallets" @click="handleBackupExportClick">
         <v-avatar class="my-0">
           <NotificationDot :show="isFeatureNew(BACKUP_WALLETS_FEATURE)" color="error" overlap bordered>
@@ -512,6 +505,7 @@ import assets from '@/utils/assets';
 import { Options } from 'qr-code-styling';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import BitcoinDescriptorRow from '@/modules/dashboard/components/BitcoinDescriptorRow.vue';
+import BitcoinLabelsRow from '@/modules/dashboard/components/BitcoinLabelsRow.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import filters from '@/shared/utils/filters';
 import WalletStore, { walletStore } from '@/stores/walletStore';
@@ -523,7 +517,7 @@ import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import rules from '@/utils/rules';
 import NotificationDot from '@/shared/components/NotificationDot.vue';
 import {
-  BACKUP_WALLETS_FEATURE, IMPORT_WALLETS_FEATURE, isFeatureNew, markFeatureAsSeen,
+  BACKUP_WALLETS_FEATURE, isFeatureNew, markFeatureAsSeen,
 } from '@/shared/composables/useFeatureNotifications';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { geroStore } from '@/stores/geroStore';
@@ -534,13 +528,6 @@ import { OWNERSHIP_ENABLED } from '@/chains/cardano/ownership/buildFlags';
 
 // The settings window keeps inactive tabs mounted. End the session on exit.
 const props = defineProps<{ active?: boolean }>();
-const emit = defineEmits<{ 'import-wallets': [] }>();
-
-function openImportWallets() {
-  markFeatureAsSeen(IMPORT_WALLETS_FEATURE);
-  emit('import-wallets');
-}
-defineExpose({ openBackup: handleBackupExportClick });
 const WalletBackupDialog = defineAsyncComponent(() => import('@/modules/dashboard/dialogs/WalletBackupDialog.vue'));
 const exportOpen = ref(false);
 const loadingBackup = ref(false);

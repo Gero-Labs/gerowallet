@@ -89,7 +89,7 @@ export interface AccountDescriptors {
 }
 
 /** The account key in the version the network's descriptors use: `xpub` on Mainnet, `tpub` elsewhere. */
-function descriptorKey(xpub: string, network: string): string {
+export function descriptorKey(xpub: string, network: string): string {
   const stored = toAccountXpub(xpub);
   if (network === 'Mainnet') return stored;
   const key = HDKey.fromExtendedKey(stored);
@@ -103,17 +103,41 @@ function descriptorKey(xpub: string, network: string): string {
   }).publicExtendedKey;
 }
 
+/** The script function of the account's address type; throws for a type Gero does not derive. */
+function scriptFunction(account: DescriptorAccount): 'pkh' | 'wpkh' | 'tr' {
+  const fn = SCRIPT_FUNCTION[account.addressType ?? 'segwit'];
+  if (!fn) throw new Error('Unsupported address type');
+  return fn;
+}
+
+/**
+ * The key origin `[fingerprint/purpose'/coin'/account']`, or null when the master
+ * fingerprint is unknown or malformed. `hardened` is the marker written for hardened
+ * steps: `h` in a descriptor, `'` where a format asks for it.
+ */
+function keyOrigin(account: DescriptorAccount, hardened: 'h' | "'"): string | null {
+  const fingerprint = account.masterFingerprint?.toLowerCase();
+  if (!fingerprint || !/^[0-9a-f]{8}$/.test(fingerprint)) return null;
+  const path = bitcoinAccountPath(account.network, account.addressType ?? 'segwit', account.accountIndex ?? 0).slice(1);
+  return `[${fingerprint}${path.replace(/'/g, hardened)}]`;
+}
+
+/**
+ * The abbreviated descriptor of the account (BIP-329 `origin`): script function and key
+ * origin, no key, no child path, no checksum, e.g. `wpkh([73c5da0a/84'/0'/0'])`.
+ * Null when the master fingerprint is unknown.
+ */
+export function abbreviatedDescriptor(account: DescriptorAccount): string | null {
+  const fn = scriptFunction(account);
+  const origin = keyOrigin(account, "'");
+  return origin ? `${fn}(${origin})` : null;
+}
+
 /** The output descriptors of a Bitcoin account, each with its checksum. */
 export function accountDescriptors(account: DescriptorAccount): AccountDescriptors {
-  const addressType = account.addressType ?? 'segwit';
-  const fn = SCRIPT_FUNCTION[addressType];
-  if (!fn) throw new Error('Unsupported address type');
+  const fn = scriptFunction(account);
   const key = descriptorKey(account.xpub, account.network);
-  const fingerprint = account.masterFingerprint?.toLowerCase();
-  const hasOrigin = !!fingerprint && /^[0-9a-f]{8}$/.test(fingerprint);
-  const origin = hasOrigin
-    ? `[${fingerprint}${bitcoinAccountPath(account.network, addressType, account.accountIndex ?? 0).slice(1).replace(/'/g, 'h')}]`
-    : '';
-  const make = (path: string) => withChecksum(`${fn}(${origin}${key}/${path})`);
-  return { multipath: make('<0;1>/*'), receive: make('0/*'), change: make('1/*'), hasOrigin };
+  const origin = keyOrigin(account, 'h');
+  const make = (path: string) => withChecksum(`${fn}(${origin ?? ''}${key}/${path})`);
+  return { multipath: make('<0;1>/*'), receive: make('0/*'), change: make('1/*'), hasOrigin: origin !== null };
 }
