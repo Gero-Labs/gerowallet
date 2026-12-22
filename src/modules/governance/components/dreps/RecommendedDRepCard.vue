@@ -199,24 +199,37 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
   flex: none;
 }
 
-.recommended-drep--stacked .recommended-drep__actions {
-  flex-direction: column;
-  align-items: stretch;
-}
-
 .recommended-drep__hide {
   color: var(--g-text-3);
 }
 
-/* In a narrow column the close button sits in the corner, and the name leaves it room. */
-.recommended-drep--stacked .recommended-drep__hide {
-  position: absolute;
-  top: var(--g-s-1);
-  right: var(--g-s-1);
+/* Keep the close button reachable when the translated actions no longer fit beside it. */
+@mixin stacked-actions {
+  .recommended-drep__actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .recommended-drep__hide {
+    position: absolute;
+    top: var(--g-s-1);
+    right: var(--g-s-1);
+  }
+
+  &.recommended-drep--dismissible .recommended-drep__name {
+    padding-right: var(--g-s-6);
+  }
 }
 
-.recommended-drep--stacked.recommended-drep--dismissible .recommended-drep__name {
-  padding-right: var(--g-s-6);
+.recommended-drep--stacked {
+  @include stacked-actions;
+}
+
+/* Both My governance and Browse DReps expose their available width as a container. */
+@container (max-width: 380px) {
+  .recommended-drep {
+    @include stacked-actions;
+  }
 }
 
 @media (max-width: 720px) {
