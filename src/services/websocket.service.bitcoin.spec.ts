@@ -83,6 +83,31 @@ describe('Bitcoin over gero-sync (contract v1)', () => {
     expect(sentOf(ws, 'SYNC_CHECK').at(-1)).not.toHaveProperty('last_synced_block');
   });
 
+  it('adds the silent payment scan and found addresses to the SUBSCRIBE, and drops the key on close', async () => {
+    const silentPayments = { scan_key: 'aa'.repeat(32), spend_pub_key: '02' + 'bb'.repeat(32), birthday: 870_000, scanned_to: 870_100 };
+    const onSilentPaymentOutputs = vi.fn();
+    webSocketService.connect('BITCOIN', 'MAINNET', 'bc1qanchor', 0, { onSync: async () => {}, onSilentPaymentOutputs }, undefined,
+      ['bc1qanchor'], undefined, undefined, { extraAddresses: ['bc1pfound', 'bc1qanchor'], silentPayments });
+    const ws = FakeSocket.instances[FakeSocket.instances.length - 1];
+    ws.onopen?.();
+    const [subscribe] = sentOf(ws, 'SUBSCRIBE');
+    expect(subscribe).toMatchObject({ addresses: ['bc1qanchor', 'bc1pfound'], silent_payments: silentPayments });
+
+    ws.deliver({ type: 'SP_OUTPUTS', outputs: [], scanned_to: { height: 870_200 } });
+    await settle();
+    expect(onSilentPaymentOutputs).toHaveBeenCalledWith(expect.objectContaining({ type: 'SP_OUTPUTS' }));
+
+    webSocketService.setSilentPayments(null);
+    ws.sent = [];
+    webSocketService.resubscribe(0);
+    expect(sentOf(ws, 'SUBSCRIBE')[0]).not.toHaveProperty('silent_payments');
+  });
+
+  it('sends no silent payment field when receiving is off', async () => {
+    const { ws } = open(0);
+    expect(sentOf(ws, 'SUBSCRIBE')[0]).not.toHaveProperty('silent_payments');
+  });
+
   it('applies every live SYNC, even at a tip whose hash it has seen (a mempool payment)', async () => {
     const { ws, onSync } = open(800);
     ws.deliver({ type: 'SYNC', chain: 'BITCOIN', block: TIP, transactions: [], utxos: [], catch_up_total: null });

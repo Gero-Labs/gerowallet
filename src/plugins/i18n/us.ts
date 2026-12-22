@@ -8074,6 +8074,14 @@ export default {
   'receive.legacyDescription': 'Legacy (P2PKH) - Oldest address format, starts with {prefix}...',
   'receive.taprootDescription': 'Taproot (P2TR) - Latest upgrade with enhanced privacy, starts with {prefix}...',
   'receive.shareTitle': 'Share Bitcoin Address',
+  'receive.silentPayment.title': 'Silent payment address',
+  'receive.silentPayment.body': 'One address you can share anywhere. Each payment to it arrives at a new address that only you can link to it.',
+  'receive.silentPayment.enable': 'Turn on',
+  'receive.silentPayment.since': 'Received since (optional)',
+  'receive.silentPayment.sinceHint': 'Leave empty to look for new payments only. Pick a date to find payments you received earlier.',
+  'receive.silentPayment.sincePastCap': 'Payments can be looked up {days} days back at most, so the search starts {days} days ago.',
+  'receive.silentPayment.confirmedOnly': 'Payments show here once they are confirmed.',
+  'receive.silentPayment.enableFailed': 'Couldn’t turn on the silent payment address. Try again.',
   'receive.myBitcoinAddress': 'My Bitcoin Address',
 
   // Receive dialog
@@ -8183,6 +8191,7 @@ export default {
   'send.hardwareWalletInstructions': 'Please confirm the transaction on your hardware wallet',
   'send.send': 'Send',
   'send.invalidAddress': 'Invalid Bitcoin address',
+  'send.silentPaymentHardware': 'Hardware wallets can’t pay a silent payment address yet. Ask for an ordinary Bitcoin address.',
   'send.invalidAmount': 'Invalid amount',
   'send.amountMustBePositive': 'Amount must be positive',
   'send.buildingTransaction': 'Building transaction...',

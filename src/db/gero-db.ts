@@ -6,6 +6,7 @@ import { Blockchain, CoinTypes, Currency, HARDENED, Wallet, WalletType, WalletTy
 import { bech32, bech32m } from 'bech32';
 import { clearDbCache, getDb as getWalletDb } from '@/db/wallet-db';
 import { deleteStoreCacheScope } from '@/utils/storeCache';
+import { removeSilentPaymentData } from '@/chains/bitcoin/silentPaymentStorage';
 import { withoutViewingKey } from '@/chains/midnight/midnightRecordScrub';
 import { previewMoveOf, RETIRED_STAGENET } from '@/chains/midnight/midnightPreviewMove';
 import { sealKeySecret, sealTextSecret } from '@/shared/utils/secretWriters';
@@ -1059,9 +1060,10 @@ export async function deleteWallet(walletId: number|string) {
 /**
  * Wallet data kept outside the `wallets` row and the `wallet-{id}` database,
  * removed with the wallet so deleting it leaves nothing of it on this device:
- * the encrypted Strike API key (`strike_keys_{id}` in chrome.storage.local) and
- * the wallet's cached display state (transactions, UTxOs, tokens) in the
- * `gero-store-cache` IndexedDB. Best effort: a failure here never blocks the
+ * the encrypted Strike API key (`strike_keys_{id}` in chrome.storage.local), the
+ * wallet's cached display state (transactions, UTxOs, tokens) in the
+ * `gero-store-cache` IndexedDB, and a Bitcoin wallet's silent payment scan key
+ * and found outputs in the private store. Best effort: a failure here never blocks the
  * deletion that has already happened.
  */
 async function deleteWalletLeftovers(walletId: number): Promise<void> {
@@ -1070,6 +1072,7 @@ async function deleteWalletLeftovers(walletId: number): Promise<void> {
     await chrome.storage.local.remove(`strike_keys_${walletId}`).catch(() => undefined);
   }
   await deleteStoreCacheScope(String(walletId)).catch(() => undefined);
+  await removeSilentPaymentData(walletId).catch(() => undefined);
 }
 
 /**

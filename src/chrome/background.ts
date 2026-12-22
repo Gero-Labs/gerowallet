@@ -23,6 +23,9 @@ import {
   helperProofProcessor, helperStatus, removeHelperKeys, runHelperSelfTest, setHelperAccelerator,
 } from '@/chains/midnight/midnightHelperProver';
 import { midnightTxIdentifiers } from '@/chains/midnight/midnightTxIdentifiers';
+import { decodeSilentPaymentAddress, looksLikeSilentPaymentAddress, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
+import { SILENT_PAYMENT_HARDWARE_ERROR, silentPaymentPlaceholderAddress } from '@/chains/bitcoin/silentPaymentPsbt';
+import { SILENT_PAYMENTS_UNAVAILABLE } from '@/chains/bitcoin/silentPaymentFlag';
 import { midnightTimer } from '@/chains/midnight/midnightTiming';
 import type { WalletProvingRequest } from '@/chains/midnight/midnightProvingTarget';
 import { Buffer } from 'buffer';
@@ -4497,6 +4500,17 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
 });
 
 /**
+ * The silent payment recipient a send names (BIP-352 `sp1…` / `tsp1…`), or null for an
+ * ordinary address. A silent payment address of another network, or a malformed one, is refused.
+ */
+function silentPaymentRecipientOf(walletBg: WalletBg, recipientAddress: unknown): SilentPaymentRecipient | null {
+  if (typeof recipientAddress !== 'string' || !looksLikeSilentPaymentAddress(recipientAddress)) return null;
+  const recipient = decodeSilentPaymentAddress(recipientAddress, walletBg.network);
+  if (!recipient) throw new Error('Invalid recipient address');
+  return recipient;
+}
+
+/**
  * The PSBT for a plain Bitcoin send from the logged wallet: SEND_BITCOIN and
  * BITCOIN_PREPARE_SEND build it the same way. The page names recipient, amount
  * and fee rate only; inputs, change and key paths come from the worker.
@@ -4504,10 +4518,18 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
 async function buildBitcoinSendPsbt(
   walletBg: WalletBg,
   data: { recipientAddress?: unknown; amount?: unknown; feeRate?: unknown },
+  silentPayment: SilentPaymentRecipient | null = null,
 ) {
   const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-  const { recipientAddress, amount, feeRate } = data ?? {};
-  if (typeof recipientAddress !== 'string' || !recipientAddress) throw new Error('Invalid recipient address');
+  const { amount, feeRate } = data ?? {};
+  const named = data?.recipientAddress;
+  if (typeof named !== 'string' || !named) throw new Error('Invalid recipient address');
+  let recipientAddress = named;
+  if (silentPayment) {
+    // Coins are chosen for a placeholder of the real output's size; the signer swaps it
+    // (silentPaymentPsbt.ts)
+    recipientAddress = silentPaymentPlaceholderAddress(silentPayment, walletBg.network);
+  }
   if ((typeof amount !== 'number' && typeof amount !== 'string') || !/^\d+$/.test(String(amount))) throw new Error('Invalid amount');
   if (typeof feeRate !== 'number') throw new Error('Invalid fee rate');
 
@@ -4596,6 +4618,13 @@ app.addToOptions(MessageTypes.BITCOIN_PREPARE_SEND, async (request, sendResponse
   try {
     const walletBg = bitcoinHardwareWallet(request, sendResponse);
     if (!walletBg) return;
+    // OX Agent: [javascript-authorization-security] no hardware signer Gero supports implements
+    // BIP-352: a silent payment address is refused before anything is built, never paid as
+    // the placeholder output
+    if (silentPaymentRecipientOf(walletBg, request.data?.recipientAddress)) {
+      sendResponse({ id: request.id, data: { success: false, error: SILENT_PAYMENT_HARDWARE_ERROR }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
     const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
     rememberPreparedSend(String(walletBg.id), unsignedTx.raw.hex);
     sendResponse({
@@ -4656,19 +4685,23 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // Convert privateKeyBytes array back to Uint8Array if passed (PRF wallets)
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
 
-    // Steps 1-2: build the PSBT from the store's UTxOs
-    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
+    // Steps 1-2: build the PSBT from the store's UTxOs (a silent payment address is paid
+    // through a placeholder output the signer fills in from the inputs' keys)
+    const silentPayment = silentPaymentRecipientOf(walletBg, request.data?.recipientAddress);
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data, silentPayment);
 
     // Step 3: Sign PSBT
     const signedTx = await walletBg.signBitcoinTransaction(
       unsignedTx.raw.hex,
       password,
-      prfSecret
+      prfSecret,
+      silentPayment ? [silentPayment] : undefined,
     );
 
     // Payjoin (BIP-78/77) when the payment link named an endpoint: the Original above is
     // what is sent whenever the receiver's proposal cannot be used.
-    const payjoinEndpoint = payjoinEndpointOf(walletBg, request.data?.payjoin);
+    // Never for a silent payment: its output is derived from the inputs, and a receiver adds some.
+    const payjoinEndpoint = silentPayment ? null : payjoinEndpointOf(walletBg, request.data?.payjoin);
     if (payjoinEndpoint) {
       const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
       const network = getBitcoinNetwork(walletBg.network);
@@ -6360,6 +6393,48 @@ app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse
     }
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// BIP-352 silent payment receiving (Receive screen). The page gets the address and a count,
+// never a key; turning it on opens the phrase with the spending password or PassKey.
+app.addToOptions(MessageTypes.BITCOIN_SP_STATUS, async (request, sendResponse) => {
+  try {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    const result = await walletBg.bitcoinSilentPaymentStatus();
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch {
+    sendResponse({ id: request.id, data: { success: false, error: 'STATUS_FAILED' }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.BITCOIN_SP_ENABLE, async (request, sendResponse) => {
+  const { password, privateKeyBytes, sinceMs } = request.data ?? {};
+  const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
+  // A "received since" time in the past, or none (scan from now); the worker caps how far back
+  const since = typeof sinceMs === 'number' && Number.isSafeInteger(sinceMs) && sinceMs > 0 && sinceMs <= Date.now() ? sinceMs : null;
+  try {
+    const walletBg = walletManager.getWallet();
+    // OX Agent: [javascript-authorization-security] only the logged Bitcoin software wallet turns
+    // receiving on for its own account; hardware and watch wallets hold no phrase
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || isBitcoinHardwareType(walletBg.type)) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin software wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
+    const result = await walletBg.enableBitcoinSilentPayments(typeof password === 'string' ? password : undefined, prfSecret, since);
+    await walletManager.refreshSilentPayments(walletBg, true);
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    // OX Agent: Sensitive Data Protection prevented - a fixed code, never the error's text
+    const code = getErrorMessage(error) === SILENT_PAYMENTS_UNAVAILABLE ? SILENT_PAYMENTS_UNAVAILABLE : 'ENABLE_FAILED';
+    sendResponse({ id: request.id, data: { success: false, error: code }, target: TARGET, sender: SENDER.extension });
+  } finally {
+    prfSecret?.fill(0);
   }
 });
 
