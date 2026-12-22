@@ -10,9 +10,9 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
-import { resetPrivateStoreForTest, getPrivate } from '@/utils/privateStore';
+import { resetPrivateStoreForTest, getPrivate, setPrivate } from '@/utils/privateStore';
 import {
-  applySilentPaymentOutputs, enableSilentPayments, foundSilentPaymentAddresses, foundSilentPaymentTweaks,
+  MAX_FOUND_OUTPUTS, applySilentPaymentOutputs, disableSilentPayments, enableSilentPayments, foundSilentPaymentAddresses, foundSilentPaymentTweaks,
   lowerSilentPaymentCursor, readSilentPaymentState, silentPaymentAddressOfState, subscribeFieldOf,
 } from './silentPaymentStore';
 import { bytesToHex, publicKeyOf, silentPaymentSpendKey } from './silentPayments';
@@ -85,6 +85,37 @@ describe('silent payment store', () => {
     await lowerSilentPaymentCursor(WALLET, 10);
     expect((await readSilentPaymentState(WALLET))?.scannedTo).toBe(99);
     await lowerSilentPaymentCursor(WALLET, 145);
+    expect((await readSilentPaymentState(WALLET))?.scannedTo).toBe(99);
+  });
+
+  it('keeps found outputs, and their tweaks, when receiving is turned off and on again', async () => {
+    const keys = { scan, spendPublicKey: publicKeyOf(spend) };
+    await enableSilentPayments(WALLET, 'Testnet', keys, 100);
+    const out = wireOutput(9);
+    await applySilentPaymentOutputs(WALLET, { outputs: [out], scanned_to: { height: 130 } });
+    await disableSilentPayments(WALLET);
+    await enableSilentPayments(WALLET, 'Testnet', keys, 500);
+    expect(await foundSilentPaymentTweaks(WALLET)).toEqual({ [out.address]: out.tweak });
+    expect(await foundSilentPaymentAddresses(WALLET)).toEqual([out.address]);
+  });
+
+  it('drops outputs found above a rollback height, so the rescan finds them again or not at all', async () => {
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
+    const kept = wireOutput(9);
+    const reorged = { ...wireOutput(10, 1), block_height: 145 };
+    await applySilentPaymentOutputs(WALLET, { outputs: [kept, reorged], scanned_to: { height: 150 } });
+    await lowerSilentPaymentCursor(WALLET, 140);
+    expect(await foundSilentPaymentAddresses(WALLET)).toEqual([kept.address]);
+    expect((await applySilentPaymentOutputs(WALLET, { outputs: [reorged], scanned_to: { height: 150 } })).added).toHaveLength(1);
+  });
+
+  it('holds the cursor when the store is full, so no payment is skipped for good', async () => {
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
+    const filler = { ...wireOutput(9), txid: 'ef'.repeat(32), tweak: '01'.repeat(32), height: 110, outputKey: '02'.repeat(32), blockHash: 'cd'.repeat(32) };
+    await setPrivate(`btcSilentPayments:${WALLET}:outputs`, Array.from({ length: MAX_FOUND_OUTPUTS }, (_, vout) => ({ ...filler, vout })));
+    const applied = await applySilentPaymentOutputs(WALLET, { outputs: [wireOutput(9)], scanned_to: { height: 130 } });
+    expect(applied.added).toHaveLength(0);
+    expect(applied.full).toBe(true);
     expect((await readSilentPaymentState(WALLET))?.scannedTo).toBe(99);
   });
 

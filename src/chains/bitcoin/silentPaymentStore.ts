@@ -91,7 +91,8 @@ export function silentPaymentAddressOfState(state: SilentPaymentState): string {
 
 /**
  * Turns receiving on: stores the keys with the birthday as the first height to scan. Turning it on
- * again with the same keys keeps the cursor and the outputs.
+ * again with the same keys keeps the cursor. Found outputs are never removed here: turning receiving
+ * off and on again must not lose the tweaks that spend them.
  */
 export function enableSilentPayments(
   walletId: number,
@@ -109,7 +110,6 @@ export function enableSilentPayments(
     }
     const state: SilentPaymentState = { network, scanKey, spendPubKey, birthday, scannedTo: Math.max(0, birthday - 1) };
     await setPrivate(stateKey(walletId), state);
-    await removePrivate(outputsKey(walletId));
     return state;
   });
 }
@@ -152,6 +152,8 @@ export interface AppliedSilentPayments {
   added: FoundSilentPayment[];
   /** Outputs the frame carried that did not check out */
   refused: number;
+  /** The store held MAX_FOUND_OUTPUTS, so some outputs were not kept (and the cursor did not move) */
+  full: boolean;
   /** Every found address, to watch */
   addresses: string[];
 }
@@ -163,11 +165,12 @@ export interface AppliedSilentPayments {
 export function applySilentPaymentOutputs(walletId: number, frame: Record<string, unknown>): Promise<AppliedSilentPayments> {
   return serial(walletId, async () => {
     const state = readState(await getPrivate(stateKey(walletId)));
-    if (!state) return { added: [], refused: 0, addresses: [] };
+    if (!state) return { added: [], refused: 0, full: false, addresses: [] };
     const held = await readFoundSilentPayments(walletId);
     const seen = new Set(held.map((o) => `${o.txid}:${o.vout}`));
     const added: FoundSilentPayment[] = [];
     let refused = 0;
+    let full = false;
     for (const raw of Array.isArray(frame['outputs']) ? frame['outputs'] : []) {
       const output = checkFoundOutput(raw, state);
       if (!output) {
@@ -175,26 +178,38 @@ export function applySilentPaymentOutputs(walletId: number, frame: Record<string
         continue;
       }
       const id = `${output.txid}:${output.vout}`;
-      if (seen.has(id) || held.length + added.length >= MAX_FOUND_OUTPUTS) continue;
+      if (seen.has(id)) continue;
+      if (held.length + added.length >= MAX_FOUND_OUTPUTS) {
+        full = true;
+        continue;
+      }
       seen.add(id);
       added.push(output);
     }
     if (added.length) await setPrivate(outputsKey(walletId), [...held, ...added]);
     const scanned = (frame['scanned_to'] as { height?: unknown } | undefined)?.height;
-    // A frame with a refused output does not move the cursor: the blocks are read again later
-    if (refused === 0 && isHeight(scanned) && scanned > state.scannedTo) {
+    // A frame with a refused output, or one that did not fit, does not move the cursor: the blocks
+    // are read again later, so no payment is skipped for good
+    if (refused === 0 && !full && isHeight(scanned) && scanned > state.scannedTo) {
       await setPrivate(stateKey(walletId), { ...state, scannedTo: scanned });
     }
     const addresses = [...new Set([...held, ...added].map((o) => o.address))];
-    return { added, refused, addresses };
+    return { added, refused, full, addresses };
   });
 }
 
-/** A ROLLBACK to `height`: blocks above it are scanned again. Never moves the cursor forward. */
+/**
+ * A ROLLBACK to `height`: blocks above it are scanned again, and outputs found in them are dropped
+ * (a payment that is still on the chain is found again by that scan). Never moves the cursor forward.
+ */
 export function lowerSilentPaymentCursor(walletId: number, height: number): Promise<void> {
   return serial(walletId, async () => {
+    if (!isHeight(height)) return;
+    const held = await readFoundSilentPayments(walletId);
+    const kept = held.filter((o) => o.height <= height);
+    if (kept.length !== held.length) await setPrivate(outputsKey(walletId), kept);
     const state = readState(await getPrivate(stateKey(walletId)));
-    if (!state || !isHeight(height) || height >= state.scannedTo) return;
+    if (!state || height >= state.scannedTo) return;
     await setPrivate(stateKey(walletId), { ...state, scannedTo: Math.max(height, state.birthday > 0 ? state.birthday - 1 : 0) });
   });
 }

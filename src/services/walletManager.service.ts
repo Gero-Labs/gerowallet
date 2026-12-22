@@ -901,6 +901,7 @@ export class WalletManager {
           onSilentPaymentOutputs: async (data: Record<string, unknown>) => {
             const applied = await applySilentPaymentOutputs(walletBg.id, data);
             if (applied.refused) debugLog(`🔶 [BTC gero-sync] SP_OUTPUTS: ${applied.refused} output(s) refused`);
+            if (applied.full) debugLog('🔶 [BTC gero-sync] SP_OUTPUTS: found-output store full, cursor held');
             await this.refreshSilentPayments(walletBg, applied.added.length > 0);
           },
           onSilentPaymentStatus: (status: string) => debugLog(`🔶 [BTC gero-sync] SP_STATUS ${status}`),
