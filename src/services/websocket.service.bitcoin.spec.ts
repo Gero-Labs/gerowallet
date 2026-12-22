@@ -83,6 +83,16 @@ describe('Bitcoin over gero-sync (contract v1)', () => {
     expect(sentOf(ws, 'SYNC_CHECK').at(-1)).not.toHaveProperty('last_synced_block');
   });
 
+  it('checks at once when asked, but not while the checks are paused', () => {
+    const { ws } = open(5);
+    ws.sent = [];
+    webSocketService.checkNow();
+    expect(sentOf(ws, 'SYNC_CHECK')).toEqual([{ type: 'SYNC_CHECK', chain: 'BITCOIN', address: 'bc1qanchor', lastSyncedBlock: 5 }]);
+    webSocketService.pauseSyncCheck();
+    webSocketService.checkNow();
+    expect(sentOf(ws, 'SYNC_CHECK')).toHaveLength(1);
+  });
+
   it('adds the silent payment scan and found addresses to the SUBSCRIBE, and drops the key on close', async () => {
     const silentPayments = { scan_key: 'aa'.repeat(32), spend_pub_key: '02' + 'bb'.repeat(32), birthday: 870_000, scanned_to: 870_100 };
     const onSilentPaymentOutputs = vi.fn();

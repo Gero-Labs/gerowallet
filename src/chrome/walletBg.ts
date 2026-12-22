@@ -2425,13 +2425,9 @@ export class WalletBg {
         let idx = 0;
         while (consecutiveUnused < GAP_LIMIT) {
           const addr = deriveBtcAddr(this.publicKey, this.network, this.addressType || 'segwit', chain, idx);
-          let rawUtxos: BitcoinUtxo[] = [];
-          try {
-            rawUtxos = await bitcoinApi.getUtxos(addr);
-          } catch (err) {
-            // Skip addresses that fail; don't break the whole fetch
-            console.warn(`Failed to fetch UTXOs for ${addr}:`, err);
-          }
+          // Throws when the address could not be read: skipping it would leave its coins out of
+          // the balance, so the wallet keeps the set it has instead
+          const rawUtxos: BitcoinUtxo[] = await bitcoinApi.getUtxos(addr);
 
           if (rawUtxos.length > 0) {
             consecutiveUnused = 0; // Reset gap counter on used address

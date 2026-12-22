@@ -71,7 +71,7 @@ import BitcoinSendDialog from './BitcoinSendDialog.vue';
 import { Messaging } from '@/chrome/messaging';
 import { walletStore } from '@/stores/walletStore';
 import { getBitcoinFeeEstimatorFor } from '@/chains/bitcoin/bitcoinFeeEstimator';
-import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, selectCoins } from '@/chains/bitcoin/bitcoinCoinSelection';
 
 const send = vi.mocked(Messaging.sendToBackgroundFromOptions);
 
@@ -332,10 +332,10 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     await button('common.max').trigger('click');
     await settle();
     expect(amountInput().element.value).toBe(MAX_AT_17);
-    // Entered after Max: its fee no longer fits
+    // Entered after Max: still fits, as Max left room for a change output this send does not make
     await wrapper.find('input.g-mono').setValue('bc1precipient');
     await settle();
-    expect(wrapper.text()).toContain('send.insufficientBalance');
+    expect(wrapper.text()).not.toContain('send.insufficientBalance');
     await button('common.max').trigger('click');
     await settle();
     expect(amountInput().element.value).toBe(((1_000_000 - Math.ceil(calculateTxSize(1, 2, 12) * 17)) / 1e8).toFixed(8));
@@ -726,5 +726,31 @@ describe('BitcoinSendDialog BIP-353 payment names', () => {
     for (let i = 0; i < 4; i++) await settle();
     expect(addressInput().element.value).toBe('bc1qsomeoneelse');
     expect(wrapper.find('[data-test="payment-name-paying"]').exists()).toBe(false);
+  });
+});
+
+// Issue 2122: with a small coin before one of 250,010 sats, a 249,800-sat send showed the fee of one
+// coin (141) and paid that of two (209).
+describe('BitcoinSendDialog fee of the coins the worker picks', () => {
+  it('shows the fee the transaction will pay', async () => {
+    const before = walletStore.utxos;
+    const coins = [50_000n, 250_010n].map((value, index) => ({ txHash: 'aa'.repeat(32), index, address: 'bc1qown', value, confirmed: true }));
+    walletStore.utxos = coins as never;
+    try {
+      getFeeEstimates.mockResolvedValue({ fastestFee: 1, halfHourFee: 1, hourFee: 1, economyFee: 1, minimumFee: 1 });
+      mountDialog();
+      await openWithRecipient();
+      await wrapper.find('input.btc-input__control--amount').setValue('0.00249800');
+      await settle();
+      await button('common.continue').trigger('click');
+      await settle();
+      const paid = selectCoins(coins, [{ address: 'bc1qrecipient', value: 249_800n }], 1, 'bc1qown');
+      expect(paid.selectedUtxos).toHaveLength(2);
+      expect(paid.fee).toBe(209n);
+      expect(wrapper.text()).toContain('0.00000209');
+      expect(wrapper.text()).not.toContain('0.00000141');
+    } finally {
+      walletStore.utxos = before;
+    }
   });
 });

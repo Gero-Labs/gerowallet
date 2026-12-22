@@ -151,4 +151,15 @@ describe('Recent Transactions card while the wallet is still loading or syncing'
     expect(rows[1].find('.recent-tx-label').text()).toBe('transactions.failedTransaction');
     wrapper.unmount();
   });
+
+  it('keeps a pending payment among the five when block times run ahead of the clock', async () => {
+    walletStore.transactions = [
+      ...[1, 2, 3, 4, 5].map(i => received(`ahead${i}`, -i * 60)),
+      { ...received('sent', 60), pending: true },
+    ];
+    const wrapper = mountCard();
+    await nextTick();
+    expect(wrapper.findAll('.recent-tx-row')[0].find('.spinner').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });

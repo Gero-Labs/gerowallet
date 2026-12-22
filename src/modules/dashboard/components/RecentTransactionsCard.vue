@@ -109,7 +109,7 @@ import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import time from '@/plugins/time';
 import { buildBasicStatus, getTransactionColor } from '@/modules/dashboard/utils/transactionStatus';
-import { isPendingTooLong } from '@/modules/dashboard/utils/transactionClassifier';
+import { compareNewestFirst, isPendingTooLong } from '@/modules/dashboard/utils/transactionClassifier';
 
 const { t } = useTranslation();
 const { transactions, loggedWallet } = toRefs(walletStore);
@@ -118,7 +118,7 @@ const isBitcoin = computed(() => loggedWallet.value?.chain === Blockchain.BITCOI
 
 const recent = computed<StoredTransaction[]>(() =>
   [...(transactions.value ?? [])]
-    .sort((a, b) => b.tx_timestamp - a.tx_timestamp)
+    .sort(compareNewestFirst)
     .slice(0, 5),
 );
 
