@@ -65,7 +65,9 @@
         <div class="drep-profile__stat glass-panel">
           <span class="t-label">{{ $t('governance.votingPower') }}</span>
           <span class="t-heading g-num">{{ power }}</span>
-          <span v-if="inflow" class="t-caption g-num delta-up">{{ inflow }}</span>
+          <span v-if="powerChange" class="t-caption g-num" :class="powerChange.up ? 'delta-up' : 'delta-down'">
+            {{ $t('governance.powerChangeFromEpoch', { change: powerChange.text, epoch: powerChange.epoch }) }}
+          </span>
         </div>
         <div class="drep-profile__stat glass-panel">
           <span class="t-label">{{ $t('governance.colParticipation') }}</span>
@@ -203,7 +205,9 @@
               <InfoTooltip open-on-tap :label="$t('governance.votingPower')" :text="$t('governance.powerHistoryUnavailable')" />
             </div>
             <span class="t-heading g-num">{{ power }}</span>
-            <span v-if="inflow" class="t-caption g-num delta-up">{{ inflow }}</span>
+            <span v-if="powerChange" class="t-caption g-num" :class="powerChange.up ? 'delta-up' : 'delta-down'">
+              {{ $t('governance.powerChangeFromEpoch', { change: powerChange.text, epoch: powerChange.epoch }) }}
+            </span>
           </div>
 
           <div v-if="links.length" class="drep-profile__card glass-panel">
@@ -262,7 +266,7 @@ import {
   drepBio,
   drepDisplayName,
   eligibleActionIdsFor,
-  epochInflow,
+  votingPowerChange,
 } from '@/shared/utils/drepView';
 import { drepImageSource, toInAppImageUrl } from '@/modules/governance/utils/govAnchor';
 import { parseDRepId, sameDRep, toCip129 } from '@/shared/utils/drepId';
@@ -437,9 +441,11 @@ function ada(value: bigint): string {
 }
 
 const power = computed(() => ada(stats.value?.votingPower ?? 0n));
-const inflow = computed(() => {
-  const value = epochInflow(record.value?.delegators, currentEpoch.value);
-  return value !== null && value > 0n ? `+${ada(value)}` : null;
+const powerChange = computed(() => {
+  const change = votingPowerChange(record.value, currentEpoch.value);
+  if (change === null) return null;
+  const up = change > 0n;
+  return { up, text: up ? `▲\u00A0${ada(change)}` : `▼\u00A0${ada(-change)}`, epoch: Number(currentEpoch.value) + 1 };
 });
 
 const status = computed(() => {

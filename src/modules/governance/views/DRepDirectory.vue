@@ -246,7 +246,9 @@
             <div role="cell" class="drep-directory__col-power drep-directory__cell--power">
               <span class="t-label drep-directory__cell-label">{{ $t('governance.votingPower') }}</span>
               <span class="t-body-lg g-num">{{ row.power }}</span>
-              <span v-if="row.inflow" class="t-caption g-num delta-up">{{ row.inflow }}</span>
+              <span v-if="row.powerChange" class="t-caption g-num" :class="row.powerChange.up ? 'delta-up' : 'delta-down'">
+                {{ row.powerChange.text }}
+              </span>
             </div>
 
             <!-- Action zone. Separated from the data columns by a hairline so the
@@ -339,7 +341,7 @@ import {
   actionTypeResolverFor,
   drepDisplayName,
   eligibleActionIdsFor,
-  epochInflow,
+  votingPowerChange,
 } from '@/shared/utils/drepView';
 import { drepImageSource } from '@/modules/governance/utils/govAnchor';
 import { parseDRepId, sameDRep, toCip129 } from '@/shared/utils/drepId';
@@ -549,7 +551,7 @@ interface DirectoryRow {
   patternLabel: string;
   focus: { type: string; label: string }[];
   power: string;
-  inflow: string | null;
+  powerChange: { up: boolean; text: string } | null;
   /** Short local date of the newest vote, or null when there is none. */
   lastVote: string | null;
 }
@@ -637,7 +639,7 @@ const visible = computed<SortableEntry[]>(() =>
 const rows = computed<DirectoryRow[]>(() =>
   visible.value.map(({ key, id, record, stats }) => {
     const pattern = stats.votePattern;
-    const inflow = epochInflow(record.delegators, currentEpoch.value);
+    const change = votingPowerChange(record, currentEpoch.value);
     return {
       key,
       id,
@@ -660,7 +662,8 @@ const rows = computed<DirectoryRow[]>(() =>
         .slice(0, 3)
         .map(area => ({ type: area.type, label: typeLabel(area.type) })),
       power: ada(stats.votingPower),
-      inflow: inflow !== null && inflow > 0n ? `+${ada(inflow)}` : null,
+      powerChange:
+        change === null ? null : { up: change > 0n, text: change > 0n ? `▲\u00A0${ada(change)}` : `▼\u00A0${ada(-change)}` },
       lastVote: lastVoteLabel(stats.lastVoteBlockTime),
     } as DirectoryRow;
   }),
