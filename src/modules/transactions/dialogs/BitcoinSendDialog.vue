@@ -590,7 +590,7 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
   const { BIP21_REFUSAL_KEYS, parseBip21 } = reader;
   if (recipientAddress.value !== text) return; // typed on since
   linkPending.value = false;
-  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
+  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet', { silentPayments: !isHardwareWallet.value });
   if (!read.ok) {
     addressError.value = t(BIP21_REFUSAL_KEYS[read.refusal]);
     return;

@@ -223,6 +223,21 @@
                 </span>
               </div>
               <p class="t-caption">{{ t('receive.silentPayment.confirmedOnly') }}</p>
+              <GButton v-if="!silentPayments.confirmingOff.value" tier="tertiary" data-test="receive-silent-off" @click="silentPayments.confirmingOff.value = true">
+                {{ t('receive.silentPayment.turnOff') }}
+              </GButton>
+              <template v-else>
+                <p class="t-caption" role="alert" data-test="receive-silent-off-warning">
+                  {{ t('receive.silentPayment.turnOffWarning', { days: silentPayments.maxLookbackDays }) }}
+                </p>
+                <GButton tier="secondary" :loading="silentPayments.disabling.value" data-test="receive-silent-off-confirm" @click="silentPayments.disable()">
+                  {{ t('receive.silentPayment.turnOff') }}
+                </GButton>
+                <GButton tier="tertiary" :disabled="silentPayments.disabling.value" @click="silentPayments.confirmingOff.value = false">
+                  {{ t('common.cancel') }}
+                </GButton>
+              </template>
+              <p v-if="silentPayments.error.value" class="t-caption receive-silent__error" role="alert">{{ silentPayments.error.value }}</p>
             </template>
             <template v-else>
               <v-text-field
