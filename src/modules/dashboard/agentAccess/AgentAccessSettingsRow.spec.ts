@@ -45,6 +45,8 @@ import AgentWalletPage from './AgentWalletPage.vue';
 import AgentDashboard from './AgentDashboard.vue';
 import AgentAccessSettingsRow from './AgentAccessSettingsRow.vue';
 import { AgentAccessError, type AgentAccessStatus } from './agentAccessClient';
+import { networkNames } from './useAgentAccess';
+import { walletStore } from '@/stores/walletStore';
 
 const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   flag: true,
@@ -74,6 +76,7 @@ async function render(shown: AgentAccessStatus, dashboard = false) {
 const pairButton = (view: VueWrapper) => view.findAll('button').find(button => button.text().includes('agentWallet.pair'));
 const box = (view: VueWrapper, scope: string) => view.findAll('.v-checkbox').find(item => item.text().includes(`scope.${scope}`))!.find('input');
 const disabled = (view: VueWrapper, scope: string) => box(view, scope).attributes('disabled') !== undefined;
+const offered = (view: VueWrapper, scope: string) => view.findAll('.v-checkbox').some(item => item.text().includes(`scope.${scope}`));
 
 const toggleDisabled = (view: VueWrapper) => view.find('.toggle').attributes('disabled') !== undefined;
 
@@ -83,6 +86,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   env.flag.on = true;
+  walletStore.loggedWallet!.network = 'Preprod';
 });
 
 describe('Agentic Wallet and the AI assistant access row', () => {
@@ -139,6 +143,39 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     expect(view.text()).toContain('settings.agentAccess.link.waiting');
     expect(view.text()).not.toContain('settings.agentAccess.unavailable');
     expect(view.text()).not.toContain('settings.agentAccess.switchedOff');
+  });
+
+  it('names the served networks as a list a sentence can carry', () => {
+    expect(networkNames(['Preprod'], 'conjunction', 'en-US')).toBe('Preprod');
+    expect(networkNames(['Mainnet', 'Preprod'], 'conjunction', 'en-US')).toBe('Mainnet and Preprod');
+    expect(networkNames(['Mainnet', 'Preprod'], 'disjunction', 'en-US')).toBe('Mainnet or Preprod');
+    expect(networkNames(['Mainnet', 'Preprod'], 'disjunction', 'de-DE')).toBe('Mainnet oder Preprod');
+    expect(networkNames([], 'conjunction', 'en-US')).toBe('');
+  });
+
+  it('offers the x402 checkout and its permission on a Preprod wallet', async () => {
+    const view = await render(status({ networks: ['Mainnet', 'Preprod'] }), true);
+    expect(view.find('[data-test="agent-trading"]').exists()).toBe(true);
+    expect(view.find('[data-test="agent-x402"]').exists()).toBe(true);
+    expect(offered(view, 'x402')).toBe(true);
+  });
+
+  it('pairs on a Mainnet wallet, with no x402 checkout and no new x402 permission', async () => {
+    walletStore.loggedWallet!.network = 'Mainnet';
+    const view = await render(status({ networks: ['Mainnet', 'Preprod'] }), true);
+    expect(pairButton(view)!.attributes('disabled')).toBeUndefined();
+    expect(view.find('[data-test="agent-trading"]').exists()).toBe(true);
+    expect(view.find('[data-test="agent-x402"]').exists()).toBe(false);
+    expect(offered(view, 'x402')).toBe(false);
+    expect(offered(view, 'trading')).toBe(true);
+  });
+
+  it('still shows an x402 permission that is on, on a Mainnet wallet, so it can be taken away', async () => {
+    walletStore.loggedWallet!.network = 'Mainnet';
+    const base = status().pairings[0];
+    const view = await render(status({ pairings: [{ ...base, scopes: { ...base.scopes, x402: true } }] }), true);
+    expect(offered(view, 'x402')).toBe(true);
+    expect(disabled(view, 'x402')).toBe(false);
   });
 
   it('offers no pairing and no more access while Gero has the connector off, and says so', async () => {

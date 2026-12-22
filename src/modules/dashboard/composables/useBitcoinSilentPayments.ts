@@ -1,6 +1,6 @@
 /**
  * The Receive screen's BIP-352 silent payment address: whether the worker offers it, the address
- * once receiving is on, and turning it on with the spending password or PassKey. The page never
+ * once receiving is on, turning it on with the spending password or PassKey, and turning it off. The page never
  * sees a key: the worker derives and keeps them (silentPaymentStore.ts).
  *
  * Offered only behind `isBtcSilentPaymentsEnabled` (default off) and only to a Bitcoin software
@@ -31,6 +31,9 @@ export function useBitcoinSilentPayments(open: Ref<boolean>) {
   const passwordError = ref<string | undefined>(undefined);
   const error = ref('');
   const enabling = ref(false);
+  /** The user asked to turn it off and is reading what that means */
+  const confirmingOff = ref(false);
+  const disabling = ref(false);
   /** "Received since" (YYYY-MM-DD, local day); empty scans from now */
   const since = ref('');
   let prfOutput: Uint8Array | null = null;
@@ -116,6 +119,26 @@ export function useBitcoinSilentPayments(open: Ref<boolean>) {
     }
   }
 
+  async function disable(): Promise<void> {
+    if (disabling.value) return;
+    error.value = '';
+    disabling.value = true;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+      const response: any = await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.BITCOIN_SP_DISABLE, data: {} });
+      if (!response?.data?.success) {
+        error.value = t('receive.silentPayment.disableFailed');
+        return;
+      }
+      confirmingOff.value = false;
+      await refresh();
+    } catch {
+      error.value = t('receive.silentPayment.disableFailed');
+    } finally {
+      disabling.value = false;
+    }
+  }
+
   function onPrfOutput(bytes: Uint8Array): void {
     wipePrf();
     prfOutput = new Uint8Array(bytes);
@@ -144,6 +167,7 @@ export function useBitcoinSilentPayments(open: Ref<boolean>) {
         password.value = '';
         error.value = '';
         since.value = '';
+        confirmingOff.value = false;
         wipePrf();
       }
     },
@@ -152,6 +176,6 @@ export function useBitcoinSilentPayments(open: Ref<boolean>) {
 
   return {
     available, address, status, password, since, sinceMax, sincePastCap, maxLookbackDays: SILENT_PAYMENT_MAX_LOOKBACK_DAYS, passwordError, error, enabling, isPrfWallet,
-    enable, onPrfOutput, onPassKeySuccess, onPassKeyError,
+    confirmingOff, disabling, enable, disable, onPrfOutput, onPassKeySuccess, onPassKeyError,
   };
 }

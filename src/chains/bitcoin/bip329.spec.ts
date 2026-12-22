@@ -8,8 +8,8 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
   return { default: Buffer, Buffer };
 });
 
-import { labelExport, MAX_LABEL_LENGTH } from './bip329';
-import { deriveBitcoinAccountXpub } from './bitcoinKeyManager';
+import { labelExport, MAX_IMPORTED_CONTACTS, MAX_LABEL_LENGTH, readLabelFile } from './bip329';
+import { deriveAddressRange, deriveBitcoinAccountXpub } from './bitcoinKeyManager';
 
 // BIP-84 test phrase, never used to hold funds; master fingerprint 73c5da0a.
 const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -91,5 +91,54 @@ describe('labelExport', () => {
 
   it('refuses an account key that does not read', () => {
     expect(() => labelExport({ account: { xpub: 'nope', network: 'Mainnet' }, walletName: 'W', contacts: [] })).toThrow();
+  });
+});
+
+describe('readLabelFile', () => {
+  const OTHER = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const read = (records: unknown[], over: Partial<Parameters<typeof readLabelFile>[0]> = {}) => readLabelFile({
+    text: records.map(r => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n'),
+    network: 'Mainnet', saved: new Set(), isOwn: () => false, ...over,
+  });
+
+  it('reads back the contacts its own export wrote', () => {
+    const text = labelExport({
+      account: { xpub: XPUB, network: 'Mainnet', addressType: 'segwit', accountIndex: 0, masterFingerprint: '73c5da0a' },
+      walletName: 'Savings',
+      contacts: [{ name: 'Alice', address: ADDR }, { name: 'Bob', address: OTHER }],
+    });
+    expect(read([], { text })).toEqual({
+      ok: true, contacts: [{ name: 'Alice', address: ADDR }, { name: 'Bob', address: OTHER }], alreadySaved: 0, skipped: 1,
+    });
+  });
+
+  it('skips other records, other networks, empty labels, repeats, broken lines and own addresses', () => {
+    expect(read([
+      { type: 'tx', ref: '11'.repeat(32), label: 'Rent' },
+      { type: 'addr', ref: TESTNET_ADDR, label: 'Testnet friend' },
+      { type: 'addr', ref: OTHER, label: '  ' },
+      { type: 'addr', ref: OTHER, label: 'Bob' },
+      { type: 'addr', ref: OTHER.toUpperCase(), label: 'Bob again' },
+      { type: 'addr', ref: ADDR, label: 'Received from work' },
+      '{broken',
+    ], { isOwn: address => address === ADDR })).toEqual({ ok: true, contacts: [{ name: 'Bob', address: OTHER }], alreadySaved: 0, skipped: 6 });
+  });
+
+  it('never renames a saved contact', () => {
+    expect(read([{ type: 'addr', ref: ADDR, label: 'Not Alice' }], { saved: new Set([ADDR]) }))
+      .toEqual({ ok: true, contacts: [], alreadySaved: 1, skipped: 0 });
+  });
+
+  it('cleans a name of line breaks, invisible and direction characters, and cuts it to 40', () => {
+    const result = read([{ type: 'addr', ref: ADDR, label: `A\u202El\u200Bice\n${'x'.repeat(60)}` }]);
+    expect(result.ok && result.contacts[0].name).toBe(`Alice ${'x'.repeat(34)}`);
+  });
+
+  it('refuses a file that holds no label, and one with too many contacts', () => {
+    expect(read(['hello', '{"a":1}', 'null'])).toEqual({ ok: false, error: 'notLabels' });
+    expect(read([])).toEqual({ ok: false, error: 'notLabels' });
+    const xpub = deriveBitcoinAccountXpub(PHRASE, 'Mainnet', 'segwit');
+    const many = deriveAddressRange(xpub, 'Mainnet', 'segwit', 0, MAX_IMPORTED_CONTACTS + 1, 0);
+    expect(read(many.map((ref, i) => ({ type: 'addr', ref, label: `Contact ${i}` })))).toEqual({ ok: false, error: 'tooMany' });
   });
 });

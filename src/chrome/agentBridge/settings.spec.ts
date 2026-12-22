@@ -5,9 +5,9 @@ import { createActivityLog } from './activity';
 import { createAgentBridge } from './bridge';
 import { createPairingStore } from './pairings';
 import { AgentSettingsError, createAgentSettings } from './settings';
-import { countingRandom, memoryKv } from './testKit';
+import { countingRandom, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
-interface State { flag?: boolean; on?: boolean; walletId?: number | null; unserved?: string | null }
+interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null }
 
 function setup(state: State = {}) {
   const kv = memoryKv();
@@ -20,16 +20,17 @@ function setup(state: State = {}) {
   let on = state.on ?? true;
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);
+  const forgetWallet = vi.fn(async (_walletId: number) => undefined);
   const settings = createAgentSettings({
     pairings, activity, bridge,
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
     setSwitch: async (value) => { on = value; },
-    unlockedWallet: () => (state.walletId === null ? null : { id: state.walletId ?? 7, unserved: state.unserved ?? null }),
+    unlockedWallet: () => (state.walletId === null ? null : { id: state.walletId ?? 7, key: state.key ?? WALLET.key, unserved: state.unserved ?? null }),
     linkStates: () => ({}),
-    refresh, restart,
+    refresh, restart, forgetWallet,
   });
-  return { settings, kv, refresh, restart, state, pairings };
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -60,6 +61,41 @@ describe('agent settings messages', () => {
       expect(await pairings.list()).toEqual([]);
     }
     expect(await code(setup({ flag: false }).settings.AGENT_SET_ENABLED({ enabled: true }))).toBe('NOT_AVAILABLE');
+  });
+
+  // A PassKey wallet takes the highest id plus one, so the id of a deleted wallet comes back.
+  it('gives nothing more to a pairing whose wallet id now belongs to another wallet, and stops listing it', async () => {
+    const { settings, state, restart, kv } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    state.key = OTHER_KEY;
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }))).toBe('WRONG_WALLET');
+    // The wallet it was made for no longer exists under that id: the pairing is forgotten.
+    expect(await settings.AGENT_STATUS({})).toMatchObject({ walletId: 7, pairings: [] });
+    expect(restart).toHaveBeenCalledWith(pairing.id);
+    expect([...kv.data.keys()].filter(key => key.startsWith('agentPairing:'))).toEqual([]);
+  });
+
+  it("removes a deleted wallet's pairings, their logs and its payment records, whatever the switches say", async () => {
+    const { settings, pairings, activity, restart, forgetWallet } = setup({ flag: false, on: false, walletId: null });
+    const mine = await pairings.create(WALLET);
+    const other = await pairings.create({ id: 8, key: OTHER_KEY });
+    if (!mine.ok || !other.ok) throw new Error('pairing');
+    await activity.record(mine.view.id, 'get_balance', 'ok');
+    await activity.record(other.view.id, 'get_balance', 'ok');
+    expect(await settings.AGENT_WALLET_REMOVED({ walletId: 7 })).toEqual({ removed: [mine.view.id] });
+    expect((await pairings.list()).map(view => view.id)).toEqual([other.view.id]);
+    // A read finishing after deletion must not re-create the removed log.
+    await activity.record(mine.view.id, 'compare_swap_quotes', 'NOT_PAIRED');
+    expect(await activity.list(mine.view.id)).toEqual([]);
+    expect(await activity.list(other.view.id)).toHaveLength(1);
+    expect(restart).toHaveBeenCalledWith(mine.view.id);
+    expect(forgetWallet).toHaveBeenCalledWith(7);
+    // The wallet's payment records go even when no pairing named it.
+    expect(await settings.AGENT_WALLET_REMOVED({ walletId: 9 })).toEqual({ removed: [] });
+    expect(forgetWallet).toHaveBeenCalledWith(9);
+    for (const walletId of [undefined, '7', 7.5, null]) {
+      expect(await code(settings.AGENT_WALLET_REMOVED({ walletId } as never))).toBe('BAD_REQUEST');
+    }
   });
 
   it('shows the code once and never a key', async () => {

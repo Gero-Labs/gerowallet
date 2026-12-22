@@ -196,6 +196,7 @@ import { forgetBringWalletAddress } from '@/chrome/bringAddressSharing';
 import networks from '@/utils/networks';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import SubmitApiSettingsRow from '@/modules/dashboard/components/SubmitApiSettingsRow.vue';
 import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
@@ -233,6 +234,8 @@ function manageAgent() {
 
 // Reactive data
 const reSyncLoading = ref<boolean>(false);
+/** The connector's own settings message (`agentBridge/settings.ts`), sent as a wallet is deleted. */
+const AGENT_WALLET_REMOVED: AgentBridgeMessage = 'AGENT_WALLET_REMOVED';
 const deleteWalletDialog = ref<boolean>(false);
 const deleteWalletLoading = ref<boolean>(false);
 const cashbackPopupsDisabled = ref<boolean>(false);
@@ -429,6 +432,10 @@ const deleteWalletConfirm = async () => {
     // Midnight: drop this wallet's coin state, history and balances (PRIV-01).
     // Also BEFORE removeWallet: the background reads the address from the record.
     await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.FORGET_MIDNIGHT_WALLET_DATA, data: { walletId } });
+    // AI assistant connector: its pairings, logs and payment records for this wallet go before
+    // the record does. A wallet id comes back (the next PassKey wallet takes the highest id plus
+    // one), and that wallet must find nothing of this one. Never holds the deletion up.
+    await Messaging.sendToBackgroundFromOptions({ method: AGENT_WALLET_REMOVED, data: { walletId } }).catch(() => undefined);
     // Remove wallet from geroStore (this will also delete from database)
     GeroStore.removeWallet(walletId);
   }

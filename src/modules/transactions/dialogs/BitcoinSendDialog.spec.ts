@@ -66,6 +66,7 @@ vi.mock('@/shared/components/GButton/GButton.vue', () => ({
 }));
 
 // @ts-ignore — tsconfig ships no `*.vue` shim; vite resolves this fine.
+import { toastMessages } from '@/plugins/snackbar';
 import BitcoinSendDialog from './BitcoinSendDialog.vue';
 import { Messaging } from '@/chrome/messaging';
 import { walletStore } from '@/stores/walletStore';
@@ -174,6 +175,10 @@ describe('BitcoinSendDialog fee rates (issue 1440)', () => {
       method: MessageTypes.SEND_BITCOIN,
       data: { recipientAddress: 'bc1qrecipient', amount: 100_000, feeRate: 17, password: 'pw' },
     });
+    // The snackbar carries the news, never the dialog, which closes once the slide showed its check
+    expect(wrapper.text()).not.toContain('send.transactionSent');
+    expect(toastMessages.at(-1)).toMatchObject({ theme: 'success', text: expect.stringContaining('send.transactionSent') });
+    await vi.waitFor(() => expect(wrapper.emitted('update:modelValue')).toEqual([[false]]), { timeout: 2000 });
   });
 
   it('keeps the fee step closed until the rates arrive', async () => {
@@ -628,7 +633,7 @@ describe('BitcoinSendDialog Payjoin (BIP-78/77)', () => {
       method: MessageTypes.SEND_BITCOIN,
       data: { recipientAddress: 'bc1qmerchant', amount: 150_000, feeRate: 17, password: 'pw', payjoin: 'https://pay.example.org/pj' },
     });
-    expect(wrapper.text()).toContain('send.payjoin.sent');
+    expect(toastMessages.at(-1)).toMatchObject({ theme: 'success', text: expect.stringContaining('send.payjoin.sent') });
   });
 
   it('offers nothing while the flag is off', async () => {
