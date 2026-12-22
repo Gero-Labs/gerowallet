@@ -349,11 +349,10 @@ onMounted(() => {
 
 /* ── Deposits Summary Card ── */
 .deposits-summary {
+  @include g-glass-panel;
   display: flex;
   align-items: center;
-  background: color-mix(in srgb, var(--g-accent) 4%, transparent);
-  border: 1px solid color-mix(in srgb, var(--g-accent) 12%, transparent);
-  border-radius: var(--g-r-card);
+  border-color: color-mix(in srgb, var(--g-accent) 12%, transparent);
   padding: 12px 16px;
 }
 

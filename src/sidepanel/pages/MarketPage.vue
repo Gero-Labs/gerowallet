@@ -41,7 +41,7 @@
     </div>
 
     <!-- Token list -->
-    <div v-else-if="displayTokens.length > 0" class="token-list">
+    <div v-else-if="displayTokens.length > 0" class="token-list table-frost">
       <div
         v-for="token in displayTokens"
         :key="token.unit"
