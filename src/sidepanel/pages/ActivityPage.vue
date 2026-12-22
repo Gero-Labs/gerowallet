@@ -8,7 +8,7 @@
         <div class="text-body-1 white--text mt-3">{{ $t('miniGero.noTransactions') }}</div>
       </div>
       <!-- Focus lands on the list after a pending row is dismissed (MidnightPendingRowStatus.vue). -->
-      <div v-else class="tx-list" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
+      <div v-else class="tx-list table-frost" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
         <div
           v-for="tx in midnightTxs"
           :key="tx.hash"
@@ -44,7 +44,7 @@
         <v-icon size="56" color="var(--g-text-3)">mdi-history</v-icon>
         <div class="text-body-1 white--text mt-3">{{ $t('solana.noActivity') }}</div>
       </div>
-      <div v-else class="tx-list" data-test="sol-activity">
+      <div v-else class="tx-list table-frost" data-test="sol-activity">
         <a
           v-for="tx in solanaTxs"
           :key="tx.signature"
@@ -94,7 +94,7 @@
     </div>
 
     <!-- Transaction list grouped by date -->
-    <div v-else class="tx-list">
+    <div v-else class="tx-list table-frost">
       <!-- Gero Sync held back older Bitcoin history (`history_truncated`). -->
       <GNote
         v-if="bitcoinHistoryTruncated"

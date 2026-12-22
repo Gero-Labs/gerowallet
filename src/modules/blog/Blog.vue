@@ -190,12 +190,10 @@ onUnmounted(() => { /* observer stops with the component */ });
 }
 
 .blog-card {
-  @include g-glass-tier(false);
+  @include g-glass-panel;
   display: flex;
   text-align: left;
   width: 100%;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-in);
   overflow: hidden;
   cursor: pointer;
   transition: border-color var(--g-dur-fast) ease-out, background-color var(--g-dur-fast) ease-out;

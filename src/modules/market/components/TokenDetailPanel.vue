@@ -832,6 +832,8 @@ watch([selectedTimeframe, candleCurrency, eurHistoryRate], ([, currency], [, pre
 
 <style scoped lang="scss">
 .token-detail-panel {
+  // This fixed drawer covers page content and needs an opaque backing.
+  @include g-flat-panels;
   @include g-glass-panel(true);
   position: fixed;
   top: 0;

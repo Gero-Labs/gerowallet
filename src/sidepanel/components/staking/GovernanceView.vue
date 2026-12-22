@@ -89,7 +89,7 @@
     </div>
 
     <!-- DRep List -->
-    <div v-else class="drep-list">
+    <div v-else class="drep-list table-frost">
       <div v-if="drepsList.length === 0" class="text-center py-6">
         <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-account-group-outline</v-icon>
         <div class="grey--text text-caption">No DReps found</div>
@@ -462,6 +462,7 @@ onMounted(async () => {
 }
 
 .drep-list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -470,8 +471,7 @@ onMounted(async () => {
 }
 
 .drep-item {
-  @include g-glass-tier(false);
-  border: 1px solid var(--g-hairline-1);
+  @include g-card-edge(false);
   border-radius: var(--g-r-in);
   padding: 10px 12px;
   cursor: pointer;
