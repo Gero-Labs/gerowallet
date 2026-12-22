@@ -47,7 +47,10 @@ import { toastMessages, dismissToast } from '@/plugins/snackbar';
 .gero-toast__action {
   display: block;
   margin-top: var(--g-s-1);
-  padding-block: var(--g-s-1);
+  padding: var(--g-s-1) 0;
+  /* Toasts render outside .v-application, where the wallet's button reset does not reach. */
+  background: none;
+  border: 0;
   color: var(--g-accent);
   font-weight: 600;
   text-align: start;
