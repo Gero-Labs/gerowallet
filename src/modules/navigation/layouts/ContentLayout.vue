@@ -32,7 +32,7 @@
                   </v-col>
                 </v-row>
                 <div class="d-flex flex-column justify-start no-gutters px-4 bg-transparent">
-                  <v-toolbar ref="navBarRef" flat color="transparent" style="max-height: 55px">
+                  <v-toolbar ref="navBarRef" flat color="transparent" class="wallet-toolbar" :class="{ 'wallet-toolbar--actions': !emptyStateShowing }">
                     <v-app-bar-nav-icon v-if="$vuetify.display.mobile" @click.stop="drawer = !drawer" />
 
                     <!-- Global Search Field -->
@@ -1013,6 +1013,27 @@ html {
 
 .v-sheet.transparent {
   background-color: transparent !important;
+}
+
+.wallet-toolbar {
+  max-height: 55px;
+}
+
+/* In a narrow wallet window even icon-only actions overlap the status
+   controls. Keep the action dialogs mounted and give the buttons a row. */
+@media (max-width: 720px) {
+  .wallet-toolbar--actions {
+    max-height: none;
+    padding-bottom: 48px;
+  }
+
+  .wallet-toolbar--actions :deep(.v-toolbar__content) {
+    overflow: visible;
+  }
+
+  .wallet-toolbar--actions :deep(.quick-actions-container) {
+    top: calc(100% + 22px);
+  }
 }
 
 div.v-toolbar__content {

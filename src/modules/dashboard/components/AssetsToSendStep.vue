@@ -13,9 +13,9 @@
             <template v-if="index === 0">
               <v-avatar size="20" class="mr-1">
                 <img
-                  :src="tokenImg(token)"
+                  :src="tokenImg(token) || nativeLogo"
                   :alt="token.ticker"
-                  @error="handleImageError($event, token)"
+                  @error="handleImageError($event, token, nativeLogo)"
                 />
               </v-avatar>
               <span class="token-ticker">{{ token.ticker }}</span>
@@ -250,6 +250,7 @@ const props = defineProps<Props>();
 const emit = defineEmits(['update:modelValue', 'setMax', 'openCollectiblesDialog', 'sendEntireWallet']);
 
 const { loggedWallet, collections: resolvedCollections } = toRefs(walletStore);
+const nativeLogo = computed(() => networks.resolveCurrencyImage(loggedWallet.value?.chain, loggedWallet.value?.network));
 
 // Honor the top-bar Hide Balances privacy toggle — mask displayed balances only;
 // MAX and the underlying quantities keep using the real values
@@ -707,12 +708,10 @@ function updateCollectibles(newCollectibles: any[]) {
   selectedCollectibles.value = newCollectibles;
 }
 
-function handleImageError(event: Event, token: any) {
+function handleImageError(event: Event, token: { fallback_img?: string }, nativeFallback?: string) {
   const target = event.target as HTMLImageElement;
-  target.onerror = null;
-  if (token.fallback_img) {
-    target.src = token.fallback_img;
-  }
+  const fallback = nativeFallback || token.fallback_img;
+  if (fallback && target.getAttribute('src') !== fallback) target.src = fallback;
 }
 
 watch(

@@ -393,7 +393,7 @@
   /* DUST promo line: the warm label and Set up link of an unregistered NIGHT row */
   --g-dust-warm: rgb(255, 236, 190);
   /* Holdings allocation bar fill (the percentage label sits on top of it) */
-  --g-alloc-fill: var(--g-grad-ui);
+  --g-alloc-fill: color-mix(in srgb, var(--g-accent) 40%, var(--g-canvas));
   /* Plate behind a token logo: none in dark; ink in light, so a white logo on a
      transparent ground (the chain logos) stays visible */
   --g-logo-plate: transparent;
