@@ -21,6 +21,10 @@ const h = vi.hoisted(() => ({
   getDRepsPaginated: vi.fn(),
   delegateToDRep: vi.fn(),
   delegateToPredefined: vi.fn(),
+  // What `useRecommendedDRep` answers: the record Gero suggests, or null. The ref itself is made
+  // by the mock's factory (Vue is not importable this early).
+  suggestion: null as unknown as { value: unknown },
+  hideRecommended: vi.fn(),
   // walletStore and networkStore both drag in the chain SDK; the view reads a
   // handful of fields off each, so stand those fields up directly.
   wallet: {
@@ -72,6 +76,16 @@ vi.mock('@/modules/governance/composables/useDRepDelegation', async () => {
       delegateToPredefined: (...args: unknown[]) => h.delegateToPredefined(...args),
       closeDialog: vi.fn(),
     }),
+  };
+});
+
+// Whether there is a suggestion is `useRecommendedDRep`'s own question, with its own spec. This
+// page is asserted on what it does with the answer.
+vi.mock('@/modules/governance/composables/useRecommendedDRep', async () => {
+  const { ref, shallowRef } = await import('vue');
+  h.suggestion = shallowRef<unknown>(null);
+  return {
+    useRecommendedDRep: () => ({ suggestion: h.suggestion, hide: () => h.hideRecommended(), hidden: ref(false) }),
   };
 });
 
@@ -185,6 +199,7 @@ beforeEach(() => {
   // second test in this file would render the first test's DReps.
   resetDRepRegister();
   h.wallet.account = { drep_id: null };
+  h.suggestion.value = null;
   h.getDRepsPaginated.mockResolvedValue({
     items: [
       // Deliberately arriving worst-participation-first, and with the biggest
@@ -609,5 +624,61 @@ describe('DRepDirectory: the match CTA', () => {
     expect(match.text()).toContain('governance.findMatch');
     // The search field is in the header, the CTA is not.
     expect(wrapper.find('.drep-directory__header').find('.drep-directory__match').exists()).toBe(false);
+  });
+});
+
+describe("DRepDirectory: Gero's suggestion stays out of the register", () => {
+  it('shows nothing when there is nothing to suggest', async () => {
+    wrapper = mountPage();
+    await settle();
+    expect(wrapper.find('[data-test="recommended-drep"]').exists()).toBe(false);
+  });
+
+  it('stands above the rows, labelled as Gero\'s own, and changes neither their number nor their order', async () => {
+    wrapper = mountPage();
+    await settle();
+    const before = renderedNames(wrapper);
+    expect(before).toHaveLength(2);
+
+    h.suggestion.value = drep('Gero');
+    await Vue.nextTick();
+
+    const card = wrapper.get('[data-test="recommended-drep"]');
+    expect(card.text()).toContain('Gero');
+    expect(card.text()).toContain('governance.recommended.tag');
+    expect(card.text()).toContain('governance.recommended.reason');
+    // An opinion, so not a row: no rank, and the register reads exactly as it did.
+    expect(card.classes()).not.toContain('drep-directory__row');
+    expect(wrapper.find('.drep-directory__rows').find('[data-test="recommended-drep"]').exists()).toBe(false);
+    expect(renderedNames(wrapper)).toEqual(before);
+    // Above the register in the document, which is the order a reader meets them in.
+    const rows = wrapper.get('.drep-directory__rows').element;
+    expect(card.element.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('delegates to it only when its own button is pressed, through the same path as any row', async () => {
+    h.suggestion.value = drep('Gero', { power: '5000000', delegators: 3 });
+    wrapper = mountPage();
+    await settle();
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
+
+    const button = wrapper.get('[data-test="recommended-drep-delegate"]');
+    // The same weight as a row's Delegate: never the page's gradient button.
+    expect(button.classes()).toContain('g-btn--secondary');
+    await button.trigger('click');
+
+    expect(h.delegateToDRep).toHaveBeenCalledTimes(1);
+    expect(h.delegateToDRep).toHaveBeenCalledWith(
+      expect.objectContaining({ id: drepId('Gero'), hex: credential('Gero'), name: 'Gero', has_script: false }),
+    );
+  });
+
+  it('can be hidden, and asks the shared rule to keep it hidden', async () => {
+    h.suggestion.value = drep('Gero');
+    wrapper = mountPage();
+    await settle();
+    await wrapper.get('[data-test="recommended-drep-hide"]').trigger('click');
+    expect(h.hideRecommended).toHaveBeenCalledTimes(1);
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
   });
 });

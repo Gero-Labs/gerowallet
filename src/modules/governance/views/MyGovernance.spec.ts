@@ -155,6 +155,8 @@ beforeEach(() => {
   // the baseline: it is the page with every affordance reachable. The gate that
   // turns the registration CTA off has its own cases below.
   vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
+  // Its own spec covers the suggestion (MyGovernance.recommended.spec.ts): here it would only add a lookup.
+  vi.spyOn(featureFlagsStore, 'isRecommendedDRepEnabled').mockReturnValue(false);
   vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(true);
 });
 
@@ -173,11 +175,6 @@ afterEach(() => {
 function actionsLoaded(items: Record<string, unknown>[]): void {
   governanceActionsStore.state.actions = items as never;
   governanceActionsStore.state.fetchedAt = Date.now();
-}
-
-/** Captions under the three health tiles — the line each tile hangs off its fact. */
-function tileCaptions(w: VueWrapper) {
-  return w.findAll('.my-governance__tile .t-caption');
 }
 
 describe('MyGovernance', () => {
@@ -308,13 +305,8 @@ describe('MyGovernance', () => {
     expect(html).toContain('governance.noVotesYet');
   });
 
-  // The health tiles state facts. A tile whose caption is unknown must show
-  // LESS, never something that reads as a claim: "n/a" printed under a real
-  // date says the date is unknown, which is the opposite of true, and
-  // "stays active for 0 more epochs" is the exact falsehood the trust
-  // hierarchy discards a stale expiry to avoid.
-  describe('health tile captions', () => {
-    it('renders no caption at all when the countdown is unknown', async () => {
+  describe('DRep activity and expiry', () => {
+    it('omits the activity note when the countdown is unknown', async () => {
       represented();
       networkStore.tip = { epoch: 651 } as unknown as typeof networkStore.tip;
       // `active: true` beside an already-passed expiry is the stale-index
@@ -336,15 +328,13 @@ describe('MyGovernance', () => {
       // And no filler standing in for them: "On-chain data" under a vote count
       // says nothing the tile's own label did not already say.
       expect(html).not.toContain('governance.onchainData');
-      // One caption survives — the long-run rationale line, which is a real
-      // fact about a record with no votes — and the two unknown ones are gone.
-      expect(tileCaptions(wrapper)).toHaveLength(1);
+      expect(wrapper.find('[data-test="drep-activity"]').exists()).toBe(false);
       // The tiles themselves stay: they still carry the facts they do have.
       expect(html).toContain('governance.lastVote');
       expect(html).toContain('governance.votes');
     });
 
-    it('still renders the caption when the countdown is coherent', async () => {
+    it('groups the countdown with the expiry when the two are coherent', async () => {
       represented();
       networkStore.tip = { epoch: 651 } as unknown as typeof networkStore.tip;
       getDRepById.mockResolvedValue({
@@ -356,11 +346,50 @@ describe('MyGovernance', () => {
       wrapper = mountPage();
       await settle();
 
-      const html = wrapper.html();
-      // 660 − 651 = 9 epochs left, and the stored expiry is worth stating.
-      expect(html).toContain('governance.activeForEpochs:{"n":9}');
-      expect(html).toContain('governance.expiresEpochLabel:{"n":660}');
-      expect(tileCaptions(wrapper)).toHaveLength(3);
+      const activity = wrapper.get('[data-test="drep-activity"]').text();
+      expect(activity).toContain('governance.activeForEpochs:{"n":9}');
+      expect(activity).toContain('governance.expiresEpochLabel:{"n":660}');
+    });
+  });
+
+  describe('the DRep own figures: delegators and voting power', () => {
+    const tile = (name: string) => wrapper!.get(`[data-test="${name}"]`);
+    const show = async (fields: Record<string, unknown>) => {
+      represented();
+      getDRepById.mockResolvedValue({ registered: true, votes: [], ...fields });
+      wrapper = mountPage();
+      await settle();
+    };
+
+    it('shows both, from the DRep record and not from this wallet', async () => {
+      await show({ amount: '125703000000', delegators: Array.from({ length: 1234 }, () => ({})) });
+      const facts = wrapper!.get('dl.my-governance__health');
+      expect(facts.findAll('dt')).toHaveLength(6);
+      expect(facts.findAll('dd')).toHaveLength(6);
+      expect(tile('delegated-stake').text()).toContain('governance.yourDelegatedStake');
+      expect(tile('delegated-stake').text()).toContain('23.72');
+      expect(tile('drep-power').text()).toContain('governance.drepVotingPower');
+      expect(tile('drep-delegators').text()).toContain('1,234');
+      expect(tile('drep-power').text()).toContain('125.7');
+      expect(wrapper!.find('#drep-power-note').exists()).toBe(false);
+    });
+
+    it('says why the power is zero while every delegation is new', async () => {
+      await show({ amount: '0', delegators: [{}, {}] });
+      expect(tile('drep-delegators').text()).toContain('2');
+      expect(tile('drep-power').get('dd').attributes('aria-describedby')).toBe('drep-power-note');
+      expect(wrapper!.get('#drep-power-note').text()).toContain('governance.powerFromNextEpoch');
+    });
+
+    it('does not promise power to a DRep nobody follows', async () => {
+      await show({ amount: '0', delegators: [] });
+      expect(wrapper!.find('#drep-power-note').exists()).toBe(false);
+    });
+
+    it('reads n/a, never zero, when the record carries neither', async () => {
+      await show({});
+      expect(tile('drep-delegators').text()).toContain('common.notAvailable');
+      expect(tile('drep-power').text()).toContain('common.notAvailable');
     });
   });
 
@@ -847,6 +876,7 @@ describe('MyGovernance', () => {
       await settle();
 
       expect(wrapper.find('.my-governance__change').exists()).toBe(false);
+      expect(wrapper.find('.my-governance__manage').exists()).toBe(false);
     });
 
     it('marks the choice already in force rather than offering it again', async () => {

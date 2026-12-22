@@ -6,7 +6,8 @@ import { DUST_MAPPING_VALIDATOR } from '@/shared/composables/useCnightDustRegist
 import { inlineDatumCbor } from '@/shared/utils/utxoCbor';
 import { LEGACY_SCRIPTS } from '@/utils/legacyMarketScripts';
 import networks from '@/utils/networks';
-import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
+import { getCertificateBaseStatus, poolDelegationStatuses } from '@/modules/dashboard/utils/transactionStatus';
+import { POOL_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 
 /**
  * Transaction classification shared by the history list (TransactionsCard) and
@@ -906,11 +907,14 @@ export const buildTxTitle = (
   const statuses: string[] = [];
   if (isCardanoTx(item) && item.body?.certificates?.length > 0) {
     item.body.certificates.forEach((certificate: Cardano.Certificate) => {
-      const ticker = (certificate.__typename === Cardano.CertificateType.StakeDelegation ||
-        certificate.__typename === Cardano.CertificateType.StakeRegistrationDelegation)
+      const ticker = 'poolId' in certificate && POOL_DELEGATION_CERTIFICATES.has(certificate.__typename)
         ? poolTickers?.get(certificate.poolId)
         : undefined;
-      const status = ticker ? t('transactions.delegatingTo', { pool: ticker }) : getCertificateBaseStatus(certificate.__typename, t);
+      if (ticker) {
+        statuses.push(...poolDelegationStatuses(certificate.__typename, ticker, t));
+        return;
+      }
+      const status = getCertificateBaseStatus(certificate.__typename, t);
       if (status) statuses.push(status);
     });
   }

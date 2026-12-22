@@ -48,8 +48,9 @@ const props = defineProps<{ path: string }>();
 const activeTab = computed(() => activeGovernanceTab(props.path));
 // Reuse wallet history and any existing directory result without initiating a lookup.
 const { registeredHint } = useOwnDRep();
+// My governance has its own controls, and the registration page belongs to that tab.
 const showRegistration = computed(() =>
-  props.path !== GOVERNANCE_REGISTER &&
+  activeTab.value !== GOVERNANCE_HOME &&
   featureFlagsStore.isGovernanceEnabled() && featureFlagsStore.isGovernanceVotingEnabled(),
 );
 </script>
