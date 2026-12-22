@@ -92,6 +92,7 @@ describe.each([['', 'without a passphrase'], ['TREZOR', 'with a BIP-39 passphras
     expect((await bg.silentPaymentSubscribeExtras()).silentPayments).not.toBeNull();
     await writeFeatureFlagMirror({ isBtcSilentPaymentsEnabled: false });
     await bg.disableBitcoinSilentPayments();
+    await bg.disableBitcoinSilentPayments(); // a retry is harmless
     await writeFeatureFlagMirror({ isBtcSilentPaymentsEnabled: true });
     expect(await readSilentPaymentState(bg.id)).toBeNull();
     expect((await bg.silentPaymentSubscribeExtras()).silentPayments).toBeNull();

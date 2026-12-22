@@ -6453,7 +6453,9 @@ app.addToOptions(MessageTypes.BITCOIN_SP_DISABLE, async (request, sendResponse) 
     await walletBg.disableBitcoinSilentPayments();
     await walletManager.refreshSilentPayments(walletBg, true);
     sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
-  } catch {
+  } catch (error) {
+    // Asking again is safe: a key already deleted stays deleted, and the re-subscribe runs again
+    debugLog('Silent payments: turning off failed', getErrorMessage(error));
     sendResponse({ id: request.id, data: { success: false, error: 'DISABLE_FAILED' }, target: TARGET, sender: SENDER.extension });
   }
 });
