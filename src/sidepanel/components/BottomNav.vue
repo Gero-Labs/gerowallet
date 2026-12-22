@@ -18,6 +18,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
 import { useMiniNavigation, NavTab } from '../composables/useMiniNavigation';
+import { markUsageSource } from '@/services/usageCounters/usageSource';
 
 const router = useRouter();
 const { navTabs, activeTab } = useMiniNavigation();
@@ -40,6 +41,7 @@ function onTab(tab: NavTab) {
     return;
   }
   if (tab.route && activeTab.value !== tab.route) {
+    markUsageSource('menu');
     router.push(tab.route).catch(() => {});
   }
 }

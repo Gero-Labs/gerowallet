@@ -5,7 +5,7 @@
  * amount, token name, dApp origin, error message text) and no free text. Every field is from a closed list
  * here, or `version` matching `USAGE_VERSION`. Anything else is dropped before it can be queued.
  *
- * Adding a type, subject, feature key or error code is a reviewed change and MUST land in the backend's
+ * Adding a type, subject, feature key, error code or a value of a context list is a reviewed change and MUST land in the backend's
  * `UsageEventRules` too (it validates again), and in `catalogue.fixture.json`, which the backend copies.
  */
 
@@ -13,11 +13,26 @@ export const USAGE_SURFACES = ['dashboard', 'sidepanel', 'popup', 'worker'] as c
 export const USAGE_CHAINS = ['cardano', 'bitcoin', 'midnight', 'solana', 'none'] as const;
 export const USAGE_NETWORKS = ['mainnet', 'testnet', 'none'] as const;
 export const USAGE_LOCALES = ['en-US', 'de-DE', 'es-ES'] as const;
+/**
+ * How the screen an event happened on was reached: the page was opened at that address (`direct`: a new tab,
+ * a reload, a restored tab, a link from outside the wallet), through the wallet's menu, its search, a link or
+ * button inside the wallet, or the browser's back and forward. `usageSource.ts` works it out.
+ */
+export const USAGE_SOURCES = ['direct', 'menu', 'search', 'link', 'history'] as const;
+/** The browser family, never a version or the user-agent string. A browser that presents itself as Chrome is `chrome`. */
+export const USAGE_BROWSERS = ['chrome', 'brave', 'edge', 'opera', 'other'] as const;
+/** The operating system family. */
+export const USAGE_SYSTEMS = ['windows', 'macos', 'linux', 'chromeos', 'android', 'other'] as const;
+/** The only types that say how their screen was reached; the backend refuses a source on any other. */
+export const SOURCE_TYPES = ['feature_open', 'feature_done'] as const;
 
 export type UsageSurface = (typeof USAGE_SURFACES)[number];
 export type UsageChain = (typeof USAGE_CHAINS)[number];
 export type UsageNetwork = (typeof USAGE_NETWORKS)[number];
 export type UsageLocale = (typeof USAGE_LOCALES)[number];
+export type UsageSource = (typeof USAGE_SOURCES)[number];
+export type UsageBrowser = (typeof USAGE_BROWSERS)[number];
+export type UsageSystem = (typeof USAGE_SYSTEMS)[number];
 
 export const FEATURE_KEYS = [
   'send', 'receive', 'swap', 'stake_delegate', 'governance_vote', 'nft_list', 'nft_buy', 'vault_create', 'vault_sign',
@@ -74,6 +89,10 @@ export interface UsageContext {
   network: UsageNetwork;
   locale: UsageLocale;
   version: string;
+  browser: UsageBrowser;
+  os: UsageSystem;
+  /** Pages only; kept on a feature's open and done and left off everything else. */
+  source?: UsageSource;
 }
 
 export interface UsageWireEvent {
@@ -84,6 +103,9 @@ export interface UsageWireEvent {
   network: UsageNetwork;
   version: string;
   locale: UsageLocale;
+  browser: UsageBrowser;
+  os: UsageSystem;
+  source?: UsageSource;
   cohort?: string;
 }
 
@@ -105,6 +127,10 @@ const CHAIN_SET: ReadonlySet<string> = new Set(USAGE_CHAINS);
 const NETWORK_SET: ReadonlySet<string> = new Set(USAGE_NETWORKS);
 const LOCALE_SET: ReadonlySet<string> = new Set(USAGE_LOCALES);
 const ACTIVE_SET: ReadonlySet<string> = new Set(ACTIVE_TYPES);
+const SOURCE_SET: ReadonlySet<string> = new Set(USAGE_SOURCES);
+const BROWSER_SET: ReadonlySet<string> = new Set(USAGE_BROWSERS);
+const SYSTEM_SET: ReadonlySet<string> = new Set(USAGE_SYSTEMS);
+const SOURCE_TYPE_SET: ReadonlySet<string> = new Set(SOURCE_TYPES);
 
 /** Every type with its allowed subjects (sorted), `null` for none. Serialised into `catalogue.fixture.json`. */
 export function usageTypeSubjects(): Record<string, string[] | null> {
@@ -127,7 +153,8 @@ export function networkClass(networkId: string): UsageNetwork {
 
 /**
  * The wire event, or `null` when any part is outside the catalogue. The cohort is kept only on active
- * pings, where it is required; anywhere else it is left off.
+ * pings, where it is required; anywhere else it is left off. The source is kept only on a feature's open
+ * and done.
  */
 export function toUsageWire(event: UsageEventInput, ctx: UsageContext, cohort?: string): UsageWireEvent | null {
   if (!SUBJECTS.has(event.type)) return null;
@@ -136,10 +163,14 @@ export function toUsageWire(event: UsageEventInput, ctx: UsageContext, cohort?: 
   if (allowed === null ? subject !== undefined : typeof subject !== 'string' || !allowed.has(subject)) return null;
   if (!SURFACE_SET.has(ctx.surface) || !CHAIN_SET.has(ctx.chain) || !NETWORK_SET.has(ctx.network)
     || !LOCALE_SET.has(ctx.locale) || typeof ctx.version !== 'string' || !USAGE_VERSION.test(ctx.version)) return null;
+  if (!BROWSER_SET.has(ctx.browser) || !SYSTEM_SET.has(ctx.os)) return null;
+  if (ctx.source !== undefined && !SOURCE_SET.has(ctx.source)) return null;
   const wire: UsageWireEvent = {
     type: event.type,
     ...(allowed === null ? {} : { subject: subject as string }),
     surface: ctx.surface, chain: ctx.chain, network: ctx.network, version: ctx.version, locale: ctx.locale,
+    browser: ctx.browser, os: ctx.os,
+    ...(ctx.source !== undefined && SOURCE_TYPE_SET.has(event.type) ? { source: ctx.source } : {}),
   };
   if (ACTIVE_SET.has(event.type)) {
     if (typeof cohort !== 'string' || !COHORT.test(cohort)) return null;

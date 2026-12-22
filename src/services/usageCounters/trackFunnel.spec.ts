@@ -27,7 +27,7 @@ describe('trackFunnel', () => {
       method: 'USAGE_FUNNEL',
       data: {
         event: { type: 'network_chosen', subject: 'bitcoin' },
-        report: { surface: 'dashboard', chain: 'none', network: 'none', locale: 'en-US', privacySignal: false },
+        report: { surface: 'dashboard', chain: 'none', network: 'none', locale: 'en-US', browser: 'other', os: 'other', privacySignal: false },
       },
     });
   });
@@ -55,7 +55,7 @@ describe('trackFunnel', () => {
       method: 'USAGE_FUNNEL',
       data: {
         event: { type: 'wallet_ready', subject: 'create' },
-        report: { surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', privacySignal: true },
+        report: { surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', browser: 'other', os: 'other', privacySignal: true },
       },
     });
   });

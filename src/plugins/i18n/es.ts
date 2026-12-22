@@ -6323,7 +6323,7 @@ export default {
   'settings.walletListBalances': 'Saldos en la lista de billeteras',
   'settings.walletListBalancesHelper': 'Muestra en la lista de billeteras cuánto vale cada una, tokens incluidos, incluso antes de desbloquearla. Solo billeteras de Cardano mainnet',
   'settings.usageCounters': 'Compartir conteos de uso anónimos',
-  'settings.usageCountersHelper': 'Cuenta qué pantallas y funciones se usan, como totales diarios. Nunca tus billeteras, direcciones, montos ni nada que te identifique.',
+  'settings.usageCountersHelper': 'Cuenta qué pantallas y funciones se usan, y con qué tipo de navegador y sistema, como totales diarios. Nunca tus billeteras, direcciones, montos ni nada que te identifique.',
   'settings.supportChatButton': 'Botón de chat de soporte',
   'settings.supportChatButtonHelper': 'Muestra el botón flotante de soporte en tu panel',
   'settings.uploadPicture': 'Subir imagen',

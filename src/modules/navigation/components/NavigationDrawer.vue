@@ -51,6 +51,7 @@
             <v-list-item
               v-else-if="item.link"
               :to="item.link"
+              @click="markUsageSource('menu')"
               v-show="item.enabled || item.soon"
               :disabled="item.soon || item.loading || item.underMaintenance"
               :active-class="themeDark ? 'activePageDark' : 'activePage'"
@@ -296,6 +297,7 @@ import { debugLog } from '@/utils/debug';
 import { hasNewFeaturesInPath } from '@/shared/composables/useFeatureNotifications';
 import { GOVERNANCE_HOME, isGovernanceRoute } from './governanceNav';
 import { prefetchPage } from '@/modules/navigation/lazyPage';
+import { markUsageSource } from '@/services/usageCounters/usageSource';
 import { accountGroup, canAddAccounts, conflictingWalletNames, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
 

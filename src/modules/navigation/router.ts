@@ -4,6 +4,8 @@ import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
 import { lazyPage } from './lazyPage';
 import HelpLayout from '@/modules/help/HelpLayout.vue';
 import { blogHelpRedirect } from './helpAccess';
+import { countHelpVisits } from '@/modules/help/helpVisits';
+import { installUsageSource } from '@/services/usageCounters/usageSource';
 const HelpCenter = lazyPage(() => import('@/modules/help/HelpCenter.vue'));
 
 // Critical layouts loaded immediately
@@ -748,6 +750,11 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
 
   next();
 });
+
+// Anonymous usage counters: how each screen was reached, then the Help Center's open, which carries it.
+// Being sent to the unlock screen and back is not how a screen was reached.
+installUsageSource(router, { passThrough: ['/welcome'] });
+countHelpVisits(router);
 
 // Handle navigation errors globally (suppresses redirect errors in console)
 router.onError((error) => {

@@ -39,8 +39,9 @@ describe('trackError', () => {
     await advance(2000);
     expect(sent()).toEqual([{
       type: 'error', subject: 'send_submit_failed', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US',
+      browser: 'other', os: 'other',
     }]);
-    expect(Object.keys(sent()[0]).sort()).toEqual(['chain', 'locale', 'network', 'subject', 'surface', 'type', 'version']);
+    expect(Object.keys(sent()[0]).sort()).toEqual(['browser', 'chain', 'locale', 'network', 'os', 'subject', 'surface', 'type', 'version']);
   });
 
   it('maps an unknown code to other', async () => {
