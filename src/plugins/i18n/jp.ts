@@ -2508,6 +2508,7 @@ export default {
   "governance.orderingRegister": "列の並べ替えがこのページだけでなく全体に適用されるよう、登録済みのDRepをすべて読み込んでいます。",
   "governance.participationOf": "対象{total}件中{voted}件に投票",
   "governance.pendingStat": "取得待ち",
+  "governance.powerChangeFromEpoch": "エポック{epoch}から{change}",
   "governance.powerHistoryUnavailable": "投票力の履歴はまだ利用できません。",
   "governance.profileNotFound": "このDRepはオンチェーンで見つかりませんでした。",
   "governance.rationaleAttached": "投票理由あり",

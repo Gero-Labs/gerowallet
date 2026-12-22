@@ -6,7 +6,7 @@
         <v-icon start size="16">mdi-download-outline</v-icon>{{ t('transactions.exportCsv') }}
       </GButton>
     </div>
-    <section class="glass-panel">
+    <section class="glass-panel table-frost">
       <div class="filters">
         <v-text-field
           v-model="filters.search"

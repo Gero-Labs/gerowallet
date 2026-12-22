@@ -2760,6 +2760,7 @@ export default {
   'governance.orderingRegister': 'Alle registrierten DReps werden geladen, damit die Spalten alle sortieren und nicht nur diese Seite.',
   'governance.participationOf': '{voted} von {total} möglichen',
   'governance.pendingStat': 'Ausstehend',
+  'governance.powerChangeFromEpoch': '{change} ab Epoche {epoch}',
   'governance.powerHistoryUnavailable': 'Historische Stimmkraft ist noch nicht verfügbar.',
   'governance.profileNotFound': 'Dieser DRep wurde on-chain nicht gefunden.',
   'governance.rationaleAttached': 'Begründung hinterlegt',

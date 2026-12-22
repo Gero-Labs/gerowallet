@@ -1,7 +1,7 @@
 <template>
   <v-card
     flat
-    class="fill-height d-flex flex-column glass-panel recent-tx-card"
+    class="fill-height d-flex flex-column glass-panel table-frost recent-tx-card"
   >
     <div class="recent-tx-header flex-grow-0">
       <div class="recent-tx-title">
@@ -194,8 +194,6 @@ function formatAmount(tx: StoredTransaction): string {
 </script>
 
 <style scoped lang="scss">
-/* Surface comes from the shared .glass-panel material (v-card flags included),
-   so all three hero cards read as one material. */
 .recent-tx-card {
   overflow: hidden;
 }

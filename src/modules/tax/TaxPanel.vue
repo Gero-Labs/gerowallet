@@ -2,7 +2,7 @@
   <!-- History › Tax, as the design canvas "GeroVault — Tax section design" draws it: the window,
        what Nexus's events add up to by type, its coverage, and the events. Nexus labels and values
        each event; nothing here is a gain or tax due (DECISION 11). -->
-  <section class="tax-panel glass-panel" data-test="tax-panel" :aria-busy="reading ? 'true' : 'false'">
+  <section class="tax-panel glass-panel table-frost" data-test="tax-panel" :aria-busy="reading ? 'true' : 'false'">
     <div class="tax-panel__top">
       <div class="tax-panel__head">
         <h2 class="t-heading">{{ $t(subject === 'vault' ? 'gerovault.tabs.history' : 'transactions.history') }}</h2>

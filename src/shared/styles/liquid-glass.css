@@ -1,7 +1,6 @@
-/* Page cards and table containers are solid. Keep the existing panel
-   and tier class names for callers, including the liquid-glass aliases.
-   Glass belongs on controls, the app frame and floating UI. Mirror the
-   shared rules in _glass.scss when an SFC uses a mixin instead of a class.
+/* Page cards stay solid. Tables opt into a single frosted container
+   with .table-frost. Headers and rows share the same backdrop.
+   The legacy liquid-glass aliases still use the base panel.
 
    Vuetify and App.vue set .v-card backgrounds, borders and radii. The
    .v-card variants below take precedence over those defaults. */
@@ -79,7 +78,7 @@
   box-shadow: var(--g-glass-popover-light), var(--g-shadow-menu) !important;
 }
 
-/* Material 4. Flat cards, table containers and page sections. */
+/* Material 4. Flat cards and page sections. */
 .glass-panel,
 .liquid-glass,
 .liquid-glass-subtle,
@@ -98,6 +97,15 @@
   border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow: none;
+}
+
+/* Table containers keep the original soft frost without a sheen or shadow.
+   The modifier overrides the panel fill, including Vuetify's card background. */
+.table-frost,
+.v-card.table-frost {
+  background: var(--g-table-frost) !important;
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
 }
 
 /* Material 5. Floating notifications. */
@@ -209,12 +217,14 @@
   .glass-overlay, .liquid-glass-dialog,
   .v-card.liquid-glass-dialog { background: var(--g-glass-solid) !important; }
   .glass-popover, .v-card.glass-popover { background: var(--g-glass-solid) !important; }
+  .table-frost, .v-card.table-frost { background: var(--g-surface) !important; }
   .glass-liquid { background: var(--g-raised); }
   .v-card.glass-liquid { background: var(--g-raised) !important; }
 }
 
-/* User preference: no transparency */
-@media (prefers-reduced-transparency: reduce) {
+/* Both preferences need opaque surfaces without blur. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .table-frost, .v-card.table-frost,
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-liquid,
@@ -229,13 +239,11 @@
   }
 }
 
-/* Increase the border contrast on solid cards, including Vuetify variants. */
+/* Increased contrast also strengthens the edges of solid cards. */
 @media (prefers-contrast: more) {
   .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-tier,
-  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier {
-    border-color: var(--g-hairline-3) !important;
-  }
-
+  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier,
+  .table-frost, .v-card.table-frost,
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-liquid,
@@ -244,9 +252,6 @@
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,
   .v-card.glass-liquid {
-    background: var(--g-overlay) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border-color: var(--g-hairline-3) !important;
   }
 }

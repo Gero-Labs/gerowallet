@@ -216,6 +216,30 @@ afterEach(() => {
   wrapper = null;
 });
 
+describe('DRep directory: voting power change', () => {
+  it('shows what the next epoch adds or takes, and nothing without a live figure', async () => {
+    h.getDRepsPaginated.mockResolvedValue({
+      items: [
+        { ...drep('grows', { power: '1000000' }), live_power: '6000000', live_power_epoch: 650 },
+        { ...drep('shrinks', { power: '9000000' }), live_power: '2000000', live_power_epoch: 650 },
+        drep('unknown'),
+      ],
+      meta: { total_pages: 1, total_items: 3 },
+    });
+    wrapper = mountPage();
+    await settle();
+
+    const cell = (name: string) =>
+      wrapper!
+        .findAll('.drep-directory__cell--power')
+        [renderedNames(wrapper!).indexOf(name)];
+    expect(cell('grows').find('.delta-up').text()).toMatch(/^▲\u00A0.*5/);
+    expect(cell('shrinks').find('.delta-down').text()).toMatch(/^▼\u00A0.*7/);
+    expect(cell('shrinks').text()).not.toContain('-');
+    expect(cell('unknown').find('.delta-up, .delta-down').exists()).toBe(false);
+  });
+});
+
 describe('DRepDirectory: the header is the sort control', () => {
   it('keeps the live register count in the directory help', async () => {
     wrapper = mountPage();

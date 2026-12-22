@@ -76,8 +76,11 @@ export interface DRepRecord extends DelegatedDRepRecord {
   has_script?: boolean | null;
   /** Lovelace as a decimal string. */
   deposit?: string | null;
-  /** Voting power in lovelace, as a decimal string. */
+  /** Voting power in lovelace, as a decimal string: this epoch's snapshot. */
   amount?: string | null;
+  /** What its delegators hold now, in lovelace, and the epoch that was read in. */
+  live_power?: string | null;
+  live_power_epoch?: number | null;
   url?: string | null;
   hash?: string | null;
   votes?: DRepVoteRecord[] | null;
