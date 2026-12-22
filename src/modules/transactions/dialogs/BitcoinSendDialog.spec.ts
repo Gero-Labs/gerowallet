@@ -302,6 +302,41 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     expect(button('common.continue').attributes('disabled')).toBeUndefined();
   });
 
+  it('leaves room for the fee of every coin at the first click', async () => {
+    const before = walletStore.utxos;
+    walletStore.utxos = ['aa', 'bb', 'cc'].map((id) => ({ txHash: id.repeat(32), outputIndex: 0, value: 1_000_000n, confirmed: true })) as never;
+    try {
+      getFeeEstimates.mockResolvedValue(LIVE);
+      mountDialog();
+      await wrapper.setProps({ modelValue: true });
+      await vi.waitFor(() => expect(button('common.max').attributes('disabled')).toBeUndefined());
+      await button('common.max').trigger('click');
+      await settle();
+      expect(amountInput().element.value).toBe(((3_000_000 - Math.ceil(calculateTxSize(3, 2) * 17)) / 1e8).toFixed(8));
+      expect(wrapper.text()).not.toContain('send.insufficientBalance');
+    } finally {
+      walletStore.utxos = before;
+    }
+  });
+
+  it('counts a Taproot recipient as the larger output it is', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await vi.waitFor(() => expect(button('common.max').attributes('disabled')).toBeUndefined());
+    await button('common.max').trigger('click');
+    await settle();
+    expect(amountInput().element.value).toBe(MAX_AT_17);
+    // Entered after Max: its fee no longer fits
+    await wrapper.find('input.g-mono').setValue('bc1precipient');
+    await settle();
+    expect(wrapper.text()).toContain('send.insufficientBalance');
+    await button('common.max').trigger('click');
+    await settle();
+    expect(amountInput().element.value).toBe(((1_000_000 - Math.ceil(calculateTxSize(1, 2, 12) * 17)) / 1e8).toFixed(8));
+    expect(wrapper.text()).not.toContain('send.insufficientBalance');
+  });
+
   it('checks an amount typed before the rates again once they arrive', async () => {
     const rates = deferred<BitcoinFeeEstimates>();
     getFeeEstimates.mockReturnValue(rates.promise);
