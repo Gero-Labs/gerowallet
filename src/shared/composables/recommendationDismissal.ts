@@ -92,14 +92,19 @@ export function useRecommendationDismissal(scope: Scope) {
       return;
     }
 
+    // All or nothing: after "could not save", no part of the choice may stay behind.
+    const added: Kind[] = [];
     try {
       for (const kind of targets) {
         localStorage.setItem(keys[kind], '1');
-        permanent[kind] = true;
+        if (!permanent[kind]) added.push(kind);
       }
     } catch {
+      for (const kind of added) localStorage.removeItem(keys[kind]);
       snackbar.setError(t('governance.recommended.saveFailed'));
+      return;
     }
+    for (const kind of targets) permanent[kind] = true;
   };
 }
 

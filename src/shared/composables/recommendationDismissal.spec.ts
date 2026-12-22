@@ -81,6 +81,28 @@ describe('recommendation dismissal', () => {
     expect(page.recommendationHidden('pool').value).toBe(false);
   });
 
+  it.each([
+    ['neither was opted out before', {}, null],
+    ['the DRep was opted out before', { [drep]: '1' }, '1'],
+  ])('saves the joint opt-out whole or not at all, when %s', async (_label, before: Record<string, string>, drepAfter) => {
+    const saved = new Map(Object.entries(before));
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (key === pool) throw new Error('quota');
+        saved.set(key, value);
+      },
+      removeItem: (key: string) => saved.delete(key),
+    });
+    const page = await openPage();
+    const { default: snackbar } = await import('@/plugins/snackbar');
+    page.useRecommendationDismissal('both')('permanent');
+    expect(snackbar.setError).toHaveBeenCalledExactlyOnceWith('governance.recommended.saveFailed');
+    expect(saved.get(drep) ?? null).toBe(drepAfter);
+    expect(page.recommendationHidden('drep').value).toBe(drepAfter === '1');
+    expect(page.recommendationHidden('pool').value).toBe(false);
+  });
+
   it('never turns X into a persistent preference on storage failure', async () => {
     session.get.mockRejectedValueOnce(new Error('offline'));
     session.set.mockRejectedValueOnce(new Error('offline'));

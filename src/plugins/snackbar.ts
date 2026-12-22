@@ -13,6 +13,9 @@ export interface ToastMessage {
 }
 
 export const toastMessages = reactive<ToastMessage[]>([]);
+/** A toast that offers an action stays longer, so there is time to read it and press. */
+const ACTION_TIMEOUT_MS = 12000;
+
 let nextId = 0;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -29,7 +32,7 @@ export class SnackbarPlugin {
   private show(text: string, theme: ToastMessage['theme'], action?: ToastAction) {
     const id = ++nextId;
     toastMessages.push({ id, text, theme, action });
-    timers.set(id, setTimeout(() => dismissToast(id), action ? 12000 : this.timeout));
+    timers.set(id, setTimeout(() => dismissToast(id), action ? ACTION_TIMEOUT_MS : this.timeout));
   }
 
   showAction(text: string, action: ToastAction) { this.show(text, 'info', action); }
