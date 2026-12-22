@@ -23,6 +23,10 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   // Bitcoin hardware Send: builds and broadcasts the wallet's own payment.
   'BITCOIN_PREPARE_SEND',
   'BITCOIN_SUBMIT_SEND',
+  // Replaces one of the wallet's own pending Bitcoin sends with a higher fee.
+  'BITCOIN_SPEED_UP_QUOTE',
+  'BITCOIN_SPEED_UP',
+  'BITCOIN_PREPARE_SPEED_UP',
   // Signs a message with one of the wallet's own Bitcoin addresses (Sign and verify screen).
   'BITCOIN_SIGN_MESSAGE',
   // Silent payment receiving: the address and turning it on (the scan key never leaves the worker).

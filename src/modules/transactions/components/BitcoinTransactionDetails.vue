@@ -11,6 +11,10 @@
           <span class="t-caption">{{ absoluteTime }} · {{ relativeTime }}</span>
         </div>
         <div class="tx-hero__actions">
+          <GButton v-if="canSpeedUp" tier="primary" compact data-test="speed-up" @click="speedUpOpen = true">
+            <v-icon size="small" start>mdi-speedometer</v-icon>
+            {{ $t('bitcoin.speedUp.action') }}
+          </GButton>
           <GButton
             v-if="transactionUrl"
             tier="secondary"
@@ -190,6 +194,8 @@
         </div>
       </section>
     </div>
+
+    <BitcoinSpeedUpDialog v-if="canSpeedUp" v-model="speedUpOpen" :txid="tx.id" @replaced="onReplaced" />
   </div>
 </template>
 
@@ -199,6 +205,9 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import TxGlyph from '@/modules/transactions/components/TxGlyph.vue';
+import BitcoinSpeedUpDialog from '@/modules/transactions/dialogs/BitcoinSpeedUpDialog.vue';
+import { Messaging } from '@/chrome/messaging';
+import { MessageTypes } from '@/models/MessageTypes';
 import TxFlowDiagram, { type FlowTokenInfo } from '@/shared/components/TxFlowDiagram.vue';
 import { buildBitcoinTxFlow } from '@/chains/bitcoin/bitcoinTxFlow';
 import filters from '@/shared/utils/filters';
@@ -306,6 +315,7 @@ const status = computed<'confirmed' | 'pending'>(() =>
 );
 const statusIcon = computed(() => (status.value === 'confirmed' ? 'mdi-check-circle-outline' : 'mdi-clock-outline'));
 const statusLabel = computed(() => {
+  if (replacedId.value === tx.value.id) return t('bitcoin.speedUp.replaced');
   if (tx.value.pending) return t('transactions.pending');
   if (status.value === 'confirmed') return t('transactions.confirmed');
   const count = tx.value.confirmations ?? 0;
@@ -316,6 +326,31 @@ const feeRate = computed(() => {
   const { fee, vsize } = tx.value;
   return fee && vsize ? (fee / vsize).toFixed(1) : '';
 });
+
+// ── Speed up ─────────────────────────────────────────────────────
+// The send the worker says can be sped up, and the one just replaced: by id, since the pane
+// moves between transactions while an answer is on its way.
+const speedUpId = ref('');
+const replacedId = ref('');
+const speedUpOpen = ref(false);
+const canSpeedUp = computed(() =>
+  !!tx.value.pending && speedUpId.value === tx.value.id && replacedId.value !== tx.value.id);
+
+watch(() => (tx.value.pending && tx.value.ada < 0 ? tx.value.id : ''), async (id) => {
+  speedUpOpen.value = false;
+  if (!id) return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
+    const response: any = await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.BITCOIN_SPEED_UP_QUOTE, data: { txid: id } });
+    if (response?.data?.result?.available === true) speedUpId.value = id;
+  } catch {
+    // No answer: the button is not offered
+  }
+}, { immediate: true });
+
+function onReplaced() {
+  replacedId.value = tx.value.id;
+}
 
 const transactionUrl = computed(() => explorerUrl('tx', tx.value.id) || null);
 const blockUrl = computed(() => explorerUrl('block', tx.value.block_hash) || null);
