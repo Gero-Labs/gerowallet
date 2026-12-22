@@ -586,3 +586,146 @@ describe('side-panel payment links (#1875)', () => {
     expect(view.linkNote).toBeNull();
   });
 });
+
+// A password wallet's last tap is the slide control (GSlideConfirm), calling signAndSubmit as the
+// button did; the other signers keep their buttons.
+describe('side-panel slide to send', () => {
+  type SlideView = View & { txWitnesses: string };
+  const SENT = [MessageTypes.VERIFY_SPENDING_PASSWORD, MessageTypes.SIGN_TX, MessageTypes.SUBMIT_TX];
+  function renderWithSlide() {
+    const wrapper = shallowMount(SendSheet, { props: { modelValue: true }, global: {
+      renderStubDefaultSlot: true,
+      stubs: { GSlideConfirm: false },
+      config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }), warnHandler: () => {} },
+    } });
+    const view = wrapper.vm as unknown as SlideView;
+    view.step = 4;
+    view.tx = transaction();
+    view.spendingPassword = 'approved';
+    const slide = () => wrapper.get('[role="slider"]');
+    const pressEnter = async () => {
+      await slide().trigger('keydown', { key: 'Enter' });
+      await flushPromises();
+    };
+    return { wrapper, view, slide, pressEnter };
+  }
+
+  it('is "Slide to sign and send"; Enter on it verifies, signs and submits, and the success screen takes its place', async () => {
+    const { wrapper, slide, pressEnter } = renderWithSlide();
+    await flushPromises();
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
+    expect(slide().attributes('data-test')).toBe('send-sheet-submit');
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    await pressEnter();
+    expect(methods()).toEqual(SENT);
+    expect(mocks.success).toHaveBeenCalledOnce();
+    expect(wrapper.find('.success-overlay').exists()).toBe(true);
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+  });
+
+  it('is disabled without a password, as the button was', async () => {
+    const { view, slide, pressEnter } = renderWithSlide();
+    view.spendingPassword = '';
+    await flushPromises();
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    await pressEnter();
+    expect(methods()).toEqual([]);
+  });
+
+  it('is held while the send is out, sends once, and is gone once it went out', async () => {
+    const { wrapper, view, slide, pressEnter } = renderWithSlide();
+    const submission = deferred<unknown>();
+    mocks.send.mockResolvedValueOnce({ data: { success: true } })
+      .mockResolvedValueOnce({ data: { witnesses: 'witness' } })
+      .mockReturnValueOnce(submission.promise);
+    await flushPromises();
+    await pressEnter();
+    expect(slide().attributes('aria-busy')).toBe('true');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+    await pressEnter();
+    expect(methods()).toEqual(SENT);
+
+    submission.resolve({ data: { txId: 'submitted' } });
+    await flushPromises();
+    expect(view.txSuccess).toBe(true);
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    await view.signAndSubmit();
+    expect(methods()).toEqual(SENT);
+  });
+
+  it('after a failed send offers to slide again once the password is typed again, which sends again', async () => {
+    const { view, slide, pressEnter } = renderWithSlide();
+    mocks.send.mockResolvedValueOnce({ data: { success: true } })
+      .mockResolvedValueOnce({ data: { witnesses: 'witness' } })
+      .mockResolvedValueOnce({ data: { error: 'Submission failed' } });
+    await flushPromises();
+    await pressEnter();
+    expect(view.passwordError).toBe('Submission failed');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.tryAgain');
+    // The sheet clears the password after every attempt: it is asked again.
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    view.spendingPassword = 'approved';
+    await flushPromises();
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    await pressEnter();
+    expect(methods()).toEqual([...SENT, ...SENT]);
+    expect(view.txSuccess).toBe(true);
+  });
+
+  it('does not offer to try again for a refusal on another device: that was not the slide\'s send', async () => {
+    const { view, slide } = renderWithSlide();
+    mocks.send.mockResolvedValueOnce({ data: { decision: 'rejected' } });
+    await view.signOnAnotherDevice();
+    await flushPromises();
+    expect(view.passwordError).toBe('crossDevice.requestRejected');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
+  });
+
+  it.each([WalletType.Ledger, WalletType.Trezor, WalletType.Keystone])('a %s wallet keeps its Sign button: the device confirms', async (type) => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type } as never;
+    const { wrapper } = renderWithSlide();
+    await flushPromises();
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    expect(wrapper.findAll('v-btn').filter((button) => button.text().includes('wallet.sign'))).toHaveLength(1);
+  });
+
+  it('a PassKey wallet keeps its PassKey button, and the button after it', async () => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, encryptionMethod: 'prf' } as never;
+    const { wrapper, view } = renderWithSlide();
+    await flushPromises();
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    view.txWitnesses = 'witness';
+    await flushPromises();
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    // The submit button that follows the PassKey (its send icon tells it from Review's).
+    expect(wrapper.findAll('v-btn').filter((button) => button.text().includes('mdi-send') && button.text().includes('miniGero.confirmSend'))).toHaveLength(1);
+  });
+
+  it('repeats above the slide what it sends: the recipient, the built amounts and the fee', async () => {
+    // As Nexus: the built transaction carries the requested output, here raised to the minimum ADA.
+    mocks.build.mockImplementation(async (request: { outputs: Cardano.TxOut[] }) => {
+      const key = `built-${mocks.built.size}`;
+      mocks.built.set(key, { body: { id: 'original', fee: 170000n, outputs: request.outputs } });
+      return { tx_cbor: key };
+    });
+    networkStore.epochParams = { coinsPerUtxoByte: 1 } as never;
+    mocks.minCoin.mockReturnValue(1500000n);
+    const { wrapper, view, slide } = renderWithSlide();
+    Object.assign(view, { step: 2, address: 'recipient', paymentAddress: 'recipient', adaAmount: '' });
+    view.extraTokens = [{ unit: 'token', sendAmount: '2.9', decimals: 2 }];
+    await view.goToStep(3);
+    await view.goToStep(4);
+    view.spendingPassword = 'approved';
+    await flushPromises();
+    const summary = wrapper.get('[data-testid="send-confirm-summary"]').text();
+    expect(summary).toContain('miniGero.to');
+    expect(summary).toContain('recipient');
+    // What is signed: the minimum ADA the build added, not the empty field.
+    expect(summary).toContain('1.5 ₳');
+    expect(summary).toContain('2.9');
+    expect(summary).toContain('miniGero.fee');
+    expect(summary).toContain('~0.170000 ADA');
+    const summaryEl = wrapper.get('[data-testid="send-confirm-summary"]').element;
+    expect(summaryEl.compareDocumentPosition(slide().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

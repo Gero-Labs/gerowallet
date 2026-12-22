@@ -147,7 +147,6 @@ const collateralText = computed(() => {
   display: flex;
   flex-direction: column;
   margin: 0;
-  border-radius: var(--g-r-control);
   overflow-wrap: anywhere;
   container-type: inline-size;
 }

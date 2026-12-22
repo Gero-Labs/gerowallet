@@ -490,7 +490,7 @@ watch(
   display: flex;
   align-items: center;
   padding: var(--g-s-2) var(--g-s-3);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-2);
 }
@@ -512,7 +512,7 @@ watch(
   gap: var(--g-s-2);
   padding: var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 .cast-vote__action-info {
   display: flex;
@@ -569,7 +569,7 @@ watch(
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .cast-vote__summary-title {
   color: var(--g-text-2);

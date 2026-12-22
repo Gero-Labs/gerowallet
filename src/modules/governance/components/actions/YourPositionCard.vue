@@ -59,7 +59,7 @@ const eyebrow = computed(() =>
   gap: var(--g-s-2);
   padding: var(--g-s-4);
   border: 1px solid var(--g-accent);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 .your-position__eyebrow {
   color: var(--g-text-3);

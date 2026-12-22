@@ -1583,13 +1583,9 @@ function closeDustRegistration() {
   align-items: stretch;
 }
 
-.hero-chart-col {
-  height: 210px;
-}
-
+.hero-chart-col,
 .hero-tx-col {
   height: 210px;
-  overflow: hidden;
 }
 
 /* ── Holdings table card ──────────────────────────────────────────────────────── */
@@ -1599,9 +1595,7 @@ function closeDustRegistration() {
 }
 
 .holdings-table-card :deep(.v-data-table__th) {
-  /* Transparent over the glass-panel material: a solid fill here reads as an
-     opaque slab once the card is see-through. Header tier is carried by the
-     tracked-caps text-3 type + hairline divider (headers are not sticky). */
+  /* Let the table and header share the card's solid fill. */
   background: transparent;
   color: var(--g-text-3) !important;
   text-transform: uppercase;

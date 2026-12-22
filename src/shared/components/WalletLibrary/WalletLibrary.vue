@@ -79,7 +79,7 @@
             ghost-class="library-wallet--ghost" fallback-class="library-wallet--fallback"
             @start="dragging = true" @end="dragging = false" @change="reordered($event, group)">
             <template #item="{ element: wallet, index }">
-              <li class="library-wallet glass-liquid"
+              <li class="library-wallet glass-panel"
                 :data-wallet-id="wallet.id" :class="{ 'library-wallet--locked': wallet.id === lockedWalletId, 'library-wallet--group': accountsFor(wallet).length }"
                 @mouseenter="!dragging && seen(wallet)" @focusin="seen(wallet)">
                 <button type="button" class="wallet-drag" :disabled="!reorderable || !ready"
@@ -335,9 +335,7 @@ function reordered(event: { added?: { element: LibraryWallet; newIndex: number }
 .group-toggle .v-icon { color: var(--g-text-2); }
 .group-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-wallets { list-style: none; padding: 0; margin: 0; }
-/* Surface (background, blur, border, radius, edge light) is the shared
-   Material 5 "liquid" glass (liquid-glass.css); only layout + the
-   accent border states live here. */
+/* The shared panel supplies the surface. Wallet states adjust the border. */
 .library-wallet { display: flex; align-items: center; gap: var(--g-s-1); min-height: 80px; margin-bottom: var(--g-s-2); padding: var(--g-s-2) var(--g-s-1); transition: border-color var(--g-dur-fast) ease; }
 .library-wallet:hover, .library-wallet:focus-within, .library-wallet--locked { border-color: var(--g-accent); }
 .library-wallet--ghost { opacity: 0.3; border-color: var(--g-accent); }

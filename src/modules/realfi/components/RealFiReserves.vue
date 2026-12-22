@@ -409,7 +409,7 @@ const custodianSummary = computed(() => {
   padding: 0 var(--g-s-4);
   cursor: pointer;
   list-style: none;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 
   &::-webkit-details-marker {
     display: none;
