@@ -20,8 +20,9 @@
     :width="428"
     img-color="var(--g-text-1)"
   >
-    <template v-if="canImport" #meta>
-      <GButton tier="tertiary" compact prepend-icon="mdi-file-import-outline" @click="openTransactionImport">
+    <template v-if="importRow" #meta>
+      <GButton tier="tertiary" compact prepend-icon="mdi-file-import-outline" data-test="import-cbor"
+        :style="{ visibility: canImport ? 'visible' : 'hidden' }" @click="openTransactionImport">
         {{ $t('dev.import') }}
       </GButton>
     </template>
@@ -631,9 +632,13 @@ const deposits = useDepositGuard(recipientAddresses);
 const depositBlock = deposits.block;
 // Optional: a test may mount the dialog without a router. The vault screens sit behind their flag.
 const router = inject(routerKey, null);
-// The import shortcut closes Quick Send. Never offer to replace a draft in progress.
-const canImport = computed(() => !!router && loggedWallet.value?.chain === Blockchain.CARDANO &&
-  currentStep.value === 1 && !txSignLoading.value && !sweepDone.value && !publicMessage.value &&
+// The import shortcut closes Quick Send. Never offer to replace a draft in progress. Its row
+// stays for all of the first step, with the button hidden in place: a row that went at the first
+// typed character moved the recipient field under the cursor. The summary keeps the header's own
+// height, since the row there would only take room from the totals.
+const importRow = computed(() => !!router && loggedWallet.value?.chain === Blockchain.CARDANO &&
+  currentStep.value === 1 && !sweepDone.value);
+const canImport = computed(() => importRow.value && !txSignLoading.value && !publicMessage.value &&
   recipients.value.length <= 1 && recipients.value.every(recipient =>
     !recipient.address && !Object.keys(recipient.selectedCollectibles).length &&
     recipient.selectedTokens.length <= 1 && !Number(recipient.selectedTokens[0]?.quantity)));

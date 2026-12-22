@@ -10,7 +10,7 @@
           :ariaLabel="t('dev.title')" @update:model-value="choose($event)" />
         <v-select class="tool-switch w-100" :aria-label="t('dev.title')" :model-value="tool" :items="toolOptions"
           item-title="label" item-value="value" :prepend-inner-icon="icons[tool]" variant="outlined"
-          density="compact" hide-details @update:model-value="choose($event)" />
+          density="compact" hide-details attach @update:model-value="choose($event)" />
       </template>
     </header>
 
@@ -30,7 +30,7 @@
         <GSegmented class="tool-tabs" size="sm" :model-value="mode" :options="conversionOptions"
           :ariaLabel="t('dev.utilities')" @update:model-value="choose(tool, $event)" />
         <v-select class="tool-switch w-100" :aria-label="t('dev.utilities')" :model-value="mode" :items="conversionOptions"
-          item-title="label" item-value="value" variant="outlined" density="compact" hide-details
+          item-title="label" item-value="value" variant="outlined" density="compact" hide-details attach
           @update:model-value="choose(tool, $event)" />
       </div>
 
@@ -77,7 +77,7 @@
           <div class="d-flex align-center justify-space-between flex-wrap ga-1 tool-result-header">
             <h3 class="t-body-lg ma-0">{{ t('dev.result') }}</h3>
             <div v-if="result" class="d-flex align-center flex-wrap ga-2">
-              <JsonExplorer v-if="format === 'JSON'" :title="t(labels[tool]) + ' · JSON'" :text="result.output"
+              <JsonExplorer v-if="format === 'JSON'" :title="t('dev.jsonTitle', { name: t(labels[tool]) })" :text="result.output"
                 :parts="outputParts" :filename="result.transaction?.tx.id || (tool === 'utilities' ? 'value' : tool)" />
               <CopyButton :value="result.output" :title="t(format === 'JSON' ? 'dev.copyJson' : 'common.copy')" small />
             </div>

@@ -157,6 +157,37 @@ describe('Quick Send inputs', () => {
     expect(dialog().get('[data-recipient-address]').text()).toBe('');
   });
 
+  it('offers the CBOR import on an empty form, and hides it in place once a draft starts', async () => {
+    const { routerKey } = await import('vue-router');
+    const push = vi.fn();
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key }, provide: { [routerKey as symbol]: { push } },
+    } });
+    await flushPromises();
+    const button = () => dialog().get('[data-test="import-cbor"]');
+    expect((button().element as HTMLElement).style.visibility).toBe('visible');
+
+    // A draft in progress: the button is gone for the eye and the keyboard, its row is not,
+    // so the recipient field does not move at the first typed character.
+    await dialog().get('[data-address]').trigger('click');
+    expect((button().element as HTMLElement).style.visibility).toBe('hidden');
+    await button().trigger('click');
+    expect(push).not.toHaveBeenCalled();
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
+
+  it('opens the developer tools from the import button and closes Quick Send', async () => {
+    const { routerKey } = await import('vue-router');
+    const push = vi.fn();
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key }, provide: { [routerKey as symbol]: { push } },
+    } });
+    await flushPromises();
+    await dialog().get('[data-test="import-cbor"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({ name: 'devTools' });
+    expect(wrapper.emitted('close')).toHaveLength(1);
+  });
+
   it('never offers Nexus a UTxO that a submitted transaction already spends', async () => {
     walletStore.utxos = [utxo(1, 5_000_000), utxo(2, 6_000_000), utxo(3, 7_000_000)] as never;
     walletStore.transactions = [{ pending: true, tx_timestamp: Math.floor(Date.now() / 1000), body: { inputs: [{ txId: txId(2), index: 0 }] } }];

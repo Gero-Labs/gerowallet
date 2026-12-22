@@ -238,7 +238,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/blog', titleKey: 'navigation.blog', icon: 'mdi-post-outline', requires: 'blog', keywords: ['blog', 'news', 'articles', 'nachrichten', 'artikel', 'noticias', 'artículos', 'ブログ', 'ニュース', '記事'] },
   { route: '/copilot-feed', titleKey: 'navigation.copilotFeed', icon: 'mdi-bell-outline', requires: 'copilotFeed', keywords: ['feed', 'copilot', 'news feed', 'insights', 'フィード'] },
   { route: '/pool-operator', titleKey: 'navigation.poolOperator', subtitleKey: 'navigation.developers', icon: 'mdi-server-network', requires: 'poolOperator', keywords: ['pool operator', 'spo', 'stake pool operator', 'kes', 'block producer', 'node', 'pool-betreiber', 'operador de pool', 'nodo', 'プールオペレーター', 'ステークプールオペレーター'] },
-  { route: '/dev-tools', titleKey: 'dev.title', subtitleKey: 'dev.import', icon: 'mdi-code-braces', requires: 'cardanoFamily', keywords: ['developer tools', 'cbor', 'import transaction', 'import cbor', 'sign transaction', 'witness', 'utxo', 'bech32', 'cip-30', 'hex', 'lovelace', 'transaktion importieren', 'importar transacción', '取引をインポート', '開発者'] },
+  { route: '/dev-tools', titleKey: 'dev.title', subtitleKey: 'dev.import', icon: 'mdi-code-braces', requires: 'cardanoFamily', keywords: ['developer tools', 'cbor', 'import transaction', 'import cbor', 'sign transaction', 'witness', 'utxo', 'bech32', 'cip-30', 'hex', 'lovelace', 'transaktion importieren', 'importar transacción', 'トランザクションをインポート', '取引をインポート', '開発者'] },
   { route: '/nexus', titleKey: 'navigation.nexus', subtitleKey: 'navigation.developers', icon: 'mdi-hexagon-multiple-outline', keywords: ['nexus', 'api', 'developers', 'infrastructure', 'entwickler', 'desarrolladores', '開発者'] },
 ];
 

@@ -45,7 +45,7 @@ const viewport = ref<HTMLElement>();
 // in the original string and render only one mark, even for thousands of hits.
 const matches = computed(() => {
   if (!query.value) return [];
-  const escaped = query.value.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+  const escaped = query.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return Array.from(props.text.matchAll(new RegExp(escaped, 'gi')), m => m.index);
 });
 // Keep key colours on both sides of a match, including matches across a key and value.

@@ -127,7 +127,7 @@ function convert(input: string, mode: Conversion): Inspection {
   singleItem(hex);
   const value = Serialization.Value.fromCbor(hex).toCore();
   return { output: pretty(value), cborBytes: hex.length / 2,
-    facts: [['dev.coins', String(value.coins)], ['assets.assets', String(value.assets?.size ?? 0)]] };
+    facts: [['transactions.lovelace', String(value.coins)], ['assets.assets', String(value.assets?.size ?? 0)]] };
 }
 
 export function inspect(tool: Tool, input: string, mode: Conversion = 'textHex'): Inspection {
@@ -155,7 +155,7 @@ export function inspect(tool: Tool, input: string, mode: Conversion = 'textHex')
     }
     const item = Serialization.TransactionUnspentOutput.fromCbor(hex).toCore();
     return { output: pretty(item), cborBytes, utxoRef: `${item[0].txId}#${item[0].index}`,
-      facts: [['dev.coins', String(item[1].value.coins)],
+      facts: [['transactions.lovelace', String(item[1].value.coins)],
       ['assets.assets', String(item[1].value.assets?.size ?? 0)], ['dev.index', String(item[0].index)]] };
   } catch (error) {
     if (error instanceof InputError) throw error;

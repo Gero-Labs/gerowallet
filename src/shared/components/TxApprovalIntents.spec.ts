@@ -412,4 +412,18 @@ describe('TxApprovalIntents: the markup the popup\'s cue reads', () => {
     const ticked = mountWith(risky, { inputsMisreported: true, networkAck: true, marketAck: true, foreignValueAck: true, inputsMisreportedAck: true });
     expect(ticked.findAll(PENDING_ACKNOWLEDGEMENT_SELECTOR)).toHaveLength(0);
   });
+
+  // A screen that refuses the transaction (the CBOR import's review) asks for nothing it would ignore.
+  it('keeps the banners and drops every acknowledgement box on a screen that refuses the transaction', async () => {
+    const { APPROVAL_WARNING_SELECTOR, PENDING_ACKNOWLEDGEMENT_SELECTOR } = await import('@/shared/utils/approvalCues');
+    const risky = withMarket([createdListing({ ownerIsOwn: false, paysSomeoneElse: true })], [], { bodyNetworkMismatch: true, requiresForeignValueAck: true });
+    const open = mountWith(risky, { inputsMisreported: true });
+    const refused = mountWith(risky, { inputsMisreported: true, blocked: true });
+    expect(refused.findAll(PENDING_ACKNOWLEDGEMENT_SELECTOR)).toHaveLength(0);
+    expect(refused.findAll('input[type="checkbox"]')).toHaveLength(0);
+    expect(refused.findAll(APPROVAL_WARNING_SELECTOR)).toHaveLength(open.findAll(APPROVAL_WARNING_SELECTOR).length);
+    for (const title of ['signTx.marketRiskTitle', 'txGuard.foreignValueTitle', 'txGuard.inputsMisreportedTitle', 'signTx.networkMismatchTitle']) {
+      expect(refused.text()).toContain(title);
+    }
+  });
 });

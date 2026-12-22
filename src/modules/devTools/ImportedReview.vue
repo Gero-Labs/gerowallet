@@ -15,7 +15,7 @@
     <template v-if="summary && card">
       <TransactionDetailsCard v-bind="card" :cbor-hex="item.cbor" />
       <TxApprovalIntents :summary="summary" :network-ack="false" v-model:foreign-value-ack="foreignAck"
-        v-model:market-ack="marketAck" :inputs-misreported="misreported" :inputs-misreported-ack="false" />
+        v-model:market-ack="marketAck" :inputs-misreported="misreported" :inputs-misreported-ack="false" :blocked="!!problem" />
       <TxApprovalFlow :tx="tx" :own-addresses="addresses" :own-utxos="ownUtxos" :deposits="deposits"
         :token-info="assetInfo" currency-symbol="₳" />
     </template>
@@ -52,7 +52,8 @@
           <GNote icon="mdi-alert-outline">{{ t('dev.reviewHint') }}</GNote>
           <v-checkbox v-model="checked" class="review-check" density="compact" hide-details color="primary"
             :disabled="busy || !warningsAccepted" :label="t('dev.checked', { network: wallet?.network })" />
-          <GNote v-if="requiresRemoteForSend && !signed" tone="info">{{ t('crossDevice.settings.policyRequireHint') }}</GNote>
+          <GNote v-if="marketOnly" tone="info" icon="mdi-storefront-outline" data-test="market-only">{{ t('nftMarket.error.signFromMarket') }}</GNote>
+          <GNote v-else-if="requiresRemoteForSend && !signed" tone="info">{{ t('crossDevice.settings.policyRequireHint') }}</GNote>
           <v-form v-else-if="!signed && ready" ref="form" class="d-flex flex-column ga-3" @submit.prevent>
             <TransactionAuthSection
               :wallet-type="wallet?.type" :is-prf-wallet="isPrfWallet" :is-signed="false" :loading="busy"
@@ -139,9 +140,14 @@ const summary = computed(() => {
   } catch { return null; }
 });
 const card = computed(() => summary.value && toTransactionDetailsCardProps(summary.value, filters.truncate));
+// The worker signs a transaction that creates a listing or spends one of the wallet's own only for
+// the market screens (WalletBg.signTx): no signature is offered here, so none is asked for and then
+// refused. One that arrives signed can still be submitted, and one with nothing to submit is refused.
+const marketOnly = computed(() => !!summary.value && (summary.value.createsListing || summary.value.listedInputs.length > 0));
 const problem = computed(() => refusal || (!summary.value ? 'dev.badTransaction'
   : summary.value.bodyNetworkMismatch || summary.value.outputNetworkMismatch ? 'dev.wrongNetwork'
-  : misreported.value ? 'dev.misreported' : null));
+  : misreported.value ? 'dev.misreported'
+  : marketOnly.value && !tx.witness.signatures.size ? 'nftMarket.error.signFromMarket' : null));
 const checked = ref(false);
 const foreignAck = ref(false);
 const marketAck = ref(false);
@@ -171,12 +177,12 @@ const {
 } = useTransactionSigning({
   tx: txRef, successMessageKey: 'gerovault.spend.collect.submitted',
   active: () => ready.value && !confirming.value && !signed.value && !merging.value && !disposed,
-  beforeSign: async candidate => ready.value && candidate.id === tx.id ? null : t('dev.badTransaction'),
+  beforeSign: async candidate => ready.value && !marketOnly.value && candidate.id === tx.id ? null : t('dev.badTransaction'),
   imported: { cbor: item.cbor, onWitnesses: hex => { void finish(hex); } },
 });
 const busy = computed(() => loading.value || submitting.value || merging.value || overlay.value);
 function sign() {
-  if (busy.value || !ready.value || confirming.value || signed.value || requiresRemoteForSend.value) return;
+  if (busy.value || !ready.value || confirming.value || signed.value || requiresRemoteForSend.value || marketOnly.value) return;
   failure.value = '';
   void handleSign(form.value);
 }

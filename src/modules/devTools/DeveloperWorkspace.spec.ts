@@ -8,9 +8,10 @@ import { Network, WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { example, inspect } from './codec';
 import ImportedReview from './ImportedReview.vue';
+import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import DevTools from './DevTools.vue';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn() }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn(), deployments: vi.fn((): unknown[] => []) }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({
   loggedWallet: {}, utxos: [], keys: { payment: [], change: [] }, config: { txAutoSubmit: true }, isLocked: false,
 }) }));
@@ -19,7 +20,7 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions:
 vi.mock('@/stores/networkStore', () => ({ networkStore: {} }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { ensureLoaded: async () => {} } }));
-vi.mock('@/utils/networks', () => ({ default: { resolveNftMarketDeployments: () => [] } }));
+vi.mock('@/utils/networks', () => ({ default: { resolveNftMarketDeployments: mocks.deployments } }));
 vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
 vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: mocks.snackbar } }));
@@ -55,6 +56,7 @@ const key = new Uint8Array(32).fill(9);
 const witness = 'a10081825820' + toHex(ed25519.getPublicKey(key)) + '5840' + toHex(ed25519.sign(fromHex(item.tx.id), key));
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.deployments.mockReturnValue([]);
   walletStore.loggedWallet = { id: 1, chain: 'Cardano', network: Network.PREPROD, type: WalletType.Google, encryptionMethod: 'mpc' };
   walletStore.isLocked = false;
   mocks.send.mockImplementation(async ({ method }) =>
@@ -152,6 +154,13 @@ describe('developer workspace', () => {
     expect(view.get('mark').text()).toBe('txId');
     await search.setValue('.*');
     expect(view.find('mark').exists()).toBe(false);
+    // Braces are text too: "0{2}" is not "00", and "{1}" is not a broken pattern.
+    await search.setValue('0{2}');
+    expect(view.find('mark').exists()).toBe(false);
+    await search.setValue('{1}');
+    expect(view.find('mark').exists()).toBe(false);
+    await search.setValue('{');
+    expect(view.get('mark').text()).toBe('{');
     await search.setValue('0000');
     await search.trigger('keydown', { key: 'Enter' });
     expect(view.get('[data-test="json-full"]').element.textContent).toBe(view.get('.tool-code').element.textContent);
@@ -209,6 +218,35 @@ describe('developer workspace', () => {
     expect(view.find('[data-test="submit-import"]').exists()).toBe(false);
     expect(mocks.send).not.toHaveBeenCalled();
     view.unmount();
+  });
+  it('offers no signature for a transaction that creates a listing, as the worker would refuse it after the password', async () => {
+    const scriptHash = '22'.repeat(28);
+    mocks.deployments.mockReturnValue([{ version: 1, scriptHash, referenceScript: '00'.repeat(32) + '#0', feeAddress: '',
+      feeBps: 0, minFeeLovelace: 0n, maxFeeLovelace: null, sourceCommit: '' }]);
+    const listing = inspect('transaction', cbor.replace('60' + '11'.repeat(28), '70' + scriptHash)).transaction!;
+    const view = mount(ImportedReview, { props: { item: listing, active: true }, global });
+    expect(view.get('[role="alert"]').text()).toContain('nftMarket.error.signFromMarket');
+    expect(view.find('input').exists()).toBe(false);
+    expect(view.find('[data-test="sign-import"]').exists()).toBe(false);
+    expect(view.find('[data-test="submit-import"]').exists()).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
+    view.unmount();
+
+    // Signed elsewhere: nothing to sign here, and it can still be submitted after the review.
+    const signature = 'a10081825820' + toHex(ed25519.getPublicKey(key)) + '5840' + toHex(ed25519.sign(fromHex(listing.tx.id), key));
+    const signed = inspect('transaction', listing.cbor.replace('a0f5f6', signature + 'f5f6')).transaction!;
+    const review = mount(ImportedReview, { props: { item: signed, active: true }, global });
+    expect(review.find('[role="alert"]').exists()).toBe(false);
+    expect(review.get('[data-test="market-only"]').text()).toContain('nftMarket.error.signFromMarket');
+    expect(review.find('[data-test="sign-import"]').exists()).toBe(false);
+    // Its listing has no readable terms: the market warning is accepted before anything is sent.
+    expect(review.get('input').attributes('disabled')).toBeDefined();
+    review.findComponent(TxApprovalIntents).vm.$emit('update:marketAck', true);
+    await nextTick();
+    await review.get('input').setValue(true);
+    expect(review.get('[data-test="submit-import"]').attributes('disabled')).toBeUndefined();
+    expect(mocks.send).not.toHaveBeenCalled();
+    review.unmount();
   });
   it('keeps mismatched networks out of both action paths', () => {
     walletStore.loggedWallet.network = Network.MAINNET;
