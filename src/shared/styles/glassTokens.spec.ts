@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The glass materials and base styles read theme tokens. Dark must render
-// pixel-identical to the pre-theme build, so each token's DARK value is pinned
-// to the exact literal it replaced. Change one here only with a dark-theme
-// design decision behind it.
+// The glass materials and base styles read theme tokens. Each token's DARK value
+// is pinned. Change one here only with a dark-theme design decision behind it:
+// the liquid glass surfaces (2026-12-10) lifted the panel, tier and chrome fills
+// off black and brightened the sheet's top edge, so a card reads as lit glass.
 const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8');
 const tokens = read('tokens.css');
 const glassCss = read('liquid-glass.css');
@@ -24,23 +24,23 @@ const valueIn = (text: string, name: string): string | undefined =>
   (text.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, 'm')) || [])[1]?.trim();
 
 const DARK_LITERALS: Record<string, string> = {
-  '--g-glass-chrome-fill': 'rgba(0, 0, 0, 0)',
+  '--g-glass-chrome-fill': 'rgba(255, 255, 255, 0.012)',
   '--g-glass-chrome-solid': 'rgba(0, 0, 0, 0.96)',
   '--g-glass-overlay-sheen':
     'linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%)',
   '--g-glass-overlay-fill': 'rgba(18, 21, 28, 0.68)',
-  '--g-glass-overlay-highlight': 'rgba(255, 255, 255, 0.18)',
+  '--g-glass-overlay-highlight': 'rgba(255, 255, 255, 0.22)',
   '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
   '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
   '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
-  '--g-glass-fill': 'rgba(0, 0, 0, 0.4)',
+  '--g-glass-fill': 'rgba(20, 23, 30, 0.44)',
   '--g-glass-liquid-sheen':
     'linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%)',
   '--g-glass-liquid-fill': 'rgba(12, 15, 21, 0.42)',
   '--g-glass-highlight': 'rgba(255, 255, 255, 0.24)',
-  '--g-glass-fill-tier': 'rgba(18, 21, 28, 0.3)',
-  '--g-glass-fill-tier-hover': 'rgba(18, 21, 28, 0.5)',
-  '--g-glass-fill-tier-active': 'rgba(18, 21, 28, 0.62)',
+  '--g-glass-fill-tier': 'rgba(255, 255, 255, 0.025)',
+  '--g-glass-fill-tier-hover': 'rgba(255, 255, 255, 0.05)',
+  '--g-glass-fill-tier-active': 'rgba(255, 255, 255, 0.075)',
   '--g-shimmer': 'rgba(255, 255, 255, 0.06)',
   '--g-scrollbar-hover': 'rgba(255, 255, 255, 0.22)',
   '--g-chip-neutral': 'rgb(85, 85, 85)',
