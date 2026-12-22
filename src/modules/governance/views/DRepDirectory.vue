@@ -2,16 +2,16 @@
   <div class="drep-directory">
     <!-- Header -->
     <div class="drep-directory__header">
-      <div class="drep-directory__intro">
-        <span class="t-label">{{ $t('governance.breadcrumbDReps') }}</span>
+      <div class="d-flex align-center ga-2">
         <h1 class="t-title">{{ $t('governance.drepDirectoryTitle') }}</h1>
-        <p class="t-body drep-directory__subtitle">
-          {{
-            totalItems === null
-              ? $t('governance.drepDirectorySubtitleShort')
-              : $t('governance.drepDirectorySubtitle', { n: formatInt(totalItems) })
-          }}
-        </p>
+        <InfoTooltip
+          open-on-tap
+          location="top"
+          :label="$t('governance.drepDirectoryTitle')"
+          :text="totalItems === null
+            ? $t('governance.drepDirectorySubtitleShort')
+            : $t('governance.drepDirectorySubtitle', { n: formatInt(totalItems) })"
+        />
       </div>
       <v-text-field
         v-model="search"
@@ -36,6 +36,19 @@
         <v-icon size="small" start>mdi-account-search-outline</v-icon>{{ $t('governance.findMatch') }}
       </GButton>
     </div>
+
+    <!-- Gero's own DRep, as a suggestion. It stands ABOVE the register and outside it: the rows
+         below are facts in the order the reader chose, and this is an opinion, labelled as
+         Gero's, that the reader can hide for good. It never becomes a row and moves none. -->
+    <RecommendedDRepCard
+      v-if="recommended"
+      dismissible
+      :record="recommended"
+      :building="building === recommended.drep_id"
+      @delegate="onDelegate"
+      @open="openProfile"
+      @hide="hideRecommended()"
+    />
 
     <ErrorState v-if="error" :message="error" retryable @retry="reload()" />
 
@@ -311,6 +324,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import '@/shared/styles/compact-pagination.css';
 import { computed, onMounted, onUnmounted, ref, watch, getCurrentInstance } from 'vue';
 import { useRouter } from 'vue-router';
@@ -360,6 +374,8 @@ import DRepAvatar from '@/modules/governance/components/dreps/DRepAvatar.vue';
 import MatchPanel from '@/modules/governance/components/dreps/MatchPanel.vue';
 import DRepDelegateDialog from '@/modules/governance/dialogs/DRepDelegateDialog.vue';
 import { useDRepDelegation, type PredefinedDRep } from '@/modules/governance/composables/useDRepDelegation';
+import { useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
 
 /**
  * The DRep directory.
@@ -397,6 +413,11 @@ import { useDRepDelegation, type PredefinedDRep } from '@/modules/governance/com
  * When the register cannot be loaded the page still renders — from one server
  * page, with the order plainly labelled as page-local next to the headers.
  * A header never implies an order the data behind it does not deliver.
+ *
+ * ONE OPINION, KEPT OUT OF THE REGISTER. Gero suggests its own DRep in a card above the table
+ * (`RecommendedDRepCard`, rules in utils/recommendedDRep.ts). It is labelled as Gero's own, it can
+ * be hidden for good, and it is not a row: it has no rank, changes no order and is not counted.
+ * Nothing else on this page is a recommendation.
  */
 
 interface Column {
@@ -418,6 +439,8 @@ const { truncate, toCurrency } = filters;
 
 const { selectedDRep, tx, isDialogOpen, building, delegateToDRep, delegateToPredefined, closeDialog } =
   useDRepDelegation();
+
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
 
 const records = ref<DRepRecord[]>([]);
 const loading = ref(false);
@@ -990,20 +1013,10 @@ onUnmounted(() => {
 }
 .drep-directory__header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--g-s-4);
   flex-wrap: wrap;
-}
-.drep-directory__intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-  min-width: 0;
-}
-.drep-directory__subtitle {
-  margin: 0;
-  max-width: 62ch;
 }
 .drep-directory__search {
   width: 300px;

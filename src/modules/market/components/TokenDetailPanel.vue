@@ -817,8 +817,8 @@ watch(selectedCurrency, () => {
   top: 0;
   right: 0;
   bottom: 0;
-  /* 70% of content area (viewport minus 270px nav drawer) */
-  width: calc(70 * (100vw - 270px) / 100);
+  /* Vuetify reserves space only for a persistent drawer. */
+  width: calc(0.7 * (100vw - var(--v-layout-left, 0px)));
   z-index: var(--g-z-sticky);
   /* Darker surface so the chart / swap / info cards read as RAISED above the
      drawer frame (they were all the same overlay tone = flat). */

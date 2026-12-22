@@ -257,6 +257,16 @@
         </v-col>
       </v-row>
 
+      <!-- Gero's own pool and DRep, in one closable line to a wallet that has none or delegates
+           elsewhere: the combined line when both apply, otherwise the one that does. It renders
+           nothing and takes no room for everyone else, and sits under the top row so the balance
+           and chart never move. -->
+      <template v-if="!isEmptyMainnet">
+        <RecommendedBothNudge browsable class="ma-2" />
+        <RecommendedPoolNudge joint browsable class="ma-2" />
+        <RecommendedDRepNudge joint class="ma-2" />
+      </template>
+
 
       <!-- NFTs and offers still locked at a closed marketplace: listed above the collectibles
            with a way to get them back. Only on the Collectibles view, and only when there are any. -->
@@ -543,6 +553,9 @@ import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import RecommendedBothNudge from '@/modules/staking/components/RecommendedBothNudge.vue';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
+import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
@@ -1571,13 +1584,9 @@ function closeDustRegistration() {
   align-items: stretch;
 }
 
-.hero-chart-col {
-  height: 210px;
-}
-
+.hero-chart-col,
 .hero-tx-col {
   height: 210px;
-  overflow: hidden;
 }
 
 /* ── Holdings table card ──────────────────────────────────────────────────────── */
@@ -1587,9 +1596,7 @@ function closeDustRegistration() {
 }
 
 .holdings-table-card :deep(.v-data-table__th) {
-  /* Transparent over the glass-panel material: a solid fill here reads as an
-     opaque slab once the card is see-through. Header tier is carried by the
-     tracked-caps text-3 type + hairline divider (headers are not sticky). */
+  /* Let the table and header share the card's solid fill. */
   background: transparent;
   color: var(--g-text-3) !important;
   text-transform: uppercase;

@@ -1,11 +1,4 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
-// The Governance section of the drawer, as rendered.
-//
-// It used to be one expandable row with a submenu, and that submenu is the bug
-// these tests were written for: collapsed on /governance/dreps, Actions was not
-// gated — it was not in the DOM at all, and nothing inside the group could
-// bring it back. The pages are a SECTION now, so the property to hold is
-// simpler and stronger: every governance page is a row, on every page, always.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, type VueWrapper, type DOMWrapper } from '@vue/test-utils';
 import * as Vue from 'vue';
@@ -39,9 +32,6 @@ vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
 import NavigationDrawer from './NavigationDrawer.vue';
 import { walletStore } from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
-import { GOVERNANCE_ITEMS } from './governanceNav';
-import blockchainApi from '@/api/blockchain-api';
-import { resetOwnDRepForTests, useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import cardStore from '@/stores/modules/card';
@@ -196,53 +186,31 @@ afterEach(() => {
 });
 
 describe('NavigationDrawer: the Governance section', () => {
-  it('renders every governance page as a row, on every governance page', () => {
-    // The property the submenu could not hold: no page in the section is ever
-    // one that hides its siblings.
-    for (const path of GOVERNANCE_PAGES) {
-      wrapper = mountDrawer(path);
-      expect(visibleGovernanceLinks(wrapper), path).toEqual(GOVERNANCE_ITEMS.map(item => item.link));
-      wrapper.unmount();
-      wrapper = null;
-    }
+  it.each(GOVERNANCE_PAGES)('keeps just Governance selected on %s', path => {
+    wrapper = mountDrawer(path);
+    expect(governanceLinks(wrapper)).toEqual(['/governance/me']);
+    expect(visibleGovernanceLinks(wrapper)).toEqual(['/governance/me']);
+    const row = wrapper.get('[to="/governance/me"]');
+    expect(row.text()).toContain('navigation.governance');
+    expect(row.attributes('active-class')).toBe('activePageDark');
+    expect(row.attributes('aria-current')).toBe('page');
   });
 
-  it('renders them from outside the section too, with nothing to expand', () => {
-    // The old row had to be opened first; standing on /staking, the governance
-    // pages simply were not there.
+  it('offers one direct, unselected entry from other wallet pages', () => {
     wrapper = mountDrawer('/staking');
-    expect(visibleGovernanceLinks(wrapper)).toEqual(GOVERNANCE_ITEMS.map(item => item.link));
+    expect(visibleGovernanceLinks(wrapper)).toEqual(['/governance/me']);
+    expect(wrapper.get('[to="/governance/me"]').attributes('aria-current')).toBeUndefined();
   });
 
-  it('reaches Actions from the DReps screen, which is the bug this replaced', () => {
-    wrapper = mountDrawer('/governance/dreps');
-    expect(governanceLinks(wrapper)).toContain('/governance/actions');
-  });
-
-  it('gives every governance row the drawer own active treatment', () => {
-    wrapper = mountDrawer('/governance/dreps');
-    const rows = wrapper
-      .findAll('.menuItem')
-      .filter(row => linkOf(row).startsWith('/governance'));
-    expect(rows.length).toBe(GOVERNANCE_ITEMS.length);
-    for (const row of rows) {
-      expect(row.attributes('active-class')).toBe('activePageDark');
-    }
-  });
-
-  it('heads the section, between Financial hub and Activities & rewards', () => {
+  it('groups Cashback with financial links and keeps Governance above Tools & Support', () => {
     wrapper = mountDrawer('/governance/me');
-    const headings = sectionHeadings(wrapper);
-
-    // Also proves the negative case above is not vacuous: this selector really
-    // does find the heading when the section is on.
-    expect(headings).toContain('navigation.governance');
-    expect(headings.indexOf('navigation.governance')).toBeGreaterThan(
-      headings.indexOf('navigation.financialHub'),
-    );
-    expect(headings.indexOf('navigation.governance')).toBeLessThan(
-      headings.indexOf('navigation.activitiesRewards'),
-    );
+    expect(sectionHeadings(wrapper)).toEqual(['navigation.financialHub']);
+    const links = rowLinks(wrapper);
+    expect(links).toContain('/cashback');
+    expect(links.indexOf('/cashback')).toBeLessThan(links.indexOf('/governance/me'));
+    expect(links.indexOf('/governance/me')).toBeLessThan(links.indexOf('/nexus'));
+    expect(wrapper.get('.tools-list').find('[to^="/governance/"]').exists()).toBe(false);
+    expect(wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('false');
   });
 
   // The Gero DAO row was retired along with its route (see router.ts — a direct
@@ -253,12 +221,10 @@ describe('NavigationDrawer: the Governance section', () => {
     expect(rowLinks(wrapper)).not.toContain('/dao');
   });
 
-  it('drops registration when the voting sub-flag is off', () => {
+  it('keeps the hub available for read-only governance', () => {
     vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(false);
     wrapper = mountDrawer('/governance/dreps');
-    const links = visibleGovernanceLinks(wrapper);
-    expect(links).not.toContain('/governance/register');
-    expect(links).toContain('/governance/actions');
+    expect(visibleGovernanceLinks(wrapper)).toEqual(['/governance/me']);
   });
 
   it('shows no governance rows, and no heading, when the master flag is off', () => {
@@ -266,10 +232,6 @@ describe('NavigationDrawer: the Governance section', () => {
     wrapper = mountDrawer('/staking');
 
     expect(visibleGovernanceLinks(wrapper)).toEqual([]);
-    // And no orphaned heading above the nothing. Matched on the heading element
-    // rather than the drawer's text, because "navigation.governance" is also a
-    // PREFIX of every row key ("navigation.governanceMe") and a text search
-    // would pass while the label was still on screen.
     expect(sectionHeadings(wrapper)).not.toContain('navigation.governance');
   });
 });
@@ -351,65 +313,5 @@ describe('NavigationDrawer: the Gero mark', () => {
     wrapper = mountDrawer('/dashboard');
 
     expect(logo(wrapper)).toBe(assets.geroNoText);
-  });
-});
-
-describe('NavigationDrawer: the registration row for a wallet that is a DRep', () => {
-  const OWN_HEX = 'ab'.repeat(28);
-  const OWN_ID = 'drep1ytestkeyhashtestkeyhashtestkeyhashtestkeyhashtestkey';
-  /** The label key of the row that leads to `link` (the stubbed icon prints its own name before it). */
-  const labelOf = (w: VueWrapper, link: string): string =>
-    w.findAll('.menuItem').find(row => linkOf(row) === link)?.text().match(/(navigation|governance|common)\.[A-Za-z]+/)?.[0] ?? '';
-  const registration = {
-    id: '1'.repeat(64), pending: false, isValid: true, block_height: 10, tx_timestamp: 1,
-    body: { certificates: [{
-      __typename: 'RegisterDelegateRepresentativeCertificate', dRepCredential: { type: 0, hash: OWN_HEX }, anchor: null,
-    }] },
-  };
-
-  beforeEach(() => {
-    resetOwnDRepForTests();
-    walletStore.keys = { drep129: [{ cred: OWN_HEX, address: OWN_ID }] } as never;
-    walletStore.transactions = [] as never;
-  });
-  afterEach(() => {
-    walletStore.keys = null as never;
-    walletStore.transactions = [] as never;
-    resetOwnDRepForTests();
-  });
-
-  it('reads "Become a DRep" for a wallet that is not one', () => {
-    wrapper = mountDrawer('/staking');
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
-  });
-
-  it('reads "My DRep" once the wallet’s own history shows its registration, at the same route', () => {
-    walletStore.transactions = [registration] as never;
-    wrapper = mountDrawer('/staking');
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.myDRep');
-    expect(visibleGovernanceLinks(wrapper)).toEqual(GOVERNANCE_ITEMS.map(item => item.link));
-    // Every other row keeps its own label.
-    expect(labelOf(wrapper, '/governance/me')).toBe('navigation.governanceMe');
-  });
-
-  it('reads "My DRep" from what a governance page learned, and never asks the directory itself', async () => {
-    const lookup = vi.spyOn(blockchainApi, 'getDRepById').mockResolvedValue({ registered: true, drep_id: OWN_ID } as never);
-    wrapper = mountDrawer('/staking');
-    await Vue.nextTick();
-    expect(lookup).not.toHaveBeenCalled();
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
-
-    // A governance page asks; the menu follows without a request of its own.
-    await useOwnDRep().refresh();
-    await Vue.nextTick();
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.myDRep');
-  });
-
-  it('stays behind the voting gate, registered or not', () => {
-    vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(false);
-    walletStore.transactions = [registration] as never;
-    wrapper = mountDrawer('/staking');
-    expect(visibleGovernanceLinks(wrapper)).not.toContain('/governance/register');
   });
 });

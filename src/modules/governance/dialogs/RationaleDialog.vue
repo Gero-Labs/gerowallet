@@ -282,7 +282,7 @@ watch(() => [props.isOpen, props.url, props.hash], () => void load(), { immediat
   align-items: flex-start;
   gap: var(--g-s-2);
   padding: var(--g-s-3) var(--g-s-4);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-1);
 }
 .rationale-dialog__banner--verified {

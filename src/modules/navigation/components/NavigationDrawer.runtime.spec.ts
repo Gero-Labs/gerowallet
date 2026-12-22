@@ -17,10 +17,13 @@ vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
 
 import NavigationDrawer from './NavigationDrawer.vue';
 import { walletStore } from '@/stores/walletStore';
+import { musicStore } from '@/stores/musicStore';
+import featureFlagsStore from '@/stores/featureFlagsStore';
 
 enableAutoUnmount(afterEach);
 
 beforeEach(() => {
+  localStorage.removeItem('gero.navigation.toolsOpen');
   vi.stubGlobal('APP_VERSION', '0.0.0-test');
   vi.stubGlobal('innerWidth', 1440);
   vi.stubGlobal('innerHeight', 900);
@@ -44,16 +47,20 @@ beforeEach(() => {
     name: 'Runtime test wallet', icon: 'gero',
   } as never;
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  musicStore.musicPlaylist = undefined;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
-async function mountNativeDrawer() {
+async function mountNativeDrawer(initialPath = '/') {
   const vuetify = createTestVuetify();
   vuetify.theme.change('dark');
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { template: '<main />' } }],
   });
-  await router.push('/');
+  await router.push(initialPath);
   await router.isReady();
   const open = ref(false);
   const wrapper = mount(defineComponent({
@@ -62,6 +69,7 @@ async function mountNativeDrawer() {
       'onUpdate:modelValue': (value: boolean) => { open.value = value; },
     }) }),
   }), {
+    attachTo: document.body,
     global: {
       plugins: [vuetify, router],
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
@@ -85,9 +93,99 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     await nextTick();
     expect(dashboard.classes()).toContain('activePage');
     expect(dashboard.classes()).not.toContain('activePageDark');
+    await wrapper.get('.tools-toggle').trigger('click');
     await wrapper.get('a[href="/nexus"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/nexus');
+  });
+
+  it('highlights the Governance entry on a direct action link and clears it on exit', async () => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
+    const { wrapper, router } = await mountNativeDrawer('/governance/actions/abc/0');
+    const entry = wrapper.get('a[href="/governance/me"]');
+    expect(entry.classes()).toContain('activePageDark');
+    await entry.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/governance/me');
+    await router.push('/');
+    await flushPromises();
+    expect(entry.classes()).not.toContain('activePageDark');
+    expect(entry.attributes('aria-current')).toBeUndefined();
+  });
+
+  it('remembers explicit expansion and restores the collapsed state after Escape', async () => {
+    const { wrapper } = await mountNativeDrawer();
+    const trigger = wrapper.get('.tools-toggle');
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(trigger.attributes('aria-controls')).toBe(wrapper.get('.tools-list').attributes('id'));
+    expect(wrapper.get('a[href="/nexus"]').isVisible()).toBe(false);
+    await trigger.trigger('click');
+    expect(wrapper.get('a[href="/nexus"]').isVisible()).toBe(true);
+    await flushPromises();
+    wrapper.unmount();
+    const reopened = await mountNativeDrawer();
+    expect(reopened.wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('true');
+    await reopened.wrapper.get('a[href="/nexus"]').trigger('keydown', { key: 'Escape' });
+    await flushPromises();
+    expect(reopened.wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('false');
+    expect(localStorage.getItem('gero.navigation.toolsOpen')).toBe('false');
+  });
+
+  it('keeps Help Center first and Nexus last when all tools are available', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    musicStore.musicPlaylist = [{} as never];
+    const { wrapper } = await mountNativeDrawer();
+    await wrapper.get('.tools-toggle').trigger('click');
+    const links = wrapper.findAll('.tools-list a').filter(link => link.isVisible());
+    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/nexus']);
+  });
+
+  it('reveals a nested Help page without changing the saved preference', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
+    const { wrapper, router } = await mountNativeDrawer('/help/articles/backup');
+    const trigger = wrapper.get('.tools-toggle');
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('a[href="/help"]').attributes('aria-current')).toBe('page');
+    await trigger.trigger('click');
+    expect(trigger.classes()).toContain('tools-current');
+    await router.push('/nexus');
+    await flushPromises();
+    expect(trigger.attributes('aria-expanded')).toBe('true');
+    expect(wrapper.get('a[href="/nexus"]').attributes('aria-current')).toBe('page');
+    await router.push('/');
+    await flushPromises();
+    expect(trigger.attributes('aria-expanded')).toBe('false');
+    expect(localStorage.getItem('gero.navigation.toolsOpen')).not.toBe('true');
+  });
+
+  it('preserves Blog fallback, operator gates and the playlist-dependent mini player', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(false);
+    vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    const { wrapper } = await mountNativeDrawer('/blog/news');
+    const tools = wrapper.get('.tools-list');
+    expect(tools.get('a[href="/blog"]').isVisible()).toBe(true);
+    expect(tools.get('a[href="/pool-operator"]').isVisible()).toBe(true);
+    expect(tools.get('a[href="/media-player"]').isVisible()).toBe(false);
+    musicStore.musicPlaylist = [{} as never];
+    await nextTick();
+    expect(tools.get('a[href="/media-player"]').isVisible()).toBe(true);
+    expect(tools.get('[aria-label="navigation.miniPlayer"]').isVisible()).toBe(true);
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Bitcoin' } as never;
+    await nextTick();
+    expect(tools.get('a[href="/media-player"]').isVisible()).toBe(false);
+    expect(tools.get('a[href="/pool-operator"]').isVisible()).toBe(false);
+  });
+
+  it('updates the reserved width when resizing between laptop and desktop', async () => {
+    const { wrapper } = await mountNativeDrawer();
+    const drawer = wrapper.findComponent(VNavigationDrawer);
+    expect(drawer.props('width')).toBe(270);
+    vi.stubGlobal('innerWidth', 1366);
+    window.dispatchEvent(new Event('resize'));
+    await flushPromises();
+    expect(drawer.props('width')).toBe(240);
+    expect(drawer.props('temporary')).toBe(false);
   });
 
   it('names the network under the wallet and shows the chain as a badge on its avatar', async () => {

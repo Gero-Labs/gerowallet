@@ -50,6 +50,7 @@
           v-show="sweepStop?.unconfirmedStep !== 'payment'"
           ref="signSection"
           :label="t('card.signAndTopUp')"
+          :slide-label="t('slideConfirm.topUp')"
           :prepare="buildTx"
           :disabled="!depositAddress || planning || sweepStop?.unconfirmedStep === 'payment'"
           :prerequisites="sweepPrerequisites"

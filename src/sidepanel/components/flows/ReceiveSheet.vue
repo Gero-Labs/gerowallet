@@ -225,7 +225,7 @@ function copyAddress() {
 
 .address-box {
   @include g-glass-tier(false);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 16px;
   display: flex;
   align-items: center;
