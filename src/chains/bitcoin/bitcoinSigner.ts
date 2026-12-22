@@ -15,7 +15,14 @@ import * as ecc from 'tiny-secp256k1';
 import { HDKey } from '@scure/bip32';
 import * as bip39 from 'bip39';
 import { getBitcoinNetwork, isTaprootScript, spentAddress } from './bitcoinPsbtBuilder';
-import { deriveBitcoinAddressSetFromXpubs, type BitcoinAddressTypeName, type BitcoinDerivationInfo } from './bitcoinKeyManager';
+import {
+  deriveBitcoinAddressSetFromXpubs,
+  deriveBitcoinRootKey,
+  type BitcoinAddressTypeName,
+  type BitcoinDerivationInfo,
+  type BitcoinSeedSource,
+} from './bitcoinKeyManager';
+import { openSeedText } from '@/shared/utils/seedSecret';
 import type { ISignedTx } from '@/chains/common/interfaces';
 import { deriveSilentPaymentKeys, hexToBytes, silentPaymentSpendKey, type SilentPaymentInputKey, type SilentPaymentRecipient } from './silentPayments';
 import { silentPaymentKeyPathSigner, withSilentPaymentOutputs } from './silentPaymentPsbt';
@@ -45,14 +52,6 @@ function getDerivationPurpose(addressType: string): number {
     default:
       return BITCOIN_DERIVATION_PATHS.BIP84_SEGWIT;
   }
-}
-
-/**
- * Derive Bitcoin root key from mnemonic
- */
-function deriveBitcoinRootKey(mnemonic: string): HDKey {
-  const seed = bip39.mnemonicToSeedSync(mnemonic);
-  return HDKey.fromMasterSeed(seed);
 }
 
 /**
@@ -146,7 +145,7 @@ type InputKey =
  * Sign PSBT with private key (software wallet)
  *
  * @param psbt PSBT to sign (hex or base64 string, or PSBT object)
- * @param mnemonic BIP39 mnemonic phrase
+ * @param mnemonic BIP39 mnemonic phrase, with its passphrase if the wallet has one
  * @param network Bitcoin network (Mainnet/Testnet)
  * @param addressType Address type (segwit/legacy/taproot)
  * @param accountIndex BIP32 account index (default: 0)
@@ -156,7 +155,7 @@ type InputKey =
  */
 export function signPsbtWithMnemonic(
   psbt: string | bitcoin.Psbt,
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   addressType: string = 'segwit',
   accountIndex: number = 0,
@@ -312,7 +311,7 @@ export function signPsbtWithMnemonic(
  * Sign PSBT and finalize to create broadcast-ready transaction
  *
  * @param psbt PSBT to sign
- * @param mnemonic BIP39 mnemonic phrase
+ * @param mnemonic BIP39 mnemonic phrase, with its passphrase if the wallet has one
  * @param network Bitcoin network
  * @param addressType Address type
  * @param accountIndex Account index
@@ -320,7 +319,7 @@ export function signPsbtWithMnemonic(
  */
 export function signAndFinalizePsbt(
   psbt: string | bitcoin.Psbt,
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   addressType: string = 'segwit',
   accountIndex: number = 0,
@@ -375,15 +374,15 @@ export async function signPsbtWithPrf(
 
   try {
     // Decrypt mnemonic with PRF output
-    const mnemonic = await decryptMnemonicWithPrfOutput(prfEncryptedMnemonic, prfSecret, credentialId, walletId);
+    const seed = openSeedText(await decryptMnemonicWithPrfOutput(prfEncryptedMnemonic, prfSecret, credentialId, walletId));
 
     // Validate mnemonic
-    if (!bip39.validateMnemonic(mnemonic)) {
+    if (!bip39.validateMnemonic(seed.mnemonic)) {
       throw new Error('Invalid mnemonic phrase after PRF decryption');
     }
 
-    // Sign PSBT with decrypted mnemonic
-    return signPsbtWithMnemonic(psbt, mnemonic, network, addressType, accountIndex);
+    // Sign PSBT with the decrypted phrase (and its passphrase, if the wallet has one)
+    return signPsbtWithMnemonic(psbt, seed, network, addressType, accountIndex);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     if (errorMessage.includes('Invalid mnemonic')) {
@@ -453,7 +452,7 @@ export function extractSignedTransaction(signedPsbt: bitcoin.Psbt): {
  * Sign multiple PSBTs in batch (for multi-transaction operations)
  *
  * @param psbts Array of PSBTs to sign
- * @param mnemonic BIP39 mnemonic phrase
+ * @param mnemonic BIP39 mnemonic phrase, with its passphrase if the wallet has one
  * @param network Bitcoin network
  * @param addressType Address type
  * @param accountIndex Account index
@@ -461,7 +460,7 @@ export function extractSignedTransaction(signedPsbt: bitcoin.Psbt): {
  */
 export function signMultiplePsbts(
   psbts: Array<string | bitcoin.Psbt>,
-  mnemonic: string,
+  mnemonic: BitcoinSeedSource,
   network: string,
   addressType: string = 'segwit',
   accountIndex: number = 0

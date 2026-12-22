@@ -2,6 +2,13 @@
   <div class="step-restore-confirm" :style="creatingWalletLoader ? { pointerEvents: 'none', opacity: '0.7' } : {}">
     <div class="step-scroll">
 
+    <!-- A Bitcoin wallet restored with a passphrase: the fingerprint it gives, to catch a typo before restoring -->
+    <div v-if="passphraseFingerprint" class="restore-fingerprint mb-3" data-test="restore-fingerprint">
+      <div class="t-label">{{ $t('welcome.reviewFingerprint') }}</div>
+      <div class="g-mono restore-fingerprint__value">{{ passphraseFingerprint }}</div>
+      <p class="t-body-sm restore-fingerprint__note">{{ $t('welcome.passphraseFingerprintCheck') }}</p>
+    </div>
+
     <!-- ===== PRF CONFIRMATION PATH ===== -->
     <template v-if="securityMethod === 'prf'">
       <!-- Wallet summary card -->
@@ -203,7 +210,7 @@
 import { ref, reactive, computed, getCurrentInstance } from 'vue';
 import rules from '@/utils/rules';
 import assets from '@/utils/assets';
-import { Theme } from '@/models/types';
+import { Blockchain, Theme } from '@/models/types';
 import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -213,12 +220,15 @@ import type { AccountXpub } from '@/shared/utils/walletAccount';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import TermsAgreementLabel from './TermsAgreementLabel.vue';
 import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
+import { bitcoinSeedFingerprint } from '@/chains/bitcoin/bitcoinKeyManager';
 
 interface Props {
   network: NetworkInfo;
   securityMethod: 'prf' | 'password';
   name: string;
   mnemonic: string[];
+  /** Bitcoin only: the wallet's BIP-39 passphrase, empty for none. */
+  passphrase?: string;
   /** Multi-account: the accounts chosen, account #0 among them; the others are added under it. */
   accounts?: AccountXpub[];
 }
@@ -242,6 +252,18 @@ const walletIconSrc = computed(() => {
 
 // ─── Seed phrase as string ────────────────────────────────────────────────────
 const seedToStr = computed(() => props.mnemonic.join(' '));
+/** The passphrase the wallet is restored with: empty for none, and always empty off Bitcoin. */
+const bip39Passphrase = computed(() => (props.network?.blockchain === Blockchain.BITCOIN ? props.passphrase ?? '' : ''));
+const withPassphrase = (): { bip39Passphrase?: string } => (bip39Passphrase.value ? { bip39Passphrase: bip39Passphrase.value } : {});
+/** The master fingerprint of the phrase and passphrase as typed; empty without a passphrase or for a phrase that cannot be read. */
+const passphraseFingerprint = computed(() => {
+  if (!bip39Passphrase.value) return '';
+  try {
+    return bitcoinSeedFingerprint({ mnemonic: seedToStr.value, passphrase: bip39Passphrase.value });
+  } catch {
+    return '';
+  }
+});
 const prfFormValid = ref(false);
 const passwordFormValid = ref(false);
 
@@ -322,7 +344,8 @@ const walletCreationStep = async (): Promise<void> => {
       props.network.blockchain,
       props.network.network,
       undefined,  // addressType - use default based on chain
-      midnightAddresses
+      midnightAddresses,
+      bip39Passphrase.value,
     );
     const existingWallet = await findExistingWallet({
       chain: props.network.blockchain,
@@ -371,6 +394,7 @@ const walletCreationStep = async (): Promise<void> => {
             credentialTransports: transports,
             walletId: newWalletId, // CRITICAL: Must match ID used for PRF salt
             ...(midnightAddresses ? { midnightAddresses } : {}),
+            ...withPassphrase(),
           };
 
           wallet = await GeroStore.createNewWallet(
@@ -418,7 +442,7 @@ const walletCreationStep = async (): Promise<void> => {
         props.network.blockchain,
         props.network.network,
         undefined,  // addressType - use default based on chain
-        midnightAddresses ? { midnightAddresses } : undefined
+        { ...(midnightAddresses ? { midnightAddresses } : {}), ...withPassphrase() }
       );
     }
 
@@ -513,6 +537,15 @@ const handleCancelLogin = (): void => {
 // only set line height and lift each value to the primary tone.
 .summary-label { line-height: 1.2; }
 .summary-value { color: var(--g-text-1); line-height: 1.3; }
+
+// The fingerprint to check, framed like the backup dialog's passphrase block.
+.restore-fingerprint {
+  padding: var(--g-s-3);
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-control);
+}
+.restore-fingerprint__value { margin-top: var(--g-s-1); color: var(--g-text-1); }
+.restore-fingerprint__note { margin: var(--g-s-2) 0 0; color: var(--g-text-2); }
 
 // Terms link
 // Remove checkbox hover highlight
