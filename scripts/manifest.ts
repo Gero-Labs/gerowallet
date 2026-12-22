@@ -126,9 +126,11 @@ function buildCSP(dev: boolean): string {
     // Submit API (Settings → Advanced): a user can send Cardano transactions to an
     // arbitrary submit endpoint, including a plain-http node on their LAN. CSP is
     // static (fixed at install) and also governs the MV3 service worker, so only
-    // scheme sources can cover a user-chosen host. src/chrome/submitRouter.ts is
-    // the only code that sends to a user-chosen URL, and only to the saved,
-    // validated endpoint. connect-src is not remote code (remote-code-guard is
+    // scheme sources can cover a user-chosen host. src/chrome/submitRouter.ts
+    // sends only to the saved, validated endpoint. Bitcoin Payjoin (BIP-78/77,
+    // src/chains/bitcoin/payjoin/) reaches the https endpoint a payment link names,
+    // read by parsePayjoinEndpoint (https, public host only), and the OHTTP relays
+    // in payjoinConfig.ts. connect-src is not remote code (remote-code-guard is
     // unaffected).
     'https:',
     'http:',
