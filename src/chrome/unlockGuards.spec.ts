@@ -9,6 +9,7 @@ import {
   UnlockThrottledError,
   createPreLoginGrants,
   createUnlockThrottle,
+  isStrayLock,
   mustLockAfterLogin,
   setUnlockThrottleMessage,
   unlockDelayAfter,
@@ -132,6 +133,21 @@ describe('pre-login grants', () => {
     grants.grant(5);
     c.advance(PRE_LOGIN_GRANT_TTL_MS + 1);
     expect(grants.consume(5)).toBe(false);
+  });
+});
+
+describe('isStrayLock', () => {
+  it('clears a lock found at worker start on a wallet with no unlock method', () => {
+    expect(isStrayLock({ hasUnlockMethod: false, keptForAssistant: false })).toBe(true);
+  });
+
+  it('keeps a lock an unlock method opens', () => {
+    expect(isStrayLock({ hasUnlockMethod: true, keptForAssistant: false })).toBe(false);
+    expect(isStrayLock({ hasUnlockMethod: true, keptForAssistant: true })).toBe(false);
+  });
+
+  it('keeps a lock an AI assistant asked for, on a wallet with no unlock method too', () => {
+    expect(isStrayLock({ hasUnlockMethod: false, keptForAssistant: true })).toBe(false);
   });
 });
 

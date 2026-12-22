@@ -9,6 +9,7 @@
 // chrome.runtime.MessageSender is one of this extension's own pages, or the
 // method is explicitly allowlisted for the content script below.
 
+import { AGENT_BRIDGE_MESSAGES } from './agentBridgeMessages';
 import { VAULT_INVITE_MESSAGES } from './vaultInviteMessages';
 import { VAULT_PROPOSAL_MESSAGES } from './vaultProposalMessages';
 
@@ -125,6 +126,9 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   // GeroVault proposals: this device's keys open them, the wallet's vault key signs them behind
   // its spending password, and this device speaks in a vault room (vaultProposalHandlers.ts).
   ...VAULT_PROPOSAL_MESSAGES,
+  // The AI assistant connector: makes and removes pairings (a pairing reads wallet data) and
+  // changes what each may read (agentBridge/settings.ts).
+  ...AGENT_BRIDGE_MESSAGES,
   // Gero's fee station: seals a send with the wallet's key and spends a voucher of the user's
   // daily allowance. A web page must not be able to do either.
   'MIDNIGHT_STATION_STATUS',
