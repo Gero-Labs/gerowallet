@@ -38,6 +38,11 @@ export interface GovernanceNavItem {
    * mirroring the router's extra `governanceRegister` maintenance case.
    */
   flag?: 'voting';
+  /**
+   * The label once this wallet's own DRep is registered. The row keeps its route, its icon and its
+   * gate: the same page is where a registered DRep updates its profile or retires.
+   */
+  registeredTitleKey?: string;
 }
 
 /**
@@ -54,11 +59,17 @@ export const GOVERNANCE_ITEMS: readonly GovernanceNavItem[] = Object.freeze([
   { titleKey: 'common.actions', link: '/governance/actions', icon: 'mdi-gavel' },
   {
     titleKey: 'navigation.becomeDRep',
+    registeredTitleKey: 'navigation.myDRep',
     link: '/governance/register',
     icon: 'mdi-shield-account-outline',
     flag: 'voting',
   },
 ]);
+
+/** The label key of a row: its registered form when the wallet's own DRep is registered, and it has one. */
+export function governanceTitleKey(item: GovernanceNavItem, ownDRepRegistered: boolean): string {
+  return ownDRepRegistered && item.registeredTitleKey ? item.registeredTitleKey : item.titleKey;
+}
 
 /** True on any governance route: the hub, a DRep profile, an action detail. */
 export function isGovernanceRoute(path: string | null | undefined): boolean {

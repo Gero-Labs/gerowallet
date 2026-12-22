@@ -273,7 +273,8 @@ import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { debugLog } from '@/utils/debug';
 import { hasNewFeaturesInPath } from '@/shared/composables/useFeatureNotifications';
-import { GOVERNANCE_ITEMS } from '@/modules/navigation/components/governanceNav';
+import { GOVERNANCE_ITEMS, governanceTitleKey } from '@/modules/navigation/components/governanceNav';
+import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { prefetchPage } from '@/modules/navigation/lazyPage';
 import { accountGroup, canAddAccounts, conflictingWalletNames, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
@@ -395,6 +396,8 @@ const navLogo = computed(() => {
  * governance and its mirror on the Governance parent row.
  */
 const governanceAlertCount = computed(() => governanceAlertsStore.alertCount());
+/** This wallet's own DRep, for the label of the registration row. */
+const ownDRep = useOwnDRep();
 
 /**
  * The Governance section's gate. Textually identical to the router's own
@@ -506,7 +509,9 @@ const items = computed((): NavigationItemUnion[] => {
     ...GOVERNANCE_ITEMS.filter(
       item => item.flag !== 'voting' || featureFlagsStore.isGovernanceVotingEnabled(),
     ).map(item => ({
-      title: t(item.titleKey),
+      // "My DRep" for a registered wallet. Read from the wallet's own history and what the
+      // governance pages last learned: this row never asks the directory itself.
+      title: t(governanceTitleKey(item, ownDRep.registeredHint.value === true)),
       icon: item.icon,
       link: item.link,
       enabled: governanceEnabled.value,
