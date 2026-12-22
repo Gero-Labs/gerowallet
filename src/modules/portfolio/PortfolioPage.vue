@@ -1584,13 +1584,10 @@ function closeDustRegistration() {
   align-items: stretch;
 }
 
-.hero-chart-col {
-  height: 210px;
-}
-
+/* The cards clip their own content. Leave room outside them for the glass shadow. */
+.hero-chart-col,
 .hero-tx-col {
   height: 210px;
-  overflow: hidden;
 }
 
 /* ── Holdings table card ──────────────────────────────────────────────────────── */

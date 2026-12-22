@@ -1284,6 +1284,11 @@ onBeforeUnmount(() => {
   margin-bottom: 2px;
 }
 
+/* The address glyph is a white outline in the shared SVG. */
+:root[data-theme='light'] .address-section :deep(.v-avatar img) {
+  filter: brightness(0.2);
+}
+
 /* P&L items stacked vertically */
 .pnl-column {
   display: flex;

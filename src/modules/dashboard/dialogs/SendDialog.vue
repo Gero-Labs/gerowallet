@@ -280,12 +280,12 @@
             <!-- Step 1: Continue button -->
             <v-btn
               v-if="currentStep !== 2"
-              class="continue-button"
+              class="continue-button geroButton"
               @click="nextStep()"
               :disabled="!isValid || txSignLoading"
               :loading="txSignLoading"
             >{{ $t('common.continue') + ' ' }}
-              <v-icon style="color: var(--g-canvas)!important;" size="small" class="ml-1">mdi-arrow-right</v-icon>
+              <v-icon size="small" class="ml-1">mdi-arrow-right</v-icon>
             </v-btn>
             <!-- Step 2, the tap that submits for a wallet signed here (a spending password, or
                  Google): Sign with auto-submit on, Confirm once signed with it off. Slide, or
@@ -307,7 +307,7 @@
                  at the submit step with a remote witness in hand). -->
             <v-btn
               v-else-if="!isPrfWallet && sweepStop?.unconfirmedStep !== 'payment'"
-              class="continue-button"
+              class="continue-button geroButton"
               @click="nextStep"
               :disabled="!isValid || txSignLoading || (requiresRemoteForSend && !isSubmit)"
               :loading="txSignLoading"
@@ -2211,17 +2211,6 @@ onMounted(() => {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 300px;
-}
-
-/* ─── Buttons ─── */
-.continue-button {
-  background: var(--g-grad);
-  color: var(--g-canvas);
-
-  &:disabled {
-    opacity: 0.5;
-    color: var(--g-canvas) !important;
-  }
 }
 
 /* ─── Stepper ─── */
