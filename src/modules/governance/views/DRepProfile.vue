@@ -445,7 +445,7 @@ const powerChange = computed(() => {
   const change = votingPowerChange(record.value, currentEpoch.value);
   if (change === null) return null;
   const up = change > 0n;
-  return { up, text: up ? `▲ ${ada(change)}` : `▼ ${ada(-change)}`, epoch: Number(currentEpoch.value) + 1 };
+  return { up, text: up ? `▲\u00A0${ada(change)}` : `▼\u00A0${ada(-change)}`, epoch: Number(currentEpoch.value) + 1 };
 });
 
 const status = computed(() => {

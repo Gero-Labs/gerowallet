@@ -218,8 +218,8 @@ describe('DRep directory: voting power change', () => {
       wrapper!
         .findAll('.drep-directory__cell--power')
         [renderedNames(wrapper!).indexOf(name)];
-    expect(cell('grows').find('.delta-up').text()).toMatch(/^▲ .*5/);
-    expect(cell('shrinks').find('.delta-down').text()).toMatch(/^▼ .*7/);
+    expect(cell('grows').find('.delta-up').text()).toMatch(/^▲\u00A0.*5/);
+    expect(cell('shrinks').find('.delta-down').text()).toMatch(/^▼\u00A0.*7/);
     expect(cell('shrinks').text()).not.toContain('-');
     expect(cell('unknown').find('.delta-up, .delta-down').exists()).toBe(false);
   });

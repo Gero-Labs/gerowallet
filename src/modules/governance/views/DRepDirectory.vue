@@ -641,7 +641,7 @@ const rows = computed<DirectoryRow[]>(() =>
         .map(area => ({ type: area.type, label: typeLabel(area.type) })),
       power: ada(stats.votingPower),
       powerChange:
-        change === null ? null : { up: change > 0n, text: change > 0n ? `▲ ${ada(change)}` : `▼ ${ada(-change)}` },
+        change === null ? null : { up: change > 0n, text: change > 0n ? `▲\u00A0${ada(change)}` : `▼\u00A0${ada(-change)}` },
       lastVote: lastVoteLabel(stats.lastVoteBlockTime),
     } as DirectoryRow;
   }),

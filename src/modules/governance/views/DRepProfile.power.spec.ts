@@ -70,13 +70,13 @@ describe('DRep page: voting power', () => {
     const w = await page({ amount: '0', live_power: '208753000000', live_power_epoch: 675 });
     const line = w.find('.drep-profile__stats .delta-up').text();
     expect(line).toContain('governance.powerChangeFromEpoch');
-    expect(line).toMatch(/▲ ₳208\.75K/);
+    expect(line).toMatch(/▲\u00A0₳208\.75K/);
     expect(line).toContain('"epoch":676');
   });
 
   it('shows leaving power with the down mark and no minus sign', async () => {
     const w = await page({ amount: '9000000', live_power: '2000000', live_power_epoch: 675 });
-    expect(w.find('.drep-profile__stats .delta-down').text()).toMatch(/▼ [^-]*7/);
+    expect(w.find('.drep-profile__stats .delta-down').text()).toMatch(/▼\u00A0[^-]*7/);
     expect(w.find('.delta-up').exists()).toBe(false);
   });
 
