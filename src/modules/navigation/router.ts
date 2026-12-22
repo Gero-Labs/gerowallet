@@ -725,6 +725,9 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // Proof server settings only apply to Midnight wallets (shielded-proving
       // config). Direct-URL visits from a non-Midnight wallet redirect home.
       proofServer: (c) => c === Blockchain.MIDNIGHT,
+      // Developer tools: a Cardano wallet AND the live flag (off until gero-sync says true), read
+      // here too so a direct URL or a cold refresh before the flags load cannot open the page.
+      devTools: (c) => c === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() === true,
       // Management stays available on Cardano. Only the worker can offer a new pairing.
       agentWallet: (c) => c === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
