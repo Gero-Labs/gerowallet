@@ -23,7 +23,7 @@
 import { Blockchain } from '@/models/types';
 import { AGENT_BRIDGE_NETWORKS, AGENT_MAX_FRAME_CHARS, AGENT_X402_NETWORK, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
-import { needsTouch, type PairingStore } from './pairings';
+import { namesWallet, needsTouch, type PairingRecord, type PairingStore } from './pairings';
 import {
   type AgentErrorCode,
   type AgentFrame,
@@ -41,6 +41,8 @@ import { type AgentWalletSnapshot, READ_TOOLS } from './reads';
 /** The logged wallet as the bridge needs it. */
 export interface AgentLoggedWallet {
   id: number;
+  /** Its identity digest (`walletBindingOf`): a pairing names a wallet by id and by this. */
+  key: string;
   name: string;
   chain: string;
   network: string;
@@ -72,7 +74,8 @@ export interface AgentBridgeDeps {
 
 interface UnlockPrompt {
   pairingId: string;
-  walletIds: readonly number[];
+  /** The wallet the prompt is for: the pairing's ids and identity. */
+  wallet: Pick<PairingRecord, 'walletIds' | 'walletKey'>;
   startedAt: number;
 }
 
@@ -115,15 +118,15 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
   // On purpose this holds even if the person unlocks on their own in between.
   const lockedAt = new Map<string, number>();
 
-  function unlockedFor(walletIds: readonly number[]): boolean {
+  function unlockedFor(paired: Pick<PairingRecord, 'walletIds' | 'walletKey'>): boolean {
     const wallet = deps.wallet();
-    return !!wallet && !wallet.isLocked && walletIds.includes(wallet.id);
+    return !!wallet && !wallet.isLocked && namesWallet(paired, wallet);
   }
 
   /** Ends a prompt that was answered (the wallet is open) or left unanswered too long (declined). */
   function settlePrompt(): void {
     if (!prompt) return;
-    if (unlockedFor(prompt.walletIds)) {
+    if (unlockedFor(prompt.wallet)) {
       prompt = null;
     } else if (deps.now() - prompt.startedAt >= AGENT_UNLOCK_PROMPT_MS) {
       declinedAt.set(prompt.pairingId, prompt.startedAt + AGENT_UNLOCK_PROMPT_MS);
@@ -131,7 +134,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     }
   }
 
-  async function requestUnlock(pairingId: string, walletIds: readonly number[]): Promise<AgentResponseBody> {
+  async function requestUnlock(pairingId: string, paired: Pick<PairingRecord, 'walletIds' | 'walletKey'>): Promise<AgentResponseBody> {
     settlePrompt();
     const now = deps.now();
     const declined = declinedAt.get(pairingId);
@@ -147,7 +150,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     }
     // The one prompt is taken before the window is asked for: opening takes a moment, and a second
     // pairing asking meanwhile would otherwise open a second login window.
-    const mine: UnlockPrompt = { pairingId, walletIds: [...walletIds], startedAt: now };
+    const mine: UnlockPrompt = { pairingId, wallet: { walletIds: [...paired.walletIds], walletKey: paired.walletKey }, startedAt: now };
     prompt = mine;
     let opened: { closed: Promise<void> };
     try {
@@ -159,7 +162,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     void opened.closed.then(() => {
       if (prompt !== mine) return;
       // Closed with the wallet still shut: the person said no.
-      if (!unlockedFor(mine.walletIds)) declinedAt.set(pairingId, deps.now());
+      if (!unlockedFor(mine.wallet)) declinedAt.set(pairingId, deps.now());
       prompt = null;
     }, () => undefined);
     return { ok: true, result: { status: 'prompted', expiresInSeconds: AGENT_UNLOCK_PROMPT_MS / 1000 } };
@@ -192,7 +195,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!wallet) return { ok: true, result: { wallet: null } };
       // A wallet the pairing may not read is named by nothing but its existence and the reason:
       // another wallet than the pairing's, or a chain or network this build does not serve.
-      const reason = pairing.walletIds.includes(wallet.id) ? unservedReason(wallet) : 'WALLET_NOT_ALLOWED';
+      const reason = namesWallet(pairing, wallet) ? unservedReason(wallet) : 'WALLET_NOT_ALLOWED';
       return {
         ok: true,
         result: reason
@@ -206,7 +209,7 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!noArgs(args)) return fail('BAD_REQUEST');
       if (!allowRead(pairingId)) return fail('RATE_LIMITED');
       if (!wallet) return { ok: true, result: { status: 'no_wallet' } };
-      if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      if (!namesWallet(pairing, wallet)) return fail('WALLET_NOT_ALLOWED');
       const unserved = unservedReason(wallet);
       if (unserved) return fail(unserved);
       if (wallet.isLocked) return { ok: true, result: { status: 'already_locked' } };
@@ -226,18 +229,18 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!noArgs(args)) return fail('BAD_REQUEST');
       if (!pairing.scopes.unlock) return fail('SCOPE_DENIED');
       if (!allowRead(pairingId)) return fail('RATE_LIMITED');
-      if (wallet && !pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+      if (wallet && !namesWallet(pairing, wallet)) return fail('WALLET_NOT_ALLOWED');
       const unserved = wallet ? unservedReason(wallet) : null;
       if (unserved) return fail(unserved);
       if (wallet && !wallet.isLocked) return { ok: true, result: { status: 'already_unlocked' } };
-      return requestUnlock(pairingId, pairing.walletIds);
+      return requestUnlock(pairingId, pairing);
     }
 
     const tool = Object.prototype.hasOwnProperty.call(READ_TOOLS, method) ? READ_TOOLS[method] : undefined;
     const scope = tool?.scope ?? (Object.prototype.hasOwnProperty.call(RESEARCH, method) ? RESEARCH[method as keyof typeof RESEARCH] : undefined);
     if (!scope) return fail('UNKNOWN_METHOD');
     if (!wallet) return fail('NO_WALLET');
-    if (!pairing.walletIds.includes(wallet.id)) return fail('WALLET_NOT_ALLOWED');
+    if (!namesWallet(pairing, wallet)) return fail('WALLET_NOT_ALLOWED');
     if (wallet.isLocked) return fail('LOCKED');
     const unserved = unservedReason(wallet);
     if (unserved) return fail(unserved);
@@ -254,8 +257,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     if (!latest.scopes[scope]) return fail('SCOPE_DENIED');
     if (!(await deps.enabled())) return fail('NOT_ENABLED');
     const open = deps.wallet();
-    if (!open || open.id !== wallet.id || open.accountIndex !== wallet.accountIndex || open.network !== wallet.network
-      || !latest.walletIds.includes(open.id) || unservedReason(open)) return fail('WALLET_NOT_ALLOWED');
+    if (!open || open.id !== wallet.id || open.key !== wallet.key || open.accountIndex !== wallet.accountIndex
+      || open.network !== wallet.network || !namesWallet(latest, open) || unservedReason(open)) return fail('WALLET_NOT_ALLOWED');
     return open.isLocked ? fail('LOCKED') : response;
   }
 

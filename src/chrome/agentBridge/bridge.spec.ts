@@ -14,7 +14,7 @@ import {
 import { createPairingStore } from './pairings';
 import { type AgentFrame, deriveMacKey, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
 import type { AgentWalletSnapshot } from './reads';
-import { countingRandom, freely, memoryKv } from './testKit';
+import { countingRandom, freely, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
 const snapshot: AgentWalletSnapshot = {
   // The stake-level total holds the rewards too: the spendable figure must not be read from it.
@@ -46,7 +46,7 @@ const snapshot: AgentWalletSnapshot = {
 
 function walletOf(overrides: Partial<AgentLoggedWallet> = {}): AgentLoggedWallet {
   return {
-    id: 7, name: 'Main', chain: Blockchain.CARDANO, network: Network.PREPROD, accountIndex: 0, isLocked: false,
+    id: WALLET.id, key: WALLET.key, name: 'Main', chain: Blockchain.CARDANO, network: Network.PREPROD, accountIndex: 0, isLocked: false,
     snapshot: () => snapshot,
     ...overrides,
   };
@@ -95,7 +95,7 @@ describe('agent bridge', () => {
       enabled: async () => enabled, wallet: () => wallet,
       lock, openUnlock,
     });
-    const created = await pairings.create(7);
+    const created = await pairings.create(WALLET);
     if (!created.ok) throw new Error('pairing');
     const parsed = parsePairingCode(created.code)!;
     pairingId = parsed.pairingId;
@@ -159,6 +159,21 @@ describe('agent bridge', () => {
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NO_WALLET' });
     enabled = false;
     expect(await call('wallet_status')).toEqual({ ok: false, code: 'NOT_ENABLED' });
+  });
+
+  // A PassKey wallet takes the highest id plus one, so the id of a deleted wallet comes back.
+  it('gives nothing to a wallet that only took the id of the paired one', async () => {
+    await pairings.setScopes(pairingId, { unlock: true, history: true }, freely);
+    wallet = walletOf({ key: OTHER_KEY, name: 'Created later' });
+    // Not even its name: the pairing is told only that this is not its wallet.
+    expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: 'WALLET_NOT_ALLOWED' } } });
+    for (const method of ['get_balance', 'list_tokens', 'list_transactions', 'get_receive_address', 'get_staking', 'lock_wallet', 'request_unlock']) {
+      expect(await call(method)).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    }
+    wallet = walletOf({ key: OTHER_KEY, isLocked: true });
+    expect(await call('request_unlock')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+    expect(lock).not.toHaveBeenCalled();
+    expect(openUnlock).not.toHaveBeenCalled();
   });
 
   it('serves a Mainnet wallet as it serves a Preprod one', async () => {
@@ -236,7 +251,7 @@ describe('agent bridge', () => {
   });
 
   it('opens one login window when two pairings ask while the first is still opening', async () => {
-    const other = await pairings.create(7);
+    const other = await pairings.create(WALLET);
     if (!other.ok) throw new Error(other.code);
     await pairings.setScopes(pairingId, { unlock: true }, freely);
     await pairings.setScopes(other.view.id, { unlock: true }, freely);
@@ -303,7 +318,7 @@ describe('agent bridge', () => {
 
   it('drops a pairing nobody used in time, and keeps one that was used', async () => {
     await call('wallet_status');
-    const unused = await pairings.create(7);
+    const unused = await pairings.create(WALLET);
     clock += AGENT_PAIRING_UNUSED_TTL_MS + 1;
     const ids = (await pairings.list()).map(p => p.id);
     expect(ids).toEqual([pairingId]);
@@ -413,7 +428,7 @@ describe('agent bridge', () => {
     });
 
     it('keeps one prompt open at a time across pairings', async () => {
-      const other = await pairings.create(7);
+      const other = await pairings.create(WALLET);
       if (!other.ok) throw new Error('pairing');
       await pairings.setScopes(other.view.id, { unlock: true }, freely);
       await call('request_unlock');

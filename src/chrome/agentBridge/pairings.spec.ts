@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { createPairingStore } from './pairings';
-import { countingRandom, freely, memoryKv } from './testKit';
+import { countingRandom, freely, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
 /**
  * A pairing row is read and written back in separate private-store calls. These run two writers
@@ -16,10 +16,44 @@ function setup() {
 }
 
 async function paired(pairings: ReturnType<typeof createPairingStore>): Promise<string> {
-  const created = await pairings.create(7);
+  const created = await pairings.create(WALLET);
   if (!created.ok) throw new Error(created.code);
   return created.view.id;
 }
+
+describe('the wallet a pairing is for', () => {
+  it('binds a pairing to the wallet it was made for, and drops a row that names none', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    expect(await pairings.get(id)).toMatchObject({ walletIds: [7], walletKey: WALLET.key });
+    // No page is told the identity: a view carries the id only.
+    expect(JSON.stringify(await pairings.list())).not.toContain(WALLET.key);
+    // A row from before a pairing carried the wallet's identity names no wallet: it is dropped.
+    delete ([...kv.data.values()][0] as Record<string, unknown>)['walletKey'];
+    expect(await pairings.get(id)).toBeNull();
+    expect(await pairings.list()).toEqual([]);
+    expect(kv.data.size).toBe(0);
+    // No wallet identity, no pairing.
+    expect(await pairings.create(null)).toEqual({ ok: false, code: 'NO_WALLET' });
+    expect(await pairings.create({ id: 7, key: 'not-a-digest' })).toEqual({ ok: false, code: 'NO_WALLET' });
+    expect(kv.data.size).toBe(0);
+  });
+
+  it("removes a deleted wallet's pairings and leaves every other", async () => {
+    const { pairings } = setup();
+    const mine = [await paired(pairings), await paired(pairings)];
+    const other = await pairings.create({ id: 8, key: OTHER_KEY });
+    if (!other.ok) throw new Error(other.code);
+    // A wallet that is open under its own identity keeps its pairings.
+    expect(await pairings.removeForWallet(7, WALLET.key)).toEqual([]);
+    // The wallet is gone: every pairing made for its id goes.
+    expect((await pairings.removeForWallet(7)).sort()).toEqual([...mine].sort());
+    expect((await pairings.list()).map(view => view.id)).toEqual([other.view.id]);
+    // Another wallet now has id 8: the pairing made for the wallet that had it is gone too.
+    expect(await pairings.removeForWallet(8, WALLET.key)).toEqual([other.view.id]);
+    expect(await pairings.list()).toEqual([]);
+  });
+});
 
 describe('pairing store writes', () => {
   it('requires separate opt-ins for both new and existing pairings', async () => {
@@ -112,7 +146,7 @@ describe('pairing store writes', () => {
 
   it('never makes more pairings than the limit, or two on one port, when asked at once', async () => {
     const { pairings } = setup();
-    const made = await Promise.all(Array.from({ length: AGENT_MAX_PAIRINGS + 3 }, () => pairings.create(7)));
+    const made = await Promise.all(Array.from({ length: AGENT_MAX_PAIRINGS + 3 }, () => pairings.create(WALLET)));
     expect(made.filter(result => result.ok)).toHaveLength(AGENT_MAX_PAIRINGS);
     expect(made.filter(result => !result.ok).every(result => !result.ok && result.code === 'TOO_MANY')).toBe(true);
     const list = await pairings.list();

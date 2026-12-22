@@ -8,7 +8,7 @@ import type { ActivityLog } from './activity';
 import type { AgentBridge } from './bridge';
 import { AGENT_BRIDGE_NETWORKS, MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
 import type { LinkState } from './link';
-import type { PairingStore } from './pairings';
+import { namesWallet, type PairingStore } from './pairings';
 import { isPairingId } from './protocol';
 
 export interface AgentSettingsDeps {
@@ -22,7 +22,7 @@ export interface AgentSettingsDeps {
    * The logged wallet when it is unlocked, else null. `unserved` says why the connector does not
    * answer for its chain or network (`unservedReason`), or is null when it does.
    */
-  unlockedWallet: () => { id: number; unserved: string | null } | null;
+  unlockedWallet: () => { id: number; key: string; unserved: string | null } | null;
   /** Connection state per pairing id. */
   linkStates: () => Record<string, LinkState>;
   /** Opens or closes bridge connections to match the gates. */
@@ -30,6 +30,8 @@ export interface AgentSettingsDeps {
   /** Closes one pairing's connection (or every one) and dials again. */
   restart: (pairingId?: string) => Promise<void>;
   research?: (data: Record<string, unknown>) => Promise<unknown>;
+  /** Drops what else the connector keeps under a wallet id (payment records, the lock note). */
+  forgetWallet?: (walletId: number) => Promise<void>;
 }
 
 export class AgentSettingsError extends Error {
@@ -38,7 +40,7 @@ export class AgentSettingsError extends Error {
   }
 }
 
-type Data = { id?: unknown; enabled?: unknown; scopes?: unknown };
+type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; walletId?: unknown };
 
 function pairingIdOf(data: Data): string {
   if (!isPairingId(data.id)) throw new AgentSettingsError('BAD_REQUEST');
@@ -46,11 +48,24 @@ function pairingIdOf(data: Data): string {
 }
 
 export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridgeMessage, (data: Data) => Promise<unknown>> {
+  /** What follows a pairing's removal: its connection ends, then its log goes. */
+  async function ended(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      deps.bridge.forget(id);
+      // The removed pairing's connection ends now; its log goes once no frame can add to it.
+      await deps.restart(id);
+      await deps.activity.clear(id);
+    }
+  }
+
   return {
     async AGENT_STATUS() {
+      const wallet = deps.unlockedWallet();
+      // A pairing made for this id under another identity is for a wallet that is gone (a deleted
+      // wallet's id comes back): it is forgotten, never shown as this wallet's.
+      if (wallet) await ended(await deps.pairings.removeForWallet(wallet.id, wallet.key));
       const [flag, enabled, pairings] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list()]);
       const states = deps.linkStates();
-      const wallet = deps.unlockedWallet();
       return {
         flag,
         enabled,
@@ -81,7 +96,7 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       const wallet = deps.unlockedWallet();
       if (!wallet) throw new AgentSettingsError('NO_WALLET');
       if (wallet.unserved) throw new AgentSettingsError(wallet.unserved);
-      const created = await deps.pairings.create(wallet.id);
+      const created = await deps.pairings.create({ id: wallet.id, key: wallet.key });
       if (!created.ok) throw new AgentSettingsError(created.code);
       await deps.refresh();
       return { pairing: created.view, code: created.code };
@@ -91,11 +106,22 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     async AGENT_REMOVE_PAIRING(data) {
       const id = pairingIdOf(data);
       await deps.pairings.remove(id);
-      deps.bridge.forget(id);
-      // The removed pairing's connection ends now; its log goes once no frame can add to it.
-      await deps.restart(id);
-      await deps.activity.clear(id);
+      await ended([id]);
       return { removed: id };
+    },
+
+    /**
+     * A wallet is being deleted (sent by the deletion flow before the record goes). Everything the
+     * connector keeps for it goes too, whatever the flag and the switch say: its id comes back for
+     * the next PassKey wallet, which must find nothing of this one.
+     */
+    async AGENT_WALLET_REMOVED(data) {
+      const walletId = data.walletId;
+      if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId)) throw new AgentSettingsError('BAD_REQUEST');
+      const removed = await deps.pairings.removeForWallet(walletId);
+      await ended(removed);
+      await deps.forgetWallet?.(walletId);
+      return { removed };
     },
 
     /**
@@ -116,7 +142,7 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
         // Read last, with nothing awaited between it and the write.
         const wallet = deps.unlockedWallet();
-        if (!wallet || !pairing.walletIds.includes(wallet.id)) throw new AgentSettingsError('WRONG_WALLET');
+        if (!wallet || !namesWallet(pairing, wallet)) throw new AgentSettingsError('WRONG_WALLET');
       });
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
       return { pairing: view };

@@ -28,3 +28,8 @@ export function countingRandom(): (length: number) => Uint8Array {
 
 /** A permission change nobody refuses (the third argument of `PairingStore.setScopes`). */
 export const freely = async (): Promise<void> => undefined;
+
+/** The wallet the specs pair with: its id, and the digest of its identity (`walletBindingOf`). */
+export const WALLET = Object.freeze({ id: 7, key: '07'.repeat(32) });
+/** Another wallet's identity: one that only shares WALLET's id, as after a delete and a new PassKey wallet. */
+export const OTHER_KEY = 'ee'.repeat(32);

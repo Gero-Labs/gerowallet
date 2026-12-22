@@ -33,10 +33,20 @@ export function createResearch(guard: Guard) {
 
   /**
    * The most one purchase may cost, as this wallet's owner set it. Null: they set none, and no
-   * amount is built in. A stored value that is no limit is refused, never read as "none".
+   * amount is built in. Only an ABSENT entry means none. A stored value that is no limit, a null
+   * included, is a record gone wrong: read as "none" it would silently take the owner's
+   * protection away, so nothing is paid on its word until they set the limit again.
    */
   async function limitOf(id: number): Promise<bigint | null> {
-    return purchaseLimit(await getPrivate<string>(limitKey(id)) ?? null);
+    const stored = await getPrivate<unknown>(limitKey(id));
+    if (stored === undefined) return null;
+    try {
+      const limit = purchaseLimit(stored);
+      if (limit !== null) return limit;
+    } catch {
+      // Refused below.
+    }
+    throw new AgentSettingsError('LIMIT_UNREADABLE');
   }
 
   function active(id: number): Review | null {
@@ -71,7 +81,9 @@ export function createResearch(guard: Guard) {
       return { ok: true, result: { network: 'cardano:mainnet', assets: matches.slice(0, 12), truncated: matches.length > 12 } };
     }
     if (method !== 'get_x402_status' || (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length))) return bad;
-    const { offer, receipt } = await checkout(id);
+    // The status needs no limit, and never reads it: an assistant is told nothing about it.
+    const receipt = await lastReceipt(id);
+    const offer = active(id)?.challenge ?? null;
     return { ok: true, result: {
       network: 'cardano:preprod', asset: 'lovelace',
       offer: offer && { merchant: new URL(offer.url).hostname, amount: offer.amount, expiresAt: offer.expiresAt },
@@ -141,6 +153,8 @@ export function createResearch(guard: Guard) {
         return checkout(walletId);
       }
       if (action === 'inspect') {
+        // Before any service is asked: an unreadable limit pays nothing.
+        await limitOf(walletId);
         current = null;
         const challenge = await inspectResource(data['url']);
         const limit = await limitOf(walletId);
@@ -190,5 +204,12 @@ export function createResearch(guard: Guard) {
       busy = false;
     }
   }
-  return { read, owner, clear() { generation++; current = null; } };
+  /** A wallet is being deleted: its payment records go with it (its id comes back for a later wallet). */
+  async function forget(id: number): Promise<void> {
+    if (current?.walletId === id) current = null;
+    await removePrivate(key(id));
+    await removePrivate(limitKey(id));
+  }
+
+  return { read, owner, forget, clear() { generation++; current = null; } };
 }

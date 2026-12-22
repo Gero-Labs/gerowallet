@@ -5,7 +5,7 @@ import { AGENT_HANDSHAKE_TIMEOUT_MS, AGENT_PING_INTERVAL_MS, AGENT_RECONNECT_MIN
 import { createAgentLinks, type LinkSocket } from './link';
 import { createPairingStore } from './pairings';
 import { deriveMacKey, handshakeMac, parsePairingCode, sealFrame, verifyFrameMac } from './protocol';
-import { countingRandom, memoryKv } from './testKit';
+import { countingRandom, memoryKv, WALLET } from './testKit';
 
 class FakeSocket implements LinkSocket {
   sent: unknown[] = [];
@@ -71,7 +71,7 @@ describe('agent links', () => {
       enabled: async () => enabled, wallet: () => null,
       lock: async () => true, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }),
     });
-    const created = await pairings.create(7);
+    const created = await pairings.create(WALLET);
     if (!created.ok) throw new Error('pairing');
     const parsed = parsePairingCode(created.code)!;
     pairingId = parsed.pairingId;

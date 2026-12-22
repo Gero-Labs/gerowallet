@@ -163,6 +163,22 @@ describe('owner-only x402 checkout', () => {
     expect(stores.records.size).toBe(0);
   });
 
+  // Only an absent entry means "no limit". Anything else that is no limit (a null included) is a
+  // record gone wrong, and reading it as "none" would silently take the owner's protection away.
+  it.each([null, 0, '', '0', 'abc', {}])('pays nothing while the stored limit is %j, until the owner sets it again', async stored => {
+    stores.records.set('agentAccess:purchaseLimit:' + walletId, stored);
+    const service = createResearch(guard);
+    await expect(service.owner({ walletId, action: 'checkout' })).rejects.toThrow('LIMIT_UNREADABLE');
+    await expect(service.owner(inspect)).rejects.toThrow('LIMIT_UNREADABLE');
+    // No service was asked for an offer that could not be paid.
+    expect(request).not.toHaveBeenCalled();
+    // The assistant's status needs no limit, and still answers.
+    expect(await service.read(walletId, 'get_x402_status', {})).toMatchObject({ ok: true });
+    // Setting it again, or removing it, is the way out.
+    expect(await service.owner({ walletId, action: 'limit', limit: null })).toMatchObject({ limit: null });
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, limit: null });
+  });
+
   it('never tells an assistant the limit', async () => {
     const service = createResearch(guard);
     await service.owner({ walletId, action: 'limit', limit: '1500000' });
