@@ -99,6 +99,13 @@ describe('silent payment store', () => {
     expect(await foundSilentPaymentAddresses(WALLET)).toEqual([out.address]);
   });
 
+  it('drops outputs the keys turned on cannot spend', async () => {
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
+    await applySilentPaymentOutputs(WALLET, { outputs: [wireOutput(9)], scanned_to: { height: 130 } });
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(new Uint8Array(32).fill(5)) }, 100);
+    expect(await foundSilentPaymentAddresses(WALLET)).toEqual([]);
+  });
+
   it('drops outputs found above a rollback height, so the rescan finds them again or not at all', async () => {
     await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
     const kept = wireOutput(9);

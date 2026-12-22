@@ -1020,11 +1020,6 @@ export class WalletManager {
   }
 
   /**
-   * Every wallet's MPC session (an explicit logout), or the outgoing wallet's (a
-   * switch). Sessions are keyed by the record holding the secrets, which the
-   * accounts of one wallet share, so a switch between them keeps it.
-   */
-  /**
    * Puts the logged Bitcoin wallet's silent payment state into the socket (found addresses and the
    * scan request), and SUBSCRIBEs again when `resubscribe` (receiving just turned on, or a new
    * found address to watch). Only for the wallet the socket serves.
@@ -1040,6 +1035,11 @@ export class WalletManager {
     }
   }
 
+  /**
+   * Every wallet's MPC session (an explicit logout), or the outgoing wallet's (a
+   * switch). Sessions are keyed by the record holding the secrets, which the
+   * accounts of one wallet share, so a switch between them keeps it.
+   */
   private async clearMpcCaches(clearAll: boolean, keepMpcSessionOf?: number): Promise<void> {
     if (clearAll) {
       mpcSessionCache.clearAll();

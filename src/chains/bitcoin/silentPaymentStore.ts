@@ -13,6 +13,7 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
 import { getBitcoinNetwork } from './bitcoinPsbtBuilder';
+import { silentPaymentOutputsKey as outputsKey, silentPaymentStateKey as stateKey } from './silentPaymentStorage';
 import { bytesToHex, encodeSilentPaymentAddress, hexToBytes, publicKeyOf, verifyFoundOutput } from './silentPayments';
 import { taprootScriptOf } from './silentPaymentPsbt';
 
@@ -53,8 +54,6 @@ const HEX33 = /^0[23][0-9a-f]{64}$/;
 /** More outputs than this are not kept (a hostile server could otherwise grow the record forever). */
 export const MAX_FOUND_OUTPUTS = 5000;
 
-const stateKey = (walletId: number) => `btcSilentPayments:${walletId}`;
-const outputsKey = (walletId: number) => `btcSilentPayments:${walletId}:outputs`;
 
 const isHeight = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
@@ -91,8 +90,9 @@ export function silentPaymentAddressOfState(state: SilentPaymentState): string {
 
 /**
  * Turns receiving on: stores the keys with the birthday as the first height to scan. Turning it on
- * again with the same keys keeps the cursor. Found outputs are never removed here: turning receiving
- * off and on again must not lose the tweaks that spend them.
+ * again with the same keys keeps the cursor. Found outputs these keys can spend are never removed
+ * here (turning receiving off and on again must not lose their tweaks); one they cannot spend, left
+ * by other keys or another network, is dropped.
  */
 export function enableSilentPayments(
   walletId: number,
@@ -110,6 +110,10 @@ export function enableSilentPayments(
     }
     const state: SilentPaymentState = { network, scanKey, spendPubKey, birthday, scannedTo: Math.max(0, birthday - 1) };
     await setPrivate(stateKey(walletId), state);
+    const held = await readFoundSilentPayments(walletId);
+    const kept = held.filter((o) => o.address === taprootAddress(o.outputKey, network)
+      && verifyFoundOutput(keys.spendPublicKey, hexToBytes(o.tweak), hexToBytes(o.outputKey)));
+    if (kept.length !== held.length) await setPrivate(outputsKey(walletId), kept);
     return state;
   });
 }

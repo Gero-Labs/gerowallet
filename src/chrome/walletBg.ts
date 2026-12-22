@@ -230,7 +230,6 @@ function programmableOwner(address: string): string | null {
   }
 }
 
-
 export class WalletBg {
   api: Api;
   syncService: SyncService;
