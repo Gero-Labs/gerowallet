@@ -1,14 +1,16 @@
 <template>
   <div class="action-list">
     <div class="action-list__header">
-      <div>
+      <div class="d-flex align-center ga-2">
         <h1 class="t-title">{{ $t('governance.actionsTitle') }}</h1>
-        <p class="action-list__subtitle t-caption">{{ $t('governance.actionsSubtitle') }}</p>
+        <InfoTooltip
+          open-on-tap
+          location="top"
+          :label="$t('governance.actionsTitle')"
+          :text="$t(!state.error && !state.loading && state.actions.length ? 'governance.actionsOrderNote' : 'governance.actionsSubtitle')"
+        />
       </div>
-      <div class="action-list__header-side">
-        <GButton tier="tertiary" compact @click="goToDReps()">{{ $t('governance.dReps') }}</GButton>
-        <AsOf :timestamp="state.fetchedAt" />
-      </div>
+      <AsOf :timestamp="state.fetchedAt" />
     </div>
 
     <!-- Stat strip. Every figure describes the LOADED page, never the chain as a
@@ -90,13 +92,6 @@
       </div>
     </div>
 
-    <!-- The order is stated because it is only ever the order of THIS page: the
-         endpoint paginates server-side, so the soonest expiry on screen need
-         not be the soonest on chain. -->
-    <p v-if="!state.error && !state.loading && state.actions.length" class="action-list__note t-caption">
-      {{ $t('governance.actionsOrderNote') }}
-    </p>
-
     <div v-if="totalPages > 1" class="text-center">
       <v-pagination
         :model-value="state.page"
@@ -131,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import '@/shared/styles/compact-pagination.css';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -332,10 +328,6 @@ function statusLabel(status: string): string {
   return translated === key ? status : translated;
 }
 
-function goToDReps(): void {
-  router.push({ name: 'governanceDReps' });
-}
-
 /**
  * Resolves once the DRep-registration lookup has settled, so the votes join
  * always runs against a known identity rather than racing it.
@@ -395,15 +387,6 @@ onMounted(() => {
   justify-content: space-between;
   gap: var(--g-s-3);
 }
-.action-list__header-side {
-  display: flex;
-  align-items: baseline;
-  gap: var(--g-s-3);
-}
-.action-list__subtitle {
-  margin: 0;
-  color: var(--g-text-3);
-}
 /* Glass comes from the shared `glass-panel` class (liquid-glass.css), never
    from a locally declared blur. The ratchet counts that property by raw text,
    so naming it here would itself trip the budget. */
@@ -458,10 +441,6 @@ onMounted(() => {
 .action-list__row-item {
   flex: 1;
   min-width: 0;
-}
-.action-list__note {
-  margin: 0;
-  color: var(--g-text-3);
 }
 .action-list__select {
   display: flex;

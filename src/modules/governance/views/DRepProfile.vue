@@ -45,15 +45,17 @@
           </div>
         </div>
         <div class="drep-profile__cta">
-          <GButton
-            tier="primary"
-            :disabled="isCurrent"
-            :loading="building === drepId"
-            @click="onDelegate()"
-          >
-            {{ isCurrent ? $t('governance.delegated') : $t('governance.delegate') }}
-          </GButton>
-          <span class="t-caption">{{ $t('governance.oneTxChangeAnytime') }}</span>
+          <div class="d-flex align-center ga-2">
+            <GButton
+              tier="primary"
+              :disabled="isCurrent"
+              :loading="building === drepId"
+              @click="onDelegate()"
+            >
+              {{ isCurrent ? $t('governance.delegated') : $t('governance.delegate') }}
+            </GButton>
+            <InfoTooltip v-if="!isCurrent" open-on-tap :label="$t('governance.delegate')" :text="$t('governance.oneTxChangeAnytime')" />
+          </div>
           <AsOf :timestamp="fetchedAt" />
         </div>
       </div>
@@ -118,7 +120,10 @@
         <!-- Voting record -->
         <section class="drep-profile__record glass-panel">
           <div class="drep-profile__record-head">
-            <span class="t-label">{{ $t('governance.votingRecord') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.votingRecord') }}</span>
+              <InfoTooltip v-if="filteredVotes.some(vote => vote.rationaleUrl)" open-on-tap :label="$t('governance.votingRecord')" :text="$t('governance.rationaleExternalNote')" />
+            </div>
             <v-chip-group :model-value="voteFilter" column @update:model-value="onVoteFilter">
               <v-chip :value="'all'" size="small" variant="outlined">{{ $t('common.all') }}</v-chip>
               <v-chip :value="'rationale'" size="small" variant="outlined">{{ $t('governance.filterWithRationale') }}</v-chip>
@@ -165,13 +170,15 @@
               {{ $t('governance.showAllVotes', { n: filteredVotes.length }) }}
             </GButton>
           </div>
-          <p class="t-caption drep-profile__note">{{ $t('governance.rationaleExternalNote') }}</p>
         </section>
 
         <!-- Right rail -->
         <aside class="drep-profile__rail">
           <div v-if="focusAreas.length" class="drep-profile__card glass-panel">
-            <span class="t-label">{{ $t('governance.whereTheyVote') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.whereTheyVote') }}</span>
+              <InfoTooltip open-on-tap :label="$t('governance.whereTheyVote')" :text="$t(hasDenominators ? 'governance.whereTheyVoteNote' : 'governance.whereTheyVoteNoDenominator')" />
+            </div>
             <div class="drep-profile__where">
               <!-- Label and count share the top line, the bar spans the row
                    beneath them. Side by side, a fixed label track ellipsised
@@ -190,22 +197,24 @@
                 </span>
               </div>
             </div>
-            <span class="t-caption">
-              {{ hasDenominators ? $t('governance.whereTheyVoteNote') : $t('governance.whereTheyVoteNoDenominator') }}
-            </span>
           </div>
 
           <div class="drep-profile__card glass-panel">
-            <span class="t-label">{{ $t('governance.votingPower') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.votingPower') }}</span>
+              <InfoTooltip open-on-tap :label="$t('governance.votingPower')" :text="$t('governance.powerHistoryUnavailable')" />
+            </div>
             <span class="t-heading g-num">{{ power }}</span>
             <span v-if="powerChange" class="t-caption g-num" :class="powerChange.up ? 'delta-up' : 'delta-down'">
               {{ $t('governance.powerChangeFromEpoch', { change: powerChange.text, epoch: powerChange.epoch }) }}
             </span>
-            <span class="t-caption">{{ $t('governance.powerHistoryUnavailable') }}</span>
           </div>
 
           <div v-if="links.length" class="drep-profile__card glass-panel">
-            <span class="t-label">{{ $t('governance.fromTheirProfile') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.fromTheirProfile') }}</span>
+              <InfoTooltip open-on-tap :label="$t('governance.fromTheirProfile')" :text="$t('governance.externalLinksNote')" />
+            </div>
             <a
               v-for="(link, index) in links"
               :key="index"
@@ -216,7 +225,6 @@
             >
               <v-icon size="x-small" class="mr-1">{{ link.icon }}</v-icon>{{ link.href }}
             </a>
-            <span class="t-caption">{{ $t('governance.externalLinksNote') }}</span>
           </div>
         </aside>
       </div>
@@ -242,6 +250,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
@@ -816,10 +825,6 @@ async function onDelegate(): Promise<void> {
 .drep-profile__more {
   display: flex;
   justify-content: center;
-}
-.drep-profile__note {
-  margin: 0;
-  color: var(--g-text-3);
 }
 .drep-profile__rail {
   display: flex;

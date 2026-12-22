@@ -1,7 +1,6 @@
 import { computed, ref } from 'vue';
+import { DRAWER_MOBILE_BREAKPOINT, drawerWidth } from '@/modules/navigation/drawerSize';
 
-/** The dashboard's navigation drawer; a resized panel never grows over it. */
-export const NAV_DRAWER_WIDTH = 270;
 export const PANEL_MIN_WIDTH = 520;
 /** Arrow-key step on the resize handle. */
 export const PANEL_KEY_STEP = 32;
@@ -10,7 +9,8 @@ const STORAGE_KEY = 'gero.tokenDetailPanel.width';
 
 /** The widest the panel may get: the content area beside the nav drawer, never below the minimum. */
 export function maxPanelWidth(viewportWidth: number): number {
-  return Math.max(PANEL_MIN_WIDTH, viewportWidth - NAV_DRAWER_WIDTH);
+  const reserved = viewportWidth < DRAWER_MOBILE_BREAKPOINT ? 0 : drawerWidth(viewportWidth);
+  return Math.max(PANEL_MIN_WIDTH, viewportWidth - reserved);
 }
 
 /** Keeps a dragged width between the minimum and the content area beside the nav drawer. */
@@ -102,7 +102,7 @@ export function useResizablePanel() {
   // min() keeps a width saved on a larger screen inside the content area of a smaller one.
   const panelStyle = computed(() => (width.value === null
     ? {}
-    : { width: `min(${Math.round(width.value)}px, calc(100vw - ${NAV_DRAWER_WIDTH}px))` }));
+    : { width: `min(${Math.round(width.value)}px, calc(100vw - var(--v-layout-left, 0px)))` }));
 
   return { width, resizing, panelStyle, startResize, moveResize, endResize, resetWidth, resizeByKey };
 }

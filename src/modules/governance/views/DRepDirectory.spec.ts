@@ -226,6 +226,15 @@ describe('DRep directory: voting power change', () => {
 });
 
 describe('DRepDirectory: the header is the sort control', () => {
+  it('keeps the live register count in the directory help', async () => {
+    wrapper = mountPage();
+    await settle();
+    const help = wrapper.get('.drep-directory__header').getComponent({ name: 'InfoTooltip' });
+    expect(help.props('openOnTap')).toBe(true);
+    expect(help.props('text')).toContain('governance.drepDirectorySubtitle:');
+    expect(help.props('text')).toContain('2');
+  });
+
   it('renders a real button for every sortable column and no sort chip row', async () => {
     wrapper = mountPage();
     await settle();
