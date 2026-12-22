@@ -20,6 +20,7 @@ import WalletStore from '@/stores/walletStore';
 import { InvalidAccountIndexError } from '@/shared/utils/walletAccount';
 import { SecretPurpose } from '@/shared/utils/crypto';
 import { sealTextSecret } from '@/shared/utils/secretWriters';
+import { sealableSeedText } from '@/shared/utils/seedSecret';
 import { deriveBitcoinAccountXpub, deriveBitcoinAddress, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
 import { Blockchain, Network, WalletType } from '@/models/types';
 
@@ -84,5 +85,40 @@ describe('WalletBg on an added Bitcoin account', () => {
     const bg = await bitcoinWallet(0);
 
     expect(await bg.signBitcoinDappMessage('hello', 'ecdsa', PASSWORD)).toBe(await signatureOf(bg, 0, 'hello'));
+  });
+});
+
+describe('WalletBg on a Bitcoin wallet with a BIP-39 passphrase', () => {
+  const SEED = { mnemonic: PHRASE, passphrase: 'TREZOR' };
+  const passphraseXpubAt = (accountIndex: number) => deriveBitcoinAccountXpub(SEED, Network.TESTNET, 'segwit', accountIndex);
+
+  async function passphraseWallet(accountIndex: number, publicKey = passphraseXpubAt(accountIndex)): Promise<WalletBg> {
+    walletSeq += 1;
+    const encryptedMnemonic = await sealTextSecret(sealableSeedText(PHRASE, 'TREZOR'), PASSWORD, SecretPurpose.Mnemonic);
+    return new WalletBg({
+      id: 960_000 + walletSeq, name: `bitcoin-passphrase-${walletSeq}`, chain: Blockchain.BITCOIN, network: Network.TESTNET,
+      type: WalletType.Normal, addressType: 'segwit', publicKey, accountIndex, encryptionMethod: 'password' as const, encryptedMnemonic,
+    });
+  }
+
+  const passphraseSignature = (accountIndex: number, message: string): string => {
+    const key = deriveBitcoinRootKey(SEED).derive(`m/84'/1'/${accountIndex}'/0/0`);
+    return signBip137(message, { privateKey: key.privateKey!, publicKey: key.publicKey! });
+  };
+
+  beforeEach(() => {
+    WalletStore.clearForWalletSwitch();
+  });
+
+  it('signs account #0 and an added account with the keys of the phrase and its passphrase', async () => {
+    expect(await (await passphraseWallet(0)).signBitcoinDappMessage('hello', 'ecdsa', PASSWORD)).toBe(passphraseSignature(0, 'hello'));
+    expect(await (await passphraseWallet(1)).signBitcoinDappMessage('hello', 'ecdsa', PASSWORD)).toBe(passphraseSignature(1, 'hello'));
+  });
+
+  it('refuses to sign account #0 when the record’s xpub is not the one the passphrase gives', async () => {
+    const bg = await passphraseWallet(0, xpubAt(0));
+
+    await expect(bg.signBitcoinDappMessage('hello', 'ecdsa', PASSWORD)).rejects.toThrow(InvalidAccountIndexError);
+    await expect(bg.signBitcoinTransaction('70736274ff', PASSWORD)).rejects.toThrow('does not belong to this account');
   });
 });

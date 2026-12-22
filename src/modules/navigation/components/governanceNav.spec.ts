@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { GOVERNANCE_ITEMS, GOVERNANCE_PREFIX, isGovernanceRoute } from './governanceNav';
+import { GOVERNANCE_ITEMS, GOVERNANCE_PREFIX, governanceTitleKey, isGovernanceRoute } from './governanceNav';
 
 /**
  * Every governance path the router declares, read as text. Importing router.ts
@@ -72,6 +72,27 @@ describe('governance nav section', () => {
     const titles = GOVERNANCE_ITEMS.map(item => item.titleKey);
     expect(new Set(links).size).toBe(links.length);
     expect(new Set(titles).size).toBe(titles.length);
+  });
+});
+
+describe('governanceTitleKey', () => {
+  const register = GOVERNANCE_ITEMS.find(item => item.link === '/governance/register')!;
+
+  it('reads "Become a DRep" until the wallet’s own DRep is registered, then "My DRep"', () => {
+    expect(governanceTitleKey(register, false)).toBe('navigation.becomeDRep');
+    expect(governanceTitleKey(register, true)).toBe('navigation.myDRep');
+  });
+
+  it('changes the label only: the row keeps its route and its voting gate', () => {
+    expect(register.link).toBe('/governance/register');
+    expect(register.flag).toBe('voting');
+  });
+
+  it('leaves every other row as it is, registered or not', () => {
+    for (const item of GOVERNANCE_ITEMS.filter(row => row !== register)) {
+      expect(governanceTitleKey(item, true), item.link).toBe(item.titleKey);
+      expect(item.registeredTitleKey, item.link).toBeUndefined();
+    }
   });
 });
 

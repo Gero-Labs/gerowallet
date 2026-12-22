@@ -149,6 +149,14 @@
       </v-form>
     </template>
 
+    <!-- Bitcoin only: an optional BIP-39 passphrase, under Advanced -->
+    <Bip39PassphraseField
+      v-if="offersPassphrase"
+      v-model="passphrase"
+      mode="create"
+      @update:valid="passphraseValid = $event"
+    />
+
     </div>
 
     <!-- Navigation buttons -->
@@ -172,7 +180,7 @@
 import { ref, reactive, computed, getCurrentInstance } from 'vue';
 import rules from '@/utils/rules';
 import assets from '@/utils/assets';
-import { Theme } from '@/models/types';
+import { Blockchain, Theme } from '@/models/types';
 import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -183,6 +191,7 @@ import { isSameWalletKey } from '@/db/walletIdentity';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import TermsAgreementLabel from './TermsAgreementLabel.vue';
+import Bip39PassphraseField from './Bip39PassphraseField.vue';
 import { trackWalletReady } from '@/services/usageCounters/trackWalletReady';
 
 interface Props {
@@ -229,7 +238,16 @@ const acknowledgments = reactive({
   termsAccepted: false,
 });
 
+// A BIP-39 passphrase is offered for Bitcoin only: Gero derives Cardano, Midnight and
+// Solana keys from the phrase alone, so the same words there would be another wallet.
+const offersPassphrase = computed(() => props.network?.blockchain === Blockchain.BITCOIN);
+const passphrase = ref('');
+const passphraseValid = ref(true);
+/** The passphrase this wallet is made with: empty for none, and always empty off Bitcoin. */
+const chosenPassphrase = (): string => (offersPassphrase.value ? passphrase.value : '');
+
 const canCreate = computed(() => {
+  if (!passphraseValid.value) return false;
   if (props.securityMethod === 'prf') {
     return prfFormValid.value;
   }
@@ -268,6 +286,8 @@ const walletCreationStep = async (): Promise<void> => {
     // PassKey is registered. gero-db is told the phrase is new, so it still asks
     // for a backup.
     const isMidnight = props.network.blockchain === 'Midnight';
+    const bip39Passphrase = chosenPassphrase();
+    const withPassphrase = bip39Passphrase ? { bip39Passphrase } : {};
     if (isMidnight || props.accountCount > 1) {
       const bip39 = await import('bip39');
       preGeneratedMnemonic = bip39.generateMnemonic(256);
@@ -283,7 +303,7 @@ const walletCreationStep = async (): Promise<void> => {
       accounts = await deriveAccountXpubsFromMnemonic(
         preGeneratedMnemonic!,
         Array.from({ length: props.accountCount }, (_, index) => index),
-        { chain: props.network.blockchain, network: props.network.network },
+        { chain: props.network.blockchain, network: props.network.network, passphrase: bip39Passphrase },
       );
     }
     // Midnight also generates its phrase here, even with a single account.
@@ -326,6 +346,7 @@ const walletCreationStep = async (): Promise<void> => {
             walletId: newWalletId, // CRITICAL: Must match ID used for PRF salt
             ...(midnightAddresses ? { midnightAddresses } : {}),
             ...newPhrase,
+            ...withPassphrase,
           };
 
           wallet = await GeroStore.createNewWallet(
@@ -371,7 +392,7 @@ const walletCreationStep = async (): Promise<void> => {
         props.network.blockchain,
         props.network.network,
         undefined,  // addressType - use default based on chain
-        { ...(midnightAddresses ? { midnightAddresses } : {}), ...newPhrase }
+        { ...(midnightAddresses ? { midnightAddresses } : {}), ...newPhrase, ...withPassphrase }
       );
     }
 

@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Detailed rules live in `.claude/rules/` and load when you read or edit a matching file. Read the one that
 covers your task before you plan it, even if no matching file is open yet: `state-storage`, `utxo-proofs`,
 `i18n`, `cip113`, `dapp-staked`, `nft-market`, `cip20`, `gerovault-signing`, `gerovault-proposals`,
-`multi-account`, `submit-api`, `midnight`, `tax-view`, `announcements`, `usage-counters`, `feature-flags`
-(read it before adding or reading a flag), `build-and-store`, `design-system`.
+`multi-account`, `submit-api`, `midnight`, `tax-view`, `agent-connector`, `announcements`, `usage-counters`,
+`feature-flags` (read it before adding or reading a flag), `build-and-store`, `design-system`.
 
 <!-- Maintainers: this file loads in every session, so keep it under 200 lines. Put a new rule in the
      .claude/rules/ file that covers its code, and add that code's paths to the file's `paths:` list. -->
@@ -83,7 +83,7 @@ npm run design:check      # Design and contrast gates
 ```
 
 While you work, run only the specs that cover your change (`npx vitest run <paths>`). Run the full unit suite
-once, before the PR, and don't re-run what already passed.
+once, before the PR, and don't re-run what already passed unless the code changed since.
 
 See [MAINTENANCE.md](MAINTENANCE.md) for diagnostic baselines and the
 [release runbook](spikes/vue3-migration/RELEASE-READINESS.md) for qualified

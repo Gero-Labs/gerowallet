@@ -93,6 +93,7 @@
               <span v-if="linkNote.label">{{ $t('paymentLink.label', { text: linkNote.label }) }}</span>
               <span v-if="linkNote.message">{{ $t('paymentLink.message', { text: linkNote.message }) }}</span>
               <span v-if="linkNote.lightningSkipped">{{ $t('paymentLink.lightningSkipped') }}</span>
+              <span v-if="payjoinEndpoint" data-test="payment-link-payjoin">{{ $t('paymentLink.payjoin') }}</span>
               <span v-if="linkNote.ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored }) }}</span>
             </span>
           </label>
@@ -216,6 +217,16 @@
                 <dd class="g-num">
                   {{ formatBtc(totalAmount) }} {{ ticker }}
                   <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
+                </dd>
+              </div>
+              <!-- Payjoin (BIP-78/77): the worker asks the receiver and sends the reviewed transaction if it cannot -->
+              <div v-if="payjoinEndpoint" class="btc-summary__row" data-test="payjoin-row">
+                <dt>{{ $t('send.payjoin.label') }}</dt>
+                <dd>
+                  {{ $t('send.payjoin.value') }}
+                  <span class="btc-summary__sub">{{ $t('send.payjoin.hint') }}</span>
+                  <span v-if="payjoinFeeUpSats > 0" class="btc-summary__sub g-num">{{ $t('send.payjoin.feeUp', { amount: `${formatBtc(payjoinFeeUpSats)} ${ticker}` }) }}</span>
+                  <span class="btc-summary__sub">{{ $t('send.payjoin.fallbackNote') }}</span>
                 </dd>
               </div>
             </dl>
@@ -359,6 +370,8 @@ import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import type { UR } from '@keystonehq/keystone-sdk';
 import rules from '@/utils/rules';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { canPayjoinWallet, payjoinInputVsize } from '@/chains/bitcoin/payjoin/payjoinEligibility';
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
@@ -421,6 +434,8 @@ const TYPED_LINK_PAUSE_MS = 800;
 // A typed name waits longer: every lookup tells the DNS resolver the name, so half-typed ones should not go out
 const TYPED_NAME_PAUSE_MS = 1500;
 let typedLinkTimer: ReturnType<typeof setTimeout> | undefined;
+// The Payjoin endpoint a payment link named (BIP-78 `pj=`), for the address that link filled.
+const payjoinOffer = ref<{ address: string; endpoint: string } | null>(null);
 // What a pasted or typed bitcoin: link filled in, shown under the address
 const linkNote = ref<{ name?: string; amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
 // The BIP-353 name being looked up, as shown (`₿alice@example.com`); '' when none
@@ -510,6 +525,23 @@ const canUseBluetooth = computed(() =>
 );
 const useBluetooth = ref(false);
 
+// Payjoin: offered by the link, read as valid, flag on, and a software wallet (payjoinEligibility.ts)
+const payjoinEndpoint = computed(() => {
+  const offer = payjoinOffer.value;
+  if (!offer || offer.address !== recipientAddress.value) return null;
+  // A silent payment's output is derived from the inputs, so a receiver cannot add its own
+  if (/^t?sp1/i.test(offer.address)) return null;
+  if (!featureFlagsStore.isBitcoinPayjoinEnabled() || !canPayjoinWallet(loggedWallet.value?.type)) return null;
+  return offer.endpoint;
+});
+
+/** About what the change gives up if the receiver adds one coin: one input of this wallet's type at the chosen rate. */
+const payjoinFeeUpSats = computed(() => {
+  const rate = feeRates.value?.[selectedFeePriority.value];
+  if (!rate) return 0;
+  return Math.ceil(rate * payjoinInputVsize(loggedWallet.value?.addressType));
+});
+
 // PRF wallet
 const isPrfWallet = computed(() =>
   loggedWallet.value?.encryptionMethod === 'prf' ||
@@ -534,6 +566,7 @@ const isStepValid = computed(() => {
 
 function onAddressInput() {
   linkNote.value = null;
+  payjoinOffer.value = null;
   // A link typed by hand is read once typing pauses, so the rest of it is not cut off.
   validateAddress({ typed: true });
 }
@@ -564,6 +597,7 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
   }
   const { payment } = read;
   recipientAddress.value = payment.address;
+  payjoinOffer.value = null;
   if (payment.amountBtc) {
     amountBtc.value = payment.amountBtc;
     validateAmount();
@@ -577,6 +611,13 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
     ignored: payment.ignored.join(', '),
   };
   validateAddress();
+  if (payment.payjoin) {
+    const { parsePayjoinEndpoint } = await import('@/chains/bitcoin/payjoin/payjoinEndpoint');
+    // Read here only to decide whether to offer it; the worker reads it again before use
+    if (recipientAddress.value === payment.address && parsePayjoinEndpoint(payment.payjoin).ok) {
+      payjoinOffer.value = { address: payment.address, endpoint: payment.payjoin };
+    }
+  }
 }
 
 /**
@@ -635,8 +676,19 @@ function validateAddress({ typed = false } = {}) {
     else void applyPaymentLink(text);
     return;
   }
+  const network = loggedWallet.value?.network || 'Mainnet';
+  const typedAddress = recipientAddress.value;
+  // A silent payment address (BIP-352): software wallets pay it, hardware wallets cannot
+  if (/^t?sp1/i.test(typedAddress.trim())) {
+    import('@/chains/bitcoin/silentPayments').then(({ isValidSilentPaymentAddress }) => {
+      if (typedAddress !== recipientAddress.value) return;
+      if (!isValidSilentPaymentAddress(typedAddress.trim(), network)) addressError.value = t('send.invalidAddress');
+      else if (isHardwareWallet.value) addressError.value = t('send.silentPaymentHardware');
+    });
+    return;
+  }
   import('@/chains/bitcoin/bitcoinKeyManager').then(({ validateBitcoinAddress }) => {
-    const isValid = validateBitcoinAddress(recipientAddress.value, loggedWallet.value?.network || 'Mainnet');
+    const isValid = validateBitcoinAddress(recipientAddress.value, network);
     if (!isValid) addressError.value = t('send.invalidAddress');
   });
 }
@@ -702,6 +754,7 @@ const bitcoinContacts = computed(() => {
 function selectContact(address: string) {
   contactsMenu.value = false;
   linkNote.value = null;
+  payjoinOffer.value = null;
   recipientAddress.value = address;
   validateAddress();
 }
@@ -710,6 +763,7 @@ async function pasteAddress() {
   try {
     const text = await navigator.clipboard.readText();
     linkNote.value = null;
+    payjoinOffer.value = null;
     recipientAddress.value = text.trim();
     validateAddress();
   } catch {
@@ -770,12 +824,14 @@ async function confirmSend() {
   if (!isStepValid.value || loading.value || !feeRates.value) return;
   if (isHardwareWallet.value) return sendWithHardware();
   loading.value = true;
-  txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
+  const payjoin = payjoinEndpoint.value;
+  txStatus.value = { type: 'info', message: t(payjoin ? 'send.payjoin.asking' : 'send.buildingTransaction') };
   try {
     const signingData: Record<string, unknown> = {
       recipientAddress: recipientAddress.value,
       amount: amountInSats.value,
       feeRate: feeRates.value[selectedFeePriority.value],
+      ...(payjoin ? { payjoin } : {}),
     };
 
     if (isPrfWallet.value && privateKeyBytes.value) {
@@ -792,7 +848,10 @@ async function confirmSend() {
     if (!response.data.success) throw new Error(response.data.error || t('send.transactionFailed'));
     trackFunnel({ type: 'first_send_done' });
     trackUsage({ type: 'feature_done', subject: 'send' });
-    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
+    const sentKey = response.data.payjoin === 'used' ? 'send.payjoin.sent'
+      : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
+        : 'send.transactionSent';
+    txStatus.value = { type: 'success', message: t(sentKey, { txId: response.data.txId }) };
     emit('success', response.data.txId);
     setTimeout(() => closeDialog(), 2000);
   } catch (error) {
@@ -931,6 +990,7 @@ function closeDialog() {
   currentStep.value = 1;
   recipientAddress.value = '';
   linkNote.value = null;
+  payjoinOffer.value = null;
   linkPending.value = false;
   nameResolving.value = '';
   clearTimeout(typedLinkTimer);

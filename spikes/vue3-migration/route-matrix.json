@@ -296,6 +296,27 @@
       ],
       "manual": "Mainnet only: stake and unstake once with the live widget."
     },
+    "options:/agentic-wallet": {
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/dashboard/agentAccess/AgentAccessSettingsRow.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/chrome/agentBridge/connector.integration.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/dashboard/agentAccess/AgentCheckout.spec.ts"
+        }
+      ],
+      "manual": "In an isolated Cardano Preprod profile, enable AI assistant access, pair an MCP client and check quotes, recorded usage and revocation. Verify a funded x402 purchase against the merchant receipt and the ledger. Turn access off after testing."
+    },
     "options:/proof-server": {
       "checks": [
         {

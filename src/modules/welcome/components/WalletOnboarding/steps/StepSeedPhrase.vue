@@ -33,6 +33,15 @@
         </v-col>
       </v-row>
     </div>
+
+    <!-- Bitcoin only: the wallet's BIP-39 passphrase, if it has one, under Advanced -->
+    <Bip39PassphraseField
+      v-if="offersPassphrase"
+      :model-value="passphrase"
+      mode="restore"
+      @update:model-value="onPassphraseInput"
+      @update:valid="passphraseValid = $event"
+    />
     </div>
 
     <!-- Navigation buttons -->
@@ -41,7 +50,7 @@
       <v-spacer />
       <GButton
         tier="primary"
-        :disabled="!valid"
+        :disabled="!valid || !passphraseValid"
         :loading="busy"
         @click="handleContinue()"
         class="step-next"
@@ -58,8 +67,10 @@ import * as bip39 from 'bip39';
 import MnemonicAutocomplete from '@/modules/welcome/components/MnemonicAutocomplete.vue';
 import { NetworkInfo } from '@/utils/networks';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { Blockchain } from '@/models/types';
+import Bip39PassphraseField from './Bip39PassphraseField.vue';
 
-defineProps<{
+const props = defineProps<{
   network: NetworkInfo;
   /** The onboarding is reading the phrase's accounts (several seconds on Midnight). */
   busy?: boolean;
@@ -67,9 +78,22 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'change', mnemonic: string[]): void;
+  /** Bitcoin only: the BIP-39 passphrase typed under Advanced, empty for none. */
+  (e: 'passphrase', passphrase: string): void;
   (e: 'next'): void;
   (e: 'back'): void;
 }>();
+
+// ─── BIP-39 passphrase (Bitcoin only) ─────────────────────────────────────────
+// Gero derives Cardano, Midnight and Solana keys from the phrase alone, so it is
+// offered for Bitcoin wallets only.
+const offersPassphrase = computed(() => props.network?.blockchain === Blockchain.BITCOIN);
+const passphrase = ref('');
+const passphraseValid = ref(true);
+const onPassphraseInput = (value: string): void => {
+  passphrase.value = value;
+  emit('passphrase', value);
+};
 
 // ─── Seed phrase state ────────────────────────────────────────────────────────
 const seedPhraseLength = ref<string>('24');
@@ -145,12 +169,16 @@ const pasteFromClipboard = async () => {
 };
 
 const onKeydown = (event: KeyboardEvent) => {
+  // A paste into the passphrase field is the passphrase, never the recovery phrase
+  if (event.target instanceof Element && event.target.closest('.bip39-passphrase')) return;
   if ((event.code === 'KeyV' && event.ctrlKey) || (event.code === 'KeyV' && event.metaKey)) {
     pasteFromClipboard();
   }
 };
 
 onMounted(() => {
+  // A step shown again starts with an empty field, so the onboarding drops any passphrase it held
+  emit('passphrase', '');
   document.addEventListener('keydown', onKeydown);
 });
 

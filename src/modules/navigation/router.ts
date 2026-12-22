@@ -54,6 +54,7 @@ const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator
 // `/realfi` path and name so existing links and the usage counters stay valid.
 const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
+const AgentWalletPage = lazyPage(() => import('@/modules/dashboard/agentAccess/AgentWalletPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
 const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
@@ -231,6 +232,12 @@ const routes: RouteRecordRaw[] = [
       layout: ContentLayout,
       requiresAuth: true,
     },
+  },
+  {
+    path: '/agentic-wallet',
+    name: 'agentWallet',
+    component: AgentWalletPage,
+    meta: { layout: ContentLayout, requiresAuth: true },
   },
   {
     path: '/proof-server',
@@ -718,6 +725,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // Proof server settings only apply to Midnight wallets (shielded-proving
       // config). Direct-URL visits from a non-Midnight wallet redirect home.
       proofServer: (c) => c === Blockchain.MIDNIGHT,
+      // Management stays available on Cardano. Only the worker can offer a new pairing.
+      agentWallet: (c) => c === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
       midnightSwap: (c, n) => c === Blockchain.MIDNIGHT && isMidnightSwapNetwork(n),
       // GeroVault: a Cardano wallet AND the live flag, read here too so a cold refresh
