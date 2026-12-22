@@ -61,6 +61,11 @@ export interface AntiFeeSnipingContext {
   now: number;
   /** A number in [0, 1), as `Math.random` returns (tests fix it). */
   random?: () => number;
+  /**
+   * False keeps the locktime: a Payjoin proposal must give every input one sequence
+   * (payjoinChecks.ts), so one input's relative lock would refuse it. Default true.
+   */
+  relativeLock?: boolean;
 }
 
 /**
@@ -233,7 +238,7 @@ export function buildPsbt(
         height: utxoBlockHeight(utxo),
       })),
       options.antiFeeSniping.now,
-      options.sequence === undefined && sequence === 0xfffffffd,
+      options.antiFeeSniping.relativeLock !== false && options.sequence === undefined && sequence === 0xfffffffd,
       options.antiFeeSniping.random,
     )
     : null;

@@ -169,6 +169,18 @@ describe('Taproot (BIP86) wallets', () => {
     expectKeyPathSpends(signed.hex, psbt.data.inputs.map((input) => ({ script: input.witnessUtxo!.script, value: 15_000 })));
   });
 
+  it('gives a Payjoin send the locktime and one sequence, so its proposal is not refused as mixed', () => {
+    const xpub = deriveBitcoinAccountXpub(PHRASE, 'Testnet', 'taproot');
+    const coin = (index: number) => ({ txHash: '33'.repeat(32), index, address: deriveBitcoinAddress(xpub, 'Testnet', 'taproot', 0, index), value: 15_000n, confirmed: true, derivationChain: 0, derivationIndex: index, raw: { status: { confirmed: true, block_height: 129_990 } } });
+    const unsigned = buildSimpleSendPsbt([coin(0), coin(1)], deriveBitcoinAddress(xpub, 'Testnet', 'taproot', 0, 9), 20_000n,
+      deriveBitcoinAddress(xpub, 'Testnet', 'taproot', 1, 0), 2, 'Testnet', { xpub, path: "m/86'/1'/0'" },
+      { tip: { height: 130_000, time: 1_000 }, now: 2_000, random: () => 0.7, relativeLock: false });
+    const psbt = bitcoin.Psbt.fromHex(unsigned.raw.hex);
+
+    expect(psbt.locktime).toBe(129_999);
+    expect(psbt.txInputs.map((input) => input.sequence)).toEqual([0xfffffffd, 0xfffffffd]);
+  });
+
   it('keeps a locktime for a Taproot coin whose height is unknown', () => {
     const xpub = deriveBitcoinAccountXpub(PHRASE, 'Testnet', 'taproot');
     const utxo = { txHash: '44'.repeat(32), index: 0, address: deriveBitcoinAddress(xpub, 'Testnet', 'taproot', 0, 2), value: 50_000n, confirmed: true, derivationChain: 0, derivationIndex: 2 };

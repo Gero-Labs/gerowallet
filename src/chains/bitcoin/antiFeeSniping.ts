@@ -85,8 +85,9 @@ export interface AntiFeeSnipingFields {
  * (which use nSequence) and still discourage fee sniping. The lock is the input's depth less
  * one block, the margin {@link antiFeeSnipingLocktime} keeps, never below 1, and one time in ten
  * up to 99 blocks less. Any input that is not Taproot, not confirmed at a known height, or deeper
- * than nSequence counts (65_535 blocks), or a send without RBF, takes the locktime, as BIP-326
- * says. No current tip sets neither. `random` returns a number in [0, 1), as `Math.random` does.
+ * than nSequence counts (65_535 blocks) takes the locktime, as BIP-326 says, and so does a send
+ * that may not use a relative lock (`relativeAllowed` false: no RBF, or a Payjoin). No current tip sets
+ * neither. `random` returns a number in [0, 1), as `Math.random` does.
  *
  * A coin's height comes from the sync server, as the tip does. A wrong one can only make the
  * lock too long, which the network refuses at broadcast (non-BIP68-final): nothing is sent.
@@ -95,7 +96,7 @@ export function antiFeeSniping(
   tip: TipForLocktime | null | undefined,
   inputs: readonly SnipingInput[],
   now: number,
-  rbf: boolean,
+  relativeAllowed: boolean,
   random: () => number = Math.random,
 ): AntiFeeSnipingFields {
   const height = currentTipHeight(tip, now);
@@ -106,7 +107,7 @@ export function antiFeeSniping(
     const depth = height - at + 1;
     return depth <= MAX_RELATIVE_BLOCKS ? depth : null;
   });
-  if (!rbf || depths.length === 0 || depths.some((depth) => depth === null) || random() < 0.5) {
+  if (!relativeAllowed || depths.length === 0 || depths.some((depth) => depth === null) || random() < 0.5) {
     return { locktime: antiFeeSnipingLocktime(tip, now, random) };
   }
   const input = Math.min(depths.length - 1, Math.floor(random() * depths.length));

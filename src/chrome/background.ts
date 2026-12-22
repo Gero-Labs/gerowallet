@@ -4518,6 +4518,7 @@ async function buildBitcoinSendPsbt(
   walletBg: WalletBg,
   data: { recipientAddress?: unknown; amount?: unknown; feeRate?: unknown },
   silentPayment: SilentPaymentRecipient | null = null,
+  payjoin = false,
 ) {
   const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
   const { amount, feeRate } = data ?? {};
@@ -4552,8 +4553,9 @@ async function buildBitcoinSendPsbt(
       masterFingerprint: walletBg.xfp,
     },
     // Anti-fee-sniping from the chain tip while it is current: a locktime as Bitcoin Core
-    // sets, or for Taproot coins sometimes one input's relative lock (BIP-326)
-    { tip: bitcoinTipForLocktime(), now: Date.now() },
+    // sets, or for Taproot coins sometimes one input's relative lock (BIP-326), never for a
+    // Payjoin, whose inputs must all have one sequence
+    { tip: bitcoinTipForLocktime(), now: Date.now(), relativeLock: !payjoin },
   );
 }
 
@@ -4688,7 +4690,8 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // Steps 1-2: build the PSBT from the store's UTxOs (a silent payment address is paid
     // through a placeholder output the signer fills in from the inputs' keys)
     const silentPayment = silentPaymentRecipientOf(walletBg, request.data?.recipientAddress);
-    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data, silentPayment);
+    const payjoinEndpoint = silentPayment ? null : payjoinEndpointOf(walletBg, request.data?.payjoin);
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data, silentPayment, payjoinEndpoint !== null);
 
     // Step 3: Sign PSBT
     const signedTx = await walletBg.signBitcoinTransaction(
@@ -4701,7 +4704,6 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // Payjoin (BIP-78/77) when the payment link named an endpoint: the Original above is
     // what is sent whenever the receiver's proposal cannot be used.
     // Never for a silent payment: its output is derived from the inputs, and a receiver adds some.
-    const payjoinEndpoint = silentPayment ? null : payjoinEndpointOf(walletBg, request.data?.payjoin);
     if (payjoinEndpoint) {
       const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
       const network = getBitcoinNetwork(walletBg.network);
