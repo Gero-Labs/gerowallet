@@ -20,7 +20,7 @@
           <RecommendedBothNudge class="mb-4" @submitted="followStakeChange" />
           <RecommendedPoolNudge joint class="mb-4" @submitted="followStakeChange" />
         </template>
-        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel staking-pools-card">
+        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel table-frost staking-pools-card">
           <!-- PRO (the detailed pool table) pinned to the card's top-right corner, level
                with the title, whatever else the title row holds. -->
           <v-switch

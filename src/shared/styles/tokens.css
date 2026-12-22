@@ -147,6 +147,7 @@
   --g-glass-solid: rgba(18, 21, 28, 0.98);
   --g-glass-popover-fill: rgba(18, 21, 28, 0.97);
   --g-glass-fill: rgba(20, 23, 30, 0.44);
+  --g-table-frost: rgba(0, 0, 0, 0.4);
   --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%);
   --g-glass-liquid-fill: rgba(12, 15, 21, 0.42);
   --g-glass-highlight: rgba(255, 255, 255, 0.24);
@@ -491,6 +492,7 @@
   --g-glass-solid: rgba(255, 255, 255, 0.98);
   --g-glass-popover-fill: rgba(255, 255, 255, 0.97);
   --g-glass-fill: rgba(255, 255, 255, 0.55);
+  --g-table-frost: rgba(255, 255, 255, 0.6);
   --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
   --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
   --g-glass-highlight: rgba(255, 255, 255, 0.9);

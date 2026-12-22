@@ -1,5 +1,5 @@
 <template>
-  <v-card variant="outlined" class="no-gutters fill-height liquid-glass" :loading="loadingTxs">
+  <v-card variant="outlined" class="no-gutters fill-height liquid-glass table-frost" :loading="loadingTxs">
     <v-card-title class="token-allocation-title" ref="headerRef">
       {{ $t('assets.tokenHoldings') }}
       <!-- Top-level search box -->
