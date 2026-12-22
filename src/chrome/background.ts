@@ -6556,6 +6556,26 @@ app.addToOptions(MessageTypes.BITCOIN_SP_ENABLE, async (request, sendResponse) =
   }
 });
 
+// Turning receiving off: forgets the scan key and re-subscribes without it, so gero-sync stops
+// scanning. Works with the release flag off too. Coins already found stay watched and spendable.
+app.addToOptions(MessageTypes.BITCOIN_SP_DISABLE, async (request, sendResponse) => {
+  try {
+    const walletBg = walletManager.getWallet();
+    // OX Agent: [javascript-authorization-security] only the logged Bitcoin wallet's own record
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    await walletBg.disableBitcoinSilentPayments();
+    await walletManager.refreshSilentPayments(walletBg, true);
+    sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    // Asking again is safe: a key already deleted stays deleted, and the re-subscribe runs again
+    debugLog('Silent payments: turning off failed', getErrorMessage(error));
+    sendResponse({ id: request.id, data: { success: false, error: 'DISABLE_FAILED' }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
 // ====== WalletConnect v2 ======
 
 /**

@@ -31,15 +31,47 @@
       <p class="t-caption labels-note">{{ $t('settings.labels.privacy') }}</p>
       <p v-if="failed" class="t-caption labels-error" role="alert" data-test="btc-labels-failed">{{ $t('settings.labels.failed') }}</p>
       <GButton tier="primary" block data-test="btc-labels-save" @click="save()">{{ $t('settings.labels.save') }}</GButton>
+
+      <div class="labels-import">
+        <h3 class="t-heading">{{ $t('settings.labels.import.title') }}</h3>
+        <p class="t-caption labels-note">{{ $t('settings.labels.import.hint') }}</p>
+        <p v-if="importError" class="t-caption labels-error" role="alert" data-test="btc-labels-import-error">{{ $t(importError, { max: MAX_IMPORTED_CONTACTS }) }}</p>
+        <p v-if="addedCount > 0" class="t-caption labels-note" role="status" data-test="btc-labels-import-done">{{ $t('settings.labels.import.done', { n: addedCount }, addedCount) }}</p>
+
+        <template v-if="found">
+          <p v-if="found.contacts.length === 0" class="t-body-sm" data-test="btc-labels-import-none">{{ $t('settings.labels.import.none') }}</p>
+          <template v-else>
+            <p class="t-caption labels-note">{{ $t('settings.labels.import.check') }}</p>
+            <ul class="labels-list" tabindex="0" :aria-label="$t('settings.labels.import.title')" data-test="btc-labels-import-list">
+              <li v-for="contact in found.contacts" :key="contact.address">
+                <span class="t-body-sm">{{ contact.name }}</span>
+                <span class="t-caption g-mono labels-address">{{ contact.address }}</span>
+              </li>
+            </ul>
+          </template>
+          <p v-if="found.alreadySaved > 0" class="t-caption labels-note">{{ $t('settings.labels.import.alreadySaved', { n: found.alreadySaved }, found.alreadySaved) }}</p>
+          <p v-if="found.skipped > 0" class="t-caption labels-note">{{ $t('settings.labels.import.skipped', { n: found.skipped }, found.skipped) }}</p>
+          <GButton v-if="found.contacts.length > 0" tier="primary" block :loading="adding" data-test="btc-labels-import-add" @click="addContacts()">
+            {{ $t('settings.labels.import.add', { n: found.contacts.length }, found.contacts.length) }}
+          </GButton>
+        </template>
+
+        <GButton tier="secondary" block :disabled="adding" data-test="btc-labels-import-pick" @click="fileInput?.click()">{{ $t('settings.labels.import.pick') }}</GButton>
+        <input ref="fileInput" type="file" accept=".jsonl,.json,.txt" class="g-sr-only" tabindex="-1" aria-hidden="true" data-test="btc-labels-import-file" @change="onFile($event)">
+      </div>
     </v-card-text>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
-import { labelExport, labelRecords, type LabelExportInput } from '@/chains/bitcoin/bip329';
+import {
+  labelExport, labelRecords, MAX_IMPORTED_CONTACTS, MAX_LABEL_FILE_BYTES, readLabelFile, type LabelExportInput, type LabelImportResult,
+} from '@/chains/bitcoin/bip329';
+import { deriveBitcoinAddressSetFromXpubs } from '@/chains/bitcoin/bitcoinKeyManager';
+import { addMissingContacts } from '@/db/wallet-db';
 import { abbreviatedDescriptor, descriptorKey, type DescriptorAccount } from '@/chains/bitcoin/bitcoinDescriptor';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
 
@@ -47,9 +79,17 @@ defineOptions({ name: 'BitcoinLabelsRow' });
 
 /** The logged Bitcoin account, as the page's wallet record holds it, and its contacts. */
 const props = defineProps<{
-  wallet: { name?: string; publicKey?: string; network?: string; addressType?: string; accountIndex?: number; xfp?: string; chain?: string; type?: string } | null;
+  wallet: { id?: number; name?: string; publicKey?: string; network?: string; addressType?: string; accountIndex?: number; xfp?: string; chain?: string; type?: string } | null;
   contacts: Record<string, { name?: string; address?: string }> | null | undefined;
 }>();
+
+const emit = defineEmits<{
+  /** Contacts now in the wallet's database, for the page's own list. */
+  (e: 'added', walletId: number, contacts: { name: string; address: string }[]): void;
+}>();
+
+/** How many receive and change addresses are known as the account's own when a file is read. */
+const OWN_ADDRESS_DEPTH = 100;
 
 const open = ref(false);
 const failed = ref(false);
@@ -90,7 +130,81 @@ const contactCount = computed(() => {
   }
 });
 
+const fileInput = ref<HTMLInputElement | null>(null);
+const found = ref<Extract<LabelImportResult, { ok: true }> | null>(null);
+const importError = ref('');
+const adding = ref(false);
+const addedCount = ref(0);
+/** Moves on when the dialog opens again or another wallet logs in: a read still under way is dropped. */
+let importRun = 0;
+
+function resetImport() {
+  importRun++;
+  found.value = null;
+  importError.value = '';
+  addedCount.value = 0;
+}
+
+watch(() => props.wallet?.id, () => {
+  resetImport();
+  open.value = false;
+});
+
+/** Reads the chosen file on the device and shows what it would add; nothing is saved yet. */
+async function onFile(event: Event) {
+  const field = event.target as HTMLInputElement;
+  const file = field.files?.[0];
+  if (!file) return;
+  resetImport();
+  const run = importRun;
+  const target = account.value;
+  if (!target) return;
+  try {
+    if (file.size > MAX_LABEL_FILE_BYTES) {
+      importError.value = 'settings.labels.import.error.tooLarge';
+      return;
+    }
+    const text = await file.text();
+    if (run !== importRun) return;
+    const type = (target.addressType ?? 'segwit') as 'legacy' | 'segwit' | 'taproot';
+    const { derivationMap } = deriveBitcoinAddressSetFromXpubs({ [type]: target.xpub }, target.network, OWN_ADDRESS_DEPTH);
+    const result = readLabelFile({
+      text,
+      network: target.network,
+      saved: new Set(Object.keys(props.contacts ?? {})),
+      isOwn: address => Object.hasOwn(derivationMap, address),
+    });
+    if ('error' in result) importError.value = `settings.labels.import.error.${result.error}`;
+    else found.value = result;
+  } catch {
+    if (run === importRun) importError.value = 'settings.labels.import.error.unreadable';
+  } finally {
+    // The same file can be chosen again
+    field.value = '';
+  }
+}
+
+async function addContacts() {
+  const walletId = props.wallet?.id;
+  if (!found.value || adding.value || typeof walletId !== 'number') return;
+  adding.value = true;
+  importError.value = '';
+  const run = importRun;
+  try {
+    const added = await addMissingContacts(walletId, found.value.contacts.map(({ name, address }) => ({ name, address })));
+    emit('added', walletId, added);
+    if (run !== importRun) return;
+    found.value = null;
+    addedCount.value = added.length;
+  } catch {
+    if (run === importRun) importError.value = 'settings.labels.import.error.save';
+  } finally {
+    adding.value = false;
+  }
+}
+
 function openDialog() {
+  resetImport();
   failed.value = false;
   open.value = true;
 }
@@ -130,6 +244,34 @@ function save() {
 .labels-note {
   color: var(--g-text-2);
   margin: 0;
+}
+
+.labels-import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-3);
+  border-top: 1px solid var(--g-hairline-1);
+}
+
+.labels-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-direction: column;
+    padding: var(--g-s-2) 0;
+    border-bottom: 1px solid var(--g-hairline-1);
+  }
+}
+
+.labels-address {
+  color: var(--g-text-2);
+  overflow-wrap: anywhere;
 }
 
 .labels-error {

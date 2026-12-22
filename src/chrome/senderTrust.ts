@@ -32,6 +32,7 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   // Silent payment receiving: the address and turning it on (the scan key never leaves the worker).
   'BITCOIN_SP_STATUS',
   'BITCOIN_SP_ENABLE',
+  'BITCOIN_SP_DISABLE',
   'CIP45_BEGIN_SESSION',
   'CIP45_END_SESSION',
   'CIP45_VALIDATE_SESSION',

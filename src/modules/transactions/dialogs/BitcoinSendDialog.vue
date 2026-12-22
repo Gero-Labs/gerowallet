@@ -363,6 +363,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
+import snackbar from '@/plugins/snackbar';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -413,7 +414,6 @@ const ticker = computed(() =>
 );
 
 const STATUS_ICONS = {
-  success: 'mdi-check-circle-outline',
   error: 'mdi-alert-circle-outline',
   info: 'mdi-information-outline',
 } as const;
@@ -440,7 +440,7 @@ const feeTiers = computed(() => [
 
 // Transaction state
 const loading = ref(false);
-const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+const txStatus = ref<{ type: 'error' | 'info'; message: string }>({ type: 'info', message: '' });
 /** The send itself is in flight (`loading` also covers the PassKey step). */
 const sending = ref(false);
 /** How the last send ended, until the dialog closes. */
@@ -612,7 +612,7 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
   const { BIP21_REFUSAL_KEYS, parseBip21 } = reader;
   if (recipientAddress.value !== text) return; // typed on since
   linkPending.value = false;
-  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
+  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet', { silentPayments: !isHardwareWallet.value });
   if (!read.ok) {
     addressError.value = t(BIP21_REFUSAL_KEYS[read.refusal]);
     return;
@@ -877,10 +877,9 @@ async function confirmSend() {
     const sentKey = response.data.payjoin === 'used' ? 'send.payjoin.sent'
       : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
         : 'send.transactionSent';
-    txStatus.value = { type: 'success', message: t(sentKey, { txId: response.data.txId }) };
     sendOutcome.value = 'success';
-    emit('success', response.data.txId);
-    setTimeout(() => closeDialog(), 2000);
+    txStatus.value = { type: 'info', message: '' };
+    finishSent(t(sentKey, { txId: response.data.txId }), response.data.txId, SENT_CHECK_MS);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
@@ -971,6 +970,18 @@ async function sendWithHardware() {
   }
 }
 
+/** How long the slide control shows its check before the dialog closes. */
+const SENT_CHECK_MS = 900;
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Sent: the snackbar says so, where it can still be read once the dialog has closed. */
+function finishSent(message: string, txId: string, closeAfterMs = 0) {
+  emit('success', txId);
+  snackbar.fireSuccess(message);
+  if (closeAfterMs > 0) closeTimer = setTimeout(() => closeDialog(), closeAfterMs);
+  else closeDialog();
+}
+
 async function submitSigned(signedPsbtHex: string) {
   try {
     // The device may only add signatures; the worker checks the same again.
@@ -985,10 +996,8 @@ async function submitSigned(signedPsbtHex: string) {
     trackFunnel({ type: 'first_send_done' });
     trackUsage({ type: 'feature_done', subject: 'send' });
     trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
-    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
-    emit('success', response.data.txId);
     loading.value = false;
-    setTimeout(() => closeDialog(), 2000);
+    finishSent(t('send.transactionSent', { txId: response.data.txId }), response.data.txId);
   } catch (error) {
     failSend(error);
   }
@@ -1015,6 +1024,8 @@ function onKeystoneClose() {
 }
 
 function closeDialog() {
+  // Closed by hand first: the timer must not close the next send
+  clearTimeout(closeTimer);
   emit('update:modelValue', false);
   currentStep.value = 1;
   recipientAddress.value = '';
