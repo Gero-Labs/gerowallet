@@ -97,6 +97,7 @@ import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialog
 import { useTranslation } from '@/shared/composables/useTranslation';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import type { SearchAction } from '@/shared/utils/walletSearchIndex';
+import { markUsageSource } from '@/services/usageCounters/usageSource';
 
 const { t } = useTranslation();
 const { isOpen, query, results, searching, close } = useGlobalSearch();
@@ -166,6 +167,7 @@ function selectCurrent() {
 
 function navigateTo(result: SearchResult) {
   close();
+  markUsageSource('search');
 
   const router = vmProxy?.$router;
   if (!router) return;

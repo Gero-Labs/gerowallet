@@ -4,6 +4,7 @@ import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
 import { Blockchain } from '@/models/types';
 import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
+import { installUsageSource } from '@/services/usageCounters/usageSource';
 
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
@@ -42,5 +43,8 @@ router.beforeEach((to, _from, next) => {
   }
   next();
 });
+
+// Anonymous usage counters: how each side panel screen was reached.
+installUsageSource(router);
 
 export default router;

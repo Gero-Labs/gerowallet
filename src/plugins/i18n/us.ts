@@ -6473,7 +6473,7 @@ export default {
   'settings.walletListBalances': 'Balances in the Wallet List',
   'settings.walletListBalancesHelper': 'Show what each wallet is worth in the wallet list, tokens included, even before you unlock it. Cardano mainnet wallets only',
   'settings.usageCounters': 'Share anonymous usage counts',
-  'settings.usageCountersHelper': 'Counts which screens and features are used, as daily totals. Never your wallets, addresses, amounts or anything that identifies you.',
+  'settings.usageCountersHelper': 'Counts which screens and features are used, and on which kind of browser and system, as daily totals. Never your wallets, addresses, amounts or anything that identifies you.',
   'settings.supportChatButton': 'Support Chat Button',
   'settings.supportChatButtonHelper': 'Show the floating support button on your dashboard',
   'settings.uploadPicture': 'Upload Picture',

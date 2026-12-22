@@ -2,16 +2,17 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { debugLog } from '@/utils/debug';
 import { usagePageContext } from './usagePageContext';
-import { browserPrivacySignal } from './usageSwitch';
+import { pageMayNotCount } from './usageSwitch';
 import type { PageOpenedReport } from './usageWorker';
 
 /**
- * What a page tells the worker about itself: the closed-list context and the browser's Do Not Track /
- * Global Privacy Control, which the worker cannot read itself. No version (the worker reads its own).
+ * What a page tells the worker about itself: the closed-list context, and under `privacySignal` whether the
+ * page may be counted at all (Do Not Track, Global Privacy Control, a browser driven by a test tool), which
+ * the worker cannot read itself. No version (the worker reads its own).
  */
 export function pageReport(): PageOpenedReport {
-  const { surface, chain, network, locale } = usagePageContext();
-  return { surface, chain, network, locale, privacySignal: browserPrivacySignal() };
+  const { surface, chain, network, locale, browser, os } = usagePageContext();
+  return { surface, chain, network, locale, browser, os, privacySignal: pageMayNotCount() };
 }
 
 /**
