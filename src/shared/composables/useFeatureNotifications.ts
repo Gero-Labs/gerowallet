@@ -43,6 +43,9 @@ export const NEXT_RELEASE = 'next';
  */
 export const LAST_RELEASE = '2.8.2';
 
+/** Settings > Security > Back up wallets. */
+export const BACKUP_WALLETS_FEATURE = 'settings.security.backupWallets';
+
 // Define all trackable features
 const FEATURE_DEFINITIONS: FeatureDefinition[] = [
   // Settings > Security > Lock Settings
@@ -131,6 +134,14 @@ const FEATURE_DEFINITIONS: FeatureDefinition[] = [
     version: '2.8.2',
     path: ['settings', 'security', 'ownershipProof'],
     isEnabled: () => OWNERSHIP_ENABLED && isOwnershipWallet(walletStore.loggedWallet)
+  },
+  // Settings > Security > Back up wallets (wallet backup files, 2.8.3). The row is shown to a
+  // logged-in wallet only, so the marker is too.
+  {
+    id: BACKUP_WALLETS_FEATURE,
+    version: '2.8.3',
+    path: ['settings', 'security', 'backupWallets'],
+    isEnabled: () => !!walletStore.loggedWallet
   },
   // Add more features here as needed
 ];

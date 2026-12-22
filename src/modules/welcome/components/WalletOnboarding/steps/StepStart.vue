@@ -1,6 +1,25 @@
 <template>
   <div class="step-start">
     <div class="step-scroll">
+    <!-- Imports add every wallet in the file on the network recorded with it, whatever is chosen
+         below, so they sit apart from the chain and method choice as one compact row. -->
+    <div v-if="!walletStore.isLocked" class="import-row mb-3">
+      <span class="t-label">{{ $t('walletImport.importRow') }}</span>
+      <div class="import-row__actions">
+        <GButton tier="tertiary" compact class="gero-archive" @click="openArchive(false)">
+          <v-icon start size="18" aria-hidden="true">mdi-file-lock-outline</v-icon>{{ $t('walletImport.fromGero') }}
+        </GButton>
+        <!-- Import from other wallets ships behind isEternlImportEnabled (off until the flag service says true). -->
+        <GButton v-if="eternlImportVisible" tier="tertiary" compact class="other-wallets" @click="openSources">
+          <v-icon start size="18" aria-hidden="true">mdi-swap-horizontal</v-icon>{{ $t('walletImport.fromOther') }}
+        </GButton>
+      </div>
+    </div>
+    <p v-if="interrupted" class="t-body-sm mb-3" role="status">{{ $t('walletImport.interrupted') }}</p>
+    <ImportSourceDialog v-if="showSources && !walletStore.isLocked" @close="showSources = false" @choose="openArchive(true)" />
+    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked"
+      :eternl="archiveFromEternl" @close="closeArchive"
+      @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
     <NetworkSelector :network="localNetwork" :dev-mode="devMode" @change="onNetworkChange" />
 
@@ -12,6 +31,7 @@
       <button
         type="button"
         class="method-card glass-tier"
+        v-if="!importOnly"
         :class="{ 'method-card--active': selectedMethod === 'create' }"
         @click="selectedMethod = 'create'"
       >
@@ -70,7 +90,7 @@
     </div>
 
     <!-- Dev builds only: watch a user-supplied address (read-only, no keys) -->
-    <div v-if="watchVisible" class="watch-dev">
+    <div v-if="watchVisible && !importOnly" class="watch-dev">
       <div class="t-label mb-2">{{ $t('welcome.watchDevTitle') }}</div>
       <div class="watch-dev__row">
         <v-text-field
@@ -84,7 +104,7 @@
         <GButton
           tier="secondary"
           :loading="watchLoading"
-          :disabled="!watchAddress.trim()"
+          :disabled="!watchSubmittable"
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
@@ -94,6 +114,7 @@
 
     <!-- Navigation (footer — outside the scroll region above) -->
     <div class="onboarding-actions d-flex">
+      <GButton v-if="importOnly" tier="secondary" class="cancel-import" @click="$emit('exit-import')">{{ $t('common.cancel') }}</GButton>
       <v-spacer />
       <GButton tier="primary" :disabled="!selectedMethod" @click="onContinue()" class="step-next">{{ $t('common.continue') }}</GButton>
     </div>
@@ -101,7 +122,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, getCurrentInstance } from 'vue';
+import { ref, computed, watch, getCurrentInstance, defineAsyncComponent } from 'vue';
+import { walletStore } from '@/stores/walletStore';
 import assets from '@/utils/assets';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { Blockchain, Theme, WalletType } from '@/models/types';
@@ -112,6 +134,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
+import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 
 type Method = 'create' | 'restore' | 'pair' | 'google' | 'googleRestore';
 // The funnel step each method starts; pairing counts once a device is picked (StepDevice).
@@ -119,8 +142,45 @@ const METHOD_STEP: Partial<Record<Method, 'create_started' | 'restore_started' |
   create: 'create_started', restore: 'restore_started', google: 'google_chosen', googleRestore: 'google_chosen',
 };
 
-const props = defineProps<{ network: NetworkInfo; devMode?: boolean }>();
+const WalletRestoreDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/WalletRestoreDialog.vue'));
+const ImportSourceDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/ImportSourceDialog.vue'));
+const showArchive = ref(false);
+const showSources = ref(false);
+const archiveFromEternl = ref(false);
+const eternlImportVisible = computed(() => featureFlagsStore.isEternlImportEnabled());
+watch(eternlImportVisible, visible => {
+  if (!visible) showSources.value = false;
+});
+function openSources() {
+  if (walletStore.isLocked || !eternlImportVisible.value) return;
+  showSources.value = true;
+}
+/** Opens the import of a Gero backup, or (`eternl`) of an Eternl backup chosen under "From another wallet". */
+function openArchive(eternl: boolean) {
+  if (walletStore.isLocked || (eternl && !eternlImportVisible.value)) return;
+  sessionStorage.removeItem(interruptionKey);
+  interrupted.value = false;
+  showSources.value = false;
+  archiveFromEternl.value = eternl;
+  showArchive.value = true;
+}
+function closeArchive() {
+  showArchive.value = false;
+}
+// Retain only the notice across a lock redirect, never a file or wallet identifier.
+const interruptionKey = 'gero.archiveInterrupted';
+const interrupted = ref(sessionStorage.getItem(interruptionKey) === '1');
+watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
+  if (showArchive.value) {
+    interrupted.value = true;
+    sessionStorage.setItem(interruptionKey, '1');
+  }
+  showArchive.value = false;
+  showSources.value = false;
+}, { flush: 'sync' });
+const props = defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean }>();
 const emit = defineEmits<{
+  (e: 'exit-import'): void;
   (e: 'change', n: NetworkInfo): void;
   (e: 'select', method: Method): void;
 }>();
@@ -186,7 +246,7 @@ const onContinue = (): void => {
 // user sees given their address. `import.meta.env.DEV` is baked at build
 // time, so the whole block is compiled out of production builds; the runtime
 // devMode toggle additionally hides it behind the "Developer networks"
-// switch. Cardano-family chains only (Shelley address model).
+// switch. Cardano-family chains and Solana (where the address is the public key).
 const vmProxy = getCurrentInstance()?.proxy;
 const router = vmProxy?.$router;
 const watchAddress = ref('');
@@ -199,9 +259,19 @@ const watchVisible = computed(
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
+// Watch stays disabled until the text could be watched: on Solana, a valid address.
+const watchSubmittable = computed(() => {
+  const address = watchAddress.value.trim();
+  if (!address) return false;
+  return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
+});
+
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!address) return;
+  if (!watchSubmittable.value) return;
+  const chain = localNetwork.value?.blockchain;
+  // A Solana record's publicKey is its base58 address (walletBg reads baseAddress from it).
+  const isSolana = chain === Blockchain.SOLANA;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record
@@ -210,9 +280,9 @@ const onWatchSubmit = async (): Promise<void> => {
       name: `Watch ${address.slice(0, 14)}…`,
       type: WalletType.Watch,
       watchAddress: address,
-      publicKey: '',
+      publicKey: isSolana ? address : '',
       theme: Theme.GERO,
-      chain: localNetwork.value?.blockchain,
+      chain,
       network: localNetwork.value?.network,
       icon: networks.resolveIconColor(localNetwork.value?.blockchain || '', localNetwork.value?.network || ''),
     });
@@ -256,6 +326,17 @@ const onWatchSubmit = async (): Promise<void> => {
   border-top: 1px solid var(--g-hairline-1);
 }
 
+.import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-1) var(--g-s-3);
+}
+.import-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+}
 .method-list {
   display: flex;
   flex-direction: column;
@@ -321,6 +402,7 @@ const onWatchSubmit = async (): Promise<void> => {
   line-height: 1.25;
 }
 
+/* "Beta" beside a card's title: quiet, and its own element so no translation is joined. */
 .method-card__desc {
   margin-top: 2px;
   line-height: 1.35;

@@ -273,7 +273,8 @@ import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { debugLog } from '@/utils/debug';
 import { hasNewFeaturesInPath } from '@/shared/composables/useFeatureNotifications';
-import { GOVERNANCE_ITEMS } from '@/modules/navigation/components/governanceNav';
+import { GOVERNANCE_ITEMS, governanceTitleKey } from '@/modules/navigation/components/governanceNav';
+import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { prefetchPage } from '@/modules/navigation/lazyPage';
 import { accountGroup, canAddAccounts, conflictingWalletNames, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
@@ -395,6 +396,8 @@ const navLogo = computed(() => {
  * governance and its mirror on the Governance parent row.
  */
 const governanceAlertCount = computed(() => governanceAlertsStore.alertCount());
+/** This wallet's own DRep, for the label of the registration row. */
+const ownDRep = useOwnDRep();
 
 /**
  * The Governance section's gate. Textually identical to the router's own
@@ -444,11 +447,10 @@ const items = computed((): NavigationItemUnion[] => {
     { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network) },
     { title: t('navigation.midnightProofServer'), icon: 'mdi-server-security', link: '/proof-server', enabled: isMidnight.value },
     { title: t('navigation.staking'), icon: assts.coinsStacked, link: '/staking', enabled: isStakingEnabled },
-    // RealFi Earn — a yield product, so it sits beside Staking in Financial Hub.
-    // Mirrors the router's `realfi` guard exactly (network support AND the master
-    // flag). Keep the two in step: an item visible here that the guard redirects
-    // away from is worse than no item at all.
-    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: networks.resolveRealFiSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isRealFiEnabled() },
+    // Earn (RealFi, FluidTokens lending) — yield products, so it sits beside Staking.
+    // Mirrors the router's `realfi` guard exactly (`earnAvailable`). Keep the two in
+    // step: an item visible here that the guard redirects away from is worse than none.
+    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network) },
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
     // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
     // A row's `new: true` is a NEW chip that never expires on its own: it goes on the rows
@@ -472,12 +474,6 @@ const items = computed((): NavigationItemUnion[] => {
       loading: loadingFFs.value
     },
     {
-      title: t('navigation.staking'),
-      icon: assts.coinsStacked,
-      link: '/babylon',
-      enabled: networks.resolveBabylonSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
       title: t('navigation.ordinals'),
       icon: 'mdi-image-multiple-outline',
       link: '/ordinals',
@@ -490,16 +486,16 @@ const items = computed((): NavigationItemUnion[] => {
       enabled: networks.resolveThorchainSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
     },
     {
-      title: t('navigation.mempool'),
-      icon: 'mdi-database-clock',
-      link: '/mempool',
-      enabled: networks.resolveMempoolSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
       title: t('navigation.lightning'),
       icon: 'mdi-lightning-bolt',
       link: '/lightning',
       enabled: networks.resolveLightningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
+    },
+    {
+      title: t('navigation.bitcoinMessage'),
+      icon: 'mdi-draw-pen',
+      link: '/sign-message',
+      enabled: loggedWallet.value?.chain === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
     },
     // ── Governance ───────────────────────────────────────────────────────
     // A section of its own rather than one expandable row. `governanceEnabled`
@@ -513,7 +509,9 @@ const items = computed((): NavigationItemUnion[] => {
     ...GOVERNANCE_ITEMS.filter(
       item => item.flag !== 'voting' || featureFlagsStore.isGovernanceVotingEnabled(),
     ).map(item => ({
-      title: t(item.titleKey),
+      // "My DRep" for a registered wallet. Read from the wallet's own history and what the
+      // governance pages last learned: this row never asks the directory itself.
+      title: t(governanceTitleKey(item, ownDRep.registeredHint.value === true)),
       icon: item.icon,
       link: item.link,
       enabled: governanceEnabled.value,
@@ -774,6 +772,7 @@ onMounted(() => {
 // Cleanup on unmount
 import { onUnmounted } from 'vue'
 import featureFlagsStore from '@/stores/featureFlagsStore';
+import { earnAvailable } from '@/modules/earn/earnAvailability';
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('security-settings-updated', handleSecuritySettingsUpdate)

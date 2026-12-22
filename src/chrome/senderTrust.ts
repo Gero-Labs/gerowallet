@@ -19,6 +19,11 @@ import { VAULT_PROPOSAL_MESSAGES } from './vaultProposalMessages';
  * senderTrust.spec.ts and services/cip45/authorization.spec.ts).
  */
 export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
+  // Bitcoin hardware Send: builds and broadcasts the wallet's own payment.
+  'BITCOIN_PREPARE_SEND',
+  'BITCOIN_SUBMIT_SEND',
+  // Signs a message with one of the wallet's own Bitcoin addresses (Sign and verify screen).
+  'BITCOIN_SIGN_MESSAGE',
   'CIP45_BEGIN_SESSION',
   'CIP45_END_SESSION',
   'CIP45_VALIDATE_SESSION',
@@ -84,6 +89,8 @@ export const EXTENSION_PAGE_ONLY_METHODS = new Set<string>([
   'CIP113_PREPARE_TRANSFER',
   // Builds the one legacy-marketplace cancel the wallet will sign (NFT rescue).
   'LEGACY_LISTING_PREPARE_CANCEL',
+  // Builds the one Gero Drops claim the wallet will sign, and registers it for that signature.
+  'DROPS_PREPARE_CLAIM',
   // Build the one Gero market transaction (list, reprice, cancel, buy, migrate) the wallet will
   // sign, and grant the one signing allowance for it.
   'NFT_MARKET_PREPARE_LIST',

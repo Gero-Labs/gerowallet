@@ -28,6 +28,7 @@ vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess
 
 import { deserializePsbt } from '@ledgerhq/hw-app-btc/lib/signPsbt/parsePsbt';
 import type { SignPsbtBufferOptions } from '@ledgerhq/hw-app-btc/lib/signPsbt/types';
+import { HDKey } from '@scure/bip32';
 import ledger from './ledger';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
 import { signPsbtWithMnemonic } from '@/chains/bitcoin/bitcoinSigner';
@@ -37,6 +38,19 @@ const { Buffer: NodeBuffer } = createRequire(import.meta.url)('node:buffer') as 
 // Fixed test vector — never used to hold funds.
 const PHRASE = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 const xpub = deriveBitcoinAccountXpub(PHRASE, 'Testnet', 'segwit');
+
+/** The same key in other version bytes, as a device app encodes it. */
+function withVersion(extended: string, version: number): string {
+  const key = HDKey.fromExtendedKey(extended);
+  return new HDKey({
+    versions: { private: 0, public: version },
+    depth: key.depth,
+    index: key.index,
+    parentFingerprint: key.parentFingerprint,
+    chainCode: key.chainCode!,
+    publicKey: key.publicKey!,
+  }).publicExtendedKey;
+}
 const account = { xpub, network: 'Testnet', addressType: 'segwit', accountIndex: 0 };
 
 const script = (chain: number, index: number) => bitcoin.payments.p2wpkh({
@@ -89,8 +103,10 @@ describe('ledger.signBitcoinTransaction', () => {
   });
 });
 
-// Issue 1327: a testnet account is asked for at coin type 1', in the wallet's xpub form
-// (a tpub would be refused by every derivation), and verified at the same path.
+// Issue 1327: a testnet account is asked for at coin type 1' and stored in the wallet's xpub
+// form (a tpub would be refused by every derivation), and verified at the same path. The
+// Bitcoin Test app exports only a tpub, and hw-app-btc refuses a key in another version than
+// the one asked for, so testnet asks for a tpub and converts it.
 describe('ledger Bitcoin pairing and verification', () => {
   beforeEach(() => {
     vi.spyOn(ledger, 'connectViaUSB').mockResolvedValue({ deviceModel: { productName: 'Nano X' } } as never);
@@ -98,10 +114,16 @@ describe('ledger Bitcoin pairing and verification', () => {
     device.getWalletPublicKey.mockReset().mockResolvedValue({ bitcoinAddress: 'tb1q-shown' });
   });
 
-  it.each([['Mainnet', "m/84'/0'/0'"], ['Testnet', "m/84'/1'/0'"]])('asks for the %s account at %s, as an xpub', async (network, path) => {
-    await ledger.initBitcoinLedger(false, 'segwit', 0, network);
+  it.each([
+    ['Mainnet', "m/84'/0'/0'", 0x0488b21e],
+    ['Testnet', "m/84'/1'/0'", 0x043587cf],
+  ])('asks for the %s account at %s in the app\'s own version, and stores an xpub', async (network, path, version) => {
+    device.getWalletXpub.mockResolvedValue(withVersion(xpub, version));
 
-    expect(device.getWalletXpub).toHaveBeenCalledWith({ path, xpubVersion: 0x0488b21e });
+    const result = await ledger.initBitcoinLedger(false, 'segwit', 0, network);
+
+    expect(device.getWalletXpub).toHaveBeenCalledWith({ path, xpubVersion: version });
+    expect(result.xpub).toBe(xpub);
   });
 
   it('verifies a testnet address at the path the wallet derives it at', async () => {

@@ -306,6 +306,25 @@ describe('TxFlowDiagram', () => {
     }
   });
 
+  it('pins a box from the keyboard with Enter or Space', async () => {
+    const wrapper = await mountDiagram();
+    try {
+      const mine = () => wrapper.findAll('.tx-flow__box').find((box) => box.classes().includes('tx-flow__box--own'))!;
+      const head = () => mine().get('.tx-flow__head');
+      expect(head().attributes()).toEqual(expect.objectContaining({ role: 'button', tabindex: '0', 'aria-pressed': 'false' }));
+
+      await head().trigger('keydown', { key: 'Enter' });
+      expect(mine().classes()).toContain('tx-flow__box--pinned');
+      expect(head().attributes('aria-pressed')).toBe('true');
+
+      await head().trigger('keydown', { key: ' ' });
+      expect(mine().classes()).not.toContain('tx-flow__box--pinned');
+      expect(head().attributes('aria-pressed')).toBe('false');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('keeps a gutter for the ribbons in a narrow side panel', async () => {
     // 260px: two boxes at the wide minimum (120px) would leave 20px, under the 12px bar plus its bands.
     canvasWidth = 260;

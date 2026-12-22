@@ -105,6 +105,8 @@
               <v-icon size="small" aria-hidden="true">mdi-file-document-outline</v-icon>
               <span class="keyless-vault__row-text">
                 <span class="t-body-sm">{{ p.memo ? displayLabel(p.memo) : $t('gerovault.keyless.page.untitled') }}</span>
+                <!-- What the request asks the owners to send, ADA and tokens, read from its own bundle (GV-156). -->
+                <span v-if="ownSummaries.get(p.proposalId)" class="t-caption g-num" data-test="keyless-own-leaves">{{ leavesText(ownSummaries.get(p.proposalId)!) }}</span>
                 <span class="t-caption gvc-muted">{{ $t('gerovault.keyless.page.signatures', { count: p.signed.length, threshold: ready.context.threshold }) }}</span>
               </span>
               <span class="gvc-chip t-caption" :class="ownState(p) === 'sent' ? 'gvc-chip--ok' : ownState(p) === 'collecting' ? 'gvc-chip--wait' : ''">{{ $t(OWN_STATE_KEY[ownState(p)]) }}</span>
@@ -182,7 +184,10 @@ import { depositBlockMessage } from '@/modules/gerovault/detail/useDepositGuard'
 import { useVaultSpendCap } from '@/modules/gerovault/release/vaultSpendCap';
 import { reviewBundle } from '@/modules/gerovault/spend/review';
 import { useProposalClient, type ProposalListing, type ProposalView, type SealedRequestView } from '@/modules/gerovault/proposals/proposalClient';
-import { proposalErrorText } from '@/modules/gerovault/proposals/proposalModel';
+import { proposalErrorText, rowSummary, summarySlot, type RowSummary } from '@/modules/gerovault/proposals/proposalModel';
+import { parseUnsignedBundle } from '@/modules/gerovault/spend/bundle';
+import { adaText } from '@/modules/gerovault/spend/display';
+import { bundleExpirySlot } from '@/services/vaultProposals/proposalChecks';
 import { useKeylessVault } from '@/modules/gerovault/keyless/useKeylessVault';
 import KeylessNewRequest from '@/modules/gerovault/keyless/KeylessNewRequest.vue';
 
@@ -260,6 +265,35 @@ function ownState(p: ProposalView): OwnState {
 }
 /** Only the requests this device made: the worker's limit counts this device's own. */
 const ownRequests = computed(() => (listing.value?.proposals ?? []).filter(p => p.proposedHere));
+
+/** What each of this device's requests asks for (GV-156), read from its bundle as the owners' inbox reads it. */
+const ownSummaries = shallowRef<ReadonlyMap<string, RowSummary>>(new Map());
+const SUMMARY_READS = 2 * MAX_OPEN_PER_PROPOSER;
+const summaryReads = new Set<string>();
+const leavesText = (summary: RowSummary): string => {
+  const ada = t('gerovault.spend.ada', { amount: adaText(summary.leaves.lovelace) });
+  return summary.leaves.tokens.length > 0 ? t('gerovault.proposals.row.withTokens', { amount: ada, count: summary.leaves.tokens.length }) : ada;
+};
+async function readOwnSummaries(mine: number): Promise<void> {
+  const r = ready.value;
+  if (!r) return;
+  // A read still running for a request is not started again by the next refresh.
+  const wanted = ownRequests.value.filter(p => !p.archived && !ownSummaries.value.has(p.proposalId) && !summaryReads.has(p.proposalId)).slice(0, SUMMARY_READS);
+  for (const p of wanted) summaryReads.add(p.proposalId);
+  for (const p of wanted) {
+    try {
+      const detail = await client.get(r.walletId, r.record.vaultId, p.proposalId);
+      if (mine !== generation || !detail.bundleText) continue;
+      const bundle = parseUnsignedBundle(detail.bundleText);
+      const summary = rowSummary(await reviewBundle(bundle, r.context, { currentSlot: summarySlot(bundleExpirySlot(bundle), null), knownVaults: [] }));
+      if (summary && mine === generation) ownSummaries.value = new Map(ownSummaries.value).set(p.proposalId, summary);
+    } catch {
+      // A request whose bundle cannot be read here keeps its row without the amount line.
+    } finally {
+      summaryReads.delete(p.proposalId);
+    }
+  }
+}
 const openCount = computed(() => {
   const l = listing.value;
   if (!l) return 0;
@@ -319,6 +353,7 @@ async function refreshRequests(): Promise<void> {
     if (mine !== generation) return;
     listing.value = answer;
     problem.value = null;
+    if (r.record.role === 'proposer') void readOwnSummaries(mine);
   } catch (error) {
     if (mine !== generation) return;
     problem.value = proposalErrorText(error, t);
@@ -363,6 +398,7 @@ async function cancelRequest(proposalId: string): Promise<void> {
 watch(() => (ready.value ? `${ready.value.walletId}|${ready.value.record.vaultId}` : null), key => {
   generation += 1;
   listing.value = null;
+  ownSummaries.value = new Map();
   problem.value = null;
   requestOpen.value = false;
   active.value = 'overview';

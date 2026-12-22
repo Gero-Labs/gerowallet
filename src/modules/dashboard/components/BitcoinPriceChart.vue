@@ -12,19 +12,24 @@
     chart-min-height="160px"
   >
     <template #stats>
-      <dl v-if="ticker" class="btc-stats">
+      <!-- Always laid out, the values shimmering until the ticker arrives (a dash once it has not
+           come in time): rendering the row only then made the card grow under the user's eyes. -->
+      <dl class="btc-stats" :aria-busy="waiting">
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourHigh') }}</dt>
-          <dd class="g-num">{{ formatUsd(ticker.high24h) }}</dd>
+          <dd v-if="ticker" class="g-num">{{ formatUsd(ticker.high24h) }}</dd>
+          <dd v-else :class="['btc-stats__pending', { 'g-skeleton': waiting }]" :aria-hidden="waiting">{{ waiting ? '\u00a0' : '—' }}</dd>
         </div>
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourLow') }}</dt>
-          <dd class="g-num">{{ formatUsd(ticker.low24h) }}</dd>
+          <dd v-if="ticker" class="g-num">{{ formatUsd(ticker.low24h) }}</dd>
+          <dd v-else :class="['btc-stats__pending', { 'g-skeleton': waiting }]" :aria-hidden="waiting">{{ waiting ? '\u00a0' : '—' }}</dd>
         </div>
         <div class="btc-stats__item">
           <dt class="t-label">{{ $t('bitcoin.twentyFourHourVolume') }}</dt>
           <!-- Kraken reports 24h volume in BTC, not dollars -->
-          <dd class="g-num">{{ formatCompact(ticker.volume24h) }} BTC</dd>
+          <dd v-if="ticker" class="g-num">{{ formatCompact(ticker.volume24h) }} BTC</dd>
+          <dd v-else :class="['btc-stats__pending', { 'g-skeleton': waiting }]" :aria-hidden="waiting">{{ waiting ? '\u00a0' : '—' }}</dd>
         </div>
       </dl>
     </template>
@@ -37,9 +42,11 @@ import krakenApi from '@/api/kraken-api';
 import { priceStore } from '@/stores/priceStore';
 import { formatCompact, formatUsd } from '@/shared/utils/format';
 import PriceHeroCard from '@/modules/portfolio/components/PriceHeroCard.vue';
+import { useBtcPriceWait } from './btcPriceWait';
 import type { PricePointsLoader, PriceRangeKey } from '@/modules/portfolio/components/priceHero';
 
 const ticker = computed(() => priceStore.btcUsd);
+const { waiting } = useBtcPriceWait();
 
 // Kraken OHLC: candle interval in minutes, and how many of the latest candles cover the range
 const CANDLES: Record<PriceRangeKey, { interval: number; count: number }> = {
@@ -110,5 +117,10 @@ onUnmounted(() => {
   margin: 0;
   color: var(--g-text-1);
   font-size: 13px;
+}
+
+.btc-stats__pending {
+  min-width: 80px;
+  color: var(--g-text-3);
 }
 </style>

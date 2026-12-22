@@ -8,6 +8,7 @@
  */
 
 import * as bitcoin from 'bitcoinjs-lib';
+import { assertFeeRateWithinLimits, assertFeeWithinLimits, spendableUtxos } from './bitcoinSendGuards';
 import { HDKey } from '@scure/bip32';
 import type { IUnifiedUtxo, IOutput, IBuildTxParams, IUnsignedTx } from '@/chains/common/interfaces';
 import { selectCoins, CoinSelectionStrategy, calculateTxSize } from './bitcoinCoinSelection';
@@ -171,13 +172,13 @@ export function buildPsbt(
     throw new Error('No outputs provided for transaction building');
   }
 
-  if (options.feeRate <= 0) {
-    throw new Error('Fee rate must be positive');
-  }
+  // OX Agent: [javascript-authorization-security] Refuses a fee rate outside the wallet's signing limits
+  assertFeeRateWithinLimits(options.feeRate);
 
-  // Perform coin selection
+  // Perform coin selection over the UTxOs a send may spend (small coins that may
+  // hold inscriptions or runes stay out on mainnet: bitcoinSendGuards.ts).
   const selection = selectCoins(
-    params.utxos,
+    spendableUtxos(params.utxos, network),
     params.outputs,
     options.feeRate,
     options.changeAddress,
@@ -193,6 +194,10 @@ export function buildPsbt(
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
   const locktime = options.locktime || 0;
+  // A locktime binds only while an input is not final: refuse one it would not bind
+  if (locktime > 0 && sequence === 0xffffffff) {
+    throw new Error('A locktime needs inputs that are not final');
+  }
 
   // Create PSBT
   const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });
@@ -200,7 +205,7 @@ export function buildPsbt(
   // Set transaction version (2 = supports BIP68 relative timelocks)
   psbt.setVersion(2);
 
-  // Set locktime if specified
+  // Set locktime if specified (inputs are not final, checked above, so it binds)
   if (locktime > 0) {
     psbt.setLocktime(locktime);
   }
@@ -244,6 +249,7 @@ export function buildPsbt(
       `Transaction balance mismatch: inputs=${inputTotal}, outputs+change+fee=${calculatedTotal}`
     );
   }
+  assertFeeWithinLimits(selection.fee);
 
   // Get PSBT hex for storage/transmission
   const psbtHex = psbt.toHex();
@@ -280,6 +286,7 @@ export function buildPsbt(
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
+ * @param locktime The transaction's locktime (anti-fee-sniping: antiFeeSniping.ts), 0 for none
  * @returns Unsigned transaction with PSBT
  */
 export function buildSimpleSendPsbt(
@@ -289,7 +296,8 @@ export function buildSimpleSendPsbt(
   changeAddress: string,
   feeRate: number,
   network: string,
-  account?: PsbtAccount
+  account?: PsbtAccount,
+  locktime = 0,
 ): BitcoinUnsignedTx {
   const outputs: IOutput[] = [
     {
@@ -310,6 +318,7 @@ export function buildSimpleSendPsbt(
     changeAddress,
     rbfEnabled: true, // Enable RBF by default
     account,
+    locktime,
   };
 
   return buildPsbt(params, network, options);
@@ -331,9 +340,10 @@ export function buildSendAllPsbt(
   network: string
 ): BitcoinUnsignedTx {
   const bitcoinNetwork = getBitcoinNetwork(network);
+  assertFeeRateWithinLimits(feeRate);
 
-  // Use all confirmed UTXOs
-  const confirmedUtxos = utxos.filter((utxo) => utxo.confirmed);
+  // Use all confirmed UTXOs a send may spend (bitcoinSendGuards.ts)
+  const confirmedUtxos = spendableUtxos(utxos.filter((utxo) => utxo.confirmed), network);
 
   if (confirmedUtxos.length === 0) {
     throw new Error('No confirmed UTXOs available');
@@ -368,6 +378,7 @@ export function buildSendAllPsbt(
   if (sendAmount <= BigInt(0)) {
     throw new Error('Insufficient funds to cover fee');
   }
+  assertFeeWithinLimits(fee);
 
   // Build PSBT with exact amount
   const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });

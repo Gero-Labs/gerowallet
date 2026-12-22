@@ -21,9 +21,24 @@
         </li>
       </ul>
 
+      <!-- Ledger / Trezor: the device signs (its line is in the list above); a Nano X can do it over Bluetooth -->
+      <template v-if="device">
+        <div v-if="canUseBluetooth" class="gm-connect__transport">
+          <ToggleSwitch
+            :text-left="t('wallet.usb')"
+            icon-left="mdi-usb"
+            :text-right="t('wallet.bluetooth')"
+            icon-right="mdi-bluetooth"
+            :model-value="useBluetooth"
+            :disabled="submitting"
+            @update:model-value="useBluetooth = $event"
+          />
+        </div>
+      </template>
+
       <!-- Password wallet -->
       <PassKeyPasswordField
-        v-if="!isPrfWallet"
+        v-else-if="!isPrfWallet"
         :model-value="password"
         dense
         outlined
@@ -43,8 +58,12 @@
 
       <div class="gm-connect__nav">
         <GButton tier="secondary" :disabled="submitting" @click="close()">{{ $t('common.cancel') }}</GButton>
+        <GButton v-if="device" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithDevice()">
+          <v-icon size="small" start>mdi-link-variant</v-icon>
+          {{ $t('common.connect') }}
+        </GButton>
         <!-- PassKey wallet: the PassKey both unlocks and confirms -->
-        <GButton v-if="isPrfWallet" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithPassKey()">
+        <GButton v-else-if="isPrfWallet" tier="primary" :loading="submitting" :disabled="submitting" @click="connectWithPassKey()">
           <v-icon size="small" start>mdi-fingerprint</v-icon>
           {{ $t('common.connect') }}
         </GButton>
@@ -58,14 +77,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
+import { WalletType } from '@/models/types';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import assts from '@/utils/assets';
 import { goMiningErrorMessage, type GoMiningCredentials } from '../useGoMiningAccount';
+import { isGoMiningDevice } from '../goMiningSession';
+import { goMiningDeviceName } from '../goMiningHardware';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -90,11 +113,27 @@ const isPrfWallet = computed(() => {
   return wallet?.encryptionMethod === 'prf' || (!!wallet?.prfEncryptedPrivateKey && !!wallet?.webAuthnCredentialId);
 });
 
+/** 'Ledger' or 'Trezor' when the device signs the link, null for a software wallet. */
+const device = computed(() => {
+  const type = walletStore.loggedWallet?.type;
+  return isGoMiningDevice(type) ? goMiningDeviceName(type) : null;
+});
+
+// `btSupported` says the Ledger CAN use Bluetooth (a Nano X), not that it is
+// connected that way, so USB stays the default and the user picks.
+const canUseBluetooth = computed(() =>
+  walletStore.loggedWallet?.type === WalletType.Ledger && !!walletStore.loggedWallet?.btSupported
+);
+const useBluetooth = ref(false);
+watch(() => props.modelValue, (open) => { if (open) useBluetooth.value = false; });
+
 const points = computed(() => [
   { key: 'account', icon: 'mdi-account-plus-outline', text: t('gomining.connectPointAccount') },
   { key: 'privacy', icon: 'mdi-shield-account-outline', text: t('gomining.connectPointPrivacy') },
   { key: 'payout', icon: 'mdi-bitcoin', text: t('gomining.connectPointPayout', { address: shortAddress(props.address) }) },
-  { key: 'signature', icon: 'mdi-draw-pen', text: t('gomining.connectPointSignature') },
+  device.value
+    ? { key: 'signature', icon: 'mdi-usb-flash-drive', text: t('gomining.connectPointDevice', { device: device.value }) }
+    : { key: 'signature', icon: 'mdi-draw-pen', text: t('gomining.connectPointSignature') },
 ]);
 
 function shortAddress(addr: string): string {
@@ -121,6 +160,10 @@ async function run(credentials: GoMiningCredentials) {
 function submit() {
   if (!password.value) return;
   void run({ password: password.value });
+}
+
+function connectWithDevice() {
+  void run({ device: { bluetooth: canUseBluetooth.value && useBluetooth.value } });
 }
 
 /**
@@ -189,6 +232,15 @@ function close() {
   flex: 0 0 auto;
   margin-top: 2px;
   color: var(--g-accent);
+}
+
+/* The USB / Bluetooth choice, framed so it reads as a control and not a list line. */
+.gm-connect__transport {
+  display: flex;
+  justify-content: center;
+  padding: var(--g-s-2) var(--g-s-3);
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-control);
 }
 
 .gm-notice {

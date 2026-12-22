@@ -54,8 +54,8 @@ describe('describeSource', () => {
 });
 
 describe('the pinned build environment', () => {
-  const ciCd = readFileSync(new URL('../.github/workflows/ci-cd.yml', import.meta.url), 'utf8');
-  const store = readFileSync(new URL('../.github/workflows/chrome-web-store.yml', import.meta.url), 'utf8');
+  const ciCd = readFileSync(new URL('../.github/workflows/ci-cd.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const store = readFileSync(new URL('../.github/workflows/chrome-web-store.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
   it('is an image pinned by digest, on the Node the release builds with', () => {
     expect(BUILD_IMAGE).toMatch(/^node:(\d+\.\d+\.\d+)-bookworm-slim@sha256:[0-9a-f]{64}$/);

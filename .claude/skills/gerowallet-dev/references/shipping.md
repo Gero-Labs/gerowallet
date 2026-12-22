@@ -117,9 +117,9 @@ provider, beta, or production-verification gates.
 
 ## Dependencies
 
-`.github/dependabot.yml` suppresses all majors and documents hard pins. Two that bite:
+`.github/dependabot.yml` suppresses all majors and documents hard pins. Two pins that bite:
 
-- `bitcoinjs-lib` is frozen at exactly `6.1.7` by `@babylonlabs-io/btc-staking-ts`'s single-version peer. Bumping it breaks `npm ci` and re-locking does not fix it.
+- `bitcoinjs-lib` is pinned at `6.1.10` in both `dependencies` and `overrides` (Merkle advisory); move the two together.
 - `@midnightntwrk/ledger-v9` must move together with all four sibling `wallet-sdk-*` packages, or npm quietly nests a second `wasm-bindgen` copy.
 
 To resync a drifted lockfile: `npm install --package-lock-only`, then validate with a **real** `npm ci` - a lockfile-only operation does not prove a clean installation. Do not force or bypass peer resolution.

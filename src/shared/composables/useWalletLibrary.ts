@@ -153,6 +153,11 @@ export function useWalletLibrary(available: Ref<Wallet[]>, repository = walletLi
     return enqueue(snapshot => ({ ...snapshot, wallets: favoriteWallet(snapshot.wallets, id, favorite) }),
       () => repository.setFavorite(id, favorite));
   };
+  const markSeen = (id: number) => {
+    if (!allWallets.value.some(item => item.id === id && item.newlyAdded)) return Promise.resolve(true);
+    return enqueue(snapshot => ({ ...snapshot, wallets: snapshot.wallets.map(wallet => wallet.id === id ? { ...wallet, newlyAdded: undefined } : wallet) }),
+      () => repository.markSeen(id));
+  };
   const moveWallet = (id: number, categoryId: string | null | undefined, beforeId: number | null = null, favorite?: boolean) =>
     enqueue(snapshot => ({ preferences: { ...snapshot.preferences,
       uncategorizedCollapsed: categoryId === null ? false : snapshot.preferences.uncategorizedCollapsed,
@@ -166,5 +171,5 @@ export function useWalletLibrary(available: Ref<Wallet[]>, repository = walletLi
     finally { saving.value = false; }
   };
   return { preferences, query, favoritesOnly, sort, ready, saving, pendingCount, error, indexing, wallets, filtered, filtering,
-    reorderable, groups, favoriteCount, run, toggleFavorite, moveWallet, accountsFor };
+    reorderable, groups, favoriteCount, run, toggleFavorite, markSeen, moveWallet, accountsFor };
 }

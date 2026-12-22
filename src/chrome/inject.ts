@@ -157,7 +157,7 @@ function _btcEmit(event: string, data: any) {
 
 // ====== Tomo Connect Provider (window.gero_btc) ======
 // Detected by GeroBTCWallet class in @tomo-inc/tomo-wallet-provider.
-// This makes Gero visible in Babylon staking dashboard and all Tomo-powered dApps.
+// This makes Gero visible in Tomo-powered Bitcoin dApps.
 // Interface: TomoBitcoinInjected from @tomo-inc/tomo-wallet-provider
 if (BITCOIN_DAPP_ENABLED) {
   window.gero_btc = {

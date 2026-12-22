@@ -279,13 +279,12 @@ export class StoreMessagingService {
   }
 
   /**
-   * Subscribe to store updates (browser context)
-   */
-  /**
    * `onRefs` is for the store that owns the bulk fields: it is handed the fields a snapshot names
    * instead of sending (STORE_REFS) and reads them from its own cache. One per store.
+   * `refresh` asks the worker for a new snapshot even if the page is already subscribed.
+   * Use it only to reconcile a lost response. A disconnected port resubscribes on reconnect.
    */
-  public subscribe(storeName: string, callback: StoreSubscriber, options: { onRefs?: StoreRefsHandler } = {}): () => void {
+  public subscribe(storeName: string, callback: StoreSubscriber, options: { onRefs?: StoreRefsHandler; refresh?: boolean } = {}): () => void {
     const { onRefs } = options;
     if (onRefs) this.refsHandlers.set(storeName, onRefs);
     // Add to local subscribers
@@ -294,7 +293,7 @@ export class StoreMessagingService {
     }
     this.subscribers.get(storeName)!.add(callback);
 
-    // Once per store and port. Each STORE_SUBSCRIBE makes the worker send its whole startup
+    // By default, once per store and port. Each STORE_SUBSCRIBE makes the worker send its whole startup
     // snapshot again, so a second subscriber in the same page (card.ts used to add one to
     // walletStore) cost every page a second full copy of the store. A later subscriber hears
     // the updates from here on; the current state is in the store it mirrors.
@@ -302,7 +301,7 @@ export class StoreMessagingService {
     // Track subscribed stores for reconnection
     this.subscribedStores.add(storeName);
 
-    if (!alreadySubscribed) {
+    if (!alreadySubscribed || options.refresh) {
       // Notify background that we're interested in this store (non-blocking)
       const subscribeTimeoutId = setTimeout(() => {
         this.reconnectTimeouts.delete(subscribeTimeoutId);

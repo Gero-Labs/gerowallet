@@ -557,6 +557,32 @@ export function drepRegistrationMatches(exp: DRepRegistrationExpectation) {
   };
 }
 
+export interface DRepUpdateExpectation {
+  credential: Cardano.Credential;
+  /** The anchor the update must carry: both halves, exactly. */
+  anchor: { url: string; dataHash: string };
+}
+
+/**
+ * Accepts exactly one profile update of the wallet's own DRep credential, carrying exactly the
+ * requested anchor. An update with no anchor removes the published profile, and a registration in its
+ * place would take a deposit, so neither is ever "close enough".
+ */
+export function drepUpdateMatches(exp: DRepUpdateExpectation) {
+  return (certificates: readonly Cardano.Certificate[]): boolean => {
+    if (certificates.length !== 1) return false;
+    const c = certificates[0] as Cardano.Certificate & {
+      dRepCredential?: Cardano.Credential;
+      anchor?: { url?: string; dataHash?: string } | null;
+    };
+    if (c.__typename !== Cardano.CertificateType.UpdateDelegateRepresentative) return false;
+    if (!sameCredential(c.dRepCredential, exp.credential)) return false;
+    if (!exp.anchor.url || !exp.anchor.dataHash) return false;
+    return !!c.anchor && c.anchor.url === exp.anchor.url
+      && String(c.anchor.dataHash).toLowerCase() === exp.anchor.dataHash.toLowerCase();
+  };
+}
+
 // ── spend bound (orders whose outputs go to a script) ──
 
 export interface SpendBound {

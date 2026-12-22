@@ -12,6 +12,10 @@ vi.mock('@/api/gomining-api', async (importOriginal) => {
   return { ...actual, default: { getConfig: vi.fn(), createChallenge: vi.fn(), createSession: vi.fn() } };
 });
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
+vi.mock('./goMiningHardware', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./goMiningHardware')>();
+  return { ...actual, signGoMiningLinkOnDevice: vi.fn() };
+});
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: null as Record<string, unknown> | null }) };
@@ -22,9 +26,11 @@ import { Messaging } from '@/chrome/messaging';
 import { walletStore } from '@/stores/walletStore';
 import { goMiningErrorMessage, GoMiningSignError, useGoMiningAccount } from './useGoMiningAccount';
 import { clearGoMiningSession, goMiningLinkMessage, readGoMiningSession, writeGoMiningSession } from './goMiningSession';
+import { GoMiningDeviceError, signGoMiningLinkOnDevice } from './goMiningHardware';
 
 const api = vi.mocked(goMiningApi);
 const send = vi.mocked(Messaging.sendToBackgroundFromOptions);
+const signOnDevice = vi.mocked(signGoMiningLinkOnDevice);
 const NONCE = 'ab'.repeat(16);
 const CONFIG = { environment: 'sandbox' as const, bitcoinNetwork: Network.TESTNET, ordersEnabled: true, referralUrl: null };
 const FUTURE = () => Date.now() + 3_600_000;
@@ -44,6 +50,7 @@ beforeEach(() => {
   api.createChallenge.mockReset().mockResolvedValue({ nonce: NONCE, expiresAt: FUTURE() });
   api.createSession.mockReset().mockResolvedValue({ token: 'tok_new', expiresAt: FUTURE() });
   send.mockReset().mockResolvedValue({ data: { success: true, signature: 'c2ln' } });
+  signOnDevice.mockReset().mockResolvedValue('H2RldmljZQ==');
   (walletStore as { loggedWallet: unknown }).loggedWallet = btcWallet(1);
 });
 
@@ -127,6 +134,37 @@ describe('connect', () => {
     await account.connect({ privateKeyBytes: new Uint8Array([1, 2, 3]) });
     expect(send.mock.calls[0][0].data).toMatchObject({ type: 'bip322-simple', privateKeyBytes: [1, 2, 3] });
     expect(send.mock.calls[0][0].data).not.toHaveProperty('password');
+  });
+
+  it('has a Ledger or Trezor sign the link message on the device, not the worker', async () => {
+    (walletStore as { loggedWallet: unknown }).loggedWallet = btcWallet(1, { type: WalletType.Ledger, publicKey: 'tpubX' });
+    const account = start();
+    await vi.waitFor(() => expect(account.phase.value).toBe('unlinked'));
+
+    await account.connect({ device: { bluetooth: true } });
+
+    expect(signOnDevice).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1, type: WalletType.Ledger }),
+      goMiningLinkMessage('tb1qwallet1', NONCE),
+      'tb1qwallet1',
+      { bluetooth: true },
+    );
+    expect(send).not.toHaveBeenCalled();
+    expect(api.createSession).toHaveBeenCalledWith({ address: 'tb1qwallet1', network: Network.TESTNET, nonce: NONCE, signature: 'H2RldmljZQ==' });
+    expect(account.phase.value).toBe('linked');
+  });
+
+  it('tells a rejection on the device apart from other device errors', async () => {
+    (walletStore as { loggedWallet: unknown }).loggedWallet = btcWallet(1, { type: WalletType.Trezor, publicKey: 'tpubX' });
+    signOnDevice.mockRejectedValueOnce(new GoMiningDeviceError('rejected', 'cancelled', 'Trezor'));
+    const account = start();
+    await vi.waitFor(() => expect(account.phase.value).toBe('unlinked'));
+
+    const failure = await account.connect({ device: { bluetooth: false } }).catch((error: unknown) => error);
+    expect(goMiningErrorMessage(failure, (key) => key)).toBe('gomining.errorDeviceRejected');
+    expect(goMiningErrorMessage(new GoMiningDeviceError('otherKey', 'Signed with another key', 'Ledger'), (key) => key)).toBe('Signed with another key');
+    expect(api.createSession).not.toHaveBeenCalled();
+    expect(account.phase.value).toBe('unlinked');
   });
 
   it('stays unlinked when the wallet refuses to sign', async () => {

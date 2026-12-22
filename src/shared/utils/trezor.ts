@@ -806,6 +806,35 @@ export default {
   },
 
   /**
+   * Sign a message (BIP-137) with the key of the account's first receiving address,
+   * m/purpose'/coin'/account'/0/0. The device shows the message and asks to confirm.
+   * @param message - UTF-8 text
+   * @param account - The wallet's account: its network, address type and index
+   * @returns Base64: header byte (with the native SegWit hint for such an account), then r and s
+   */
+  async signBitcoinMessage(message: string, account: BitcoinHardwareAccount): Promise<string> {
+    await this.init();
+
+    const addressType = account.addressType || 'segwit';
+    // A message signature (BIP-137) cannot prove a Taproot address, so none is asked for.
+    if (addressType === 'taproot') throw new Error('A Taproot address cannot be proven with a message signature');
+    const result = await TrezorConnect.signMessage({
+      path: bitcoinAddressPath(account.network, addressType, account.accountIndex, false, 0),
+      coin: trezorCoin(account.network),
+      message,
+      scriptType: addressType === 'legacy' ? 'SPENDADDRESS' : 'SPENDWITNESS',
+    });
+
+    if (!result.success) {
+      const failure = connectError(result);
+      // The code (Failure_ActionCancelled when the user rejects) is kept for the caller.
+      throw new Error(failure.message || 'Failed to sign the message with Trezor', { cause: { code: failure.code } });
+    }
+
+    return result.payload.signature;
+  },
+
+  /**
    * Verify Bitcoin address on Trezor device screen
    * @param addressType - Bitcoin address type
    * @param accountIndex - Account index

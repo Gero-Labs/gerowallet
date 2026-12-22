@@ -42,8 +42,8 @@
 
       <template v-if="holds">
         <GNote tone="warning" role="status" data-test="vault-remove-holds">{{ $t('gerovault.remove.holds') }}</GNote>
-        <GButton v-if="canMoveFunds" tier="secondary" compact class="vault-remove__move" data-test="vault-remove-move" @click="moveFunds()">
-          {{ $t('gerovault.remove.moveFunds') }}
+        <GButton v-if="canCloseOut" tier="secondary" compact class="vault-remove__move" data-test="vault-remove-close-out" @click="closeOutFirst()">
+          {{ $t('gerovault.remove.closeOutFirst') }}
         </GButton>
       </template>
 
@@ -119,7 +119,6 @@
  * key index, the room left, and the vault's request records removed unless the owner keeps them.
  */
 import { computed, ref, shallowRef, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import { Cardano } from '@cardano-sdk/core';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -128,7 +127,6 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import type { VaultChainReader, VaultRecord } from '@/modules/gerovault/contracts';
 import type { VaultBalance } from '@/modules/gerovault/detail/balance';
-import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { vaultRewardAccount } from '@/modules/gerovault/spend/buildStake';
 import { adaText } from '@/modules/gerovault/spend/display';
@@ -155,10 +153,9 @@ const props = defineProps<{
   /** A test passes its own history reader; otherwise the vault network's chain reader. */
   historyReader?: Pick<VaultChainReader, 'history' | 'txCbor'>;
 }>();
-const emit = defineEmits<{ close: []; removed: [] }>();
+const emit = defineEmits<{ close: []; removed: []; closeOut: [] }>();
 
 const { t } = useTranslation();
-const router = useRouter();
 const client = useProposalClient();
 
 const facts = shallowRef<RemoveFacts>({ balance: UNKNOWN, stake: UNKNOWN, proposals: UNKNOWN });
@@ -170,8 +167,8 @@ const problem = ref<string | null>(null);
 const holds = computed(() => holdsSomething(facts.value));
 const phrase = computed(() => confirmPhrase(props.record.name, t('gerovault.remove.confirmWord')));
 const canRemove = computed(() => !removing.value && (!holds.value || typedMatches(typed.value, phrase.value)));
-// Funds move out through the vault's own Send: a candidate is never spent from.
-const canMoveFunds = computed(() => props.record.status === 'accepted');
+// Funds and stake leave through Close out (GV-91), which also ends staking: a candidate is never spent from.
+const canCloseOut = computed(() => props.record.status === 'accepted');
 
 const balanceText = computed(() => {
   const b = facts.value.balance;
@@ -278,9 +275,9 @@ async function remove(): Promise<void> {
   }
 }
 
-function moveFunds(): void {
-  emit('close');
-  void router?.push({ name: GEROVAULT_SPEND_ROUTE, params: { vaultId: props.record.vaultId } });
+/** Close out first (GV-90): the host closes this dialog and opens Close out, which sends everything and ends staking. */
+function closeOutFirst(): void {
+  emit('closeOut');
 }
 
 function close(): void {

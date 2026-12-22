@@ -2,7 +2,7 @@
   <div class="onboarding-wrapper">
     <!-- Single content card — only the active step is rendered -->
     <v-card class="liquid-glass transparent-override onboarding-content" flat>
-      <div class="content-header">
+      <div v-if="!previewOpen" class="content-header">
         <div class="content-header-row">
           <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>
           <v-switch
@@ -23,8 +23,16 @@
         <div class="content-desc t-body">{{ $t(currentStep.descKey) }}</div>
       </div>
       <div class="content-body">
+        <EternlStep v-if="previewOpen && EternlStep" class="onboarding-step"
+          :key="network.network"
+          :network="network"
+          @back="leavePreview"
+          @finish="$emit('exit-eternl-preview')"
+        />
         <StepStart class="onboarding-step"
-          v-if="currentStep.key === 'start'"
+          v-else-if="currentStep.key === 'start'"
+          :import-only="importOnly"
+          @exit-import="$emit('exit-import')"
           :network="network"
           :dev-mode="devMode"
           @change="onNetworkChange"
@@ -51,6 +59,7 @@
           :network="network"
           :busy="derivingAccounts"
           @change="onMnemonicChange"
+          @passphrase="restorePassphrase = $event"
           @next="onSeedNext"
           @back="step--"
         />
@@ -60,6 +69,7 @@
           :security-method="securityMethod"
           :name="walletName"
           :mnemonic="mnemonic"
+          :passphrase="restorePassphrase"
           :accounts="multiAccountRestore ? chosenAccounts : undefined"
           @back="step--"
         />
@@ -163,11 +173,11 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, onUnmounted } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { restoreChainAccent } from '@/shared/composables/restoreChainAccent';
 import { generateWalletName } from '@/shared/utils/walletNameGenerator';
-import { Blockchain, WalletType, type Wallet, type WalletTypeValue } from '@/models/types';
+import { Blockchain, Network, WalletType, type Wallet, type WalletTypeValue } from '@/models/types';
 import { trezorDerivationOf } from '@/shared/utils/trezorDerivation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import snackbar from '@/plugins/snackbar';
@@ -221,11 +231,34 @@ const props = defineProps<{
    * device, the add-account step for a recovery-phrase, PassKey or Google wallet.
    */
   addAccountTo?: Wallet | null;
+  allowEternlPreview?: boolean;
+  startEternlPreview?: boolean;
+  importOnly?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'network-change', n: NetworkInfo): void;
   (e: 'update:dev-mode', val: boolean): void;
+  (e: 'exit-eternl-preview'): void;
+  (e: 'exit-import'): void;
 }>();
+
+// The live import is packaged only in an explicit offline test build. Hot
+// reload remains a sample-only walkthrough, and release bundles get neither.
+const EternlStep = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('./steps/StepEternlPreview.vue'))
+  : import.meta.env.MODE === 'eternl-storage'
+    ? defineAsyncComponent(() => import('./steps/StepEternlImport.vue'))
+    : null;
+const previewRequested = ref(!!props.startEternlPreview);
+const allowPreview = computed(() =>
+  !!EternlStep && !!props.allowEternlPreview && !props.addAccountTo && props.network.blockchain === Blockchain.CARDANO &&
+  [Network.MAINNET, Network.PREPROD, Network.PREVIEW].some(n => n === props.network.network)
+);
+const previewOpen = computed(() => allowPreview.value && previewRequested.value);
+function leavePreview(): void {
+  if (props.startEternlPreview) emit('exit-eternl-preview');
+  else previewRequested.value = false;
+}
 
 const onDevToggle = (val: boolean | null): void => {
   emit('update:dev-mode', !!val);
@@ -236,6 +269,8 @@ const selectedMethod = ref<'create' | 'restore' | 'pair' | 'google' | 'googleRes
 const securityMethod = ref<'prf' | 'password'>('prf');
 const walletName = ref<string>(generateWalletName());
 const mnemonic = ref<string[]>([]);
+/** Restore of a Bitcoin wallet: its BIP-39 passphrase, empty for none. Held in memory only. */
+const restorePassphrase = ref('');
 const walletType = ref<WalletTypeValue | undefined>(undefined);
 const connection = ref<ConnectionPayload | null>(null);
 
@@ -253,7 +288,11 @@ const multiAccountRestore = computed(() => multiAccount.value
 // Creating a recovery-phrase or PassKey wallet asks how many accounts to start with.
 const multiAccountCreate = computed(() => selectedMethod.value === 'create' && multiAccountRestore.value);
 const accountCount = ref(1);
-const restoreChain = computed(() => ({ chain: props.network.blockchain, network: props.network.network }));
+const restoreChain = computed(() => {
+  // Bitcoin only (StepSeedPhrase offers it nowhere else): the accounts come from the phrase with it
+  const passphrase = props.network.blockchain === Blockchain.BITCOIN ? restorePassphrase.value : '';
+  return { chain: props.network.blockchain, network: props.network.network, ...(passphrase ? { passphrase } : {}) };
+});
 const FIRST_SCAN = Array.from({ length: ACCOUNTS_PER_SCAN }, (_, i) => i);
 const accountIndices = ref<number[]>(FIRST_SCAN);
 const scannedAccounts = ref<AccountXpub[]>([]);
@@ -297,7 +336,7 @@ const googleRecoveryPassword = ref<string>('');
 
 const steps = computed<StepDef[]>(() => {
   const base: StepDef[] = [
-    { key: 'start', titleKey: 'welcome.onboardingStepStart', subtitleKey: 'welcome.onboardingSubStart', descKey: 'welcome.onboardingDescStart' },
+    { key: 'start', titleKey: props.importOnly ? 'walletImport.title' : 'welcome.onboardingStepStart', subtitleKey: 'welcome.onboardingSubStart', descKey: props.importOnly ? 'walletImport.subtitle' : 'welcome.onboardingDescStart' },
   ];
   if (selectedMethod.value === 'create') {
     return [
@@ -364,6 +403,7 @@ const currentStep = computed<StepDef>(() => steps.value[Math.min(step.value, ste
 const onMethodSelect = (m: 'create' | 'restore' | 'pair' | 'google' | 'googleRestore' | 'addAccount'): void => {
   selectedMethod.value = m;
   mnemonic.value = [];
+  restorePassphrase.value = '';
   connection.value = null;
   walletType.value = undefined;
   resetAccounts();

@@ -59,7 +59,7 @@
             class="mb-0"
             style="width: 100%;"
           >
-            {{ t('wallet.invalidQRAddress') }}
+            {{ t(invalidKey) }}
           </v-alert>
         </div>
       </div>
@@ -80,6 +80,8 @@ import { BrowserQRCodeReader } from '@zxing/browser';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import rules from '@/utils/rules';
+import type { Cip13Payment } from '@/shared/utils/cip13';
+import { readScan } from './scannedPayment';
 
 interface Props {
   isOpen: boolean;
@@ -88,12 +90,18 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-const emit = defineEmits(['close', 'scan']);
+const emit = defineEmits<{
+  (e: 'close'): void;
+  /** The address, and the payment link it came from when it was one (issue 1875: its ADA amount). */
+  (e: 'scan', address: string, payment?: Cip13Payment): void;
+}>();
 const { t } = useTranslation();
 
 const videoEl = ref<HTMLVideoElement | null>(null);
 const status = ref<'accessing' | 'no-webcam' | 'permission-needed' | 'error' | 'ready'>('accessing');
 const invalidQR = ref(false);
+/** Why the last code was not taken: a payment link's own reason, or "no valid address". */
+const invalidKey = ref('wallet.invalidQRAddress');
 
 let codeReader: BrowserQRCodeReader | null = null;
 let scanControls: { stop(): void } | null = null;
@@ -189,29 +197,18 @@ function isValidAddress(address: string): boolean {
 }
 
 function handleResult(text: string) {
-  // Strip common URI scheme prefixes (web+cardano:, cardano:, etc.)
-  let address = text.trim();
-  const uriMatch = address.match(/^(?:web\+)?[a-z]+:/i);
-  if (uriMatch) {
-    address = address.slice(uriMatch[0].length);
-  }
-  // Strip any query params (?amount=...)
-  const qIdx = address.indexOf('?');
-  if (qIdx !== -1) {
-    address = address.slice(0, qIdx);
-  }
-  address = address.trim();
-
-  if (isValidAddress(address)) {
+  const outcome = readScan(text, props.chain, props.network, isValidAddress);
+  if (outcome.kind === 'address') {
     cleanup();
-    emit('scan', address);
+    emit('scan', outcome.address, outcome.payment);
     emit('close');
-  } else {
-    // Show invalid feedback briefly, keep scanning
-    invalidQR.value = true;
-    if (invalidTimer) clearTimeout(invalidTimer);
-    invalidTimer = setTimeout(() => { invalidQR.value = false; }, 3000);
+    return;
   }
+  // Show why briefly, keep scanning
+  invalidKey.value = outcome.kind === 'refused' ? outcome.messageKey : 'wallet.invalidQRAddress';
+  invalidQR.value = true;
+  if (invalidTimer) clearTimeout(invalidTimer);
+  invalidTimer = setTimeout(() => { invalidQR.value = false; }, 3000);
 }
 
 function requestPermission() {
