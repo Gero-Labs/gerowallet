@@ -637,7 +637,7 @@ const router = inject(routerKey, null);
 // typed character moved the recipient field under the cursor. The summary keeps the header's own
 // height, since the row there would only take room from the totals.
 const importRow = computed(() => !!router && loggedWallet.value?.chain === Blockchain.CARDANO &&
-  currentStep.value === 1 && !sweepDone.value);
+  featureFlagsStore.isDeveloperToolsEnabled() && currentStep.value === 1 && !sweepDone.value);
 const canImport = computed(() => importRow.value && !txSignLoading.value && !publicMessage.value &&
   recipients.value.length <= 1 && recipients.value.every(recipient =>
     !recipient.address && !Object.keys(recipient.selectedCollectibles).length &&

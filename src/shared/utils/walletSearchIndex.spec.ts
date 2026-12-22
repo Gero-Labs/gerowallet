@@ -140,6 +140,7 @@ describe('chain isolation', () => {
     isBlogEnabled: () => true,
     isCopilotEnabled: () => true,
     isPoolOperatorEnabled: () => true,
+    isDeveloperToolsEnabled: () => true,
     isGovernanceEnabled: () => true,
     isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true,
@@ -184,6 +185,15 @@ describe('chain isolation', () => {
       .filter(entry => pageResults(entry.keywords[0], { t, can }).some(result => result.route === entry.route))
       .map(entry => entry.route);
   }
+
+  it('offers the developer tools only while their flag is on', () => {
+    const off = searchGates({
+      wallet: { chain: 'Cardano', network: 'Mainnet', type: 'Normal' },
+      flags: { ...flags, isDeveloperToolsEnabled: () => false }, hasBackupState: true, playlistLength: 0,
+    });
+    expect(offeredPages(cardanoMainnet)).toContain('/dev-tools');
+    expect(offeredPages(off)).not.toContain('/dev-tools');
+  });
 
   function offeredSettings(gates: SearchGates): string[] {
     const can = canFor(gates);
@@ -309,7 +319,7 @@ describe('Midnight and DUST', () => {
   const flags: SearchFlags = {
     isBitcoinEnabled: () => true, isRealFiEnabled: () => true, isGeroCardEnabled: () => true,
     isGoMiningEnabled: () => true, isBlogEnabled: () => true, isCopilotEnabled: () => true,
-    isPoolOperatorEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
+    isPoolOperatorEnabled: () => true, isDeveloperToolsEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true, isLiveChatEnabled: () => true,
   };
   const gates = (chain: string, network: string, holdsCnight = false): SearchGates =>

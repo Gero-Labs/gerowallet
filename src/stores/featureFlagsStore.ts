@@ -182,6 +182,11 @@ export interface FeatureFlags {
   // backup). Default OFF, only an exact true shows it. Gates the UI only; nothing in the worker
   // reads it. Added in 2.8.4 after 2.8.3 shipped the hardware part with no switch.
   isEternlImportEnabled: boolean;
+  // Cardano developer tools: the Tools & Support row, the /dev-tools page (decode and convert,
+  // import a transaction as CBOR, sign it, submit it), its search entry and Quick Send's Import CBOR.
+  // Default OFF, only an exact true shows them. Gates the UI only; nothing in the worker reads it:
+  // an imported transaction is signed by the ordinary SIGN_TX, under every guard of WalletBg.signTx.
+  isDeveloperToolsEnabled: boolean;
   // BIP-352 silent payment RECEIVING on a Bitcoin software wallet (the sp1… address on Receive, the
   // scan key in the SUBSCRIBE). Default OFF, only an exact true opens it, and it stays off until
   // gero-sync's scanner is deployed. The worker reads it from the mirror (enable, SUBSCRIBE).
@@ -293,6 +298,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsMainnetEnabled: false,
     isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isDeveloperToolsEnabled: false,
     isBtcSilentPaymentsEnabled: false,
     isBitcoinPayjoinEnabled: false,
     isVaultsLedgerEnabled: false,
@@ -450,6 +456,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
     // Import from Eternl stays HIDDEN until the service says true, exactly.
     featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
+    // The developer tools stay HIDDEN until the service says true, exactly.
+    featureFlagsState.flags.isDeveloperToolsEnabled = (featureFlagService.getFlag('isDeveloperToolsEnabled', false) as unknown) === true;
     // Silent payment receiving stays CLOSED until the service says true, exactly.
     featureFlagsState.flags.isBtcSilentPaymentsEnabled = (featureFlagService.getFlag('isBtcSilentPaymentsEnabled', false) as unknown) === true;
     // Payjoin on Bitcoin Send stays OFF until the service says true, exactly.
@@ -631,6 +639,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isEternlImportEnabled', (newValue) => {
       featureFlagsState.flags['isEternlImportEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isDeveloperToolsEnabled', (newValue) => {
+      featureFlagsState.flags['isDeveloperToolsEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isBtcSilentPaymentsEnabled', (newValue) => {
       featureFlagsState.flags['isBtcSilentPaymentsEnabled'] = newValue === true;
@@ -1098,6 +1109,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * The Cardano developer tools and Quick Send's Import CBOR (default false, and false until the
+   * flags load; only an exact true shows them). Gates the UI only.
+   */
+  isDeveloperToolsEnabled(): boolean {
+    return featureFlagsState.flags.isDeveloperToolsEnabled === true;
+  },
+
+  /**
    * BIP-352 silent payment receiving on a Bitcoin software wallet (default false, and false until
    * the flags load; only an exact true opens it).
    */
@@ -1176,6 +1195,7 @@ export const featureFlagsStore = {
       isVaultsMainnetEnabled: false,
       isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isDeveloperToolsEnabled: false,
     isBtcSilentPaymentsEnabled: false,
       isBitcoinPayjoinEnabled: false,
       isVaultsLedgerEnabled: false,

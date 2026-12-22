@@ -2,6 +2,8 @@
 
 Unlock a Cardano account and open **Tools & Support → Developer tools**. You can also search for **CBOR** or choose **Import CBOR** in an empty Quick Send form.
 
+The tools are switched on from Gero's side (`isDeveloperToolsEnabled`). If you do not see them, they are not on for your version yet.
+
 ## Decode a transaction
 
 1. Choose **Transaction**. Select **Try an example** to explore the tools without signing, or paste a full transaction as CBOR hex. You can also drop a binary CBOR file, a text file with hex, or a JSON file with a `cborHex` field.

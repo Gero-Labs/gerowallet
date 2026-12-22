@@ -11,14 +11,14 @@ import ImportedReview from './ImportedReview.vue';
 import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import DevTools from './DevTools.vue';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn(), deployments: vi.fn((): unknown[] => []) }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn(), deployments: vi.fn((): unknown[] => []), flag: { value: true } }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({
   loggedWallet: {}, utxos: [], keys: { payment: [], change: [] }, config: { txAutoSubmit: true }, isLocked: false,
 }) }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: { value: { name: 'devTools' } }, replace: vi.fn() }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: mocks.send } }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: {} }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false, isDeveloperToolsEnabled: () => mocks.flag.value } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { ensureLoaded: async () => {} } }));
 vi.mock('@/utils/networks', () => ({ default: { resolveNftMarketDeployments: mocks.deployments } }));
 vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
@@ -57,6 +57,7 @@ const witness = 'a10081825820' + toHex(ed25519.getPublicKey(key)) + '5840' + toH
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.deployments.mockReturnValue([]);
+  mocks.flag.value = true;
   walletStore.loggedWallet = { id: 1, chain: 'Cardano', network: Network.PREPROD, type: WalletType.Google, encryptionMethod: 'mpc' };
   walletStore.isLocked = false;
   mocks.send.mockImplementation(async ({ method }) =>
@@ -64,6 +65,14 @@ beforeEach(() => {
 });
 
 describe('developer workspace', () => {
+  it('renders nothing while the developer tools flag is off', () => {
+    mocks.flag.value = false;
+    const view = mount(DevTools, { global });
+    expect(view.find('textarea').exists()).toBe(false);
+    expect(view.find('[data-test="example"]').exists()).toBe(false);
+    expect(mocks.send).not.toHaveBeenCalled();
+    view.unmount();
+  });
   it('resets decoded data on edit, lock and account change without sending any messages', async () => {
     const view = mount(DevTools, { global });
     await view.get('[data-test="example"]').trigger('click');

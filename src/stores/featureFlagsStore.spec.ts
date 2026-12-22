@@ -193,6 +193,35 @@ test('exposes isTaxViewEnabled, off until the service says true exactly, followi
   vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
 });
 
+test('exposes isDeveloperToolsEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isDeveloperToolsEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isDeveloperToolsEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isDeveloperToolsEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
 test('exposes isEternlImportEnabled, off until the service says true exactly, following a live flip', () => {
   featureFlagsStore.reset();
   expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);

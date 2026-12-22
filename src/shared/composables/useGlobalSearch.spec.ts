@@ -33,6 +33,7 @@ vi.mock('@/stores/featureFlagsStore', () => ({
     isBlogEnabled: () => false,
     isCopilotEnabled: () => false,
     isPoolOperatorEnabled: () => false,
+    isDeveloperToolsEnabled: () => false,
     isCrossDeviceSigningEnabled: () => false,
     isLiveChatEnabled: () => false,
     isNftMarketEnabled: () => market.enabled,
