@@ -40,6 +40,8 @@ import NavigationDrawer from './NavigationDrawer.vue';
 import { walletStore } from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { GOVERNANCE_ITEMS } from './governanceNav';
+import blockchainApi from '@/api/blockchain-api';
+import { resetOwnDRepForTests, useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import cardStore from '@/stores/modules/card';
@@ -349,5 +351,65 @@ describe('NavigationDrawer: the Gero mark', () => {
     wrapper = mountDrawer('/dashboard');
 
     expect(logo(wrapper)).toBe(assets.geroNoText);
+  });
+});
+
+describe('NavigationDrawer: the registration row for a wallet that is a DRep', () => {
+  const OWN_HEX = 'ab'.repeat(28);
+  const OWN_ID = 'drep1ytestkeyhashtestkeyhashtestkeyhashtestkeyhashtestkey';
+  /** The label key of the row that leads to `link` (the stubbed icon prints its own name before it). */
+  const labelOf = (w: VueWrapper, link: string): string =>
+    w.findAll('.menuItem').find(row => linkOf(row) === link)?.text().match(/(navigation|governance|common)\.[A-Za-z]+/)?.[0] ?? '';
+  const registration = {
+    id: '1'.repeat(64), pending: false, isValid: true, block_height: 10, tx_timestamp: 1,
+    body: { certificates: [{
+      __typename: 'RegisterDelegateRepresentativeCertificate', dRepCredential: { type: 0, hash: OWN_HEX }, anchor: null,
+    }] },
+  };
+
+  beforeEach(() => {
+    resetOwnDRepForTests();
+    walletStore.keys = { drep129: [{ cred: OWN_HEX, address: OWN_ID }] } as never;
+    walletStore.transactions = [] as never;
+  });
+  afterEach(() => {
+    walletStore.keys = null as never;
+    walletStore.transactions = [] as never;
+    resetOwnDRepForTests();
+  });
+
+  it('reads "Become a DRep" for a wallet that is not one', () => {
+    wrapper = mountDrawer('/staking');
+    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
+  });
+
+  it('reads "My DRep" once the wallet’s own history shows its registration, at the same route', () => {
+    walletStore.transactions = [registration] as never;
+    wrapper = mountDrawer('/staking');
+    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.myDRep');
+    expect(visibleGovernanceLinks(wrapper)).toEqual(GOVERNANCE_ITEMS.map(item => item.link));
+    // Every other row keeps its own label.
+    expect(labelOf(wrapper, '/governance/me')).toBe('navigation.governanceMe');
+  });
+
+  it('reads "My DRep" from what a governance page learned, and never asks the directory itself', async () => {
+    const lookup = vi.spyOn(blockchainApi, 'getDRepById').mockResolvedValue({ registered: true, drep_id: OWN_ID } as never);
+    wrapper = mountDrawer('/staking');
+    await Vue.nextTick();
+    expect(lookup).not.toHaveBeenCalled();
+    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
+
+    // A governance page asks; the menu follows without a request of its own.
+    await useOwnDRep().refresh();
+    await Vue.nextTick();
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.myDRep');
+  });
+
+  it('stays behind the voting gate, registered or not', () => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(false);
+    walletStore.transactions = [registration] as never;
+    wrapper = mountDrawer('/staking');
+    expect(visibleGovernanceLinks(wrapper)).not.toContain('/governance/register');
   });
 });
