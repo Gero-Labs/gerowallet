@@ -2504,6 +2504,7 @@ export default {
   'governance.orderingRegister': 'Cargando todos los DReps registrados para que las columnas los ordenen a todos y no solo los de esta página.',
   'governance.participationOf': '{voted} de {total} elegibles',
   'governance.pendingStat': 'Pendiente',
+  'governance.powerChangeFromEpoch': '{change} desde la época {epoch}',
   'governance.powerHistoryUnavailable': 'El historial del poder de voto aún no está disponible.',
   'governance.profileNotFound': 'No se encontró este DRep en la cadena.',
   'governance.rationaleAttached': 'Justificación adjunta',

@@ -2526,6 +2526,7 @@ export default {
   'governance.orderingRegister': 'Loading every registered DRep, so the columns sort all of them and not just this page.',
   'governance.participationOf': '{voted} of {total} eligible',
   'governance.pendingStat': 'Pending',
+  'governance.powerChangeFromEpoch': '{change} from epoch {epoch}',
   'governance.powerHistoryUnavailable': 'Historical voting power is not available yet.',
   'governance.profileNotFound': 'This DRep could not be found on chain.',
   'governance.rationaleAttached': 'Rationale attached',
