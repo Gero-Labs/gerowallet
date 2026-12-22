@@ -87,11 +87,6 @@ function governanceLinks(w: VueWrapper): string[] {
   return rowLinks(w).filter(link => link.startsWith('/governance'));
 }
 
-/** The section headings the drawer renders, in order. */
-function sectionHeadings(w: VueWrapper): string[] {
-  return w.findAll('v-list-subheader').map(node => node.text().trim());
-}
-
 /**
  * Governance rows a person can actually SEE. Gated rows are `v-show`n, so they
  * stay in the DOM with `display: none` rather than being removed — asserting on
@@ -202,9 +197,9 @@ describe('NavigationDrawer: the Governance section', () => {
     expect(wrapper.get('[to="/governance/me"]').attributes('aria-current')).toBeUndefined();
   });
 
-  it('groups Cashback with financial links and keeps Governance above Tools & Support', () => {
+  it('keeps Cashback before Governance and Tools & Support without a subheading', () => {
     wrapper = mountDrawer('/governance/me');
-    expect(sectionHeadings(wrapper)).toEqual(['navigation.financialHub']);
+    expect(wrapper.get('.drawer-links').find('v-list-subheader').exists()).toBe(false);
     const links = rowLinks(wrapper);
     expect(links).toContain('/cashback');
     expect(links.indexOf('/cashback')).toBeLessThan(links.indexOf('/governance/me'));
@@ -227,12 +222,11 @@ describe('NavigationDrawer: the Governance section', () => {
     expect(visibleGovernanceLinks(wrapper)).toEqual(['/governance/me']);
   });
 
-  it('shows no governance rows, and no heading, when the master flag is off', () => {
+  it('shows no governance rows when the master flag is off', () => {
     vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(false);
     wrapper = mountDrawer('/staking');
 
     expect(visibleGovernanceLinks(wrapper)).toEqual([]);
-    expect(sectionHeadings(wrapper)).not.toContain('navigation.governance');
   });
 });
 
@@ -260,7 +254,7 @@ describe('NavigationDrawer: the GeroVault item', () => {
     expect(visible(vaultsRow(wrapper))).toBe(false);
   });
 
-  it('shows Vaults under Financial hub, after Staking, once the flag is on', () => {
+  it('shows Vaults after Staking and before the card once the flag is on', () => {
     vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
     wrapper = mountDrawer('/');
     const row = vaultsRow(wrapper);

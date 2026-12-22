@@ -91,7 +91,7 @@
     <EmptyState v-else-if="!rows.length" :message="t('governance.noDRepsFound')" />
 
     <template v-else>
-      <div class="drep-directory__table" role="table" :aria-label="String($t('governance.drepDirectoryTitle'))">
+      <div class="drep-directory__table table-frost" role="table" :aria-label="String($t('governance.drepDirectoryTitle'))">
         <!-- The one case where a header does NOT reach every page. It is stated
              here, against the sort control itself, because a caveat in the footer
              would be read after the order has already been believed. -->
@@ -1039,7 +1039,11 @@ onUnmounted(() => {
 .drep-directory__match-prompt {
   color: var(--g-text-2);
 }
+.drep-directory__table .drep-directory__row {
+  background: transparent;
+}
 .drep-directory__table {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);

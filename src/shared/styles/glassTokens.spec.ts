@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Pin the dark palette and check the matching light theme. Page cards
-// share the same solid palette as table containers and nested tiles.
+// Pin the dark palette and check the matching light theme.
 const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8');
 const tokens = read('tokens.css');
 const glassCss = read('liquid-glass.css');
@@ -31,6 +30,7 @@ const DARK_LITERALS: Record<string, string> = {
   '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
   '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
   '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
+  '--g-table-frost': 'rgba(0, 0, 0, 0.4)',
   '--g-surface': '#0C0E12',
   '--g-raised': '#12151B',
   '--g-glass-liquid-sheen':
@@ -169,6 +169,24 @@ describe('card surfaces and concentric corners', () => {
     expect(mixin(name)).toContain('@include g-card-edge($important)');
     expect(mixin('g-card-edge')).toContain('box-shadow: none');
     expect(mixin(name) + mixin('g-card-edge')).not.toMatch(/backdrop-filter|gradient\(/);
+  });
+
+  it('frosts the table container once without adding a glossy rim or shadow', () => {
+    expect(valueIn(lightBlock, '--g-table-frost')).toBe('rgba(255, 255, 255, 0.6)');
+    const frost = rule(glassCss, '.table-frost,\n.v-card.table-frost');
+    expect(frost).toContain('background: var(--g-table-frost)');
+    expect(frost).toContain('backdrop-filter: blur(20px) saturate(1.8)');
+    expect(frost).not.toMatch(/gradient\(|box-shadow|border:/);
+  });
+
+  it('keeps tables opaque when blur is unavailable or users request less transparency or more contrast', () => {
+    const unsupported = glassCss.slice(glassCss.indexOf('@supports not'));
+    expect(rule(unsupported, '.table-frost, .v-card.table-frost')).toContain('background: var(--g-surface)');
+    const preference = unsupported.slice(unsupported.indexOf('@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)'));
+    const fallback = preference.slice(0, preference.indexOf('}'));
+    expect(fallback).toContain('.table-frost, .v-card.table-frost');
+    expect(fallback).toContain('background: var(--g-overlay)');
+    expect(fallback).toContain('backdrop-filter: none');
   });
 
   it('has a floor and a card-sized default', () => {

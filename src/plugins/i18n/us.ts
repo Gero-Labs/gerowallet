@@ -6178,6 +6178,7 @@ export default {
   'settings.agentAccess.otherWalletHint': 'To allow more, open and unlock this wallet. You can still turn items off or remove the assistant.',
   'settings.agentAccess.cannotPairHere': 'Open and unlock a {networks} wallet to pair an assistant.',
   'settings.agentAccess.pairStepPaste': 'When it asks for a pairing code, paste this one.',
+  'settings.agentAccess.copyCode': 'Copy the pairing code',
   'settings.agentAccess.pairAppLabel': 'Your AI app',
   'settings.agentAccess.pairAppOther': 'Cursor or another app',
   'settings.agentAccess.pairDesktopInstall': 'Download gero.mcpb from the setup guide and open it with Claude Desktop.',
