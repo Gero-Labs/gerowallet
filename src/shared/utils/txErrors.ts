@@ -112,6 +112,24 @@ function withoutNodeData(message: string): string {
   return message.replace(/\s*\|\s*data=[\s\S]*$/, '').trim();
 }
 
+/** Ogmios's catch-all for a mempool refusal: it points at the node's reason instead of giving it. */
+const JUSTIFICATION_POINTER = /A justification is given as 'data\.error'/i;
+
+/**
+ * The node's own reason for a mempool refusal, out of `| data={"error":"..."}`. Ogmios's sentence
+ * for it only says where the reason is ("A justification is given as 'data.error'"), so with the
+ * data cut off a user read a sentence about a field. Read from the raw text, which still has the
+ * data; undefined when the refusal carries no reason it can read, and the sentence then stands.
+ */
+function mempoolJustification(raw: string): string | undefined {
+  if (!JUSTIFICATION_POINTER.test(raw)) return undefined;
+  const data = /\|\s*data=([\s\S]*)$/.exec(raw);
+  const reason = data ? tryParseJsonObject(data[1].trim())?.['error'] : undefined;
+  if (typeof reason !== 'string' || !reason.trim()) return undefined;
+  const text = reason.trim();
+  return text.length <= OGMIOS_FULL_TEXT_LIMIT ? text : firstSentence(text);
+}
+
 /**
  * Recover the human sentence from a Nexus error that reached the UI as raw JSON.
  *
@@ -265,8 +283,11 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   // The node that took the transaction does not know one of its inputs: spent already, or never
   // on chain (reachable on purpose since "Spend anyway" on unconfirmed funds, issue 1515). Ahead
   // of the insufficient-ADA mapping: the node names the value imbalance beside it, which is the
-  // consequence, not the cause.
-  if (isMissingInputError(message)) return i18n.t('errors.inputsUnavailable') as string;
+  // consequence, not the cause. A mempool refusal says so only in its data.
+  const justification = mempoolJustification(rawMessage);
+  if (isMissingInputError(message) || (justification !== undefined && isMissingInputError(justification))) {
+    return i18n.t('errors.inputsUnavailable') as string;
+  }
 
   // Nexus's shared collateral pool is exhausted — transient infra, retryable.
   if (l.includes('collateral pool')) return i18n.t('errors.collateralPoolEmpty') as string;
@@ -282,7 +303,7 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   // own sentence after it. On its own that sentence ("The transaction is outside of its validity
   // interval.") tells a user neither what happened to their money nor what to do.
   if (NODE_REJECTION.test(rawMessage)) {
-    const reason = withoutNodeData(message);
+    const reason = justification ?? withoutNodeData(message);
     return options.asReason ? reason : i18n.t('errors.txRejectedByNetwork', { reason }) as string;
   }
 
@@ -313,8 +334,10 @@ export const friendlyDappTxError = (raw: unknown): string => friendlyTxError(raw
 /**
  * Whether a submit failed because an input is unknown to the node that took it: spent
  * already, or the output of a transaction that node has not seen yet (a sweep's
- * payment reaching a node before the merges it spends).
+ * payment reaching a node before the merges it spends). When NONE of the inputs is known,
+ * the node's mempool refuses first, in its own words ("All inputs are spent. Transaction
+ * has probably already been included"), which Ogmios passes on in the refusal's data.
  */
 export function isMissingInputError(message: string): boolean {
-  return /BadInputsUTxO|unknown utxo reference/i.test(message);
+  return /BadInputsUTxO|unknown utxo reference|all inputs are spent/i.test(message);
 }
