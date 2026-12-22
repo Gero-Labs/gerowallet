@@ -261,6 +261,10 @@ import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
 import { parsePayjoinEndpoint, type PayjoinEndpoint } from '@/chains/bitcoin/payjoin/payjoinEndpoint';
 import { sendWithPayjoin } from '@/chains/bitcoin/payjoin/payjoinSend';
 import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
+import { recordSend } from '@/chains/bitcoin/sendRecords';
+import { SpeedUpError } from '@/chains/bitcoin/replacementTx';
+import { assertStillReplaceable, canSpeedUp, prepareSpeedUp, quoteSpeedUp, type SpeedUpContext } from '@/chrome/bitcoinSpeedUp';
+import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
@@ -4591,6 +4595,18 @@ async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
   await walletBg.syncBitcoinTransactions();
 }
 
+/**
+ * Keeps what a broadcast send needs to be sped up later (sendRecords.ts). The payment is out: a
+ * failed write only means that this one cannot be.
+ */
+async function rememberBitcoinSend(walletBg: WalletBg, txHex: string, psbtHex: string, silentPayment: boolean): Promise<void> {
+  try {
+    await recordSend(walletBg.id, { network: walletBg.network, txHex, psbtHex, silentPayment });
+  } catch {
+    console.warn('Bitcoin send not recorded: it cannot be sped up');
+  }
+}
+
 async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
   const txId = await broadcastBitcoinTx(walletBg, txHex);
   // Sent: the page is answered now, the balance catches up on its own
@@ -4649,13 +4665,19 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     const signedTx = takePreparedSend(String(walletBg.id), request.data?.signedPsbt, walletBg.network);
     let txId: string;
     try {
-      txId = await broadcastBitcoinTx(walletBg, signedTx.txHex);
+      // A speed up: the original may have confirmed, or been spent from, while the device signed
+      if (signedTx.replaces) await assertStillReplaceable(speedUpContext(walletBg), signedTx.replaces);
+      txId = await (signedTx.replaces
+        ? broadcastBitcoinTx(walletBg, signedTx.txHex).catch(asSendFailed)
+        : broadcastBitcoinTx(walletBg, signedTx.txHex));
     } catch (error) {
       releasePreparedSend(signedTx.psbtHex);
       throw error;
     }
     // Out: used up before the refresh, which neither delays the answer nor turns it into an error
     completePreparedSend(signedTx.psbtHex);
+    // No hardware send pays a silent payment address (refused at prepare)
+    await rememberBitcoinSend(walletBg, signedTx.txHex, signedTx.psbtHex, false);
     startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
     sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
@@ -4720,7 +4742,10 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
         fetch: (input, init) => fetch(input, init),
       });
       // Messaging from the page has no timeout, so the page waits for the receiver's answer too
-      if (result.payjoin === 'fallback') debugLog(`Payjoin not used (${result.reason}); sent the Original`);
+      if (result.payjoin === 'fallback') {
+        debugLog(`Payjoin not used (${result.reason}); sent the Original`);
+        await rememberBitcoinSend(walletBg, result.txHex, unsignedTx.raw.hex, false);
+      }
       startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
       sendResponse({
         id: request.id,
@@ -4733,6 +4758,7 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
 
     // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
+    await rememberBitcoinSend(walletBg, signedTx.txHex, unsignedTx.raw.hex, silentPayment !== null);
 
     sendResponse({
       id: request.id,
@@ -4749,6 +4775,96 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       sender: SENDER.extension,
     });
   }
+});
+
+// ── Speed up (BIP-125): replace one of the wallet's own pending sends at a higher fee ──
+
+/** What bitcoinSpeedUp.ts works from: the logged wallet and its synced state, never the page. */
+function speedUpContext(walletBg: WalletBg): SpeedUpContext {
+  return {
+    walletId: walletBg.id,
+    network: walletBg.network,
+    changeAddress: walletBg.baseAddress,
+    account: {
+      xpub: walletBg.publicKey,
+      path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
+      masterFingerprint: walletBg.xfp,
+    },
+    // Bitcoin records share the store's fields, typed for Cardano
+    transactions: (WalletStore.state.transactions ?? []) as unknown as UnifiedTransaction[],
+    utxos: (WalletStore.state.utxos ?? []) as IUnifiedUtxo[],
+    spendState: async (txid) => {
+      const { BitcoinApi } = await import('@/api/bitcoin-api');
+      return new BitcoinApi({ chain: walletBg.chain, network: walletBg.network }, walletBg.provider).getSpendState(txid);
+    },
+  };
+}
+
+/** A replacement whose broadcast failed or went unanswered: the page has one fixed text for it. */
+function asSendFailed(error: unknown): never {
+  console.error('Bitcoin speed up was not accepted:', getErrorMessage(error));
+  throw new SpeedUpError('SEND_FAILED');
+}
+
+/** Answers with `result`, or with a fixed code: no provider or signer text reaches the page. */
+async function answerSpeedUp(
+  request: { id?: unknown },
+  sendResponse: (response: unknown) => void,
+  hardware: boolean | null,
+  run: (walletBg: WalletBg) => Promise<unknown>,
+): Promise<void> {
+  try {
+    const walletBg = walletManager.getWallet();
+    // OX Agent: [javascript-authorization-security] only the logged Bitcoin wallet, of the kind this message is for
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN
+      || (hardware !== null && isBitcoinHardwareType(walletBg.type) !== hardware)) {
+      throw new SpeedUpError('NOT_AVAILABLE');
+    }
+    sendResponse({ id: request.id, data: { success: true, result: await run(walletBg) }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    const code = error instanceof SpeedUpError ? error.code : 'FAILED';
+    if (!(error instanceof SpeedUpError)) console.error('Bitcoin speed up failed:', getErrorMessage(error));
+    sendResponse({ id: request.id, data: { success: false, error: code }, target: TARGET, sender: SENDER.extension });
+  }
+}
+
+// Without `feeRates`: whether to offer Speed up, from this device alone. With them: the fees.
+app.addToOptions(MessageTypes.BITCOIN_SPEED_UP_QUOTE, async (request, sendResponse) => {
+  await answerSpeedUp(request, sendResponse, null, async (walletBg) => {
+    const { txid, feeRates } = request.data ?? {};
+    return feeRates === undefined
+      ? { available: await canSpeedUp(speedUpContext(walletBg), txid) }
+      : quoteSpeedUp(speedUpContext(walletBg), txid, feeRates);
+  });
+});
+
+app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) => {
+  const { password, privateKeyBytes } = request.data ?? {};
+  const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
+  await answerSpeedUp(request, sendResponse, false, async (walletBg) => {
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
+    const replacement = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    let signed: { txHex: string; txId: string };
+    try {
+      // A silent payment's output is already the real one: same inputs, same output
+      signed = await walletBg.signBitcoinTransaction(replacement.psbtHex, typeof password === 'string' ? password : undefined, prfSecret);
+    } catch {
+      throw new SpeedUpError('SIGNING_FAILED');
+    }
+    const txId = await broadcastBitcoinSend(walletBg, signed.txHex).catch(asSendFailed);
+    await rememberBitcoinSend(walletBg, signed.txHex, replacement.psbtHex, replacement.silentPayment);
+    return { txId };
+  });
+  prfSecret?.fill(0);
+});
+
+// The device signs in the page; BITCOIN_SUBMIT_SEND then broadcasts only this transaction.
+app.addToOptions(MessageTypes.BITCOIN_PREPARE_SPEED_UP, async (request, sendResponse) => {
+  await answerSpeedUp(request, sendResponse, true, async (walletBg) => {
+    const { txid, psbtHex, fee } = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    rememberPreparedSend(String(walletBg.id), psbtHex, Date.now(), txid);
+    return { psbtHex, fee };
+  });
 });
 
 // Solana send (chrome/solanaSend.ts): the page names recipient, amount and fee level only.
