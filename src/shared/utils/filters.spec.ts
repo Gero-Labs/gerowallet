@@ -48,3 +48,11 @@ describe('toCurrency — honors the requested decimalPlaces (#937)', () => {
     expect(fmt(1_234_000, 99)).toBe('1.23');
   });
 });
+
+describe('toCurrency — yen', () => {
+  it('has no decimals unless the caller asks for them', () => {
+    expect(filters.toCurrency(1_234_567_000, false, 0, '¥', '', false, 6)).toBe('¥1,235');
+    expect(filters.toCurrency(1_234_567_000, false, 0, 'C$', '', false, 6)).toBe('C$1,234.57');
+    expect(filters.toCurrency(1_234_567_000, false, 4, '¥', '', false, 6)).toBe('¥1,234.567');
+  });
+});

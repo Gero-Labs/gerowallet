@@ -472,6 +472,7 @@ import { getBlockchainDb } from '@/db';
 import { Blockchain, Network } from '@/models/types';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
 import { POOL_DELEGATION_CERTIFICATES, VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import {
@@ -679,7 +680,7 @@ const amountClass = computed(() => {
 // The fiat line uses the live ADA price, so it says so rather than pass for the historical value
 const fiatLine = computed(() => {
   const price = priceStore.adaUsd?.lastPrice || 0;
-  if (!price || loggedWallet.value?.chain !== Blockchain.CARDANO || adaDelta.value === 0) return '';
+  if (!price || showsPlainAda() || loggedWallet.value?.chain !== Blockchain.CARDANO || adaDelta.value === 0) return '';
   const value = filters.toCurrency(convertFiat(Math.abs(adaDelta.value) * price), false, 0, getCurrencySymbol(), '', false, 6);
   return t('transactions.fiatAtTodaysPrice', { value });
 });

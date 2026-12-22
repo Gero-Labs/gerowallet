@@ -33,8 +33,8 @@
           <transition name="balance-fade" mode="out-in">
             <span v-if="hideBalances" key="masked" class="portfolio-amount-masked">••••••</span>
             <span v-else key="visible" class="portfolio-amount-visible">
-              <span class="currency-symbol">{{ currentCurrencyConfig.symbol }}</span>
-              <OdometerCounter v-if="isReadyToRender" :value="displayedPortfolioValue" format="float" :duration="1000" :key="selectedCurrency" />
+              <span class="currency-symbol">{{ currencySymbol }}</span>
+              <OdometerCounter v-if="isReadyToRender" :value="displayedPortfolioValue" :format="amountDecimals(currencySymbol) ? 'float' : 'int'" :duration="1000" :key="currencySymbol" />
               <span v-else class="portfolio-amount-placeholder">—</span>
             </span>
           </transition>
@@ -181,6 +181,8 @@ import { computed, onMounted, ref, watch, toRefs, nextTick, onBeforeUnmount } fr
 import { createChart, AreaSeries } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, AreaData, Time, SolidColor, MouseEventParams } from 'lightweight-charts';
 import filters from '@/shared/utils/filters';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
@@ -192,39 +194,17 @@ import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmente
 
 const { t } = useTranslation();
 
-
-// Currency Types
+// The native coin, USD, and the fiat the user chose in the settings (EUR if they chose none).
 enum CurrencyType {
   ADA = 'ADA',
   USD = 'USD',
-  EUR = 'EUR',
-}
-
-interface CurrencyConfig {
-  symbol: string;
-  displayName: string;
+  FIAT = 'FIAT',
 }
 
 interface TimeframeTab {
   value: string;
   label: string;
 }
-
-// Currency Configuration
-const currencyConfigs: Record<CurrencyType, CurrencyConfig> = {
-  [CurrencyType.ADA]: {
-    symbol: '',
-    displayName: t('dashboard.nativeCurrency'),
-  },
-  [CurrencyType.USD]: {
-    symbol: '$',
-    displayName: t('dashboard.usDollar'),
-  },
-  [CurrencyType.EUR]: {
-    symbol: '\u20AC',
-    displayName: 'Euro',
-  },
-};
 
 const { loggedWallet } = toRefs(walletStore);
 
@@ -251,9 +231,14 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
-  chartDataEur: {
+  chartDataFiat: {
     type: Array,
     default: () => [],
+  },
+  /** Symbol of the third currency, the one of the `*Fiat` props. */
+  fiatSymbol: {
+    type: String,
+    default: '€',
   },
   portfolioValueAda: {
     type: Number,
@@ -263,7 +248,7 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
-  portfolioValueEur: {
+  portfolioValueFiat: {
     type: Number,
     default: 0,
   },
@@ -287,7 +272,7 @@ const props = defineProps({
     type: Array,
     default: () => [],
   },
-  adaOnlyChartDataEur: {
+  adaOnlyChartDataFiat: {
     type: Array,
     default: () => [],
   },
@@ -299,7 +284,7 @@ const props = defineProps({
     type: Number,
     default: 0,
   },
-  adaOnlyValueEur: {
+  adaOnlyValueFiat: {
     type: Number,
     default: 0,
   },
@@ -469,14 +454,14 @@ const hasAnyChartData = computed(() => {
   return (
     (props.chartData && props.chartData.length > 0) ||
     (props.chartDataUsd && props.chartDataUsd.length > 0) ||
-    (props.chartDataEur && props.chartDataEur.length > 0)
+    (props.chartDataFiat && props.chartDataFiat.length > 0)
   );
 });
 
 const firstAvailableCurrency = computed(() => {
   if (props.chartData && props.chartData.length > 0) return CurrencyType.ADA;
   if (props.chartDataUsd && props.chartDataUsd.length > 0) return CurrencyType.USD;
-  if (props.chartDataEur && props.chartDataEur.length > 0) return CurrencyType.EUR;
+  if (props.chartDataFiat && props.chartDataFiat.length > 0) return CurrencyType.FIAT;
   return null;
 });
 
@@ -498,13 +483,9 @@ const nativeCurrencySymbol = computed(() => {
   return networks.resolveCurrencySymbol(loggedWallet.value?.chain, loggedWallet.value?.network);
 });
 
-const currentCurrencyConfig = computed(() => {
-  const config = { ...currencyConfigs[selectedCurrency.value] };
-  if (selectedCurrency.value === CurrencyType.ADA) {
-    config.symbol = nativeCurrencySymbol.value;
-    config.displayName = `${nativeCurrencySymbol.value} Balance`;
-  }
-  return config;
+const currencySymbol = computed(() => {
+  if (selectedCurrency.value === CurrencyType.USD) return '$';
+  return selectedCurrency.value === CurrencyType.FIAT ? props.fiatSymbol : nativeCurrencySymbol.value;
 });
 
 /** Raw backend snapshot series for the selected currency, before the live tail point. */
@@ -513,8 +494,8 @@ const rawChartData = computed<[number, number][]>(() => {
   switch (selectedCurrency.value) {
     case CurrencyType.USD:
       return (props.chartDataUsd || []) as [number, number][];
-    case CurrencyType.EUR:
-      return (props.chartDataEur || []) as [number, number][];
+    case CurrencyType.FIAT:
+      return (props.chartDataFiat || []) as [number, number][];
     case CurrencyType.ADA:
     default:
       return (props.chartData || []) as [number, number][];
@@ -537,8 +518,8 @@ const activePortfolioValue = computed(() => {
   switch (selectedCurrency.value) {
     case CurrencyType.USD:
       return isAdaOnly ? props.adaOnlyValueUsd : props.portfolioValueUsd;
-    case CurrencyType.EUR:
-      return isAdaOnly ? props.adaOnlyValueEur : props.portfolioValueEur;
+    case CurrencyType.FIAT:
+      return isAdaOnly ? props.adaOnlyValueFiat : props.portfolioValueFiat;
     case CurrencyType.ADA:
     default:
       return isAdaOnly ? props.adaOnlyValueAda : props.portfolioValueAda;
@@ -592,7 +573,7 @@ onMounted(() => { portfolioValueTimer = setInterval(syncDisplayedValue, 30_000);
 onBeforeUnmount(() => { if (portfolioValueTimer) clearInterval(portfolioValueTimer); });
 
 const availableCurrencies = computed(() => {
-  if (props.adaOnly) return [CurrencyType.ADA];
+  if (props.adaOnly || showsPlainAda()) return [CurrencyType.ADA];
   const currencies: CurrencyType[] = [];
 
   if ((props.chartData && props.chartData.length > 0) || props.portfolioValueAda > 0) {
@@ -601,8 +582,8 @@ const availableCurrencies = computed(() => {
   if ((props.chartDataUsd && props.chartDataUsd.length > 0) || props.portfolioValueUsd > 0) {
     currencies.push(CurrencyType.USD);
   }
-  if ((props.chartDataEur && props.chartDataEur.length > 0) || props.portfolioValueEur > 0) {
-    currencies.push(CurrencyType.EUR);
+  if ((props.chartDataFiat && props.chartDataFiat.length > 0) || props.portfolioValueFiat > 0) {
+    currencies.push(CurrencyType.FIAT);
   }
 
   if (currencies.length === 0 && props.progressiveLoading) {
@@ -613,6 +594,9 @@ const availableCurrencies = computed(() => {
 });
 
 // --- Currency toggle ---
+
+// Plain ADA, chosen while USD or the fiat is shown: back to ADA, which is then the only choice.
+watch(showsPlainAda, (plain) => { if (plain) selectedCurrency.value = CurrencyType.ADA; });
 
 const toggleCurrency = (): void => {
   const availableCurrs = availableCurrencies.value;
@@ -631,7 +615,7 @@ const convertStringToCurrencyType = (currencyString: string): CurrencyType | nul
   switch (currencyString) {
     case 'ADA': return CurrencyType.ADA;
     case 'USD': return CurrencyType.USD;
-    case 'EUR': return CurrencyType.EUR;
+    case 'FIAT': return CurrencyType.FIAT;
     default: return null;
   }
 };
@@ -857,12 +841,13 @@ const initChart = () => {
 
       // Format value
       const val = data.value as number;
+      const digits = amountDecimals(currencySymbol.value);
       const formattedVal = val >= 1000
         ? val.toLocaleString(undefined, { maximumFractionDigits: 0 })
-        : val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        : val.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
       el.children[1].textContent = hideBalances.value
         ? '••••••'
-        : currentCurrencyConfig.value.symbol + formattedVal;
+        : currencySymbol.value + formattedVal;
 
       // Position via transform3d (GPU composited, no layout thrash)
       if (param.point && chartContainerRef.value) {
@@ -975,9 +960,8 @@ const selectTimeframe = (value: string) => {
 
 // Watch for chart data changes (progressive loading and standard)
 watch(
-  () => [props.chartData, props.chartDataUsd, props.chartDataEur],
+  () => [props.chartData, props.chartDataUsd, props.chartDataFiat],
   () => {
-    console.log(`📊 Chart data watcher fired: chartData=${props.chartData?.length}, usd=${props.chartDataUsd?.length}, eur=${props.chartDataEur?.length}`);
     // Progressive loading: switch to the first loaded currency if current has no data
     if (props.progressiveLoading) {
       const firstLoadedString = props.firstLoadedCurrency;

@@ -102,7 +102,7 @@
                     <span v-if="walletValues.get(wallet.id)" class="wallet-value t-body-sm g-num"
                       :title="t('walletLibrary.valuesUpdated', { time: formatRelativeTime(walletValues.get(wallet.id)!.at) })">
                       <span class="wallet-value__coins">{{ coinsText(walletValues.get(wallet.id)!) }}</span>
-                      <span class="t-caption">&asymp; {{ fiatText(walletValues.get(wallet.id)!) }}</span>
+                      <span v-if="!showsPlainAda()" class="t-caption">&asymp; {{ fiatText(walletValues.get(wallet.id)!) }}</span>
                     </span>
                     <span v-else-if="valuePending(wallet)" class="wallet-network">{{ t('walletLibrary.valueCalculating') }}</span>
                     <span v-if="displayAddress(wallet)" class="wallet-address" :class="{ 'wallet-address--match': matchedAddress(wallet) }" :title="displayAddress(wallet)">{{ shortAddress(displayAddress(wallet)) }}</span>
@@ -196,7 +196,9 @@ import { canAddAccounts, walletDisplayName } from '@/shared/utils/walletAccount'
 import type { LibraryWallet, WalletCategory, WalletSort } from '@/services/walletLibrary/model';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
-import { formatUsd } from '@/shared/utils/format';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { formatMoney, formatUsd } from '@/shared/utils/format';
 import { formatRelativeTime } from '@/shared/utils/relativeTime';
 import { useWalletValues } from '@/shared/composables/useWalletValues';
 import { hasPortfolioValue, type WalletValue } from '@/services/walletLibrary/walletValues';
@@ -227,7 +229,11 @@ const valuePending = (wallet: LibraryWallet) => valued(wallet) && members(wallet
 const breakdown = (wallet: LibraryWallet) => valued(wallet) && accountsFor(wallet).length > 0;
 const accountRows = (wallet: LibraryWallet) => (breakdown(wallet) ? members(wallet) : accountsFor(wallet));
 const coinsText = (value: WalletValue) => `${formatUsd(value.ada, { symbol: false })} ADA`;
-const fiatText = (value: WalletValue) => (walletStore.config?.currency === 'eur' ? `€${formatUsd(value.eur, { symbol: false })}` : formatUsd(value.usd));
+// The values come in USD and EUR; the other currencies are the USD one at today's rate.
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
+const fiatText = (value: WalletValue) => (walletStore.config?.currency === 'eur'
+  ? formatMoney(value.eur, '€')
+  : formatMoney(convertFiat(value.usd), getCurrencySymbol()));
 // Existing labels with the same wording are reused; only "Custom order" is the library's own.
 const SORT_LABELS: Record<WalletSort, string> = {
   custom: 'walletLibrary.sortCustom',

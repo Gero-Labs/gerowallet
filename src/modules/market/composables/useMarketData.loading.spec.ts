@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // How useMarketData loads the market table: a refused or failed price list never wipes the rows
 // already shown, the API-backed extras wait for the price list, a page with nothing to show asks
-// again soon, and a page shown again does not wait for the next poll.
+// again soon, and a page shown again does not wait for the next poll. Also candles built from the
+// price history when the candle service has none.
 
 const marketApi = vi.hoisted(() => ({
   getAdaPrice: vi.fn(),
@@ -10,7 +11,10 @@ const marketApi = vi.hoisted(() => ({
   getSparklines: vi.fn(),
   getSnekFunTokens: vi.fn(),
   getSoladaTokens: vi.fn(),
+  getCandles: vi.fn(),
+  getPriceHistory: vi.fn(),
 }));
+const converter = vi.hoisted(() => ({ usdToEurRate: { value: 0.9 } }));
 const terminalApi = vi.hoisted(() => ({
   getRsi: vi.fn(),
   getFlows: vi.fn(),
@@ -29,7 +33,9 @@ vi.mock('@/stores/tokenMetadataStore', () => ({ tokenMetadataStore: { tokens: {}
 vi.mock('@/utils/networks', () => ({
   default: { resolveCurrencyName: () => 'Cardano', resolveCurrencyTicker: () => 'ADA', resolveCurrencyImage: () => '' },
 }));
-vi.mock('@/shared/composables/useCurrencyConverter', () => ({ useCurrencyConverter: () => ({ loadExchangeRate: vi.fn() }) }));
+vi.mock('@/shared/composables/useCurrencyConverter', () => ({
+  useCurrencyConverter: () => ({ loadExchangeRate: vi.fn(), usdToEurRate: converter.usdToEurRate }),
+}));
 vi.mock('@/shared/utils/resolver', () => ({ applyTokenImageOverride: () => '' }));
 
 type MarketDataModule = typeof import('./useMarketData');
@@ -208,5 +214,25 @@ describe('useMarketData: a page shown again', () => {
     show();
     await settle();
     expect(marketApi.getAllPrices).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useMarketData: candles from the price history', () => {
+  const closes = async (currency?: string) => (await start().getTokenCandles('snek', '1h', currency)).map(c => c.close);
+  beforeEach(() => {
+    converter.usdToEurRate.value = 0.9;
+    marketApi.getCandles.mockResolvedValue([]);
+    marketApi.getPriceHistory.mockResolvedValue([{ priceAda: 20, priceUsd: 10, volume: 1, timestamp: '2026-12-01T00:00:00Z' }]);
+  });
+
+  it('answers in the currency asked for: the history has ADA and USD prices, EUR is USD at the rate', async () => {
+    expect(await closes('ada')).toEqual([20]);
+    expect(await closes('usd')).toEqual([10]);
+    expect(await closes('eur')).toEqual([9]);
+  });
+
+  it('answers no EUR candles while the EUR rate is unknown', async () => {
+    converter.usdToEurRate.value = 0;
+    expect(await closes('eur')).toEqual([]);
   });
 });

@@ -227,16 +227,17 @@
           <PortfolioChart
             :chart-data="computeChartData.adaData"
             :chart-data-usd="computeChartData.usdData"
-            :chart-data-eur="computeChartData.eurData"
+            :chart-data-fiat="computeChartData.fiatData"
+            :fiat-symbol="secondFiat?.symbol"
             :ada-only-chart-data="adaOnlyChartData.adaData"
             :ada-only-chart-data-usd="adaOnlyChartData.usdData"
-            :ada-only-chart-data-eur="adaOnlyChartData.eurData"
+            :ada-only-chart-data-fiat="adaOnlyChartData.fiatData"
             :portfolio-value-ada="currentPortfolioValues.ada"
             :portfolio-value-usd="currentPortfolioValues.usd"
-            :portfolio-value-eur="currentPortfolioValues.eur"
+            :portfolio-value-fiat="currentPortfolioValues.usd * (secondFiat?.rate ?? 0)"
             :ada-only-value-ada="adaBalance"
             :ada-only-value-usd="adaBalance * nativePriceUsd"
-            :ada-only-value-eur="adaBalance * nativePriceUsd * usdToEurRate"
+            :ada-only-value-fiat="adaBalance * nativePriceUsd * (secondFiat?.rate ?? 0)"
             :loading="portfolioLoading"
             :progressive-loading="true"
             :ada-only="isCardanoNonMainnet"
@@ -629,7 +630,7 @@ const {
 } = useMarketData();
 const { isWatched, watchlistCount } = useWatchlist();
 const { pnlSummary, pnlLoading, pnlPending, ensurePnl, getTokenPnl } = useWalletPnl();
-const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
+const { secondFiat, loadExchangeRate } = useCurrencyConverter();
 const { columns: columnPrefs, hasCustomColumns, toggleColumn, resetToDefaults } = useColumnPreferences();
 const { rsiReady: marketRsiReady, flowsReady: marketFlowsReady } = useMarketTableData();
 
@@ -881,9 +882,15 @@ const {
 } = useHoldingsValuation();
 
 
+/** A USD series in the second fiat at today's rate; empty while the rate is unknown, so the chart leaves it out. */
+function inSecondFiat(usdSeries: number[][]): number[][] {
+  const rate = secondFiat.value?.rate;
+  return rate ? usdSeries.map(([at, usd]) => [at, usd * rate]) : [];
+}
+
 // Build ADA-only chart data from transaction history (works for all networks)
 const adaOnlyChartData = computed(() => {
-  const empty = { adaData: [] as number[][], usdData: [] as number[][], eurData: [] as number[][] };
+  const empty = { adaData: [] as number[][], usdData: [] as number[][], fiatData: [] as number[][] };
   if (!transactions.value || transactions.value.length === 0) {
     // No synced tx history yet (common right after funding a preprod wallet):
     // seed a flat line at the current balance so the ADA value + chart still
@@ -895,33 +902,29 @@ const adaOnlyChartData = computed(() => {
       const now = currentTimestamp.value;
       const flat: number[][] = [[now - 30 * 24 * 60 * 60 * 1000, bal], [now, bal]];
       const usd = flat.map(([t, v]) => [t, v * nativePriceUsd.value]);
-      return { adaData: flat, usdData: usd, eurData: usd.map(([t, v]) => [t, v * usdToEurRate.value]) };
+      return { adaData: flat, usdData: usd, fiatData: inSecondFiat(usd) };
     }
     return empty;
   }
 
   const graphData: number[][] = [];
   const usdData: number[][] = [];
-  const eurData: number[][] = [];
   const sortedTransactions = [...transactions.value].sort((a: { tx_timestamp: number }, b: { tx_timestamp: number }) => a.tx_timestamp - b.tx_timestamp);
   const now = currentTimestamp.value;
   const oneYearAgo = now - 365 * 24 * 60 * 60 * 1000;
   const firstTxTimestamp = sortedTransactions[0].tx_timestamp * 1000;
   graphData.push([oneYearAgo, 0]);
   usdData.push([oneYearAgo, 0]);
-  eurData.push([oneYearAgo, 0]);
   if (firstTxTimestamp > oneYearAgo) {
     const weekInMs = 7 * 24 * 60 * 60 * 1000;
     let currentTime = oneYearAgo + weekInMs;
     while (currentTime < firstTxTimestamp) {
       graphData.push([currentTime, 0]);
       usdData.push([currentTime, 0]);
-      eurData.push([currentTime, 0]);
       currentTime += weekInMs;
     }
     graphData.push([firstTxTimestamp - 1000, 0]);
     usdData.push([firstTxTimestamp - 1000, 0]);
-    eurData.push([firstTxTimestamp - 1000, 0]);
   }
   let currentBalance = 0;
   sortedTransactions.forEach((tx: { ada: number; tx_timestamp: number }) => {
@@ -929,9 +932,7 @@ const adaOnlyChartData = computed(() => {
     const balanceInAda = currentBalance / 1000000;
     const timestamp = tx.tx_timestamp * 1000;
     graphData.push([timestamp, balanceInAda]);
-    const balanceInUsd = balanceInAda * nativePriceUsd.value;
-    usdData.push([timestamp, balanceInUsd]);
-    eurData.push([timestamp, balanceInUsd * usdToEurRate.value]);
+    usdData.push([timestamp, balanceInAda * nativePriceUsd.value]);
   });
   const lastTxTimestamp = sortedTransactions[sortedTransactions.length - 1].tx_timestamp * 1000;
   const lastBalance = currentBalance / 1000000;
@@ -940,22 +941,20 @@ const adaOnlyChartData = computed(() => {
     let currentTime = lastTxTimestamp + weekInMs;
     while (currentTime < now) {
       graphData.push([currentTime, lastBalance]);
-      const balanceUsd = lastBalance * nativePriceUsd.value;
-      usdData.push([currentTime, balanceUsd]);
-      eurData.push([currentTime, balanceUsd * usdToEurRate.value]);
+      usdData.push([currentTime, lastBalance * nativePriceUsd.value]);
       currentTime += weekInMs;
     }
   }
   graphData.push([now, lastBalance]);
-  const currentBalanceUsd = lastBalance * nativePriceUsd.value;
-  usdData.push([now, currentBalanceUsd]);
-  eurData.push([now, currentBalanceUsd * usdToEurRate.value]);
-  return { adaData: graphData, usdData, eurData };
+  usdData.push([now, lastBalance * nativePriceUsd.value]);
+  return { adaData: graphData, usdData, fiatData: inSecondFiat(usdData) };
 });
 
 const computeChartData = computed(() => {
   if (loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network === Network.MAINNET) {
-    return { adaData: adaChartData.value, usdData: usdChartData.value, eurData: eurChartData.value };
+    // The backend keeps a history in ADA, USD and EUR; another fiat is the USD one at today's rate.
+    const fiatData = secondFiat.value?.code === 'eur' ? eurChartData.value : inSecondFiat(usdChartData.value);
+    return { adaData: adaChartData.value, usdData: usdChartData.value, fiatData };
   }
   // Non-mainnet: full portfolio IS ada-only (no token portfolio tracking)
   return adaOnlyChartData.value;

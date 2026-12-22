@@ -7,7 +7,7 @@
           <v-icon size="x-small" color="orange" class="mr-1">mdi-fire</v-icon>
           <span class="stat-label">{{ $t('market.hottest') }}</span>
           <span class="stat-ticker stat-ticker--link ml-1" @click.stop="$emit('token-click', hottest[0].unit)">{{ hottest[0].ticker }}</span>
-          <span class="stat-value ml-1">${{ formatCompact(hottest[0].volume24h) }}</span>
+          <span class="stat-value ml-1">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(hottest[0].volume24h)) }}</span>
         </div>
         <template v-if="expanded">
           <div
@@ -18,7 +18,7 @@
           >
             <span class="rank">{{ i + 2 }}</span>
             <span class="ticker">{{ tok.ticker }}</span>
-            <span class="val ml-auto">${{ formatCompact(tok.volume24h) }}</span>
+            <span class="val ml-auto">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(tok.volume24h)) }}</span>
           </div>
         </template>
       </div>
@@ -78,7 +78,7 @@
         <div class="stat-header" @click="expanded = !expanded">
           <v-icon size="x-small" color="primary" class="mr-1">mdi-chart-bar</v-icon>
           <span class="stat-label">{{ $t('market.totalVolume') }}</span>
-          <span class="stat-value ml-1">${{ formatCompact(totalVolume) }}</span>
+          <span class="stat-value ml-1">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(totalVolume)) }}</span>
         </div>
       </div>
 
@@ -135,6 +135,7 @@ import { ref, computed, unref } from 'vue';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import { useMarketTableData } from '@/modules/market/composables/useMarketTableData';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { firstKnown, signedAdaText } from '@/modules/market/utils/marketTableMetrics';
 
 const props = defineProps<{
@@ -167,6 +168,7 @@ const totalVolume = computed(() => {
 // the drawer. Each column stays hidden until its route answers with data.
 const { inflows, largeTrades } = useMarketTableData();
 const { currencySymbol: nativeSymbol } = useNativeCurrency();
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
 const tickerByUnit = computed(() => new Map(props.tokens.map(tok => [tok.unit, tok.ticker || tok.name])));
 

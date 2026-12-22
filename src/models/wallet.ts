@@ -211,7 +211,7 @@ export interface ConnectedDapp {
 // ============================================================================
 
 export interface WalletSettings {
-  currency: 'usd' | 'eur' | 'gbp' | 'jpy'
+  currency: 'usd' | 'eur' | 'jpy' | 'cad' | 'aud' | 'ada'
   language: string
   theme: 'light' | 'dark' | 'auto'
   notifications: {
