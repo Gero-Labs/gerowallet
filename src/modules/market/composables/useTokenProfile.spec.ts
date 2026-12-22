@@ -334,4 +334,39 @@ describe('useTokenProfile', () => {
     await flushPromises();
     expect(api().profile.value?.description).toBe('A meme, and a memecoin');
   });
+
+  it('says when the read for the shown token has finished, with a profile or without', async () => {
+    let release!: (value: unknown) => void;
+    mocks.terminal.getTokenMetadata.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const { api, unitRef } = host(SNEK);
+    await flushPromises();
+    expect(api().settled.value).toBe(false);
+    release({ state: 'ready', data: metadata() });
+    await flushPromises();
+    expect(api().settled.value).toBe(true);
+
+    // Another token: not settled again until ITS read has finished, even with nothing to show.
+    let releaseNext!: (value: unknown) => void;
+    mocks.terminal.getTokenMetadata.mockImplementationOnce(() => new Promise(resolve => { releaseNext = resolve; }));
+    mocks.terminal.getTokenPriceRow.mockResolvedValue({ state: 'unavailable', status: 404 });
+    unitRef.value = 'b'.repeat(56) + '01';
+    await flushPromises();
+    expect(api().settled.value).toBe(false);
+    releaseNext({ state: 'unavailable', status: 404 });
+    await flushPromises();
+    expect(api().settled.value).toBe(true);
+    expect(api().tabVisible.value).toBe(false);
+  });
+
+  it('is settled at once for a token nothing is read for, and for one read before in this page', async () => {
+    const ada = host('lovelace');
+    await flushPromises();
+    expect(ada.api().settled.value).toBe(true);
+    host(SNEK);
+    await flushPromises();
+    const again = host(SNEK);
+    await flushPromises();
+    expect(again.api().settled.value).toBe(true);
+    expect(mocks.terminal.getTokenMetadata).toHaveBeenCalledTimes(1);
+  });
 });

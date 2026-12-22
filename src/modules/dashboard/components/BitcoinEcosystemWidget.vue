@@ -27,6 +27,7 @@ import { computed, toRefs } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
+import { Blockchain } from '@/models/types';
 
 const { loggedWallet } = toRefs(walletStore);
 
@@ -46,8 +47,8 @@ interface EcosystemItem {
 const ITEMS: EcosystemItem[] = [
   { route: '/ordinals', icon: 'mdi-image-multiple-outline', titleKey: 'navigation.ordinals', descKey: 'ordinals.subtitle', supported: networks.resolveOrdinalsSupport },
   { route: '/lightning', icon: 'mdi-lightning-bolt', titleKey: 'navigation.lightning', descKey: 'lightning.subtitle', supported: networks.resolveLightningSupport },
-  { route: '/babylon', icon: 'mdi-lock-clock', titleKey: 'navigation.babylon', descKey: 'babylon.subtitle', supported: networks.resolveBabylonSupport },
   { route: '/thorchain', icon: 'mdi-swap-horizontal', titleKey: 'navigation.thorchain', descKey: 'thorchain.subtitle', supported: networks.resolveThorchainSupport },
+  { route: '/sign-message', icon: 'mdi-draw-pen', titleKey: 'navigation.bitcoinMessage', descKey: 'bitcoinMessage.subtitle', supported: chain => chain === Blockchain.BITCOIN },
   {
     route: '/gomining',
     icon: 'mdi-pickaxe',
@@ -57,7 +58,6 @@ const ITEMS: EcosystemItem[] = [
     // The drawer shows GoMining as under maintenance while this flag is off; no shortcut to that.
     flag: () => featureFlagsStore.isGoMiningEnabled(),
   },
-  { route: '/mempool', icon: 'mdi-database-clock-outline', titleKey: 'navigation.mempool', descKey: 'mempool.subtitle', supported: networks.resolveMempoolSupport },
 ];
 
 const items = computed(() => {

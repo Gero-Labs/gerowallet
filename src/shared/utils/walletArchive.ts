@@ -3,6 +3,7 @@ import { toWalletIdentity } from '@/db/walletIdentity';
 import { fromB64url, toB64url } from './mpc/base64url';
 import { openGpw2, SecretPurpose, sealGpw2 } from './secretEnvelope';
 import { isHardwareWallet } from './walletAccount';
+import { knownTransports } from './webauthnTransports';
 export const WALLET_BACKUP_FORMAT = 'gero-wallet-backup-v1';
 export const WALLET_BACKUP_LIMIT = 4 * 1024 * 1024;
 const encoder = new TextEncoder();
@@ -11,8 +12,17 @@ export function requireValid(ok: unknown): asserts ok {
   if (!ok) throw new Error('Invalid wallet backup or changed selection');
 }
 
+/**
+ * The shortest file password (owner's decision, 2026-12-16; it was 16). The file password is an
+ * outer seal: every wallet inside is still locked with its own password or passkey, so it alone
+ * restores nothing. What it does protect is the list of wallets and their public keys.
+ */
+export const WALLET_BACKUP_MIN_PASSWORD = 8;
+
 export function validBackupPassword(value: string) {
-  return value.length <= 256 && Array.from(value.trim()).length >= 16 && !/[\p{Cc}\p{Cs}]/u.test(value);
+  return value.length <= 256
+    && Array.from(value.trim()).length >= WALLET_BACKUP_MIN_PASSWORD
+    && !/[\p{Cc}\p{Cs}]/u.test(value);
 }
 
 export type Kind = 'passkey' | 'password' | 'hardware' | 'google' | 'watch' | 'reference';
@@ -91,11 +101,11 @@ export type Issue =
   | 'unavailable'
   | 'extraLock'
   | 'hardware'
-  | 'softwareOnly'
   | 'watch'
   | 'google'
   | 'reference';
-export type Entry = { rows: Wallet[]; issue?: Issue; reminderId?: number };
+/** `eternl`: an Eternl software wallet's root key, still under its Eternl spending password. */
+export type Entry = { rows: Wallet[]; issue?: Issue; eternl?: { rootPublic: string; protectedRoot: string } };
 type JsonObject = Record<string, unknown>;
 function object(value: unknown): JsonObject {
   check(value && typeof value === 'object' && !Array.isArray(value));
@@ -214,17 +224,24 @@ export function parseWalletRecords(items: unknown[]): Entry[] {
         // the credential's rawId) and the only form its readers decode (base64ToArrayBuffer).
         check(btoa(atob(credential)) === credential);
         root.webAuthnCredentialId = credential;
+        // Only a hint of where to look: unknown names are dropped, and a missing or unusable
+        // list leaves the browser's own picker (files written before 2.8.3 shipped have none).
+        const transports = knownTransports(protection['webAuthnTransports']);
+        if (transports) root.webAuthnTransports = transports;
         root.encryptionMethod = 'prf';
         root.prfEncryptedPrivateKey = label(protection['prfEncryptedPrivateKey'], 4096);
         if (protection['prfEncryptedMnemonic'])
           root.prfEncryptedMnemonic = label(protection['prfEncryptedMnemonic'], 8192);
-        if (item['recoverySource'] === 'eternl' && chain === Blockchain.CARDANO && !root.prfEncryptedMnemonic)
-          root.recoverySource = 'eternl';
       } else if (kind === 'password' && protection['encryptionMethod'] === 'password') {
         root.encryptionMethod = 'password';
         root.encryptedPrivateKey = label(protection['encryptedPrivateKey'], 4096);
         if (protection['encryptedMnemonic']) root.encryptedMnemonic = label(protection['encryptedMnemonic'], 8192);
       } else return { rows, issue: 'unsupported' };
+      // A wallet imported from Eternl has its key but no recovery phrase, under either protection.
+      // Every account of it keeps the mark: the restore list says so, and Add account (which reads
+      // the phrase) is not offered on any of them (canAddAccounts).
+      if (item['recoverySource'] === 'eternl' && chain === Blockchain.CARDANO && !root.prfEncryptedMnemonic && !root.encryptedMnemonic)
+        for (const row of rows) row.recoverySource = 'eternl';
       const type = root.addressType;
       const validType =
         chain === Blockchain.BITCOIN

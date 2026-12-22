@@ -20,6 +20,8 @@ vi.mock('@/services/storeMessaging.service', () => ({ default: { subscribe: vi.f
 vi.mock('@/stores/priceStore', () => ({ default: { initialize: vi.fn(), disconnect: vi.fn() } }));
 
 import { WalletBg } from './walletBg';
+import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED } from './config';
+import { verifyBitcoinMessage } from '@/chains/bitcoin/bitcoinMessage';
 import { SecretPurpose } from '@/shared/utils/crypto';
 import { sealTextSecret } from '@/shared/utils/secretWriters';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -44,7 +46,7 @@ const PHRASE = 'legal winner thank year wave sausage worth useful legal winner t
 const PASSWORD = 'public-test-password';
 
 let walletSeq = 0;
-async function bitcoinWallet(addressType: 'taproot' | 'segwit'): Promise<WalletBg> {
+async function bitcoinWallet(addressType: 'taproot' | 'segwit' | 'legacy'): Promise<WalletBg> {
   walletSeq += 1;
   const encryptedMnemonic = await sealTextSecret(PHRASE, PASSWORD, SecretPurpose.Mnemonic);
   return new WalletBg({
@@ -104,5 +106,29 @@ describe('BIP322 message signing on a Bitcoin wallet', () => {
     expect(witness).toHaveLength(2);
     expect(witness[1].toString('hex')).toBe(pubkey.toString('hex'));
     expect(bitcoin.payments.p2wpkh({ pubkey, network: bitcoin.networks.testnet }).address).toBe(bg.baseAddress);
+  });
+});
+
+describe('Sign and verify screen: signing with one of the wallet’s own addresses', () => {
+  it.each(['taproot', 'segwit', 'legacy'] as const)('signs with a %s change address the verifier accepts', async (type) => {
+    const bg = await bitcoinWallet(type);
+    const { derivationMap } = bg.deriveBitcoinAddressSet();
+    const address = Object.keys(derivationMap).find(a => derivationMap[a].chain === 1 && derivationMap[a].index === 3)!;
+
+    const { signature, format } = await bg.signBitcoinMessageWithAddress(address, 'proof of funds', PASSWORD);
+
+    expect(format).toBe(type === 'legacy' ? 'bip137' : 'bip322-simple');
+    expect(verifyBitcoinMessage(address, 'proof of funds', signature)).toEqual({ status: 'valid', format });
+  });
+
+  it('refuses an address that is not the wallet’s own, before opening the phrase', async () => {
+    const bg = await bitcoinWallet('segwit');
+    await expect(bg.signBitcoinMessageWithAddress('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx', 'x', 'wrong'))
+      .rejects.toThrow(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+  });
+
+  it('refuses the wrong password', async () => {
+    const bg = await bitcoinWallet('segwit');
+    await expect(bg.signBitcoinMessageWithAddress(bg.baseAddress, 'x', 'wrong')).rejects.toThrow();
   });
 });

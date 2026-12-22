@@ -58,6 +58,7 @@
                     :maxlength="40"
                     counter="40"
                     :rules="[rules.required(), rules.maxCharacters(40), rules.minCharacters(3)]"
+                    class="mb-3"
                   ></v-text-field>
                   <v-text-field
                     variant="outlined"

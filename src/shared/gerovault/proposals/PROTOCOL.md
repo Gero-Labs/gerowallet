@@ -61,6 +61,12 @@ roomToken = BLAKE2b-256("gero-vault/v1|room-token|" || manifestHash(first accept
 roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
 ```
 
+- **The anchor** (GV-140, added 18 Dec 2026) is the hash of the description of the vault its
+  participants accepted first: for a native vault, `manifestHash` of its first accepted manifest, as
+  above. A vault described differently (a Midnight contract vault, #1916) anchors its room the same
+  way on the hash of its own first accepted description, under the same tags; its description and
+  that hash are defined with it. Nothing else in sections 3 and 4.0 depends on the description's
+  shape.
 - The manifest is known only to its participants (it travels sealed, INVITE-PROTOCOL 9.4), so only
   they can compute the token. gero-sync checks `roomId` against the token (SHA-256, no BLAKE2b on
   the server) and keeps neither: it stores `SHA-256(roomToken)` to tell later joiners apart from a
@@ -80,7 +86,7 @@ roomId    = hex( SHA-256("gero-vault/v1|room-id|" || roomToken)[0:16] )
 Frame = {
   v: 1,
   type: "freeze" | "chunk" | "sign" | "reject" | "submitted" | "cancel" | "announce" | "note",
-  network: tstr,              ; WIRE_NETWORK value of the vault
+  network: tstr,              ; the vault's network: a ROOM_NETWORKS name (below)
   vaultId: bstr 32,
   manifestHash: bstr 32,      ; of the manifest the sender holds and accepted
   proposalId: bstr 16,
@@ -94,6 +100,14 @@ frameDigest = BLAKE2b-256("gero-vault/v1|frame|" || canonicalCBOR(Frame without 
 
 `sig` is over `frameDigest`. One frame per item, sealed in its envelope (4.0); a frame is at
 most 65,472 bytes, so its envelope fits gero-sync's 65,536.
+
+**Network names** (GV-140, added 18 Dec 2026). `network` is one of `cardano-mainnet`,
+`cardano-preprod`, `cardano-preview` (the manifest's `WIRE_NETWORK`), `midnight-mainnet`,
+`midnight-preprod`, `midnight-preview` (`ROOM_NETWORKS`, `constants.ts`). Any other name is
+`BAD_FRAME` (detail `network`). A known name still meets the room's own network check
+(`WRONG_NETWORK`, 4.5 and `checkSender`): a frame naming a Midnight network reads, and a
+Cardano vault's room refuses it. The native-vault manifest of this version stays Cardano only: its
+`network` is a `WIRE_NETWORK` value, and a vault on Midnight is described with #1915/#1916.
 
 ### 4.0 Envelope (decided 30 Nov 2026, review of #1800)
 
@@ -157,7 +171,8 @@ body = {
   head: Sealed                        ; ProposalHead, aad("freeze", 0)
 }
 ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr (≤ 280 UTF-16 code units),
-                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32), ? ref: tstr (1 .. 64 UTF-16 code units) }
+                 ? hints: [+ { o: uint (0 .. 1023), h: tstr }] (≤ 32), ? ref: tstr (1 .. 64 UTF-16 code units),
+                 ? requestKind: tstr }   ; absent: "cardano-tx", the only kind defined (below)
 plaintext    = the bundle file bytes exactly as the spend-by-file path writes them (`signingFileText`, UTF-8)
 ```
 
@@ -194,6 +209,32 @@ plaintext    = the bundle file bytes exactly as the spend-by-file path writes th
   receiver written before this field refuses a head that carries it (`BAD_FRAME`).
 - **One freeze per `proposalId`.** A second, different freeze for the same id: both are refused
   and the proposal shows `CONFLICT`.
+- `requestKind` (GV-140, added 18 Dec 2026): what kind of request the proposal carries. A head
+  without it carries a Cardano transaction bundle (kind `cardano-tx`), so every head written before
+  the field is the same bytes, and the default is never written: a head that names `cardano-tx`, or
+  whose `requestKind` is not text, is `BAD_FRAME` (detail `head.requestKind`). No other kind is
+  defined yet; a head naming one is refused `UNKNOWN_KIND` (detail `head.requestKind`), read before
+  any other field of the head, and the proposal is never read or shown as a Cardano request (a
+  device that keeps refused proposals shows it as not verified, as any refused freeze). A kind
+  defined later (a Midnight contract call, #1916) names itself here and states its own fields. Vectors:
+  `requestKind` and `networks` in `__fixtures__/proposal-vectors.json`.
+
+#### 4.2.1 What belongs to a kind (GV-140)
+
+| Part | Common to every kind | Defined by the kind (`cardano-tx` here) |
+| --- | --- | --- |
+| Frame fields (4), the envelope (4.0), wraps and sealing (4.1) | yes | |
+| `freeze` body: `wraps`, `recipientSetHash`, `chunks`, `size`, `plainHash` | yes | |
+| Head: `expiresAt`, `memo`, `ref`, `requestKind` | yes | |
+| Head: `txId`, `bundleHash`, `hints` | | yes: the transaction id, `signingBundleHash`, handle hints by output |
+| The plaintext the chunks carry | | yes: the bundle file (`signingFileText`) |
+| `sign` plaintext and its checks (4.3) | | yes: the witness file |
+| `submitted` plaintext (4.4) | | yes: `{ txId }` |
+| `reject`, `cancel`, replay and order (4.5), `announce`, `note` | yes | |
+| Lifecycle (4.6) | states common | expiry, stale and confirmed read from the kind's own object |
+
+`expiresAt` is always unix seconds, whatever the kind, so a device can show and expire a request
+it cannot read yet. The frames that follow a `freeze` are read under the kind its head named.
 
 ### 4.3 `sign` (any owner → all)
 
@@ -525,13 +566,17 @@ device sign anything it did not review on its own screen.
 
 `BAD_FRAME`, `NOT_BOUND` (sender removed, lapsed or unknown), `MANIFEST_STALE` (another
 `manifestHash`), `WRONG_VAULT`, `WRONG_NETWORK`, `SUBSET_MISMATCH`, `DECRYPT_FAILED`,
-`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer device's own refusal to send over its limit, 4.8).
+`DIGEST_MISMATCH`, `NOT_OWN_WITNESS`, `CONFLICT`, `REPLAY`, `RATE_LIMITED` (a proposer device's own refusal to send over its limit, 4.8), `UNKNOWN_KIND` (a head names a request kind this client does not read, 4.2; GV-140).
 
 Which code for the cases the sections above do not name:
 
 | Case | Code |
 | --- | --- |
 | The signature is not the sender device's | `BAD_FRAME` |
+| A frame's `network` is not a `ROOM_NETWORKS` name | `BAD_FRAME` (detail `network`) |
+| A known network name other than the room's (a Midnight name in a Cardano vault's room) | `WRONG_NETWORK` |
+| A head names `cardano-tx` as its `requestKind`, or a `requestKind` that is not text | `BAD_FRAME` (detail `head.requestKind`) |
+| A head names any other `requestKind` | `UNKNOWN_KIND` (detail `head.requestKind`) |
 | The item's `proposalId` or `kind` beside the frame disagrees with the frame | `BAD_FRAME` |
 | A `chunk` from another device than the freeze's | `BAD_FRAME` |
 | The plaintext does not read as a bundle, or its body has no validity upper bound | `BAD_FRAME` |

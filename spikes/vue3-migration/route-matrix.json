@@ -659,11 +659,11 @@
     "options:/babylon": {
       "checks": [
         {
-          "kind": "unit",
-          "ref": "src/modules/babylon/dialogs/BabylonStakeDialog.spec.ts"
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "manual": "Stake a small amount on Babylon testnet."
+      "note": "Babylon staking was removed: redirect to the dashboard (/)."
     },
     "options:/ordinals": {
       "checks": [],
@@ -683,12 +683,30 @@
       "manual": "Quote a BTC to ADA swap on mainnet (no submit)."
     },
     "options:/mempool": {
-      "checks": [],
-      "manual": "Bitcoin wallet: open the Mempool explorer and confirm fee rates, recent blocks and a transaction lookup render."
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        }
+      ],
+      "note": "The Mempool Explorer page was removed: redirect to the dashboard (/)."
     },
     "options:/lightning": {
       "checks": [],
       "manual": "Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment)."
+    },
+    "options:/sign-message": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/modules/bitcoin-message/BitcoinMessage.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/chains/bitcoin/bitcoinMessage.spec.ts"
+        }
+      ],
+      "manual": "Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note."
     },
     "options:/signing-ceremony": {
       "checks": [

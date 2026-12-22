@@ -171,7 +171,10 @@ export function childAccounts<T extends GroupRecord>(parent: T, wallets: WalletL
  * Wallets that can add another account: on Cardano hardware devices, seeds
  * (password or PassKey) and Google wallets; on Bitcoin and Midnight seeds only.
  */
-export function canAddAccounts(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod'>): boolean {
+export function canAddAccounts(wallet: Pick<Wallet, 'chain' | 'type' | 'encryptionMethod'> & Pick<Partial<Wallet>, 'recoverySource'>): boolean {
+  // A wallet imported from Eternl holds its root key but no recovery phrase, which adding an
+  // account reads (addAccountKeys.ts): its accounts come from the Eternl backup instead.
+  if (wallet.recoverySource === 'eternl') return false;
   if (wallet.chain === Blockchain.SOLANA && isHardwareWallet(wallet)) return true;
   if (PHRASE_ACCOUNT_CHAINS.has(wallet.chain)) return wallet.type === WalletType.Normal;
   if (wallet.chain !== Blockchain.CARDANO) return false;

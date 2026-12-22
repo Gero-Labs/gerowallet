@@ -2,7 +2,7 @@ import i18n, { getLocaleCode } from '@/plugins/i18n';
 
 /**
  * Coarse "Xs/Xm/Xh/Xd ago" label (matches the convention already used by
- * MidnightTransactionsCard/MempoolExplorer/etc.), shared by the proof-server
+ * MidnightTransactionsCard and others), shared by the proof-server
  * page, its dashboard widget and the wallet list instead of another ad hoc copy.
  */
 export function formatRelativeTime(timestamp: number): string {

@@ -25,6 +25,17 @@ export const BitcoinTestnetCoinType = 1; // BIP44 coin type for Bitcoin Testnet
  */
 export const ACCOUNT_XPUB_VERSION = 0x0488b21e;
 
+/** `tpub`: the version every testnet app (Ledger's Bitcoin Test) exports an account key in. */
+export const TESTNET_XPUB_VERSION = 0x043587cf;
+
+/**
+ * The version bytes a Ledger Bitcoin app encodes an account key with: `xpub` in the Bitcoin
+ * app, `tpub` in Bitcoin Test. hw-app-btc refuses a key in any version but the one asked for.
+ */
+export function ledgerXpubVersion(network: string): number {
+  return network.toLowerCase() === 'mainnet' ? ACCOUNT_XPUB_VERSION : TESTNET_XPUB_VERSION;
+}
+
 /**
  * Get derivation purpose based on address type
  */

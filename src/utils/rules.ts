@@ -1,6 +1,7 @@
 import { Blockchain, Network } from '@/models/types';
 import { isPaymentAddress } from '@/chrome/serialization';
 import i18n from '@/plugins/i18n';
+import { validateBitcoinAddress } from '@/chains/bitcoin/bitcoinKeyManager';
 
 export default {
   name: (value: string) => {
@@ -31,6 +32,11 @@ export default {
     return (value: string) => !!value || (i18n.t('common.fieldRequired') as string);
   },
   recipientRules(chain: string, network: string) {
+    // A Bitcoin wallet's contacts and recipients are Bitcoin addresses of its own network
+    // (tb1… on Testnet4); the Cardano check below refused every one of them.
+    if (chain === Blockchain.BITCOIN) {
+      return (value: string) => (!!value && validateBitcoinAddress(value, network)) || (i18n.t('common.invalidPaymentAddress') as string);
+    }
     if (network === Network.MAINNET) {
       if (chain === Blockchain.CARDANO) {
         return (value: string) => (value && (isPaymentAddress(value) || (value.startsWith('$') && value.length > 1))) || (i18n.t('common.invalidPaymentAddress') as string);

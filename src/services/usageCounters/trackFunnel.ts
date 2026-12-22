@@ -18,8 +18,9 @@ const seen = new Set<string>();
 
 /**
  * Onboarding funnel step (spec section 4). Sent once per page lifetime for each `type:subject`, to the
- * worker, which alone decides whether it counts: new installs only (cohort not `pre`), steps only until
- * the first `wallet_ready`, `first_*` once ever. The worker also honours the switch and the privacy
+ * worker, which alone decides whether it counts: new installs only (cohort not `pre`), each step type
+ * once per install and only until the first `wallet_ready`, `first_*` once ever. The page's own memory
+ * only saves messages; the worker's is the one that lasts. The worker also honours the switch and the privacy
  * signal carried in the report; it is told even when that blocks the send, so `wallet_ready` still
  * closes the funnel. Fire and forget: never throws.
  */

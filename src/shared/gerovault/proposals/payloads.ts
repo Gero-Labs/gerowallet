@@ -4,7 +4,8 @@
  * re-encoded to the same bytes, or refused `BAD_FRAME`. Pure.
  *
  *   ProposalHead = { txId: bstr 32, bundleHash: bstr 32, expiresAt: uint (unix s), memo: tstr,
- *                    ? hints: [+ { o: uint, h: tstr }] }   (GV-102; absent when there is none)
+ *                    ? hints: [+ { o: uint, h: tstr }], ? ref: tstr,
+ *                    ? requestKind: tstr }   (GV-140; absent for a Cardano transaction, the only kind read)
  *   reject       = { reason: tstr }           one of `REJECT_REASONS`
  *   submitted    = { txId: bstr 32 }
  *
@@ -23,6 +24,7 @@ import {
   MAX_HEAD_BYTES,
   MAX_HINTS,
   MAX_HINT_OUTPUT,
+  DEFAULT_REQUEST_KIND,
   MAX_MEMO_CHARS,
   MAX_NOTE_BYTES,
   MAX_PLAINTEXT_BYTES,
@@ -145,7 +147,11 @@ export function encodeHead(head: ProposalHead): Uint8Array {
 /** Throws `ProposalRefusal('BAD_FRAME')`. */
 export function decodeHead(bytes: Uint8Array): ProposalHead {
   return strict(bytes, MAX_HEAD_BYTES, b => {
-    const f = new Fields(decodeStrict(b, MAX_HEAD_BYTES).value, ['txId', 'bundleHash', 'expiresAt', 'memo'], ['hints', 'ref'], 'head');
+    const value = decodeStrict(b, MAX_HEAD_BYTES).value;
+    // The kind first (GV-140): every other field of a head belongs to its kind, and a kind this
+    // client does not read is refused by name, never read as a Cardano request.
+    checkRequestKind(value);
+    const f = new Fields(value, ['txId', 'bundleHash', 'expiresAt', 'memo'], ['hints', 'ref'], 'head');
     const hints = f.has('hints') ? readHints(f.raw('hints')) : undefined;
     const ref = f.has('ref') ? f.text('ref') : undefined;
     if (ref !== undefined && !isReference(ref)) refuseProposal('BAD_FRAME', 'head.ref');
@@ -161,6 +167,20 @@ export function decodeHead(bytes: Uint8Array): ProposalHead {
     canonical(b, encodeHead(head));
     return Object.freeze(head);
   });
+}
+
+/**
+ * `requestKind` as a head may carry it (PROTOCOL 4.2). Absent: a Cardano transaction. Named as the
+ * default, or not text: `BAD_FRAME` (the default is written by leaving the field out, so a head has
+ * one encoding). Any other name: `UNKNOWN_KIND`, as no other kind is defined yet.
+ */
+function checkRequestKind(value: CborValue): void {
+  if (value?.type !== 'map') return;
+  const entry = value.value.find(([k]) => k.value.type === 'text' && k.value.value === 'requestKind');
+  if (!entry) return;
+  const kind = entry[1].value;
+  if (kind.type !== 'text' || kind.value === DEFAULT_REQUEST_KIND) refuseProposal('BAD_FRAME', 'head.requestKind');
+  refuseProposal('UNKNOWN_KIND', 'head.requestKind');
 }
 
 /** `hints` as a head carries it: a non-empty array, each `{ o, h }`, checked as `checkHints`. */

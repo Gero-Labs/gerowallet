@@ -159,6 +159,17 @@
                       </v-overlay>
                     </v-card>
                   </v-hover>
+                  <!-- A Bitcoin wallet's BIP-39 passphrase, sealed with the phrase: shown with it, apart from the words -->
+                  <div v-if="!overlay && seedPassphrase" class="backup-passphrase mb-4" data-test="backup-passphrase">
+                    <div class="t-label">{{ t('wallet.backupPassphraseLabel') }}</div>
+                    <div class="g-mono backup-passphrase__value">{{ seedPassphrase }}</div>
+                    <p class="t-body-sm backup-passphrase__note">{{ t('wallet.backupPassphraseNote') }}</p>
+                    <template v-if="seedFingerprint">
+                      <div class="t-label mt-3">{{ t('welcome.reviewFingerprint') }}</div>
+                      <div class="g-mono backup-passphrase__value" data-test="backup-fingerprint">{{ seedFingerprint }}</div>
+                      <p class="t-body-sm backup-passphrase__note">{{ t('wallet.backupPassphraseFingerprint') }}</p>
+                    </template>
+                  </div>
                   <v-checkbox
                     class="mt-0"
                     hide-details
@@ -256,6 +267,8 @@ import assets from '@/utils/assets';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { secretsWalletId } from '@/shared/utils/walletAccount';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
+import { openSeedText } from '@/shared/utils/seedSecret';
+import { bitcoinSeedFingerprint } from '@/chains/bitcoin/bitcoinKeyManager';
 
 const { t } = useTranslation();
 
@@ -274,6 +287,17 @@ const valid = ref<boolean>(false);
 const validUnlock = ref<boolean>(false);
 const loading = ref<boolean>(false);
 const seedPhrase = ref<string[]>(bip39.generateMnemonic(256).split(' '));
+/** A Bitcoin wallet's BIP-39 passphrase, opened with its phrase; empty for none. Never part of the words quiz. */
+const seedPassphrase = ref<string>('');
+/** With a passphrase: the master fingerprint it gives, to write down and check at restore. */
+const seedFingerprint = computed(() => {
+  if (!seedPassphrase.value || !seedPhrase.value.length) return '';
+  try {
+    return bitcoinSeedFingerprint({ mnemonic: seedPhrase.value.join(' '), passphrase: seedPassphrase.value });
+  } catch {
+    return '';
+  }
+});
 // A shuffled seed word in the confirm grid: `state` false once the user has placed it.
 type SeedWord = { word: string; state: boolean };
 // Confirm slots hold either an empty-string placeholder or a placed SeedWord.
@@ -373,6 +397,7 @@ const backupWalletStep1 = (): Promise<void> => approval.run(async () => {
   if ((await vmProxy.$refs['form2'].validate()).valid && current()) {
     step.value = 2
     seedPhrase.value = bip39.generateMnemonic(256).split(' ');
+    seedPassphrase.value = '';
   }
 });
 
@@ -404,6 +429,7 @@ const resetDialog = (): void => {
   seedPhraseToConfirm.value = []
   seedPhraseReplaced.value = []
   seedPhrase.value = [];
+  seedPassphrase.value = '';
   persistent.value = false
   password.value = ''
   step.value = 1
@@ -442,11 +468,12 @@ const decryptMnemonic = (): Promise<void> => approval.run(async () => {
   const enteredPassword = password.value;
   if ((await vmProxy.$refs['formUnlock'].validate()).valid && current() && enteredPassword === password.value) {
     try {
-      const decryptedMnemonic = decrypt(wallet.encryptedMnemonic, enteredPassword, SecretPurpose.Mnemonic)
-      if (!bip39.validateMnemonic(decryptedMnemonic)) {
+      const seed = openSeedText(decrypt(wallet.encryptedMnemonic, enteredPassword, SecretPurpose.Mnemonic))
+      if (!bip39.validateMnemonic(seed.mnemonic)) {
         throw new Error('Invalid Password')
       }
-      seedPhrase.value = decryptedMnemonic.split(' ');
+      seedPhrase.value = seed.mnemonic.split(' ');
+      seedPassphrase.value = seed.passphrase;
       [seedPhraseToConfirm.value, seedPhraseReplaced.value] = randomReplace(seedPhrase.value, 4);
       overlay.value = false
     } catch (e) {
@@ -473,20 +500,21 @@ const decryptMnemonicWithPassKey = (): Promise<void> => approval.run(async () =>
     if (!current()) return;
 
     // Decrypt mnemonic using PRF (triggers PassKey prompt)
-    const decryptedMnemonic = await decryptMnemonicWithPrf(
+    const seed = openSeedText(await decryptMnemonicWithPrf(
       wallet.prfEncryptedMnemonic,
       wallet.webAuthnCredentialId,
       secretsWalletId(wallet).toString()
-    );
+    ));
     if (!current()) return;
 
     // Validate mnemonic
-    if (!bip39.validateMnemonic(decryptedMnemonic)) {
+    if (!bip39.validateMnemonic(seed.mnemonic)) {
       throw new Error('Invalid mnemonic');
     }
 
     // Set seed phrase and prepare confirmation
-    seedPhrase.value = decryptedMnemonic.split(' ');
+    seedPhrase.value = seed.mnemonic.split(' ');
+    seedPassphrase.value = seed.passphrase;
     [seedPhraseToConfirm.value, seedPhraseReplaced.value] = randomReplace(seedPhrase.value, 4);
     overlay.value = false;
 
@@ -522,6 +550,7 @@ watch(() => props.isOpen, (val) => {
 const back = (): void => {
   approval.invalidate();
   seedPhrase.value = bip39.generateMnemonic(256).split(' ');
+  seedPassphrase.value = '';
   overlay.value = true
   valid.value = false
   recoverSeedChecked.value = false
@@ -536,6 +565,23 @@ const back = (): void => {
 
 </script>
 <style scoped>
+/* The BIP-39 passphrase, below the words it is not one of. */
+.backup-passphrase {
+  padding: var(--g-s-3);
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-control);
+}
+.backup-passphrase__value {
+  margin-top: var(--g-s-1);
+  color: var(--g-text-1);
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.backup-passphrase__note {
+  margin: var(--g-s-2) 0 0;
+  color: var(--g-text-2);
+}
+
 /* Step 2: the phrase with its blanks, then the missing words to tap. */
 .backup-confirm {
   display: flex;

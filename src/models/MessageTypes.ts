@@ -9,6 +9,10 @@ export enum MessageTypes {
   SIGN_BITCOIN_TX = 'SIGN_BITCOIN_TX',
   SIGN_BITCOIN_TX_HARDWARE = 'SIGN_BITCOIN_TX_HARDWARE',
   SEND_BITCOIN = 'SEND_BITCOIN',
+  /** Hardware-wallet Send, step 1: the worker builds and remembers the PSBT (chains/bitcoin/bitcoinHardwareSend.ts). */
+  BITCOIN_PREPARE_SEND = 'BITCOIN_PREPARE_SEND',
+  /** Step 2: broadcast the device-signed PSBT, only the one step 1 built. */
+  BITCOIN_SUBMIT_SEND = 'BITCOIN_SUBMIT_SEND',
   SYNC_BITCOIN = 'SYNC_BITCOIN',
   /** Fee per level for a SOL transfer (chrome/solanaSend.ts). */
   SOLANA_SEND_QUOTE = 'SOLANA_SEND_QUOTE',
@@ -32,7 +36,6 @@ export enum MessageTypes {
   SIGN_SOLANA_MESSAGE = 'SIGN_SOLANA_MESSAGE',
   /** Side panel only: sign a dApp transaction the worker previewed (consumes its allowance). */
   SIGN_SOLANA_TRANSACTION = 'SIGN_SOLANA_TRANSACTION',
-  BABYLON_STAKE = 'BABYLON_STAKE',
   SUBMIT_TX = 'SUBMIT_TX',
   REQUEST_CROSS_DEVICE_SIGNATURE = 'REQUEST_CROSS_DEVICE_SIGNATURE',
   // Remote-signing settings (trusted devices + policy) — Security tab
@@ -105,6 +108,8 @@ export enum MessageTypes {
   SET_OPEN_MINI_GERO_ON_CLICK = 'SET_OPEN_MINI_GERO_ON_CLICK',
   BITCOIN_DAPP_SIGN_PSBT = 'BITCOIN_DAPP_SIGN_PSBT',
   BITCOIN_DAPP_SIGN_MESSAGE = 'BITCOIN_DAPP_SIGN_MESSAGE',
+  /** The Sign and verify screen: sign a message with one of the wallet's own addresses. */
+  BITCOIN_SIGN_MESSAGE = 'BITCOIN_SIGN_MESSAGE',
   // Pool Operator (SPO)
   SIGN_TX_WITH_POOL_KEYS = 'SIGN_TX_WITH_POOL_KEYS',
   SPO_NODE_FETCH = 'SPO_NODE_FETCH',
@@ -294,6 +299,8 @@ export enum MessageTypes {
   // Answers { success, result: { txCbor, txId, summary } } or { success: false, error, errorCode }.
   // The page then signs those exact bytes. Extension-page-only (senderTrust).
   LEGACY_LISTING_PREPARE_CANCEL = 'LEGACY_LISTING_PREPARE_CANCEL',
+  // Gero Drops: build and verify the one claim the wallet will sign (extension pages only).
+  DROPS_PREPARE_CLAIM = 'DROPS_PREPARE_CLAIM',
   // Gero NFT market: the worker turns what the user asked for into one verified, unsigned market
   // transaction (nftMarket/marketPrepare.ts) and allows exactly that transaction id to be signed
   // once. The page sends the thing and the price, never an address, key or input:

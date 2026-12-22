@@ -64,6 +64,7 @@ export const SIGNED_PATH_PREFIXES: readonly string[] = [
   '/api/nexus/api/collateral/',
   '/api/nexus/api/aggregator/',
   '/api/nexus/api/realfi/',
+  '/api/nexus/api/drops/',
   '/api/assets/handle',
   '/api/assets/info',
   '/api/pools',

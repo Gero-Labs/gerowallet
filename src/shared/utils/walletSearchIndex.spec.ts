@@ -54,8 +54,8 @@ describe('pageResults', () => {
   it('hides a page whose gate is off', () => {
     const routes = (q: string, can = allGates as (gate: SearchGate) => boolean) =>
       pageResults(q, { t, can }).map(result => result.route);
-    expect(routes('mempool')).toContain('/mempool');
-    expect(routes('mempool', without('mempool'))).not.toContain('/mempool');
+    expect(routes('lnurl')).toContain('/lightning');
+    expect(routes('lnurl', without('lightning'))).not.toContain('/lightning');
     expect(routes('watchlist', without('market'))).toEqual([]);
     expect(routes('proof server', without('midnight'))).toEqual([]);
   });
@@ -172,6 +172,7 @@ describe('chain isolation', () => {
   const cardanoPreprod = gatesFor('Cardano', 'Preprod', { stakeAddress: 'stake_test1uqxyz0abc' });
   const bitcoinMainnet = gatesFor('Bitcoin', 'Mainnet');
   const bitcoinLedger = gatesFor('Bitcoin', 'Mainnet', { type: 'Ledger' });
+  const bitcoinTestnet = gatesFor('Bitcoin', 'Testnet');
   const midnightMainnet = gatesFor('Midnight', 'Mainnet', {}, 3);
 
   const canFor = (gates: SearchGates) => (gate: SearchGate) => gates[gate];
@@ -199,7 +200,7 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/babylon', '/ordinals', '/thorchain', '/mempool', '/lightning'];
+  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning', '/sign-message'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
     '/swap', '/cashback', '/media-player', '/pool-operator',
@@ -234,9 +235,16 @@ describe('chain isolation', () => {
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',
     ]);
     expect(offeredPages(bitcoinMainnet)).toEqual([
-      '/', '/transactions', '/gomining', '/babylon', '/ordinals', '/thorchain', '/mempool', '/lightning', '/blog',
+      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/sign-message', '/blog',
       '/copilot-feed', '/nexus',
     ]);
+  });
+
+  it('no longer offers the removed Mempool Explorer page', () => {
+    for (const gates of [bitcoinMainnet, cardanoMainnet]) {
+      expect(offeredPages(gates)).not.toContain('/mempool');
+    }
+    expect(pageResults('mempool', { t, can: canFor(bitcoinMainnet) })).toEqual([]);
   });
 
   it('keeps mainnet-only Cardano pages off testnet', () => {
@@ -247,9 +255,10 @@ describe('chain isolation', () => {
     expect(preprod).toContain('/staking');
   });
 
-  it('sends a "staking" search on Bitcoin to Babylon, never to Cardano staking', () => {
-    const routes = pageResults('staking', { t, can: canFor(bitcoinMainnet) }).map(result => result.route);
-    expect(routes).toEqual(['/babylon']);
+  it('a "staking" search on Bitcoin finds nothing, never Cardano staking', () => {
+    for (const gates of [bitcoinTestnet, bitcoinMainnet]) {
+      expect(pageResults('staking', { t, can: canFor(gates) }).map(result => result.route)).toEqual([]);
+    }
   });
 
   it('keeps the media player to the chains whose NFTs fill it', () => {

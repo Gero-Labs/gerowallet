@@ -38,6 +38,17 @@ describe('openTxFlowWindow', () => {
     expect(chromeMock.windows.create).not.toHaveBeenCalled();
   });
 
+  it('finds a flow window that a lock sent to the welcome page', async () => {
+    chromeMock.windows.getAll.mockResolvedValue([
+      { id: 1, tabs: [{ id: 10, url: 'chrome-extension://gero/index.html#/welcome?redirect=%2Fgovernance' }] },
+      { id: 2, tabs: [{ id: 20, url: `chrome-extension://gero/index.html#/welcome?redirect=%2Ftx-flow%2F${'cd'.repeat(32)}` }] },
+    ]);
+    await openTxFlowWindow(ID);
+    expect(chromeMock.tabs.update).toHaveBeenCalledWith(20, { url: `${BASE}${ID.toLowerCase()}` });
+    expect(chromeMock.windows.update).toHaveBeenCalledWith(2, { focused: true });
+    expect(chromeMock.windows.create).not.toHaveBeenCalled();
+  });
+
   it('opens nothing for an id that is not a transaction hash', async () => {
     for (const bad of ['', '../welcome', `${'ab'.repeat(32)}?x=1`, 'ab'.repeat(31)]) await openTxFlowWindow(bad);
     expect(chromeMock.windows.create).not.toHaveBeenCalled();

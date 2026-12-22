@@ -6,6 +6,7 @@
  */
 
 import type { IUnifiedUtxo, ICoinSelection, IOutput } from '@/chains/common/interfaces';
+import { isProtectedUtxo } from './bitcoinSendGuards';
 
 /**
  * Bitcoin transaction size constants (for SegWit P2WPKH)
@@ -441,9 +442,11 @@ export function selectCoins(
 export function estimateMaxSendable(
   utxos: IUnifiedUtxo[],
   feeRate: number,
-  outputCount: number = 1
+  outputCount: number = 1,
+  network?: string
 ): bigint {
-  const confirmedUtxos = utxos.filter(utxo => utxo.confirmed);
+  // Max counts only the coins a send may spend (bitcoinSendGuards.ts).
+  const confirmedUtxos = utxos.filter(utxo => utxo.confirmed && !(network && isProtectedUtxo(utxo, network)));
   const total = confirmedUtxos.reduce((sum, utxo) => sum + utxo.value, BigInt(0));
 
   if (total === BigInt(0)) {

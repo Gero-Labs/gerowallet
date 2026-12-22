@@ -2,7 +2,7 @@ import type { Wallet } from '@/models/types';
 
 export interface WalletCategory { id: string; name: string; collapsed: boolean }
 export interface WalletLibraryPreferences { categories: WalletCategory[]; uncategorizedCollapsed: boolean }
-export type WalletOrganization = Pick<Wallet, 'id' | 'order' | 'isFavorite' | 'categoryId'>;
+export type WalletOrganization = Pick<Wallet, 'id' | 'order' | 'isFavorite' | 'categoryId' | 'newlyAdded'>;
 export interface WalletSearchAddresses { addresses: string[]; stakeAddress: string }
 export type LibraryWallet = Wallet & WalletSearchAddresses;
 export const LIBRARY_CONFIG_KEY = 'walletLibrary';

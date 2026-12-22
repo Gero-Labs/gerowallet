@@ -43,6 +43,7 @@ import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { ownExtension } from '@/chrome/senderTrust';
 import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
+import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
@@ -112,10 +113,15 @@ import { rememberVerifiedListing, watchListingsHandler, type ListingWatchDeps } 
 import { fetchListingUtxoProven } from '@/chrome/nftMarket/listingChainUtxo';
 import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
+import { antiFeeSnipingLocktime } from '@/chains/bitcoin/antiFeeSniping';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
+import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
+import { registerDropClaimSigning } from '@/chrome/dropClaimSigning';
+import { buildDropClaim } from '@/api/drops-api';
+import { backendSource, historySource } from '@/shared/utils/provenInputs';
 import { fetchLegacyListings } from '@/api/legacy-listings-api';
 import { cip113TransferNeedsOwnKey } from '@/chrome/cip113Guard';
 import { isMarkedToFailCbor, keyAtAddress } from '@/shared/utils/keyCreds';
@@ -245,6 +251,9 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
+import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
+import type { WalletBg } from '@/chrome/walletBg';
 import {
   prepareSolanaHardwareSend,
   prepareSolanaHardwareTokenSend,
@@ -455,7 +464,7 @@ async function showUpdateNotification(): Promise<void> {
     title: String(i18n.t('common.extensionUpdatedTitle', locale)),
     message: String(i18n.t('common.extensionUpdatedMessage', locale, { version: currentVersion })),
     iconUrl: chrome.runtime.getURL('public/logo128.png'),
-    imageUrl: chrome.runtime.getURL('public/v2.8.3.png'),
+    imageUrl: chrome.runtime.getURL('public/v2.8.4.png'),
   });
 }
 
@@ -1104,6 +1113,9 @@ function connectApproved(approval: ConnectApproval, shownForId: number | undefin
   });
 }
 
+/** One CIP-30 connect prompt per tab and site, and no new one after a Decline (cardanoEnableGate.ts). */
+const cardanoEnableGate = new CardanoEnableGate<ReplyOpts>();
+
 app.add(METHOD.enable, (request, sendResponse) => {
   const { id, origin, send } = request;
   const tabId = send.tab?.id;
@@ -1119,7 +1131,24 @@ app.add(METHOD.enable, (request, sendResponse) => {
   const favIconUrl = send.tab?.favIconUrl;
   const enablePayload = { ...request.data, website: origin, favIconUrl, embeddedIn: embeddingSite(origin, request.send) };
 
-  const handleMiniGeroEnable = () => {
+  // CIP-30 is Cardano's API: a Bitcoin, Midnight or Solana wallet is never
+  // offered to a Cardano dApp (the read handlers refuse it the same way).
+  const cardanoLogged = () => walletManager.getWallet()?.chain === Blockchain.CARDANO;
+
+  // Only an explicit approval connects; anything else is the user's Decline.
+  const settleApproval = async (response: BackgroundResponse, shownForId: number | undefined): Promise<ReplyOpts> => {
+    const approval = readConnectApproval(response);
+    if (!approval) {
+      cardanoEnableGate.recordDecline(tabId, origin);
+      // CIP-30: a declined enable() rejects with APIError Refused.
+      return { error: APIError.Refused };
+    }
+    // A cold-start prompt may have logged in a wallet of another chain.
+    if (!cardanoLogged()) return { error: APIError.Refused };
+    return (await connectApproved(approval, shownForId, origin)) ? { data: true } : { error: APIError.Refused };
+  };
+
+  const handleMiniGeroEnable = (): Promise<ReplyOpts> => {
     // Prefer this tab's panel port, else any open panel (same rationale as
     // handleMiniGeroSignTx — the panel may register under a different tab).
     const deliverTabId = typeof tabId === 'number' && miniGeroPorts.has(tabId) ? tabId : undefined;
@@ -1127,18 +1156,16 @@ app.add(METHOD.enable, (request, sendResponse) => {
     // between the initial check and the prompt.
     const shownForId = walletManager.getWallet()?.id;
     return sendToMiniGero('enable', enablePayload, deliverTabId)
-      .then(async (response) => {
-        const approval = readConnectApproval(response);
-        if (approval && await connectApproved(approval, shownForId, origin)) {
-          reply({ data: true });
-        } else {
-          // CIP-30: a declined enable() rejects with APIError Refused.
-          reply({ error: APIError.Refused });
-        }
+      .then((response) => settleApproval(response, shownForId))
+      .catch((err: unknown): ReplyOpts => {
+        const message = errorMessage(err);
+        // The panel's Reject answers with the hub's default reason.
+        if (message === 'user_rejected') cardanoEnableGate.recordDecline(tabId, origin);
+        return { error: message || APIError.InternalError };
       });
   };
 
-  const openPopupForEnable = () => {
+  const openPopupForEnable = (): Promise<ReplyOpts> => {
     // Legacy popup window — only when the side panel itself can't open.
     const popupURL = chrome.runtime.getURL(
       `index.html#/${POPUP.dappConnect}?website=${encodeURIComponent(origin)}` +
@@ -1149,18 +1176,13 @@ app.add(METHOD.enable, (request, sendResponse) => {
     return focusOrCreatePopup(popupURL, 470, 600)
       // The popup shows the same embedding-site warning as the side panel.
       .then(newTab => Messaging.sendToPopupInternal(newTab.id, { ...request, embeddedIn: enablePayload.embeddedIn }))
-      .then(async (response: BackgroundResponse) => {
-        // Only an explicit approval connects; Decline (or anything else) refuses.
-        const approval = readConnectApproval(response);
-        if (approval && await connectApproved(approval, shownForId, origin)) reply({ data: true });
-        else reply({ error: APIError.Refused });
-      })
-      .catch(err => reply({ error: toDappError(err) }));
+      .then((response: BackgroundResponse) => settleApproval(response, shownForId))
+      .catch((err): ReplyOpts => ({ error: toDappError(err) }));
   };
 
-  const openSidePanelAndSend = async () => {
+  const openSidePanelAndSend = async (): Promise<ReplyOpts> => {
     if (typeof tabId !== 'number') {
-      return reply({ error: APIError.InternalError });
+      return { error: APIError.InternalError };
     }
     // Phase 1: open the panel. A website-initiated enable carries no user
     // gesture, so chrome.sidePanel.open() can't open it — only a user action
@@ -1178,29 +1200,35 @@ app.add(METHOD.enable, (request, sendResponse) => {
     try {
       await waitForMiniGeroPort(DAPP_PANEL_PORT_WAIT_MS);
     } catch {
-      return reply({ error: APIError.Refused });
+      return { error: APIError.Refused };
     }
     // Phase 3: deliver via the connected panel.
-    handleMiniGeroEnable().catch((err: unknown) => {
-      reply({ error: errorMessage(err) || APIError.InternalError });
-    });
+    return handleMiniGeroEnable();
   };
 
+  // Primary: route through the drawer if ANY panel is open (handleMiniGeroEnable
+  // prefers this tab's port, falls back to any). Only open a fresh panel when
+  // none is connected.
+  const prompt = () => (miniGeroPorts.size > 0 ? handleMiniGeroEnable() : openSidePanelAndSend());
+
+  // The answer for a logged-in request when no prompt is needed; null when the user must be asked.
+  const answerWithoutPrompt = (): ReplyOpts | null => {
+    // OX Agent: [javascript-authorization-security] Refuses a Cardano dApp unless the logged wallet is a Cardano wallet
+    if (!cardanoLogged()) return { error: APIError.Refused };
+    if (WalletStore.isWhitelisted(origin)) return { data: true };
+    // The user declined this site on this page: no new prompt until a reload.
+    if (cardanoEnableGate.declined(tabId, origin)) return { error: APIError.Refused };
+    return null;
+  };
+
+  const failed = (err: unknown) => reply({ error: errorMessage(err) || APIError.InternalError });
+
   const routeEnable = () => {
-    if (WalletStore.isWhitelisted(origin)) {
-      return reply({ data: true });
-    }
-    // Primary: route through the drawer if ANY panel is open (handleMiniGeroEnable
-    // prefers this tab's port, falls back to any). Only open a fresh panel when
-    // none is connected.
-    if (miniGeroPorts.size > 0) {
-      handleMiniGeroEnable()
-        .catch((err: unknown) => {
-          reply({ error: errorMessage(err) || APIError.InternalError });
-        });
-    } else {
-      openSidePanelAndSend();
-    }
+    const now = answerWithoutPrompt();
+    if (now) return reply(now);
+    // A repeated enable() while the prompt is up joins it instead of stacking another.
+    const answer = typeof tabId === 'number' ? cardanoEnableGate.join(tabId, origin, prompt) : prompt();
+    answer.then(reply, failed);
   };
 
   const currentWallet = walletManager.getWallet();
@@ -1211,8 +1239,12 @@ app.add(METHOD.enable, (request, sendResponse) => {
     if (typeof tabId !== 'number') {
       return reply({ error: APIError.AccountNotSet });
     }
-    openSidebar(tabId, 'sidepanel/index.html')
-      .then((opened) => {
+    // A Decline holds while logged out too.
+    if (cardanoEnableGate.declined(tabId, origin)) {
+      return reply({ error: APIError.Refused });
+    }
+    const coldStart = (): Promise<ReplyOpts> => openSidebar(tabId, 'sidepanel/index.html')
+      .then((opened): Promise<ReplyOpts> => {
         // No user gesture → the side panel can't open; log in and connect via
         // the popup window instead of waiting on a panel that never appears.
         if (!opened) return openPopupForEnable();
@@ -1228,12 +1260,15 @@ app.add(METHOD.enable, (request, sendResponse) => {
               resolve(false);
             }
           }, 250);
-        }).then((loggedIn) => {
-          if (!loggedIn) return reply({ error: APIError.Refused });
-          routeEnable();
+        }).then((loggedIn): ReplyOpts | Promise<ReplyOpts> => {
+          if (!loggedIn) return { error: APIError.Refused };
+          return answerWithoutPrompt() ?? prompt();
         });
       })
-      .catch(() => reply({ error: APIError.InternalError }));
+      .catch((): ReplyOpts => ({ error: APIError.InternalError }));
+    // Repeated enable() calls while logged out share one login and one prompt;
+    // a call made after the login joins it through routeEnable.
+    cardanoEnableGate.join(tabId, origin, coldStart).then(reply, failed);
     return true;
   }
 
@@ -1989,6 +2024,26 @@ app.addToOptions(MessageTypes.LEGACY_LISTING_PREPARE_CANCEL, legacyCancelPrepare
   lookup: (ownerPkhs, network) => fetchLegacyListings(ownerPkhs, network),
   build: (buildRequest, network) => nexusTxApi.buildLegacyCancel(buildRequest, network),
   markNexusLent,
+}));
+
+// Gero Drops: claim the GERO (and other project tokens) the wallet's stake earned. The page sends
+// only the project ids. The worker picks proven fee inputs at its own key addresses, has Nexus
+// build, proves every other input from its creating transaction, verifies the CBOR
+// (dropClaimVerify) and registers that exact claim for its one signature (dropClaimSigning):
+// WalletBg.signTx then plans witnesses from the verified inputs and keys only.
+app.addToOptions(MessageTypes.DROPS_PREPARE_CLAIM, dropClaimPrepareHandler({
+  booted,
+  getWallet: () => walletManager.getWallet(),
+  // Cardano only: prepareDropClaim refuses any other chain.
+  getState: () => ({
+    keys: WalletStore.state.keys,
+    collateral: WalletStore.state.collateral as Cardano.Utxo | null,
+  }),
+  build: (buildRequest, network) => buildDropClaim(buildRequest, network),
+  cborSources: (network) => [historySource(WalletStore.state.transactions as unknown[]), backendSource(network)],
+  registerSigning: registerDropClaimSigning,
+  // The tip Gero Sync pushed to this worker, never Nexus's: bounds the claim's validity.
+  tipSlot: (network) => currentDropTipSlot(network, NetworkStore.state.tip, Date.now()),
 }));
 
 // Gero NFT market: list, reprice, cancel, buy and move a legacy listing. The worker chooses every
@@ -4404,6 +4459,131 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
   }
 });
 
+/**
+ * The PSBT for a plain Bitcoin send from the logged wallet: SEND_BITCOIN and
+ * BITCOIN_PREPARE_SEND build it the same way. The page names recipient, amount
+ * and fee rate only; inputs, change and key paths come from the worker.
+ */
+async function buildBitcoinSendPsbt(
+  walletBg: WalletBg,
+  data: { recipientAddress?: unknown; amount?: unknown; feeRate?: unknown },
+) {
+  const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
+  const { recipientAddress, amount, feeRate } = data ?? {};
+  if (typeof recipientAddress !== 'string' || !recipientAddress) throw new Error('Invalid recipient address');
+  if ((typeof amount !== 'number' && typeof amount !== 'string') || !/^\d+$/.test(String(amount))) throw new Error('Invalid amount');
+  if (typeof feeRate !== 'number') throw new Error('Invalid fee rate');
+
+  // WalletBg doesn't hold UTXOs directly
+  const utxos = WalletStore.state.utxos;
+  if (!utxos || utxos.length === 0) {
+    throw new Error('No UTXOs available');
+  }
+
+  return buildSimpleSendPsbt(
+    utxos as IUnifiedUtxo[],
+    recipientAddress,
+    BigInt(amount),
+    walletBg.baseAddress,
+    feeRate,
+    walletBg.network,
+    // Each input names its key by the wallet's master fingerprint and full path
+    {
+      xpub: walletBg.publicKey,
+      path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
+      masterFingerprint: walletBg.xfp,
+    },
+    // Anti-fee-sniping, as Bitcoin Core: the chain tip's height while the tip is current
+    antiFeeSnipingLocktime(bitcoinTipForLocktime(), Date.now()),
+  );
+}
+
+/** The Bitcoin chain tip gero-sync last pushed, for a send's locktime. */
+function bitcoinTipForLocktime(): { height: number; time: number } | null {
+  const tip = NetworkStore.state.tip;
+  return isBitcoinTip(tip) ? { height: tip.height, time: tip.time } : null;
+}
+
+async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<string> {
+  const { BitcoinApi } = await import('@/api/bitcoin-api');
+  const bitcoinApi = new BitcoinApi(
+    { chain: walletBg.chain, network: walletBg.network },
+    walletBg.provider
+  );
+  return bitcoinApi.broadcastTransaction(txHex);
+}
+
+async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
+  await walletBg.syncBitcoinWallet();
+  await walletBg.syncBitcoinTransactions();
+}
+
+async function broadcastBitcoinSend(walletBg: WalletBg, txHex: string): Promise<string> {
+  const txId = await broadcastBitcoinTx(walletBg, txHex);
+  // Sent: the page is answered now, the balance catches up on its own
+  startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
+  return txId;
+}
+
+/** The logged Bitcoin hardware wallet, or an answer to the page saying why not. */
+function bitcoinHardwareWallet(request: { id?: unknown }, sendResponse: (response: unknown) => void): WalletBg | null {
+  const walletBg = walletManager.getWallet();
+  // OX Agent: [javascript-authorization-security] only the logged Bitcoin hardware wallet may prepare or submit a hardware send
+  if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || !isBitcoinHardwareType(walletBg.type)) {
+    sendResponse({
+      id: request.id,
+      data: { success: false, error: 'Not a Bitcoin hardware wallet or wallet not available' },
+      target: TARGET,
+      sender: SENDER.extension,
+    });
+    return null;
+  }
+  return walletBg;
+}
+
+// Bitcoin Send from a hardware wallet, step 1 (bitcoinHardwareSend.ts): the worker
+// builds the PSBT and remembers it; the page has the device sign it.
+app.addToOptions(MessageTypes.BITCOIN_PREPARE_SEND, async (request, sendResponse) => {
+  try {
+    const walletBg = bitcoinHardwareWallet(request, sendResponse);
+    if (!walletBg) return;
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
+    rememberPreparedSend(String(walletBg.id), unsignedTx.raw.hex);
+    sendResponse({
+      id: request.id,
+      data: { success: true, psbtHex: unsignedTx.raw.hex, fee: unsignedTx.fee.toString() },
+      target: TARGET,
+      sender: SENDER.extension,
+    });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// Step 2: broadcast the device-signed PSBT, only if it is the transaction step 1 built.
+app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse) => {
+  try {
+    const walletBg = bitcoinHardwareWallet(request, sendResponse);
+    if (!walletBg) return;
+    // OX Agent: [javascript-authorization-security] broadcasts only the transaction the worker prepared for this wallet
+    const signedTx = takePreparedSend(String(walletBg.id), request.data?.signedPsbt, walletBg.network);
+    let txId: string;
+    try {
+      txId = await broadcastBitcoinTx(walletBg, signedTx.txHex);
+    } catch (error) {
+      releasePreparedSend(signedTx.psbtHex);
+      throw error;
+    }
+    // Out: used up before the refresh, which neither delays the answer nor turns it into an error
+    completePreparedSend(signedTx.psbtHex);
+    startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
+    sendResponse({ id: request.id, data: { success: true, txId }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    console.error('Error sending Bitcoin transaction:', getErrorMessage(error));
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
 // Bitcoin send transaction handler (complete flow: build, sign, broadcast)
 app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
   try {
@@ -4422,37 +4602,13 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // guard the Bitcoin send path explicitly so MPC never hits decrypt(undefined).
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
 
-    const { recipientAddress, amount, feeRate, password, privateKeyBytes } = request.data;
+    const { password, privateKeyBytes } = request.data;
 
     // Convert privateKeyBytes array back to Uint8Array if passed (PRF wallets)
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
 
-    // Import Bitcoin transaction building modules
-    const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-    const { BitcoinApi } = await import('@/api/bitcoin-api');
-
-    // Step 1: Fetch UTXOs from store (WalletBg doesn't hold UTXOs directly)
-    const utxos = WalletStore.state.utxos;
-    if (!utxos || utxos.length === 0) {
-      throw new Error('No UTXOs available');
-    }
-
-    // Step 2: Build PSBT
-    const changeAddress = walletBg.baseAddress;
-    const unsignedTx = buildSimpleSendPsbt(
-      utxos as IUnifiedUtxo[],
-      recipientAddress,
-      BigInt(amount),
-      changeAddress,
-      feeRate,
-      walletBg.network,
-      // Each input names its key by the wallet's master fingerprint and full path
-      {
-        xpub: walletBg.publicKey,
-        path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
-        masterFingerprint: walletBg.xfp,
-      }
-    );
+    // Steps 1-2: build the PSBT from the store's UTxOs
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
 
     // Step 3: Sign PSBT
     const signedTx = await walletBg.signBitcoinTransaction(
@@ -4461,16 +4617,8 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       prfSecret
     );
 
-    // Step 4: Broadcast transaction
-    const bitcoinApi = new BitcoinApi(
-      { chain: walletBg.chain, network: walletBg.network },
-      walletBg.provider
-    );
-    const txId = await bitcoinApi.broadcastTransaction(signedTx.txHex);
-
-    // Step 5: Refresh wallet data
-    await walletBg.syncBitcoinWallet();
-    await walletBg.syncBitcoinTransactions();
+    // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
+    const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
 
     sendResponse({
       id: request.id,
@@ -4973,62 +5121,6 @@ app.addToOptions(MessageTypes.SIGN_SOLANA_TRANSACTION, async (request, sendRespo
     fail(errorMessage(error) ?? 'Signing failed');
   } finally {
     prf?.fill(0);
-  }
-});
-
-// Babylon staking handler
-// PSBT is built in the frontend (BabylonStakeDialog) to avoid bundling the heavy
-// @babylonlabs-io/btc-staking-ts library into the background service worker.
-// This handler only receives the pre-built psbtHex, signs it, and broadcasts.
-app.addToOptions(MessageTypes.BABYLON_STAKE, async (request, sendResponse) => {
-  try {
-    const walletBg = walletManager.getWallet();
-    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
-      sendResponse({
-        id: request.id,
-        data: { success: false, error: 'Not a Bitcoin wallet or wallet not available' },
-        target: TARGET,
-        sender: SENDER.extension,
-      });
-      return;
-    }
-
-    // Defense-in-depth: MPC wallets are Cardano-only (chain-gated out above).
-    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-
-    const { psbtHex, password, privateKeyBytes } = request.data;
-    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-
-    const { BitcoinApi } = await import('@/api/bitcoin-api');
-
-    // Step 1: Sign the pre-built PSBT
-    const signedTx = await walletBg.signBitcoinTransaction(psbtHex, password, prfSecret);
-
-    // Step 2: Broadcast
-    const bitcoinApi = new BitcoinApi(
-      { chain: walletBg.chain, network: walletBg.network },
-      walletBg.provider
-    );
-    const txId = await bitcoinApi.broadcastTransaction(signedTx.txHex);
-
-    // Step 3: Refresh wallet data
-    await walletBg.syncBitcoinWallet();
-    await walletBg.syncBitcoinTransactions();
-
-    sendResponse({
-      id: request.id,
-      data: { success: true, txId, txHex: signedTx.txHex },
-      target: TARGET,
-      sender: SENDER.extension,
-    });
-  } catch (error) {
-    console.error('Error signing/broadcasting Babylon staking transaction:', error);
-    sendResponse({
-      id: request.id,
-      data: { success: false, error: getErrorMessage(error) },
-      target: TARGET,
-      sender: SENDER.extension,
-    });
   }
 });
 
@@ -6144,6 +6236,33 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
     const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret);
     sendResponse({ id: request.id, data: { success: true, signature }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse) => {
+  try {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
+    const { address, message, password, privateKeyBytes } = request.data ?? {};
+    if (typeof address !== 'string' || typeof message !== 'string') {
+      sendResponse({ id: request.id, data: { success: false, error: 'Invalid request' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
+    try {
+      const result = await walletBg.signBitcoinMessageWithAddress(
+        address, message, typeof password === 'string' ? password : undefined, prfSecret,
+      );
+      sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+    } finally {
+      prfSecret?.fill(0);
+    }
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
   }
@@ -8091,6 +8210,7 @@ let midnightProvingPark: InstanceType<ProvingParkModule['ProvingPark']> | undefi
 
 chrome.tabs?.onRemoved?.addListener((tabId) => {
   midnightDeclinedMethodsByTab.delete(tabId);
+  cardanoEnableGate.forgetTab(tabId);
   privateBalanceGate?.clearTab(tabId);
   privateBalanceGate?.dropTab(tabId);
   midnightProvingPark?.cancelTab(tabId);
@@ -8137,6 +8257,8 @@ function settleParkedMidnightRequests(tabId: number, methods: ReadonlySet<string
 chrome.webNavigation?.onCommitted?.addListener((details) => {
   if (!isNewTopDocument(details as { frameId: number; documentLifecycle?: string })) return;
   parkedMidnightConnects.forgetTab(details.tabId);
+  // A reload or a new page may ask the CIP-30 connect prompt again.
+  cardanoEnableGate.forgetTab(details.tabId);
   settleParkedMidnightRequests(details.tabId, PARKED_MIDNIGHT_METHODS, {
     code: MidnightErrorCode.Disconnected,
     reason: 'The page left before the request was answered',

@@ -12,7 +12,10 @@ import type Dexie from 'dexie';
 import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
+import {
+  MAX_MESSAGE_BYTES, addressOutputScript, outputScriptFor, signBip137, signBip322Simple, signBitcoinMessage, signingFormatFor,
+} from '@/chains/bitcoin/bitcoinMessage';
+import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED, CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 import {
   describeSubmitFailure,
   isUnexpectedSubmitResponseError,
@@ -22,6 +25,14 @@ import { fromAxiosSubmit, isRoutedSubmitError, routedSubmitError, submitCardanoT
 import networks from '@/utils/networks';
 import { readCip113Registry } from '@/chrome/cip113Registry';
 import { consumeCip113SignAllowance, hasCip113SignAllowance } from '@/chrome/cip113Allowance';
+import {
+  DROP_CLAIM_EXPIRED_MESSAGE,
+  DROP_CLAIM_SIGN_REFUSAL_MESSAGE,
+  consumeDropClaimSigning,
+  isPreparedDropClaim,
+  peekDropClaimSigning,
+  spendsExactlyVerifiedInputs,
+} from '@/chrome/dropClaimSigning';
 import { getBlockchainDb } from '@/db';
 import {
   Blockchain,
@@ -178,6 +189,7 @@ import { asBuildStep } from '@/chains/midnight/midnightBuildFailure';
 import { midnightKeystore, schnorrHex, validateMidnightSigningSegments } from '@/chains/midnight/midnightLedger';
 import { resolveMidnightLedger } from '@/chains/midnight/midnightChainLedger';
 import { submittedTxConcernsWallet } from './submittedTxOwnership';
+import { openSeedText, type SeedSecret } from '@/shared/utils/seedSecret';
 import {
   assertNativeNightConversionSupported,
   validateShieldedTokenType,
@@ -783,6 +795,16 @@ export class WalletBg {
     // setUtxos keeps the old collateral for an empty set; an empty spendable set has none.
     if (spendable.length === 0 && WalletStore.state.collateral) WalletStore.setCollateral(null);
     WalletStore.setUnconfirmedFunds(unconfirmedFundsOf(refused, confirming, since));
+  }
+
+  /**
+   * The spendable UTxOs the proof gate has PROVEN (issue 1515): the ones whose creating
+   * transaction says exactly what was reported. Confirming outputs are left out. For flows that
+   * must not take a server's word for a value (Gero Drops fee inputs).
+   */
+  async provenSpendableUtxos(): Promise<Cardano.Utxo[]> {
+    await this.utxoProofGate.ready();
+    return this.utxoProofGate.partition((WalletStore.state.utxos ?? []) as Cardano.Utxo[]).proven;
   }
 
   /** The proof sources that read only what the wallet already holds. */
@@ -2578,13 +2600,14 @@ export class WalletBg {
   /**
    * An added Bitcoin account signs at its own index, so its recovery phrase (its
    * account #0's) must derive the record's xpub there: any other key would sign
-   * for addresses the wallet does not show. Account #0 records predate the check
-   * and sign as before.
+   * for addresses the wallet does not show. A wallet with a BIP-39 passphrase is
+   * checked at account #0 too, since the passphrase is part of its keys. Account #0
+   * records without one predate the check and sign as before.
    */
-  private async assertBitcoinAccount(mnemonic: string): Promise<void> {
-    if (this.accountIndex === 0) return;
+  private async assertBitcoinAccount(seed: SeedSecret): Promise<void> {
+    if (this.accountIndex === 0 && !seed.passphrase) return;
     const { deriveBitcoinAccountXpub } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    if (deriveBitcoinAccountXpub(mnemonic, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
+    if (deriveBitcoinAccountXpub(seed, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
       throw new InvalidAccountIndexError('The signing key does not belong to this account');
     }
   }
@@ -2607,74 +2630,18 @@ export class WalletBg {
 
     try {
       debugLog('🔐 Signing Bitcoin transaction...');
-
-      if (this.encryptionMethod === 'prf') {
-        // ============================================================================
-        // PRF WALLET - SIGN WITH PRF SECRET
-        // ============================================================================
-
-        if (!this.prfEncryptedMnemonic) {
-          throw new Error('PRF wallet has no encrypted mnemonic');
-        }
-
-        if (!prfSecret) {
-          throw new Error('PRF secret is required for PRF wallet signing');
-        }
-
-        // Decrypt mnemonic using the raw PRF output from the frontend
-        const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-        if (!this.webAuthnCredentialId) {
-          throw new Error('PRF wallet missing credential ID');
-        }
-        const mnemonic = await decryptMnemonicWithPrfOutput(
-          this.prfEncryptedMnemonic,
-          prfSecret,
-          this.webAuthnCredentialId,
-          this.secretsWalletId.toString()
-        );
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(mnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          mnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with PRF');
-        return { txHex: signedTx.hex, txId: signedTx.id };
-
-      } else {
-        // ============================================================================
-        // PASSWORD WALLET - SIGN WITH PASSWORD
-        // ============================================================================
-
-        if (!password) {
-          throw new Error('Password is required for password wallet signing');
-        }
-
-        if (!this.encryptedMnemonic) {
-          throw new Error('Password wallet has no encrypted mnemonic');
-        }
-
-        // Decrypt mnemonic with password
-        const decryptedMnemonic = await this.openMnemonicWithPassword(password);
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(decryptedMnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          decryptedMnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with password');
-        return { txHex: signedTx.hex, txId: signedTx.id };
+      if (this.encryptionMethod === 'prf' && !this.webAuthnCredentialId) {
+        throw new Error('PRF wallet missing credential ID');
       }
+      // The phrase (and passphrase, if the wallet has one), opened with the PassKey output or the password
+      const seed = await this.openBitcoinSeed(password, prfSecret);
+
+      // Sign and finalize PSBT, with this account's keys
+      await this.assertBitcoinAccount(seed);
+      const signedTx = await signAndFinalizePsbt(psbtHex, seed, this.network, this.addressType, this.accountIndex);
+
+      debugLog('✅ Bitcoin transaction signed');
+      return { txHex: signedTx.hex, txId: signedTx.id };
     } catch (error) {
       console.error('Failed to sign Bitcoin transaction:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -2832,23 +2799,11 @@ export class WalletBg {
     });
     assertPsbtSignable(review);
 
-    // Decrypt mnemonic
-    let mnemonic: string;
-    if (this.encryptionMethod === 'prf') {
-      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
-      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
-      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      mnemonic = await decryptMnemonicWithPrfOutput(
-        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
-    } else {
-      if (!password) throw new Error('Password is required for password wallet signing');
-      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-      mnemonic = await this.openMnemonicWithPassword(password);
-    }
+    // Open the phrase (and passphrase, if the wallet has one)
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
-    await this.assertBitcoinAccount(mnemonic);
-    const signedPsbt = signPsbtWithMnemonic(psbt, mnemonic, this.network, this.addressType, this.accountIndex, review.signIndices);
+    await this.assertBitcoinAccount(seed);
+    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices);
 
     const autoFinalized = Array.isArray(options) ? undefined : options?.autoFinalized;
     if (autoFinalized !== false) {
@@ -2859,6 +2814,25 @@ export class WalletBg {
       return complete ? signedPsbt.extractTransaction().toHex() : signedPsbt.toHex();
     }
     return signedPsbt.toHex();
+  }
+
+  /**
+   * The recovery phrase of a software Bitcoin wallet, with its BIP-39 passphrase if it
+   * has one (sealed with the phrase, seedSecret.ts), opened with its password or PassKey.
+   * Every Bitcoin key the worker signs with comes from what this returns.
+   */
+  private async openBitcoinSeed(password?: string, prfSecret?: Uint8Array): Promise<SeedSecret> {
+    if (this.encryptionMethod === 'prf') {
+      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
+      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
+      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
+      return openSeedText(await decryptMnemonicWithPrfOutput(
+        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
+      ));
+    }
+    if (!password) throw new Error('Password is required for password wallet signing');
+    if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
+    return openSeedText(await this.openMnemonicWithPassword(password));
   }
 
   /**
@@ -2878,112 +2852,54 @@ export class WalletBg {
   ): Promise<string> {
     const { deriveBitcoinRootKey, bitcoinAccountPath } = await import('@/chains/bitcoin/bitcoinKeyManager');
 
-    // Decrypt mnemonic
-    let mnemonic: string;
-    if (this.encryptionMethod === 'prf') {
-      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
-      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
-      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      mnemonic = await decryptMnemonicWithPrfOutput(
-        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
-    } else {
-      if (!password) throw new Error('Password is required for password wallet signing');
-      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-      mnemonic = await this.openMnemonicWithPassword(password);
-    }
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
     // Derive signing key (this account's first receiving address: m/purpose'/coinType'/account'/0/0)
-    await this.assertBitcoinAccount(mnemonic);
-    const rootKey = deriveBitcoinRootKey(mnemonic);
+    await this.assertBitcoinAccount(seed);
+    const rootKey = deriveBitcoinRootKey(seed);
     const signingKey = rootKey.derive(`${bitcoinAccountPath(this.network, this.addressType || 'segwit', this.accountIndex)}/0/0`);
     if (!signingKey.privateKey || !signingKey.publicKey) throw new Error('Failed to derive signing key');
+    const key = { privateKey: signingKey.privateKey, publicKey: signingKey.publicKey };
 
-    const privKey = Buffer.from(signingKey.privateKey);
-    const pubKey = Buffer.from(signingKey.publicKey);
-
+    // BIP-322 proves the BIP-86 output of the key on a Taproot wallet, its P2WPKH output otherwise
     if (type === 'bip322-simple') {
-      return this._signBip322Simple(message, privKey, pubKey);
+      return signBip322Simple(message, key, this.addressType === 'taproot' ? 'taproot' : 'segwit');
     }
-
-    // ECDSA: Bitcoin message signing with magic prefix
-    return this._signEcdsaMessage(message, privKey);
+    // ECDSA: the Bitcoin Core signmessage format (BIP-137, compressed key)
+    return signBip137(message, key);
   }
 
-  private async _signEcdsaMessage(message: string, privKey: Buffer): Promise<string> {
-    const ecc = await import('tiny-secp256k1');
-    const { sha256 } = await import('@noble/hashes/sha2');
+  /**
+   * Sign a message with one of this wallet's own watched addresses (the Sign and verify
+   * screen): BIP-322 simple for SegWit and Taproot, BIP-137 for legacy P2PKH. The address
+   * must be in the set the worker derives from the wallet's own account key; its path comes
+   * from there, never from the request.
+   */
+  async signBitcoinMessageWithAddress(
+    address: string,
+    message: string,
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<{ signature: string; format: 'bip322-simple' | 'bip137' }> {
+    const { derivationMap } = this.deriveBitcoinAddressSet();
+    const info = Object.prototype.hasOwnProperty.call(derivationMap, address) ? derivationMap[address] : undefined;
+    if (!info) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    const { bitcoinAddressPath } = await import('@/chains/bitcoin/bitcoinPaths');
+    if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
 
-    const MAGIC = Buffer.from('\x18Bitcoin Signed Message:\n', 'binary');
-    const msgBuf = Buffer.from(message, 'utf8');
-    const varint = Buffer.allocUnsafe(1);
-    varint.writeUInt8(msgBuf.length);
-    const prefixed = Buffer.concat([MAGIC, varint, msgBuf]);
-    const msgHash = sha256(sha256(prefixed));
-
-    const { signature, recoveryId } = ecc.signRecoverable(msgHash, privKey);
-    const prefix = 27 + 4 + recoveryId; // 27+4 for compressed key
-    return Buffer.concat([Buffer.from([prefix]), Buffer.from(signature)]).toString('base64');
-  }
-
-  private async _signBip322Simple(message: string, privKey: Buffer, pubKey: Buffer): Promise<string> {
-    const bitcoin = await import('bitcoinjs-lib');
-    const ecc = await import('tiny-secp256k1');
-    const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-    const { taprootKeyPathSigner } = await import('@/chains/bitcoin/bitcoinSigner');
-    const { sha256 } = await import('@noble/hashes/sha2');
-
-    const bitcoinNetwork = getBitcoinNetwork(this.network);
-
-    // BIP-322: tagged hash of the message
-    const tag = Buffer.from('BIP0322-signed-message', 'utf8');
-    const tagHash = sha256(tag);
-    const msgHash = Buffer.from(sha256(Buffer.concat([tagHash, tagHash, Buffer.from(message, 'utf8')])));
-
-    // scriptPubKey of the address being proven: the BIP86 P2TR output of the signing
-    // key on a Taproot wallet, its P2WPKH output otherwise
-    const taproot = this.addressType === 'taproot';
-    const internalKey = Buffer.from(pubKey.subarray(1, 33));
-    const scriptPubKey = taproot
-      ? bitcoin.payments.p2tr({ internalPubkey: internalKey }).output!
-      : Buffer.concat([Buffer.from([0x00, 0x14]), bitcoin.crypto.hash160(pubKey)]);
-
-    // Build virtual to_spend tx to compute its txid
-    const toSpendTx = new bitcoin.Transaction();
-    toSpendTx.version = 0;
-    toSpendTx.addInput(Buffer.alloc(32, 0), 0xffffffff, 0,
-      bitcoin.script.compile([bitcoin.opcodes['OP_0'], msgHash]));
-    toSpendTx.addOutput(scriptPubKey, 0);
-    const toSpendHash = toSpendTx.getHash();
-
-    // Build to_sign PSBT spending to_spend
-    const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });
-    psbt.setVersion(0);
-    psbt.addInput({
-      hash: toSpendHash,
-      index: 0,
-      sequence: 0,
-      witnessUtxo: { script: scriptPubKey, value: 0 },
-      ...(taproot && { tapInternalKey: internalKey }),
-    });
-    psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes['OP_RETURN']]), value: 0 });
-
-    // A Taproot output takes a Schnorr key-path signature (one 64-byte witness item)
-    psbt.signInput(0, taproot ? taprootKeyPathSigner({ privateKey: privKey, publicKey: pubKey }) : {
-      publicKey: pubKey,
-      sign: (hash: Buffer) => Buffer.from(ecc.sign(hash, privKey)),
-    });
-    psbt.finalizeAllInputs();
-
-    // Extract witness and serialize as varint-length-prefixed bytes → base64
-    const witness = psbt.extractTransaction().ins[0].witness;
-    const varInt = (n: number) => {
-      if (n < 0xfd) return Buffer.from([n]);
-      const b = Buffer.allocUnsafe(3); b[0] = 0xfd; b.writeUInt16LE(n, 1); return b;
-    };
-    const parts: Buffer[] = [varInt(witness.length)];
-    for (const item of witness) parts.push(varInt(item.length), item);
-    return Buffer.concat(parts).toString('base64');
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    const node = deriveBitcoinRootKey(seed).derive(
+      bitcoinAddressPath(this.network, info.addressType, this.accountIndex, info.chain === 1, info.index),
+    );
+    if (!node.privateKey || !node.publicKey) throw new Error('Failed to derive signing key');
+    const key = { privateKey: node.privateKey, publicKey: node.publicKey };
+    // The key must pay the address asked for, or the signature would prove another one
+    if (!outputScriptFor(key, info.addressType).equals(addressOutputScript(address) ?? Buffer.alloc(0))) {
+      throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    }
+    return { signature: signBitcoinMessage(message, key, info.addressType), format: signingFormatFor(info.addressType) };
   }
 
   /**
@@ -3043,15 +2959,15 @@ export class WalletBg {
    * Cardano JS SDK transaction signing method
    * @param txInput - Either a CBOR hex string or Cardano.Tx object (Cardano JS SDK)
    * @param password - Wallet password for software wallets
-   * @param utxos - UTXOs for reference
-   * @param addresses - Address mappings (key-value pairs of addresses)
+   * @param pageUtxos - UTXOs for reference (a verified Gero Drops claim uses its own)
+   * @param pageAddresses - The key set (a verified Gero Drops claim uses its own)
    * @returns Promise with witness set hex string
    */
   async signTx(
     txInput: string | Cardano.Tx,
     password: string,
-    utxos: Cardano.Utxo[],
-    addresses: Keys,
+    pageUtxos: Cardano.Utxo[],
+    pageAddresses: Keys,
     privateKeyBytes?: Uint8Array, // Optional pre-decrypted private key for PRF wallets
     assertAuthorized?: () => void,
   ): Promise<{ witnesses: string }> {
@@ -3064,6 +2980,29 @@ export class WalletBg {
     } else {
       // Already a Cardano JS SDK transaction object
       transaction = txInput;
+    }
+
+    // A Gero Drops claim DROPS_PREPARE_CLAIM verified (dropClaimSigning.ts): its witnesses are
+    // planned from exactly the verified wallet inputs and key set, never from the UTxOs or keys
+    // the caller sends, and a transaction spending anything else is refused. Read before the
+    // root key is decrypted, used up only once the witness set is built. A claim id prepared
+    // before whose record is gone (used, expired, replaced, lost with the worker) is refused:
+    // it never falls back to the caller's UTxOs.
+    let utxos = pageUtxos;
+    let addresses = pageAddresses;
+    const dropClaim = peekDropClaimSigning(this.id, transaction.id);
+    if (!dropClaim && await isPreparedDropClaim(transaction.id)) {
+      debugLog('Gero Drops: refusing to sign, the claim has no live record');
+      throw new Error(DROP_CLAIM_EXPIRED_MESSAGE);
+    }
+    if (dropClaim) {
+      // OX Agent: Authorization prevented by refusing a verified claim's id unless it spends exactly the verified inputs
+      if (!spendsExactlyVerifiedInputs(dropClaim, transaction)) {
+        debugLog('Gero Drops: refusing to sign, inputs differ from the verified claim');
+        throw new Error(DROP_CLAIM_SIGN_REFUSAL_MESSAGE);
+      }
+      utxos = [...dropClaim.walletInputs];
+      addresses = dropClaim.keys;
     }
 
     // CIP-113 defence in depth. The dApp-facing handlers refuse these before the
@@ -3141,7 +3080,10 @@ export class WalletBg {
       signatures: new Map(signatures), // Create a new Map to ensure it's properly set
     };
     // Serialize witness to CBOR hex
-    return { witnesses: Serialization.TransactionWitnessSet.fromCore(witness).toCbor() };
+    const witnesses = Serialization.TransactionWitnessSet.fromCore(witness).toCbor();
+    // The verified claim is used up only now that its witness set exists.
+    if (dropClaim) consumeDropClaimSigning(this.id, transaction.id);
+    return { witnesses };
   }
 
   /**
@@ -3171,6 +3113,11 @@ export class WalletBg {
     if (!concerns) {
       debugLog(`Submitted ${txIdResponse} is not this wallet's own: no pending row`);
       return;
+    }
+    // A certificate changes what the stake account delegates to, which Gero Sync's account
+    // push never carries: have the sync read the account again once this one is confirmed.
+    if (txDeserialized.body.certificates?.length) {
+      this.syncService?.expectStakeAccountChange(txIdResponse);
     }
     const pendingTx = {
       id: txIdResponse, // Required for a database key path

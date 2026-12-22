@@ -1,5 +1,5 @@
 // Remove from this wallet (GV-90), mounted: what the vault holds decides whether the owner types the
-// vault's name and is offered to move the funds out; the worker's refusal to remove while a cancel
+// vault's name and is offered Close out first; the worker's refusal to remove while a cancel
 // is unsent is shown, and nothing is removed then. Text set in the script renders in English,
 // template text as keys.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,6 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import type { VaultRecord } from '@/modules/gerovault/contracts';
-import { GEROVAULT_SPEND_ROUTE } from '@/modules/gerovault/gerovaultRoutes';
 import { GEROVAULT_PROPOSAL_CLIENT, ProposalClientError, type ProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { testOwner, testVaultRecord } from '@/modules/gerovault/spend/__fixtures__/testVault';
 import { drepVault } from '@/modules/gerovault/governance/__fixtures__/govFixture';
@@ -40,7 +39,6 @@ async function mountDialog(setup: Setup = {}) {
     history: createMemoryHistory(),
     routes: [
       { path: '/', component: { render: () => null } },
-      { path: '/vaults/:vaultId/spend', name: GEROVAULT_SPEND_ROUTE, component: { render: () => null } },
     ],
   });
   await router.push('/');
@@ -86,7 +84,7 @@ async function type(value: string): Promise<void> {
 }
 
 describe('removing a vault from this wallet', () => {
-  it('asks for the vault’s name typed while it holds funds, and offers to move them out first', async () => {
+  it('asks for the vault’s name typed while it holds funds, and offers to close it out first', async () => {
     const { wrapper, client } = await mountDialog({ lovelace: 18_104_370_000n });
     expect(byTest('vault-remove-holds')).not.toBeNull();
     expect(confirmButton().disabled).toBe(true);
@@ -101,13 +99,26 @@ describe('removing a vault from this wallet', () => {
     expect(wrapper.emitted('removed')).toHaveLength(1);
   });
 
-  it('takes the owner to the vault’s Send to move the funds out first', async () => {
-    const { wrapper, router } = await mountDialog({ lovelace: 5_000_000n });
-    (byTest('vault-remove-move') as HTMLButtonElement).click();
+  it('offers Close out first while the vault holds funds, which sends everything and ends staking', async () => {
+    const { wrapper, client } = await mountDialog({ lovelace: 5_000_000n });
+    expect(byTest('vault-remove-close-out')?.textContent).toContain('gerovault.remove.closeOutFirst');
+    (byTest('vault-remove-close-out') as HTMLButtonElement).click();
     await flushPromises();
-    await new Promise(r => setTimeout(r, 0));
-    expect(wrapper.emitted('close')).toHaveLength(1);
-    expect(router.currentRoute.value.name).toBe(GEROVAULT_SPEND_ROUTE);
+    expect(wrapper.emitted('closeOut')).toHaveLength(1);
+    expect(client.leave).not.toHaveBeenCalled();
+  });
+
+  it('offers Close out first too while only the stake is left, which Send could not end', async () => {
+    const { wrapper } = await mountDialog({ stake: { registered: true, rewards: '0' } });
+    (byTest('vault-remove-close-out') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(wrapper.emitted('closeOut')).toHaveLength(1);
+  });
+
+  it('offers no Close out for a candidate, which is never spent from', async () => {
+    await mountDialog({ lovelace: 5_000_000n, record: { ...record, status: 'candidate' } as VaultRecord });
+    expect(byTest('vault-remove-holds')).not.toBeNull();
+    expect(byTest('vault-remove-close-out')).toBeNull();
   });
 
   it('asks for it too while the vault is registered for staking, or its stake cannot be read', async () => {
@@ -133,7 +144,7 @@ describe('removing a vault from this wallet', () => {
     expect(byTest('vault-remove-balance')?.textContent?.trim()).toBe('0 ADA');
     expect(byTest('vault-remove-holds')).toBeNull();
     expect(byTest('vault-remove-typed')).toBeNull();
-    expect(byTest('vault-remove-move')).toBeNull();
+    expect(byTest('vault-remove-close-out')).toBeNull();
     confirmButton().click();
     await flushPromises();
     expect(wrapper.emitted('removed')).toHaveLength(1);

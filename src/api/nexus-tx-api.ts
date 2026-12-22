@@ -24,6 +24,7 @@ import { inlineDatumPlutusData } from '@/shared/utils/utxoCbor';
 import { debugLog } from '@/utils/debug';
 import {
   drepRegistrationMatches,
+  drepUpdateMatches,
   parseDRepTarget,
   stakeCertificatesMatch,
   stakeCredentialOf,
@@ -215,6 +216,29 @@ export interface BuildDRepRegistrationTxRequest {
   anchorUrl?: string;
   anchorDataHash?: string;
   deregister?: boolean;
+  utxos?: NexusTxInput[];
+  senderAddress?: string;
+  network?: 'MAINNET' | 'PREPROD';
+  ttl?: number;
+}
+
+/**
+ * DRep profile update build request. Matches nexus `BuildDRepUpdateTxRequest`
+ * (`POST /api/tx/build/drep-update`): a registered DRep publishes a new metadata
+ * anchor with an `update_drep_cert`. No deposit is taken or returned and the DRep
+ * ID does not change.
+ *
+ * Same credential form and anchor limits as BuildDRepRegistrationTxRequest. Both
+ * anchor fields are required HERE although Nexus takes a request with neither:
+ * that builds an update with no anchor, which removes the published profile, and
+ * the wallet has no flow that means to do that.
+ */
+export interface BuildDRepUpdateTxRequest {
+  drepCredentialHash: string;
+  changeAddress: string;
+  scriptCredential?: boolean;
+  anchorUrl: string;
+  anchorDataHash: string;
   utxos?: NexusTxInput[];
   senderAddress?: string;
   network?: 'MAINNET' | 'PREPROD';
@@ -1000,6 +1024,39 @@ export const nexusTxApi = {
         anchor: request.anchorUrl && request.anchorDataHash
           ? { url: request.anchorUrl, dataHash: request.anchorDataHash }
           : null,
+      }),
+    }));
+  },
+
+  /**
+   * Build an unsigned DRep profile update via nexus (`/api/tx/build/drep-update`):
+   * one `update_drep_cert` carrying the new anchor. Refused before the request when
+   * either half of the anchor is missing, and refused after it unless the built
+   * transaction holds exactly that certificate (never a registration, which would
+   * take a deposit). Returns CBOR for client signing.
+   */
+  async buildDRepUpdateTx(
+    request: BuildDRepUpdateTxRequest,
+    network?: string
+  ): Promise<BuildTxResponse> {
+    if (!request.anchorUrl?.trim() || !request.anchorDataHash?.trim()) {
+      throw new Error('A DRep update needs both the anchor URL and the anchor hash');
+    }
+    const nexusNetwork = toNexusNetwork(network);
+    const url = nexusNetwork
+      ? `/api/tx/build/drep-update?network=${nexusNetwork}`
+      : '/api/tx/build/drep-update';
+    const { data } = await nexusTxClient.post<BuildTxResponse>(url, request);
+    return verifyBuilt(data, () => ({
+      outputs: [],
+      ownAddresses: ownAddressesOf(request),
+      allowedInputs: allowedInputsOf(request),
+      certificates: drepUpdateMatches({
+        credential: {
+          type: request.scriptCredential ? Cardano.CredentialType.ScriptHash : Cardano.CredentialType.KeyHash,
+          hash: request.drepCredentialHash.toLowerCase() as Cardano.Credential['hash'],
+        },
+        anchor: { url: request.anchorUrl, dataHash: request.anchorDataHash },
       }),
     }));
   },

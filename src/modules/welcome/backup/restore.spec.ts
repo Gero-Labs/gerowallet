@@ -14,11 +14,17 @@ import { sealGpw2Text, SecretPurpose } from '@/shared/utils/secretEnvelope';
 import { sealWalletBackup, listWalletBackups, WALLET_BACKUP_LIMIT } from '@/shared/utils/walletBackup';
 import * as webauthn from '@/shared/utils/webauthn-prf';
 import { verifyRestoreAccounts } from './verifyAccounts';
-import { beginPendingRestore, beginWalletRestore } from './restore';
+import { beginWalletRestore } from './restore';
 import { accountXpub, cardanoAccountPath } from '@/shared/utils/walletAccount';
-import { pendingHardware, forgetReminder } from './hardware';
 import { bech32 } from 'bech32';
 import { createCipheriv, pbkdf2Sync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { decryptPrivateKey } from '@/shared/utils/crypto';
+import { canAddAccounts, deriveSigningAccountKey } from '@/shared/utils/walletAccount';
+import { EternlUnlockError } from '../eternl/softwareSeal';
+import networks from '@/utils/networks';
 
 // Published all-zero BIP39 test entropy. Never load a browser profile.
 const password = 'synthetic wallet password';
@@ -91,6 +97,10 @@ beforeEach(async () => {
   vi.spyOn(webauthn, 'evaluatePrfForWallet').mockImplementation(async () => fakeOutput());
 });
 afterEach(() => vi.restoreAllMocks());
+/** 2.8.3's "reconnect later" rows; from 2.8.4 nothing from a file is kept. */
+async function reminderRows() {
+  return (await getDb()).table('config').where('key').equals('gero.hardwareReconnect.v1').count();
+}
 
 describe('Gero JSON restore', () => {
   it('verifies all selected wallets and commits protected groups together with sparse linked accounts', async () => {
@@ -101,11 +111,12 @@ describe('Gero JSON restore', () => {
     await expect(restore.save(picked)).rejects.toThrow();
     const first = restore.choices.find(w => w.passkey)!;
     await restore.verify(first.index, '');
+    // The file does not say where the passkey lives: no hint, and what the prompt reveals is kept.
     expect(webauthn.evaluatePrfForWallet).toHaveBeenCalledWith(
       cred,
       String(id),
       undefined,
-      undefined,
+      expect.any(Function),
       expect.anything()
     );
     expect(await getAllWallets()).toEqual({});
@@ -323,6 +334,45 @@ describe('Gero JSON restore', () => {
     const loaded = await walletDb.getDb(Object.values(retried)[0].id);
     expect((await loaded!.table('config').get('backup')).value).toBe(false);
   });
+
+  it('points the passkey prompt where the file says the passkey lives, and keeps that on the restored wallet', async () => {
+    const restore = await open(pack([{ ...cardano[0], webAuthnTransports: ['hybrid', 'internal'] }, cardano[1]]));
+    await restore.verify(0, '');
+    expect(webauthn.evaluatePrfForWallet).toHaveBeenCalledWith(cred, String(id), ['hybrid', 'internal'], undefined, expect.anything());
+    await restore.save([0]);
+    const rows: Record<number, Wallet> = await getAllWallets();
+    // Found by key: an earlier test's wallet database can make the original ID occupied, and the copy then gets a new one.
+    const parent = Object.values(rows).find(w => w.publicKey === cardano[0].publicKey)!;
+    expect(parent.webAuthnTransports).toEqual(['hybrid', 'internal']);
+    const child = Object.values(rows).find(w => w.accountIndex === 7)!;
+    expect(child.webAuthnTransports).toBeUndefined();
+  });
+
+  it('keeps what the prompt revealed when the file did not say where the passkey lives', async () => {
+    vi.mocked(webauthn.evaluatePrfForWallet).mockImplementation(async (_credential, _walletId, _transports, learned) => {
+      learned?.(['internal']);
+      return fakeOutput();
+    });
+    const restore = await open(pack(cardano));
+    await restore.verify(0, '');
+    await restore.save([0]);
+    const rows: Record<number, Wallet> = await getAllWallets();
+    expect(Object.values(rows).find(w => w.publicKey === cardano[0].publicKey)!.webAuthnTransports).toEqual(['internal']);
+  });
+
+  it('confirms a copy bound to a new ID at the same place as the first prompt', async () => {
+    await (await getDb()).table('wallets').add({ id, name: 'Already here', chain: Blockchain.CARDANO, network: Network.MAINNET, publicKey: 'existing' });
+    const evaluate = vi.mocked(webauthn.evaluatePrfForWallet).mockImplementation(async (_credential, _walletId, _transports, learned) => {
+      learned?.(['internal']);
+      return fakeOutput();
+    });
+    const restore = await open(pack(cardano));
+    await restore.verify(0, '');
+    expect(evaluate.mock.calls.map(([, , transports, learned]) => [transports, typeof learned])).toEqual([
+      [undefined, 'function'],
+      [['internal'], 'undefined'],
+    ]);
+  });
 });
 
 function ledgerRows(): Wallet[] {
@@ -387,23 +437,6 @@ describe('Hardware wallet restoration with simulated devices', () => {
   beforeEach(() => {
     vi.spyOn(flags, 'isMultiAccountEnabled').mockReturnValue(true);
   });
-  it('recognizes an existing Eternl software wallet by its validated account zero and network only', async () => {
-    const file = fromEternl('mnemonic');
-    const table = (await getDb()).table('wallets');
-    await table.add({ ...cardano[0], name: 'My device' }); // Same name and key, different network.
-    await table.add({ ...ledgerRows()[1], id: 301, name: 'My device' }); // Only a nonzero account matches.
-    const skipped = await open(file);
-    expect(skipped.choices[0].issue).toBe('softwareOnly');
-    await expect(skipped.verify(0, password)).rejects.toThrow();
-    await table.add({ ...cardano[0], id: 302, name: 'Renamed', network: Network.MAINNET });
-    const existing = await open(file);
-    expect(existing.choices.map(row => row.issue)).toEqual(['duplicate', 'softwareOnly', 'watch']);
-    expect(JSON.stringify(existing.choices)).not.toContain('xpub1');
-    expect(() => existing.later(0)).toThrow();
-    await expect(existing.save([0])).rejects.toThrow();
-    expect((await open(fromEternl('mnemonic', true))).choices[0].issue).toBe('softwareOnly');
-    expect(await table.count()).toBe(3);
-  });
   it('matches every Ledger account before saving, with no path, partial account or password fallback', async () => {
     const r = await open(pack(ledgerRows()));
     expect(r.choices[0]).toMatchObject({
@@ -448,45 +481,35 @@ describe('Hardware wallet restoration with simulated devices', () => {
     expect((await open(pack(saved))).choices[0].issue).toBe('duplicate');
     expect(webauthn.evaluatePrfForWallet).not.toHaveBeenCalled();
   });
-  it('persists deferred public details, resumes without the file, rejects stale reminders and removes only the verified group', async () => {
+  it('keeps nothing from the file when a device is not reconnected, and needs the file again later', async () => {
     const file = fromEternl();
     await expect(open(file, 'wrong file password')).rejects.toThrow();
     const r = await open(file);
-    expect(r.choices.map(w => w.issue)).toEqual([undefined, 'softwareOnly', 'watch']);
+    // The synthetic software wallet carries no root key, so it cannot be imported.
+    expect(r.choices.map(w => w.issue)).toEqual([undefined, 'unsupported', 'watch']);
     expect(r.choices[0]).toMatchObject({
       name: 'My device',
       hardware: 'Ledger',
       accounts: [{ index: 0 }, { index: 7, name: 'Travel' }],
     });
-    expect(() => r.later(1)).toThrow();
-    r.later(0);
-    expect(await pendingHardware()).toHaveLength(0);
-    await r.save([0]);
+    expect('later' in r).toBe(false);
+    // A device that was not reconnected cannot be saved, and nothing about it is stored.
+    await expect(r.save([0])).rejects.toThrow();
     expect(await getAllWallets()).toEqual({});
-    const pending = await pendingHardware();
-    expect(pending).toHaveLength(1);
-    expect(JSON.stringify(pending)).not.toMatch(/password|prf|encrypted|mnemonic|rootKey|ignored data/i);
-    const resume = () => beginPendingRestore(new AbortController().signal);
-    const stale = await resume();
-    const fresh = await open(file);
-    fresh.later(0);
-    await fresh.save([0]);
-    expect(await pendingHardware()).toHaveLength(1);
-    stale.reconnect(0, simulatedDevice());
-    await expect(stale.save([0])).rejects.toThrow();
-    const current = await resume();
-    current.reconnect(0, simulatedDevice());
-    await current.save([0]);
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await reminderRows()).toBe(0);
+    const again = await open(file);
+    again.reconnect(0, simulatedDevice());
+    await again.save([0]);
+    expect(await reminderRows()).toBe(0);
     expect(Object.values<Wallet>(await getAllWallets()).map(w => w.name)).toEqual(['My device', 'Travel']);
   });
-  it('writes mixed software and deferred hardware atomically, then lets the user forget the reminder', async () => {
+  it('writes software and reconnected hardware wallets atomically, and keeps no reminder', async () => {
     const r = await open(pack([...ledgerRows(), btc]));
     const hw = r.choices.find(w => w.hardware)!;
     const sw = r.choices.find(w => !w.hardware)!;
-    r.later(hw.index);
     await expect(r.save([sw.index, hw.index])).rejects.toThrow();
     await r.verify(sw.index, password);
+    r.reconnect(hw.index, simulatedDevice());
     const table = (await getDb()).table('wallets');
     const fail = () => {
       throw Error('simulated quota');
@@ -497,13 +520,10 @@ describe('Hardware wallet restoration with simulated devices', () => {
     } finally {
       table.hook('creating').unsubscribe(fail);
     }
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await getAllWallets()).toEqual({});
     await r.save([sw.index, hw.index]);
-    expect(Object.values(await getAllWallets())).toHaveLength(1);
-    const [pending] = await pendingHardware();
-    await forgetReminder(pending.reminderId!);
-    expect(await pendingHardware()).toHaveLength(0);
-    expect(Object.values(await getAllWallets())).toHaveLength(1);
+    expect(Object.values(await getAllWallets())).toHaveLength(3);
+    expect(await reminderRows()).toBe(0);
   });
   it('refuses mismatched Eternl paths and unsupported networks, groups and device derivations', async () => {
     expect((await open(fromEternl('ledger', true))).choices[0].issue).toBe('unsupported');
@@ -564,19 +584,159 @@ describe('Hardware wallet restoration with simulated devices', () => {
     const [first] = ledgerRows();
     const r = await open(pack([first, { ...first, id: 300, name: 'Second copy' }]));
     expect(r.choices.map(w => w.issue)).toEqual([undefined, 'repeated']);
-    expect(() => r.later(1)).toThrow();
-    r.later(0);
+    // The group is account #0 alone, so the device read is too.
+    const device = simulatedDevice();
+    const single = { ...device, accounts: device.accounts.slice(0, 1) };
+    expect(() => r.reconnect(1, single)).toThrow();
+    r.reconnect(0, single);
     await r.save([0]);
-    expect(await pendingHardware()).toHaveLength(1);
+    expect(Object.values<Wallet>(await getAllWallets()).map(w => w.name)).toEqual([first.name]);
+    expect(await reminderRows()).toBe(0);
   });
   it('aborts a connection without adding a wallet or reminder', async () => {
     const abort = new AbortController();
     const r = await beginWalletRestore(pack(ledgerRows()), filePassword, abort.signal);
     abort.abort();
     expect(() => r.reconnect(0, simulatedDevice())).toThrow();
-    expect(() => r.later(0)).toThrow();
     await expect(r.save([0])).rejects.toThrow();
-    expect(await pendingHardware()).toHaveLength(0);
+    expect(await reminderRows()).toBe(0);
     expect(await getAllWallets()).toEqual({});
+  });
+});
+
+// Made by the real Eternl 2.3.5 extension from a synthetic wallet in an empty offline Preview
+// profile (spikes/eternl-prf/README.md): Export Data with one software wallet, CIP-1852 accounts
+// 0 and 7 and a CIP-1854 companion. The passwords are public test values; never fund it.
+const eternlFixture = (name: string) =>
+  readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../../../spikes/eternl-prf/fixtures', name + '.v2'), 'utf8');
+const eternlFilePassword = 'TEST ONLY - synthetic file';
+const eternlSpending = 'TEST ONLY - synthetic spending';
+const newPassword = 'Synthetic-test-1';
+
+describe('Eternl software wallets', () => {
+  const stored = async () => Object.values<Wallet>(await getAllWallets()).sort((a, b) => (a.accountIndex ?? 0) - (b.accountIndex ?? 0));
+  const eternlChoice = async () => {
+    const r = await open(eternlFixture('ui-protected-app'), eternlFilePassword);
+    const index = r.choices.findIndex(c => c.eternl);
+    expect(index).toBeGreaterThanOrEqual(0);
+    return { r, index, choice: r.choices[index] };
+  };
+
+  it('lists the wallet with its accounts, no phrase and nothing to reconnect', async () => {
+    const { choice } = await eternlChoice();
+    expect(choice).toMatchObject({ eternl: true, noPhrase: true, passkey: false, chain: Blockchain.CARDANO, network: Network.PREVIEW });
+    expect(choice.issue).toBeUndefined();
+    expect(choice.hardware).toBeUndefined();
+    expect(choice.accounts.map(a => a.index)).toEqual([0, 7]);
+    expect(JSON.stringify(choice)).not.toMatch(/xprv|xpub/);
+  });
+
+  it('imports under a new spending password: the stored key opens with it and derives the accounts', async () => {
+    const { r, index } = await eternlChoice();
+    await expect(r.importEternl(index, 'not the spending password', { kind: 'password', password: newPassword })).rejects.toMatchObject({
+      reason: 'password',
+    });
+    await expect(r.importEternl(index, eternlSpending, { kind: 'password', password: 'weak' })).rejects.toThrow();
+    await expect(r.save([index])).rejects.toThrow();
+    await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
+    await r.save([index]);
+    const rows = await stored();
+    expect(rows.map(w => w.accountIndex)).toEqual([0, 7]);
+    const [root, child] = rows;
+    expect(root).toMatchObject({ type: WalletType.Normal, encryptionMethod: 'password', recoverySource: 'eternl', network: Network.PREVIEW });
+    expect(root.encryptedMnemonic).toBeUndefined();
+    expect(child).toMatchObject({ parentWalletId: root.id, encryptionMethod: 'password' });
+    expect(child.encryptedPrivateKey).toBeUndefined();
+    const key = Bip32PrivateKey.fromBytes(decryptPrivateKey(root.encryptedPrivateKey!, newPassword));
+    for (const row of rows) expect(() => deriveSigningAccountKey(key, row.accountIndex!, row.publicKey!)).not.toThrow();
+    expect(() => decryptPrivateKey(root.encryptedPrivateKey!, eternlSpending)).toThrow();
+  });
+
+  it('lists an imported wallet first, with its network avatar and a new-wallet mark', async () => {
+    const db = await getDb();
+    await db.table('wallets').add({ name: 'Already here', chain: Blockchain.BITCOIN, network: Network.MAINNET, order: -3, icon: 'orange' });
+    const { r, index } = await eternlChoice();
+    await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
+    await r.save([index]);
+    const rows = (await stored()).filter(w => w.name !== 'Already here');
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      // The colour key wallet setup stores, never an asset URL the avatar cannot draw.
+      expect(row.icon).toBe(networks.resolveIconColor(row.chain, row.network));
+      expect(row.newlyAdded).toBe(true);
+      expect(row.order).toBeLessThan(-3);
+    }
+    const [root, child] = rows;
+    expect(root.order!).toBeLessThan(child.order!);
+  });
+  it('marks every account, offers no Add account on any, and keeps both through a Gero backup and restore', async () => {
+    const { r, index } = await eternlChoice();
+    await r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword });
+    await r.save([index]);
+    const imported = await stored();
+    expect(imported.map(w => w.recoverySource)).toEqual(['eternl', 'eternl']);
+    expect(imported.map(w => canAddAccounts(w))).toEqual([false, false]);
+    // Back the wallet up as Gero does, empty the profile, restore it from the file.
+    const backup = sealWalletBackup(imported, listWalletBackups(imported), filePassword);
+    await (await getDb()).table('wallets').clear();
+    const again = await open(backup);
+    const choice = again.choices.findIndex(c => !c.issue);
+    expect(again.choices[choice]).toMatchObject({ noPhrase: true, passkey: false });
+    await again.verify(choice, newPassword);
+    await again.save([choice]);
+    const restored = await stored();
+    expect(restored.map(w => w.recoverySource)).toEqual(['eternl', 'eternl']);
+    expect(restored.map(w => canAddAccounts(w))).toEqual([false, false]);
+    expect(restored[0].encryptedMnemonic).toBeUndefined();
+  });
+
+  it('imports under a new passkey bound to the stored wallet id, and a wrong Eternl password makes no passkey', async () => {
+    const register = vi
+      .spyOn(webauthn, 'registerWebAuthnCredentialWithPrf')
+      .mockImplementation(async () => ({ credentialId: cred, prfEnabled: true, prfOutput: fakeOutput(), transports: ['internal'] }));
+    const { r, index } = await eternlChoice();
+    const failure = r.importEternl(index, 'not the spending password', { kind: 'passkey' });
+    await expect(failure).rejects.toBeInstanceOf(EternlUnlockError);
+    expect(register).not.toHaveBeenCalled();
+    await r.importEternl(index, eternlSpending, { kind: 'passkey' });
+    expect(register).toHaveBeenCalledTimes(1);
+    const walletId = Number(register.mock.calls[0][0]);
+    await r.save([index]);
+    const [root, child] = await stored();
+    expect(root).toMatchObject({
+      id: walletId,
+      encryptionMethod: 'prf',
+      recoverySource: 'eternl',
+      webAuthnCredentialId: cred,
+      webAuthnTransports: ['internal'],
+    });
+    expect(root.prfEncryptedPrivateKey).toMatch(/^[a-f0-9]{248}$/);
+    expect(root.encryptedPrivateKey).toBeUndefined();
+    expect(child.parentWalletId).toBe(walletId);
+    const key = Bip32PrivateKey.fromBytes(
+      await webauthn.decryptPrivateKeyWithPrf(root.prfEncryptedPrivateKey!, cred, String(walletId), fakeOutput())
+    );
+    expect(() => deriveSigningAccountKey(key, 0, root.publicKey!)).not.toThrow();
+  });
+
+  it('refuses a key that does not derive the accounts the file lists', async () => {
+    const r = await open(eternlFixture('mismatched-account'), eternlFilePassword);
+    const index = r.choices.findIndex(c => c.eternl);
+    expect(index).toBeGreaterThanOrEqual(0);
+    await expect(r.importEternl(index, eternlSpending, { kind: 'password', password: newPassword })).rejects.toMatchObject({
+      reason: 'mismatch',
+    });
+    await expect(r.save([index])).rejects.toThrow();
+    expect(await getAllWallets()).toEqual({});
+  });
+
+  it('marks a wallet this profile already has as a duplicate, and keeps it untouched', async () => {
+    const first = await eternlChoice();
+    await first.r.importEternl(first.index, eternlSpending, { kind: 'password', password: newPassword });
+    await first.r.save([first.index]);
+    const before = await stored();
+    const { choice } = await eternlChoice();
+    expect(choice.issue).toBe('duplicate');
+    expect(await stored()).toEqual(before);
   });
 });

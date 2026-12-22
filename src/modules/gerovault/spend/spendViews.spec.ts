@@ -20,6 +20,7 @@ import { VAULT_CHAIN_READER_KEY } from './chainReader';
 import { clearSpendSession, spendSession, spendSessionKey, startSpendSession } from './spendSession';
 import { buildVaultSpend } from './buildSpend';
 import { createUnsignedBundle } from './bundle';
+import SpendApprovalSheet from './components/SpendApprovalSheet.vue';
 import { spendContextOf } from './vaultSpendContext';
 import { TEST_PARAMS, fundingTransaction, lovelaceOutput, payeeAddress, testOwner, testReader, testVaultRecord, type TestOwner } from './__fixtures__/testVault';
 import { vaultHardwareList } from '@/modules/gerovault/__fixtures__/vaultHardwareList';
@@ -333,6 +334,27 @@ describe('GeroVault spend screens', () => {
     expect(collect.get('[data-test="submitted"]').text()).toContain(proposerSession!.bundle.txId);
   });
 
+  it('signs nothing while a handle on the sheet points elsewhere now and its owner has not checked it (GV-102)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue(payeeAddress());
+    await spend.get('[data-test="recipient-ada"] input').setValue('25');
+    await spend.get('[data-test="spend-form"] form').trigger('submit');
+    await settle();
+    const sheet = spend.findComponent(SpendApprovalSheet);
+
+    // The sheet says a handle changed: the proposal dialog's rule holds here too.
+    sheet.vm.$emit('handles-blocked', true);
+    await settle();
+    await signWith(spend, 'right');
+    expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":0');
+
+    // Once the owner says they checked the address, signing goes on.
+    sheet.vm.$emit('handles-blocked', false);
+    await settle();
+    await signWith(spend, 'right');
+    expect(spend.get('[data-test="signers-progress"]').text()).toContain('"collected":1');
+  });
+
   it('shows and signs only the transaction the session holds, when another replaces it while the screen is open', async () => {
     const context = await spendContextOf(records[0]);
     const build = async (payee: string) => createUnsignedBundle(context, await buildVaultSpend({
@@ -435,6 +457,31 @@ describe('GeroVault spend screens', () => {
     expect(spend.find('[data-test="sign-trezor-governance"]').exists()).toBe(false);
     expect(spend.find('[data-test="sign-button"]').exists()).toBe(false);
     expect(spend.find('[data-test="sign-not-yet"]').exists()).toBe(false);
+  });
+
+  it('fills the recipient and its ADA amount from a pasted payment link, and builds nothing (#1875)', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue(`web+cardano:${payeeAddress()}?amount=12.5&memo=inv-7`);
+    await settle();
+    expect(spend.get('[data-test="recipient-chosen"]').text()).toContain('Pasted address');
+    expect(spend.get('[data-test="chunked-address"]').attributes('aria-label')).toBe(payeeAddress());
+    expect((spend.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('12.5');
+    expect(spend.get('[data-test="recipient-link-note"]').text()).toContain('paymentLink.filled');
+    expect(spend.get('[data-test="recipient-link-ignored"]').text()).toContain('memo');
+    // A link only fills the form: nothing is built, signed, saved or proposed until the owner presses the button.
+    expect(reader.txCbor).not.toHaveBeenCalled();
+    expect(spend.find('[data-test="sign-panel"]').exists()).toBe(false);
+    expect(spendSession(spendSessionKey(10, records[0].vaultId))).toBeFalsy();
+    expect(files.saved).toEqual([]);
+  });
+
+  it('refuses a payment link for another network, with its reason, and fills nothing', async () => {
+    const spend = await openAs(0, `/vaults/${records[0].vaultId}/spend`);
+    await spend.get('[data-test="recipient-address"] input').setValue('web+cardano:addr1q8l7hny7x96fadvq8cukyqkcfca5xmkrvfrrkt7hp76v3qvssm7fz9ajmtd58ksljgkyvqu6gl23hlcfgv7um5v0rn8qtnzlfk?amount=12.5');
+    await settle();
+    expect(spend.get('[data-test="recipient"]').text()).toContain('This payment link is for another network.');
+    expect(spend.find('[data-test="recipient-chosen"]').exists()).toBe(false);
+    expect((spend.get('[data-test="recipient-ada"] input').element as HTMLInputElement).value).toBe('');
   });
 
   it('shows a form error for an address on another network', async () => {

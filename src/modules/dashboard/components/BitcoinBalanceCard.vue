@@ -26,22 +26,27 @@
 
     <template v-if="loggedWallet">
       <div class="btc-balance__amount">
-        <span class="t-label">{{ $t('common.available') }}</span>
+        <!-- Everything the wallet holds, unconfirmed coins included: they are the user's,
+             only not spendable yet, which the line below says. -->
+        <span class="t-label">{{ $t('common.balance') }}</span>
         <div class="btc-balance__primary">
-          <span class="t-display g-num">{{ hideBalances ? '••••••' : formatBtc(availableBalance) }}</span>
+          <span class="t-display g-num">{{ hideBalances ? '••••••' : formatBtc(totalBalance) }}</span>
           <span class="btc-balance__unit g-mono">{{ ticker }}</span>
         </div>
         <span class="t-caption g-num">
-          {{ hideBalances ? '••••' : $t('bitcoin.satsValue', { value: formatSats(availableBalance) }) }}
+          {{ hideBalances ? '••••' : $t('bitcoin.satsValue', { value: formatSats(totalBalance) }) }}
         </span>
         <span v-if="fiatValue" class="btc-balance__fiat g-num">
           {{ hideBalances ? `${getCurrencySymbol()}•••` : fiatValue }}
         </span>
+        <!-- Its line is held while the price loads, so the card does not grow when it arrives;
+             a dash if it has not come in time. Never a value, so hidden balances show nothing. -->
+        <span v-else :class="['btc-balance__fiat', 'btc-balance__fiat--pending', { 'g-skeleton': priceWaiting }]" aria-hidden="true">{{ priceWaiting ? '\u00a0' : '—' }}</span>
       </div>
 
       <div v-if="unconfirmedBalance > 0" class="btc-balance__pending">
         <v-icon size="x-small">mdi-clock-outline</v-icon>
-        <span class="g-num">{{ $t('bitcoin.unconfirmedAmount', { amount: `${formatBtc(unconfirmedBalance)} ${ticker}` }) }}</span>
+        <span class="g-num">{{ hideBalances ? '••••' : $t('bitcoin.unconfirmedSpendLater', { amount: `${formatBtc(unconfirmedBalance)} ${ticker}` }) }}</span>
       </div>
 
       <div class="btc-balance__address">
@@ -66,9 +71,11 @@ import { formatBtc, formatSats } from '@/shared/utils/format';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import bitcoinLogo from '@/assets/bitcoin-logo.svg';
+import { useBtcPriceWait } from './btcPriceWait';
 
 const { loggedWallet, bitcoinBalance } = toRefs(walletStore);
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
+const { waiting: priceWaiting } = useBtcPriceWait();
 
 const refreshing = ref(false);
 
@@ -85,7 +92,7 @@ const networkLabel = computed(() => {
   return network === Network.TESTNET ? 'Testnet4' : (network || Network.MAINNET);
 });
 
-const availableBalance = computed<bigint>(() => bitcoinBalance.value?.available ?? BigInt(0));
+const totalBalance = computed<bigint>(() => bitcoinBalance.value?.total ?? BigInt(0));
 
 const unconfirmedBalance = computed<bigint>(() => {
   if (!bitcoinBalance.value) return BigInt(0);
@@ -99,7 +106,7 @@ const fiatValue = computed(() => {
   const price = priceStore.btcUsd?.lastPrice;
   if (!price) return '';
   // Sats × USD price is the value in 1e-8 USD, hence the 8 decimals.
-  return filters.toCurrency(convertFiat(Number(availableBalance.value) * price), false, 0, getCurrencySymbol(), '', false, 8);
+  return filters.toCurrency(convertFiat(Number(totalBalance.value) * price), false, 0, getCurrencySymbol(), '', false, 8);
 });
 
 async function refreshBalance(): Promise<void> {
@@ -174,6 +181,11 @@ async function refreshBalance(): Promise<void> {
   font-size: 20px;
   font-weight: 600;
   color: var(--g-text-1);
+}
+
+.btc-balance__fiat--pending {
+  align-self: flex-start;
+  width: 96px;
 }
 
 .btc-balance__pending {

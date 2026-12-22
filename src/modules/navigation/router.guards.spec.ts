@@ -23,7 +23,7 @@ vi.mock('@/stores/featureFlagsStore', () => {
   return { default: flags, featureFlagsStore: flags };
 });
 vi.mock('@/utils/networks', () => ({ default: Object.fromEntries([
-  'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'GoMining', 'Babylon', 'Ordinals', 'Thorchain', 'Mempool', 'Lightning', 'RealFi',
+  'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'GoMining', 'Ordinals', 'Thorchain', 'Lightning', 'RealFi',
 ].map(key => [`resolve${key}Support`, () => state.supported])) }));
 vi.mock('@/modules/help/HelpLayout.vue', () => ({ default: {} }));
 vi.mock('@/modules/navigation/layouts/BlankLayout.vue', () => ({ default: {} }));
@@ -82,6 +82,18 @@ describe('production options router guards', () => {
     expect(router.currentRoute.value.path).toBe('/');
     await router.push('/missing/deep/path');
     expect(router.currentRoute.value.path).toBe('/');
+  });
+  it('sends a saved link to the retired Babylon page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'testnet' };
+    await router.push('/babylon');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'babylon')).toBe(false);
+  });
+  it('sends a saved link to the removed Mempool Explorer page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/mempool');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'mempool')).toBe(false);
   });
   it('redirects the retired /market route to the dashboard market view', async () => {
     state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'mainnet' };

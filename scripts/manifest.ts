@@ -47,9 +47,6 @@ function buildCSP(dev: boolean): string {
     'https://blockstream.info',
     'https://mempool.space',
     'https://api.hiro.so',
-    // Babylon staking
-    'https://*.babylonchain.io',
-    'https://*.babylonlabs.io',
     // Kraken (price feed)
     'wss://ws.kraken.com',
     'https://api.kraken.com',

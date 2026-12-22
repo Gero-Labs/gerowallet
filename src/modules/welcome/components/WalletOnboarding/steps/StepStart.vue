@@ -1,40 +1,24 @@
 <template>
   <div class="step-start">
     <div class="step-scroll">
-    <!-- File and reminder flows use the network recorded with each account. -->
-    <button v-if="!watchOnly && !walletStore.isLocked && pendingCount" type="button"
-      class="method-card glass-tier resume-hardware mb-3" @click="openArchive(true)">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-clock-outline</v-icon></span>
-      <span class="method-card__text">
-        <!-- Hardware recovery ships as beta in 2.8.3: no device run was done before release. -->
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.resume') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
-        <span class="method-card__desc t-body-sm">{{ $t('reconnect.pending', { count: pendingCount }) }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">mdi-chevron-right</v-icon>
-    </button>
-    <button v-if="!watchOnly && !walletStore.isLocked" type="button" class="method-card glass-tier gero-archive mb-3"
-       :class="{ 'method-card--active': selectedMethod === 'archive' }"
-      :aria-pressed="selectedMethod === 'archive'" @click="selectedMethod = 'archive'">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-file-lock-outline</v-icon></span>
-      <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('walletImport.gero') }}</span>
-        <span class="method-card__desc t-body-sm">{{ $t('walletImport.fromFile') }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">{{ selectedMethod === 'archive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
-    </button>
-    <button v-if="!watchOnly && !walletStore.isLocked" type="button" class="method-card glass-tier eternl-hardware mb-3"
-      :class="{ 'method-card--active': selectedMethod === 'hardwareArchive' }"
-      :aria-pressed="selectedMethod === 'hardwareArchive'" @click="selectedMethod = 'hardwareArchive'">
-      <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-usb</v-icon></span>
-      <span class="method-card__text">
-        <span class="method-card__title t-body-lg">{{ $t('reconnect.eternl') }}<span class="method-card__beta t-caption">{{ $t('settings.ownership.beta') }}</span></span>
-        <span class="method-card__desc t-body-sm">{{ $t('reconnect.eternlSub') }}</span>
-      </span>
-      <v-icon class="ml-auto" size="18">{{ selectedMethod === 'hardwareArchive' ? 'mdi-check-circle' : 'mdi-circle-outline' }}</v-icon>
-    </button>
+    <!-- Imports add every wallet in the file on the network recorded with it, whatever is chosen
+         below, so they sit apart from the chain and method choice as one compact row. -->
+    <div v-if="!watchOnly && !walletStore.isLocked" class="import-row mb-3">
+      <span class="t-label">{{ $t('walletImport.importRow') }}</span>
+      <div class="import-row__actions">
+        <GButton tier="tertiary" compact class="gero-archive" @click="openArchive(false)">
+          <v-icon start size="18" aria-hidden="true">mdi-file-lock-outline</v-icon>{{ $t('walletImport.fromGero') }}
+        </GButton>
+        <!-- Import from other wallets ships behind isEternlImportEnabled (off until the flag service says true). -->
+        <GButton v-if="eternlImportVisible" tier="tertiary" compact class="other-wallets" @click="openSources">
+          <v-icon start size="18" aria-hidden="true">mdi-swap-horizontal</v-icon>{{ $t('walletImport.fromOther') }}
+        </GButton>
+      </div>
+    </div>
     <p v-if="interrupted" class="t-body-sm mb-3" role="status">{{ $t('walletImport.interrupted') }}</p>
-    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked" :pending="resume"
-      :eternl="!resume && selectedMethod === 'hardwareArchive'" @close="closeArchive"
+    <ImportSourceDialog v-if="showSources && !walletStore.isLocked" @close="showSources = false" @choose="openArchive(true)" />
+    <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked"
+      :eternl="archiveFromEternl" @close="closeArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
     <NetworkSelector :network="localNetwork" :dev-mode="devMode" :import-only="importOnly" @change="onNetworkChange" />
@@ -68,21 +52,6 @@
         <span class="method-card__text">
           <span class="method-card__title t-body-lg">{{ $t('welcome.restoreWallet') }}</span>
           <span class="method-card__desc t-body-sm">{{ $t('welcome.restoreWalletDescription') }}</span>
-        </span>
-      </button>
-
-      <button
-        v-if="allowEternlPreview"
-        type="button"
-        class="method-card glass-tier"
-        :class="{ 'method-card--active': selectedMethod === 'eternl' }"
-        :aria-pressed="selectedMethod === 'eternl'"
-        @click="selectedMethod = 'eternl'"
-      >
-        <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-file-import-outline</v-icon></span>
-        <span class="method-card__text">
-          <span class="method-card__title t-body-lg">{{ $t('welcome.eternl.title') }}</span>
-          <span class="method-card__desc t-body-sm">{{ $t('welcome.eternl.method') }}</span>
         </span>
       </button>
 
@@ -135,7 +104,7 @@
         <GButton
           tier="secondary"
           :loading="watchLoading"
-          :disabled="!canWatch"
+          :disabled="!watchSubmittable"
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
@@ -154,10 +123,10 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, getCurrentInstance, defineAsyncComponent } from 'vue';
-import { Cardano } from '@cardano-sdk/core';
 import { walletStore } from '@/stores/walletStore';
 import assets from '@/utils/assets';
 import networks, { NetworkInfo } from '@/utils/networks';
+import { Cardano } from '@cardano-sdk/core';
 import { Blockchain, Network, Theme, WalletType } from '@/models/types';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
@@ -166,6 +135,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
+import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 
 type Method = 'create' | 'restore' | 'pair' | 'google' | 'googleRestore';
 // The funnel step each method starts; pairing counts once a device is picked (StepDevice).
@@ -174,32 +144,36 @@ const METHOD_STEP: Partial<Record<Method, 'create_started' | 'restore_started' |
 };
 
 const WalletRestoreDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/WalletRestoreDialog.vue'));
+const ImportSourceDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/ImportSourceDialog.vue'));
+const props = defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean }>();
+const localNetwork = ref<NetworkInfo>(props.network);
+// The selector changes locally before onboarding acknowledges the new network.
+// Keep imports and key creation disabled on both sides of a Musashi transition.
+const selectedMusashi = computed(() => localNetwork.value?.network === Network.MUSASHI);
+const activeMusashi = computed(() => props.network?.network === Network.MUSASHI);
+const watchOnly = computed(() => selectedMusashi.value || activeMusashi.value);
 const showArchive = ref(false);
-const resume = ref(false);
-const pendingCount = ref(0);
-async function refreshReminders() {
-  pendingCount.value = 0;
-  if (walletStore.isLocked || typeof indexedDB === 'undefined') return;
-  try {
-    const { pendingHardware } = await import('@/modules/welcome/backup/hardware');
-    const entries = await pendingHardware();
-    if (!walletStore.isLocked) pendingCount.value = entries.length;
-  } catch {
-    // A failed reminder lookup must not disable onboarding or other imports.
-    pendingCount.value = 0;
-  }
+const showSources = ref(false);
+const archiveFromEternl = ref(false);
+const eternlImportVisible = computed(() => !watchOnly.value && featureFlagsStore.isEternlImportEnabled());
+watch(eternlImportVisible, visible => {
+  if (!visible) showSources.value = false;
+});
+function openSources() {
+  if (walletStore.isLocked || !eternlImportVisible.value) return;
+  showSources.value = true;
 }
-watch(() => walletStore.isLocked, refreshReminders, { immediate: true });
-function openArchive(pending: boolean) {
-  if (watchOnly.value || walletStore.isLocked) return;
+/** Opens the import of a Gero backup, or (`eternl`) of an Eternl backup chosen under "From another wallet". */
+function openArchive(eternl: boolean) {
+  if (watchOnly.value || walletStore.isLocked || (eternl && !eternlImportVisible.value)) return;
   sessionStorage.removeItem(interruptionKey);
   interrupted.value = false;
-  resume.value = pending;
+  showSources.value = false;
+  archiveFromEternl.value = eternl;
   showArchive.value = true;
 }
 function closeArchive() {
   showArchive.value = false;
-  void refreshReminders();
 }
 // Retain only the notice across a lock redirect, never a file or wallet identifier.
 const interruptionKey = 'gero.archiveInterrupted';
@@ -210,31 +184,26 @@ watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
     sessionStorage.setItem(interruptionKey, '1');
   }
   showArchive.value = false;
+  showSources.value = false;
 }, { flush: 'sync' });
-const props = defineProps<{ network: NetworkInfo; devMode?: boolean; allowEternlPreview?: boolean; importOnly?: boolean }>();
 const emit = defineEmits<{
-  (e: 'preview-eternl'): void;
   (e: 'exit-import'): void;
   (e: 'change', n: NetworkInfo): void;
   (e: 'select', method: Method): void;
 }>();
 
-const localNetwork = ref<NetworkInfo>(props.network);
 // Keep in sync when the parent changes the network externally (e.g. hovering a
 // wallet in the left list flows back down as a new prop).
 watch(() => props.network, (n) => { localNetwork.value = n; });
 
-const selectedMethod = ref<Method | 'eternl' | 'archive' | 'hardwareArchive' | null>(null);
-const watchOnly = computed(() => localNetwork.value?.network === Network.MUSASHI);
+const selectedMethod = ref<Method | null>(null);
 watch(watchOnly, enabled => {
   if (enabled) {
     selectedMethod.value = null;
     showArchive.value = false;
+    showSources.value = false;
   }
 }, { flush: 'sync' });
-watch(() => props.allowEternlPreview, allowed => {
-  if (!allowed && selectedMethod.value === 'eternl') selectedMethod.value = null;
-});
 const pairSupported = computed(() => !!localNetwork.value?.supportedHardware);
 
 // Google wallet (MPC "Sign in with Google") — ships DARK behind a feature flag
@@ -277,16 +246,7 @@ const onNetworkChange = (n: NetworkInfo): void => {
 };
 
 const onContinue = (): void => {
-  if (watchOnly.value) return;
-  if (selectedMethod.value === 'archive' || selectedMethod.value === 'hardwareArchive') {
-    openArchive(false);
-    return;
-  }
-  if (selectedMethod.value === 'eternl') {
-    if (props.allowEternlPreview) emit('preview-eternl');
-    return;
-  }
-  if (!selectedMethod.value) return;
+  if (watchOnly.value || !selectedMethod.value) return;
   // The chain the user goes on with, kept default or picked: counted here, once, not on every pick.
   trackNetworkChosen(localNetwork.value?.blockchain);
   const funnelStep = METHOD_STEP[selectedMethod.value];
@@ -299,24 +259,27 @@ const onContinue = (): void => {
 // user sees given their address. `import.meta.env.DEV` is baked at build
 // time, so the whole block is compiled out of production builds; the runtime
 // devMode toggle additionally hides it behind the "Developer networks"
-// switch. Cardano-family chains only (Shelley address model).
+// switch. Cardano-family chains and Solana (where the address is the public key).
 const vmProxy = getCurrentInstance()?.proxy;
 const router = vmProxy?.$router;
 const watchAddress = ref('');
+watch(selectedMusashi, () => { watchAddress.value = ''; }, { flush: 'sync' });
 const watchLoading = ref(false);
 const watchVisible = computed(
   () =>
     import.meta.env.DEV &&
     !!props.devMode &&
     !props.importOnly &&
+    selectedMusashi.value === activeMusashi.value &&
     localNetwork.value?.blockchain !== Blockchain.BITCOIN &&
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
-const canWatch = computed(() => {
+// Musashi watches testnet base addresses. Solana watches require a valid Solana address.
+const watchSubmittable = computed(() => {
   const address = watchAddress.value.trim();
   if (!address || !watchVisible.value) return false;
-  if (!watchOnly.value) return true;
+  if (!watchOnly.value) return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
   try {
     const parsed = Cardano.Address.fromBech32(address);
     return parsed.getNetworkId() === Cardano.NetworkId.Testnet && !!parsed.asBase() && parsed.toBech32() === address;
@@ -327,7 +290,10 @@ const canWatch = computed(() => {
 
 const onWatchSubmit = async (): Promise<void> => {
   const address = watchAddress.value.trim();
-  if (!canWatch.value) return;
+  if (!watchSubmittable.value) return;
+  const chain = localNetwork.value?.blockchain;
+  // A Solana record's publicKey is its base58 address (walletBg reads baseAddress from it).
+  const isSolana = chain === Blockchain.SOLANA;
   watchLoading.value = true;
   try {
     // Reuses the hardware-wallet persistence path — it stores the record
@@ -336,9 +302,9 @@ const onWatchSubmit = async (): Promise<void> => {
       name: `Watch ${address.slice(0, 14)}…`,
       type: WalletType.Watch,
       watchAddress: address,
-      publicKey: '',
+      publicKey: isSolana ? address : '',
       theme: Theme.GERO,
-      chain: localNetwork.value?.blockchain,
+      chain,
       network: localNetwork.value?.network,
       icon: networks.resolveIconColor(localNetwork.value?.blockchain || '', localNetwork.value?.network || ''),
     });
@@ -382,6 +348,17 @@ const onWatchSubmit = async (): Promise<void> => {
   border-top: 1px solid var(--g-hairline-1);
 }
 
+.import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-1) var(--g-s-3);
+}
+.import-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+}
 .method-list {
   display: flex;
   flex-direction: column;
@@ -448,11 +425,6 @@ const onWatchSubmit = async (): Promise<void> => {
 }
 
 /* "Beta" beside a card's title: quiet, and its own element so no translation is joined. */
-.method-card__beta {
-  margin-left: var(--g-s-2);
-  color: var(--g-text-2);
-}
-
 .method-card__desc {
   margin-top: 2px;
   line-height: 1.35;

@@ -43,7 +43,12 @@ vi.mock('@/db/wallet-db', () => ({
   }),
 }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('@/shared/composables/useFeatureNotifications', () => ({ isFeatureNew: () => false, markFeatureAsSeen: vi.fn() }));
+const seen = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/composables/useFeatureNotifications', () => ({
+  isFeatureNew: () => false,
+  markFeatureAsSeen: seen,
+  BACKUP_WALLETS_FEATURE: 'settings.security.backupWallets',
+}));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
 vi.mock('@/utils/assets', () => ({ default: { geroLogo: '' } }));
 
@@ -145,11 +150,22 @@ describe('wallet file export from Security', () => {
     return wrapper;
   }
 
+  it('offers Back up wallets but no Import wallets row: importing starts from Add wallet', async () => {
+    env.profile.mockResolvedValue(profile);
+    const wrapper = render({ ...added, secretsWalletId: 1 });
+    await flushPromises();
+    expect(wrapper.find('[data-test="security-back-up-wallets"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="security-import-wallets"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('walletImport.title');
+  });
+
   it('asks for the parent lock before reading the profile', async () => {
     env.config = { 1: { unlockMethod: 'pin', pinLength: 6 } };
     const wrapper = await open();
     expect(document.querySelector('.v-otp-input')).not.toBeNull();
     expect(env.profile).not.toHaveBeenCalled();
+    // Opening the row is what ends its new-feature dot.
+    expect(seen).toHaveBeenCalledWith('settings.security.backupWallets');
     wrapper.unmount();
   });
 

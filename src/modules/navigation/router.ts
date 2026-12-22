@@ -42,16 +42,17 @@ const PassKeyAuth = () => import('@/modules/authentication/views/PassKeyAuth.vue
 const LedgerBleSign = () => import('@/modules/authentication/views/LedgerBleSign.vue');
 const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue');
 const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
-const BabylonStaking = lazyPage(() => import('@/modules/babylon/BabylonStaking.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
 const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
-const MempoolExplorer = lazyPage(() => import('@/modules/mempool/MempoolExplorer.vue'));
 const LightningLnurl = lazyPage(() => import('@/modules/lightning/LightningLnurl.vue'));
+const BitcoinMessage = lazyPage(() => import('@/modules/bitcoin-message/BitcoinMessage.vue'));
 const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue');
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
 const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator.vue'));
-const RealFi = lazyPage(() => import('@/modules/realfi/RealFi.vue'));
+// The Earn page: RealFi and FluidTokens lending as tabs (`?tab=`). The route keeps its
+// `/realfi` path and name so existing links and the usage counters stay valid.
+const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
@@ -66,6 +67,7 @@ const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/vie
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
+import { earnAvailable, earnFlagsAllOff } from '@/modules/earn/earnAvailability';
 import {
   GEROVAULT_CREATE_ROUTE,
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
@@ -486,14 +488,10 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // Babylon staking was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/babylon',
-    name: 'babylon',
-    component: BabylonStaking,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   {
     path: '/ordinals',
@@ -513,19 +511,24 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The Mempool Explorer page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/mempool',
-    name: 'mempool',
-    component: MempoolExplorer,
+    redirect: '/',
+  },
+  {
+    path: '/lightning',
+    name: 'lightning',
+    component: LightningLnurl,
     meta: {
       layout: ContentLayout,
       requiresAuth: true,
     },
   },
   {
-    path: '/lightning',
-    name: 'lightning',
-    component: LightningLnurl,
+    path: '/sign-message',
+    name: 'bitcoinMessage',
+    component: BitcoinMessage,
     meta: {
       layout: ContentLayout,
       requiresAuth: true,
@@ -566,9 +569,9 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
       return !featureFlagsStore.isPoolOperatorEnabled();
 
     case 'realfi':
-      // RealFi Earn ships dark — it is a value-moving surface, so it is enabled
-      // deliberately via gero-sync rather than by default.
-      return !featureFlagsStore.isRealFiEnabled();
+      // Earn ships dark — every product on it moves value, so each is enabled
+      // deliberately via gero-sync. Under maintenance only while all are off.
+      return earnFlagsAllOff();
 
     case 'governance':
     case 'governanceMe':
@@ -692,11 +695,11 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // existing BTC wallet created while it was ON, closing the direct-URL gap for
       // #/thorchain etc. (Same AND-the-flag pattern as poolOperator below.)
       gomining: (c, n) => networks.resolveGoMiningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      babylon: (c, n) => networks.resolveBabylonSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      mempool: (c, n) => networks.resolveMempoolSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
       lightning: (c, n) => networks.resolveLightningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
+      // Sign and verify a message: any Bitcoin wallet (verifying needs no key; the page says when signing is not offered).
+      bitcoinMessage: (c) => c === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
       // live values (not a hard false) so gero-sync can turn it on without a release;
@@ -706,7 +709,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // flag, same AND-the-flag shape as poolOperator above. Both are live reads so
       // gero-sync can turn it on without a release; falsy => redirect to '/', which
       // also closes the direct-URL gap for a mainnet wallet visiting #/realfi.
-      realfi: (c, n) => networks.resolveRealFiSupport(c, n) && featureFlagsStore.isRealFiEnabled(),
+      // FluidTokens lending joins it (earnAvailability.ts): either product opens the page.
+      realfi: (c, n) => earnAvailable(c, n),
       // Copilot feed — closes the cold-refresh window before flags init. Returns
       // the live flag (not a hard false) so the maintenance case can turn it ON
       // once gero-sync enables it. Falsy => redirect to '/'.

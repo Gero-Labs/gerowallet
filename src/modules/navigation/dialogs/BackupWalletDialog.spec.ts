@@ -22,6 +22,8 @@ vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: vi.fn(), setError
 
 import BackupWalletDialog from './BackupWalletDialog.vue';
 import { walletStore } from '@/stores/walletStore';
+import { sealableSeedText } from '@/shared/utils/seedSecret';
+import { bitcoinSeedFingerprint } from '@/chains/bitcoin/bitcoinKeyManager';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -87,5 +89,42 @@ describe('backup phrase authorization', () => {
     expect(wrapper.find('[data-testid="seed-overlay"]').attributes('data-protected')).toBe('true');
     expect(mocks.backup).not.toHaveBeenCalled();
     expect(mocks.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Bitcoin wallet with a BIP-39 passphrase', () => {
+  it.each(['password', 'prf'] as const)('shows the passphrase beside the words, never as one of them (%s)', async method => {
+    const sealed = sealableSeedText(PHRASE, 'TREZOR');
+    walletStore.loggedWallet = method === 'prf'
+      ? { id: 1, chain: 'Bitcoin', network: 'Mainnet', encryptionMethod: 'prf', prfEncryptedMnemonic: 'prf-ciphertext', webAuthnCredentialId: 'credential-1' }
+      : { id: 1, chain: 'Bitcoin', network: 'Mainnet', encryptedMnemonic: 'ciphertext-1' } as never;
+    mocks.decrypt.mockReturnValue(sealed);
+    mocks.decryptPrf.mockResolvedValue(sealed);
+    const wrapper = render();
+    if (method === 'prf') {
+      await button(wrapper, 'SECURITY.USEPASSKEY').trigger('click');
+    } else {
+      await wrapper.find('[data-testid="current-password"]').setValue('password');
+      await button(wrapper, 'WALLET.UNLOCK').trigger('click');
+    }
+    await flushPromises();
+
+    expect(seed(wrapper)).toEqual(PHRASE.split(' '));
+    const passphrase = wrapper.get('[data-test="backup-passphrase"]');
+    expect(passphrase.text()).toContain('TREZOR');
+    expect(passphrase.text()).toContain('wallet.backupPassphraseNote');
+    expect(wrapper.get('[data-test="backup-fingerprint"]').text()).toBe(bitcoinSeedFingerprint({ mnemonic: PHRASE, passphrase: 'TREZOR' }));
+    expect(passphrase.text()).toContain('wallet.backupPassphraseFingerprint');
+  });
+
+  it('shows no passphrase block for a wallet without one', async () => {
+    const wrapper = render();
+    await wrapper.find('[data-testid="current-password"]').setValue('password');
+    await button(wrapper, 'WALLET.UNLOCK').trigger('click');
+    await flushPromises();
+
+    expect(seed(wrapper)).toEqual(PHRASE.split(' '));
+    expect(wrapper.find('[data-test="backup-passphrase"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="backup-fingerprint"]').exists()).toBe(false);
   });
 });

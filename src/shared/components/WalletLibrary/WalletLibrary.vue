@@ -80,7 +80,8 @@
             @start="dragging = true" @end="dragging = false" @change="reordered($event, group)">
             <template #item="{ element: wallet, index }">
               <li class="library-wallet glass-liquid"
-                :data-wallet-id="wallet.id" :class="{ 'library-wallet--locked': wallet.id === lockedWalletId, 'library-wallet--group': accountsFor(wallet).length }">
+                :data-wallet-id="wallet.id" :class="{ 'library-wallet--locked': wallet.id === lockedWalletId, 'library-wallet--group': accountsFor(wallet).length }"
+                @mouseenter="!dragging && seen(wallet)" @focusin="seen(wallet)">
                 <button type="button" class="wallet-drag" :disabled="!reorderable || !ready"
                   :aria-label="t('walletLibrary.reorderWallet', { name: wallet.name })" :title="t('walletLibrary.keyboardHint')"
                   @keydown.alt.up.prevent="moveStep(wallet, group, index, -1)"
@@ -91,11 +92,11 @@
                   :aria-busy="loadingWalletId === wallet.id" :title="displayAddress(wallet)" @click="$emit('select', wallet.id)"
                   @mouseenter="!dragging && $emit('focus-wallet', wallet)" @focus="$emit('focus-wallet', wallet)"
                   :aria-label="t('walletLibrary.openWallet', { name: wallet.name })">
-                  <span class="wallet-avatar"><v-avatar size="36"><v-img :src="assets.resolveIcon(wallet.icon)" /></v-avatar>
+                  <span class="wallet-avatar"><NotificationDot :show="!!wallet.newlyAdded" color="error" overlap bordered data-test="wallet-new-dot"><v-avatar size="36"><v-img :src="assets.resolveIcon(wallet.icon)" /></v-avatar></NotificationDot>
                     <v-progress-circular v-if="loadingWalletId === wallet.id" class="wallet-chain" size="16" width="2" indeterminate color="var(--g-accent)" />
                     <v-avatar v-else class="wallet-chain" size="16"><v-img :src="networkIcon(wallet)" /></v-avatar></span>
                   <span class="wallet-copy">
-                    <span class="wallet-name">{{ wallet.name }} <v-icon v-if="wallet.id === lockedWalletId" size="x-small" :title="t('walletLibrary.locked')">mdi-lock-outline</v-icon></span>
+                    <span class="wallet-name">{{ wallet.name }}<span v-if="wallet.newlyAdded" class="g-sr-only">{{ t('miniGero.new') }}</span> <v-icon v-if="wallet.id === lockedWalletId" size="x-small" :title="t('walletLibrary.locked')">mdi-lock-outline</v-icon></span>
                     <span v-if="loadingWalletId === wallet.id" class="wallet-network" role="status">{{ t('miniGero.unlocking') }}</span>
                     <span v-else class="wallet-network">{{ wallet.chain }} &middot; {{ wallet.network }}<span v-if="walletKind(wallet)"> &middot; {{ walletKind(wallet) }}</span><span v-if="accountsFor(wallet).length"> &middot; {{ tc('accounts.count', accountsFor(wallet).length + 1, { count: accountsFor(wallet).length + 1 }) }}</span></span>
                     <span v-if="walletValues.get(wallet.id)" class="wallet-value t-body-sm g-num"
@@ -185,6 +186,7 @@ import assets from '@/utils/assets';
 import networks from '@/utils/networks';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import NotificationDot from '@/shared/components/NotificationDot.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useWalletLibrary } from '@/shared/composables/useWalletLibrary';
 import { walletLibraryRepository as repository } from '@/db/wallet-library';
@@ -202,7 +204,7 @@ import { hasPortfolioValue, type WalletValue } from '@/services/walletLibrary/wa
 const props = defineProps<{ availableWallets: Wallet[]; lockedWalletId?: number | null; loadingWalletId?: number | null }>();
 defineEmits<{ (event: 'select', id: number): void; (event: 'focus-wallet', wallet: Wallet): void; (event: 'add-account', id: number): void }>();
 const { t, tc } = useTranslation();
-const { preferences, query, favoritesOnly, sort, ready, saving, error, indexing, wallets, filtered, filtering, reorderable, groups, favoriteCount, run, pendingCount, toggleFavorite, moveWallet, accountsFor } = useWalletLibrary(toRef(props, 'availableWallets'));
+const { preferences, query, favoritesOnly, sort, ready, saving, error, indexing, wallets, filtered, filtering, reorderable, groups, favoriteCount, run, pendingCount, toggleFavorite, markSeen, moveWallet, accountsFor } = useWalletLibrary(toRef(props, 'availableWallets'));
 const multiAccountEnabled = computed(() => featureFlagsStore.isMultiAccountEnabled());
 
 // What each wallet is worth, tokens and NFTs included (issue 1332). Off with the
@@ -236,6 +238,11 @@ const SORT_LABELS: Record<WalletSort, string> = {
   oldest: 'governance.sortOldest',
 };
 const sortLabel = (option: WalletSort) => t(SORT_LABELS[option]);
+// A wallet added from an import carries a dot until the user points at it (or reaches it by
+// keyboard); its added accounts, listed inside its row, are marked seen with it.
+function seen(wallet: LibraryWallet) {
+  for (const item of [wallet, ...accountsFor(wallet)]) if (item.newlyAdded) void markSeen(item.id);
+}
 // One translatable sentence, so each language picks its own word order and punctuation (issue 1197).
 const sortButtonLabel = computed(() => t('walletLibrary.sortedBy', { sort: sortLabel(sort.value) }));
 const dragging = ref(false);
@@ -331,7 +338,8 @@ function reordered(event: { added?: { element: LibraryWallet; newIndex: number }
 .library-wallet--fallback { opacity: 0.95; pointer-events: none; }
 /* A wallet with added accounts lists them on the line below its own row. */
 .library-wallet--group { flex-wrap: wrap; }
-.library-accounts { list-style: none; flex-basis: 100%; display: flex; flex-direction: column; gap: var(--g-s-1); margin: var(--g-s-1) 0 0; padding: 0 0 0 var(--g-s-6); }
+/* border-box: with its left indent, a 100% basis ran past the wallet's card. */
+.library-accounts { list-style: none; flex-basis: 100%; box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; gap: var(--g-s-1); margin: var(--g-s-1) 0 0; padding: 0 0 0 var(--g-s-6); }
 /* An added account is a card nested in its wallet's row: the glass-tier
    material lifts its hairline on hover and deepens its tint for the locked
    (current) account, rather than the parent row's accent border. */
