@@ -7,6 +7,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Blockchain, Network, Theme } from '@/models/types';
 import { createNewWallet, deleteWallet } from '@/db/gero-db';
+import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { readStoreCache, writeStoreCache } from '@/utils/storeCache';
 
 // Fixed test vector, never used to hold funds.
@@ -51,5 +52,21 @@ describe('deleteWallet leftovers', () => {
     expect(local[`strike_keys_${other}`]).toBeDefined();
     const left = await readStoreCache(['walletStore.transactions', 'walletStore.utxos', 'networkStore.assets']);
     expect([...left.keys()]).toEqual(['networkStore.assets']);
+  });
+
+  it("removes the wallet's silent payment scan key and found outputs, and nobody else's", async () => {
+    const id = await createNewWallet('Doomed BTC', 'icon', Theme.GERO, MNEMONIC, PASSWORD, Blockchain.BITCOIN, Network.TESTNET);
+    const other = id + 1000;
+    for (const wallet of [id, other]) {
+      await setPrivate(`btcSilentPayments:${wallet}`, { scanKey: '01'.repeat(32) });
+      await setPrivate(`btcSilentPayments:${wallet}:outputs`, [{ tweak: '02'.repeat(32) }]);
+    }
+
+    await deleteWallet(id);
+
+    expect(await getPrivate(`btcSilentPayments:${id}`)).toBeUndefined();
+    expect(await getPrivate(`btcSilentPayments:${id}:outputs`)).toBeUndefined();
+    expect(await getPrivate(`btcSilentPayments:${other}`)).toBeDefined();
+    expect(await getPrivate(`btcSilentPayments:${other}:outputs`)).toBeDefined();
   });
 });

@@ -529,6 +529,8 @@ const useBluetooth = ref(false);
 const payjoinEndpoint = computed(() => {
   const offer = payjoinOffer.value;
   if (!offer || offer.address !== recipientAddress.value) return null;
+  // A silent payment's output is derived from the inputs, so a receiver cannot add its own
+  if (/^t?sp1/i.test(offer.address)) return null;
   if (!featureFlagsStore.isBitcoinPayjoinEnabled() || !canPayjoinWallet(loggedWallet.value?.type)) return null;
   return offer.endpoint;
 });
@@ -674,8 +676,19 @@ function validateAddress({ typed = false } = {}) {
     else void applyPaymentLink(text);
     return;
   }
+  const network = loggedWallet.value?.network || 'Mainnet';
+  const typedAddress = recipientAddress.value;
+  // A silent payment address (BIP-352): software wallets pay it, hardware wallets cannot
+  if (/^t?sp1/i.test(typedAddress.trim())) {
+    import('@/chains/bitcoin/silentPayments').then(({ isValidSilentPaymentAddress }) => {
+      if (typedAddress !== recipientAddress.value) return;
+      if (!isValidSilentPaymentAddress(typedAddress.trim(), network)) addressError.value = t('send.invalidAddress');
+      else if (isHardwareWallet.value) addressError.value = t('send.silentPaymentHardware');
+    });
+    return;
+  }
   import('@/chains/bitcoin/bitcoinKeyManager').then(({ validateBitcoinAddress }) => {
-    const isValid = validateBitcoinAddress(recipientAddress.value, loggedWallet.value?.network || 'Mainnet');
+    const isValid = validateBitcoinAddress(recipientAddress.value, network);
     if (!isValid) addressError.value = t('send.invalidAddress');
   });
 }

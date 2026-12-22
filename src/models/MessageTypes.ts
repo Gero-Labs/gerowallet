@@ -110,6 +110,8 @@ export enum MessageTypes {
   BITCOIN_DAPP_SIGN_MESSAGE = 'BITCOIN_DAPP_SIGN_MESSAGE',
   /** The Sign and verify screen: sign a message with one of the wallet's own addresses. */
   BITCOIN_SIGN_MESSAGE = 'BITCOIN_SIGN_MESSAGE',
+  BITCOIN_SP_STATUS = 'BITCOIN_SP_STATUS',
+  BITCOIN_SP_ENABLE = 'BITCOIN_SP_ENABLE',
   // Pool Operator (SPO)
   SIGN_TX_WITH_POOL_KEYS = 'SIGN_TX_WITH_POOL_KEYS',
   SPO_NODE_FETCH = 'SPO_NODE_FETCH',
