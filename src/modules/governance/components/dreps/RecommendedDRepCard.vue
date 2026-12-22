@@ -43,6 +43,7 @@
         size="small"
         class="recommended-drep__hide"
         :aria-label="$t('governance.recommended.hide')"
+        :title="$t('governance.recommended.hide')"
         data-test="recommended-drep-hide"
         @click="emit('hide')"
       >

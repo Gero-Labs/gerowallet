@@ -7,7 +7,7 @@
     :reasons="reasons"
     test-id="pool-nudge"
     :data-audience="shown"
-    @hide="hide()"
+    @hide="hide($event)"
   >
     <template #actions>
       <GButton tier="secondary" compact :loading="building" data-test="pool-nudge-stake" @click="stake()">

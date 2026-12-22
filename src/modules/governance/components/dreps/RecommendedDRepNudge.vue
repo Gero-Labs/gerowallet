@@ -8,7 +8,7 @@
     :nested="nested"
     test-id="drep-nudge"
     :data-audience="shown"
-    @hide="hide()"
+    @hide="hide($event)"
   >
     <!-- Delegate is an ordinary secondary button, and the way to every other DRep is on the
          same row: this is one option, offered, not the answer. -->
@@ -55,7 +55,7 @@ export default { inheritAttrs: false };
  * Neither is told why until they press the line. Then: three plain reasons, Delegate (which
  * opens the same review-and-sign dialog as any DRep), the DRep's record, and the way to every
  * other DRep. Nothing is selected, nothing opens by itself, and the close button hides the
- * suggestion on every screen for good.
+ * suggestion on every screen until the browser restarts.
  *
  * It takes one line of room and no more: the reasons open in a dialog. It is gone while a vote delegation is on
  * its way, so it never repeats a question the user has just answered.

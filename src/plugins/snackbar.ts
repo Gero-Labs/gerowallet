@@ -1,9 +1,15 @@
 import { reactive } from 'vue';
 
+interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface ToastMessage {
   id: number;
   text: string;
-  theme: 'error' | 'success';
+  theme: 'error' | 'success' | 'info';
+  action?: ToastAction;
 }
 
 export const toastMessages = reactive<ToastMessage[]>([]);
@@ -20,12 +26,13 @@ export function dismissToast(id: number) {
 export class SnackbarPlugin {
   timeout = 7000;
 
-  private show(text: string, theme: ToastMessage['theme']) {
+  private show(text: string, theme: ToastMessage['theme'], action?: ToastAction) {
     const id = ++nextId;
-    toastMessages.push({ id, text, theme });
-    timers.set(id, setTimeout(() => dismissToast(id), this.timeout));
+    toastMessages.push({ id, text, theme, action });
+    timers.set(id, setTimeout(() => dismissToast(id), action ? 12000 : this.timeout));
   }
 
+  showAction(text: string, action: ToastAction) { this.show(text, 'info', action); }
   setError(text: string) { this.show(text, 'error'); }
   fireSuccess(text: string) { this.show(text, 'success'); }
   setTimeout(value: number) { this.timeout = value; }

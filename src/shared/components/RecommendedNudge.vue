@@ -31,7 +31,7 @@
         :aria-label="$t('governance.recommended.hide')"
         :title="$t('governance.recommended.hide')"
         :data-test="`${testId}-hide`"
-        @click="emit('hide')"
+        @click="emit('hide', 'session')"
       >
         <v-icon size="16">mdi-close</v-icon>
       </v-btn>
@@ -55,6 +55,11 @@
       <div class="rec-nudge__actions">
         <slot name="actions" />
       </div>
+      <div class="rec-nudge__preference">
+        <button type="button" :data-test="`${testId}-never`" @click="emit('hide', 'permanent')">
+          {{ $t('governance.recommended.neverShow') }}
+        </button>
+      </div>
     </BaseDialog>
   </section>
 </template>
@@ -71,6 +76,7 @@
  * closed every time the line is shown.
  */
 import { onBeforeUnmount } from 'vue';
+import type { Dismissal } from '@/shared/composables/recommendationDismissal';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import RecommendedReasons from '@/shared/components/RecommendedReasons.vue';
 import geroMark from '@/assets/svg/gero-notext.svg';
@@ -89,7 +95,7 @@ withDefaults(
   { nested: false, size: 'md', reasons: () => [] }
 );
 
-const emit = defineEmits<{ (event: 'hide'): void }>();
+const emit = defineEmits<{ (event: 'hide', duration: Dismissal): void }>();
 
 const open = defineModel<boolean>('open', { default: false });
 onBeforeUnmount(() => { open.value = false; });
@@ -201,4 +207,18 @@ onBeforeUnmount(() => { open.value = false; });
   padding-top: var(--g-s-4);
 }
 
+.rec-nudge__preference {
+  position: relative;
+  z-index: 1;
+  margin-top: var(--g-s-3);
+  padding-top: var(--g-s-2);
+  border-top: 1px solid var(--g-hairline-1);
+  text-align: start;
+}
+.rec-nudge__preference button {
+  padding-block: var(--g-s-2);
+  font-size: 13px;
+  color: var(--g-text-2);
+}
+.rec-nudge__preference button:hover { text-decoration: underline; }
 </style>

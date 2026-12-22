@@ -3,7 +3,7 @@
  * staking, or that stakes with another pool. The counterpart of the DRep suggestion, under the
  * same rules (utils/recommendedDRep.ts): it says it is Gero's own, it is one closable line,
  * nothing is chosen or signed until the user does it, and closing it anywhere closes it
- * everywhere, on this device, for good.
+ * everywhere until browser restart, or permanently when requested.
  *
  * One rule of its own: it never claims or implies better rewards, and it shows the pool's real
  * return with the reasons (RecommendedPoolNudge.vue). A user who moves for the team should not
@@ -20,6 +20,12 @@ import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
 import { debugLog } from '@/utils/debug';
+import {
+  recommendationHidden,
+  resetRecommendationDismissalForTests,
+  useRecommendationDismissal,
+  type Dismissal,
+} from '@/shared/composables/recommendationDismissal';
 
 /** The fields of the backend's pool record that are read here. The delegation dialog gets it whole. */
 export interface RecommendedPool {
@@ -33,24 +39,7 @@ export interface RecommendedPool {
 /** `none`: the wallet is not staking. `other`: it stakes with another pool. */
 export type RecommendedPoolAudience = 'none' | 'other';
 
-const HIDDEN_KEY = 'gero.recommendedPool.hidden.v1';
-
-function readHidden(): boolean {
-  try {
-    return localStorage.getItem(HIDDEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-const hidden = ref(readHidden());
-
-// The dashboard and the side panel share this storage: closed in one, closed in the other.
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === null || event.key === HIDDEN_KEY) hidden.value = readHidden();
-  });
-}
+const hidden = recommendationHidden('pool');
 
 /**
  * Wallets that signed a delegation to this pool on this page. The account can still name the old
@@ -100,8 +89,8 @@ export interface UseRecommendedPool {
   loading: ComputedRef<boolean>;
   /** The user signed a delegation to it: do not ask this wallet again on this page. */
   accept: () => void;
-  /** Hide the suggestion on every screen, on this device, for good. */
-  hide: () => void;
+  /** Hide across wallets and screens until restart, or permanently on explicit request. */
+  hide: (duration?: Dismissal) => void;
 }
 
 export function useRecommendedPool(): UseRecommendedPool {
@@ -147,14 +136,7 @@ export function useRecommendedPool(): UseRecommendedPool {
     accepted.value = [...accepted.value, String(walletStore.loggedWallet?.id)];
   }
 
-  function hide(): void {
-    hidden.value = true;
-    try {
-      localStorage.setItem(HIDDEN_KEY, '1');
-    } catch {
-      // Hidden for this page at least.
-    }
-  }
+  const hide = useRecommendationDismissal('pool');
 
   return { suggestion, audience, loading: computed(() => !!candidate.value && reading.value), accept, hide };
 }
@@ -163,5 +145,5 @@ export function useRecommendedPool(): UseRecommendedPool {
 export function resetRecommendedPoolForTests(): void {
   lookups.clear();
   accepted.value = [];
-  hidden.value = readHidden();
+  resetRecommendationDismissalForTests('pool');
 }

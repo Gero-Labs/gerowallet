@@ -3,6 +3,10 @@
     <div v-for="message in toastMessages" :key="message.id"
       class="gero-toast" :class="`gero-toast--${message.theme}`" role="status">
       <span>{{ message.text }}</span>
+      <button v-if="message.action" type="button" class="gero-toast__action"
+        @click="dismissToast(message.id); message.action.run()">
+        {{ message.action.label }}
+      </button>
       <v-btn icon variant="text" :size="24" class="gero-toast__close"
         :aria-label="$t('common.close')" @click="dismissToast(message.id)">
         <v-icon :size="16">mdi-close</v-icon>
@@ -40,6 +44,15 @@ import { toastMessages, dismissToast } from '@/plugins/snackbar';
   overflow-wrap: anywhere;
   pointer-events: auto;
 }
+.gero-toast__action {
+  display: block;
+  margin-top: var(--g-s-1);
+  padding-block: var(--g-s-1);
+  color: var(--g-accent);
+  font-weight: 600;
+  text-align: start;
+}
+.gero-toast__action:hover { text-decoration: underline; }
 .gero-toast__close {
   position: absolute;
   inset-inline-end: var(--g-s-3);

@@ -61,6 +61,9 @@ import RecommendedBothNudge from './RecommendedBothNudge.vue';
 import RecommendedPoolNudge from './RecommendedPoolNudge.vue';
 // @ts-ignore — as above.
 import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
+// @ts-ignore — as above.
+import ToastNotifications from '@/shared/components/ToastNotifications.vue';
+import { toastMessages, dismissToast } from '@/plugins/snackbar';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
@@ -124,6 +127,7 @@ beforeEach(() => {
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
+  for (const toast of [...toastMessages]) dismissToast(toast.id);
   vi.restoreAllMocks();
 });
 
@@ -236,8 +240,41 @@ describe('the pool and the DRep in one line', () => {
     expect(lines(w)).toEqual(['both']);
   });
 
-  it('closes both suggestions for good', async () => {
+  it('X hides both until restart, including when the confirmation expires', async () => {
     await press(await mountAll(), 'hide');
+    expect(lines(wrapper!)).toEqual([]);
+    expect(toastMessages).toHaveLength(1);
+    dismissToast(toastMessages[0].id);
+    expect(lines(await mountAll())).toEqual([]);
+    resetRecommendedPoolForTests();
+    resetRecommendedDRepForTests();
+    expect(lines(await mountAll())).toEqual(['both']);
+  });
+
+  it('offers a single permanent opt-out after X that survives the component unmount', async () => {
+    const toasts = mount(ToastNotifications, { global: {
+      config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
+      stubs: { 'v-btn': true, 'v-icon': true },
+    } });
+    await press(await mountAll(), 'hide');
+    expect(lines(wrapper!)).toEqual([]);
+    expect(toasts.text()).toContain('governance.recommended.hiddenBoth');
+    expect(toasts.get('.gero-toast__action').text()).toContain('governance.recommended.neverShow');
+    expect(toastMessages).toHaveLength(1);
+    await toasts.get('.gero-toast__action').trigger('click');
+    expect(toastMessages).toHaveLength(0);
+    toasts.unmount();
+    resetRecommendedPoolForTests();
+    resetRecommendedDRepForTests();
+    expect(lines(await mountAll())).toEqual([]);
+  });
+
+  it('can permanently dismiss both directly from the reasons dialog', async () => {
+    const w = await mountAll();
+    await press(w, 'toggle');
+    await press(w, 'never');
+    expect(h.delegate).not.toHaveBeenCalled();
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
     expect(lines(wrapper!)).toEqual([]);
     resetRecommendedPoolForTests();
     resetRecommendedDRepForTests();

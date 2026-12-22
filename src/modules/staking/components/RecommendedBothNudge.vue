@@ -6,7 +6,7 @@
     size="lg"
     :line="$t(lineKey)"
     test-id="both-nudge"
-    @hide="hide()"
+    @hide="hide($event)"
   >
     <div class="both-nudge__choices">
       <div class="both-nudge__choice glass-tier" data-test="both-nudge-pool">
@@ -72,6 +72,7 @@ import RecommendedNudge from '@/shared/components/RecommendedNudge.vue';
 import RecommendedReasons from '@/shared/components/RecommendedReasons.vue';
 import DelegateDialog from '@/modules/staking/dialogs/DelegateDialog.vue';
 import DRepDelegateDialog from '@/modules/governance/dialogs/DRepDelegateDialog.vue';
+import { useRecommendationDismissal } from '@/shared/composables/recommendationDismissal';
 import { useDelegation } from '@/shared/composables/useDelegation';
 import { useDRepDelegation } from '@/modules/governance/composables/useDRepDelegation';
 import { delegateTargetOf } from '@/modules/governance/composables/useRecommendedDRep';
@@ -90,6 +91,7 @@ const emit = defineEmits<{ (event: 'submitted', poolId: string): void }>();
 
 const router = useRouter();
 const { pool, drep, both } = useRecommendedBoth();
+const hide = useRecommendationDismissal('both');
 const poolReasons = useRecommendedPoolReasons(pool.suggestion);
 const { selectedPool, selectedVote, txData, isDelegateDialogOpen, delegate, closeDelegateDialog } = useDelegation();
 const { selectedDRep, tx, isDialogOpen, delegateToDRep, closeDialog } = useDRepDelegation();
@@ -128,11 +130,6 @@ function onSubmitted(poolId: string): void {
   if (selectedVote.value) drep.accept();
   pool.accept();
   emit('submitted', poolId);
-}
-
-function hide(): void {
-  pool.hide();
-  drep.hide();
 }
 
 function go(name: string): void {

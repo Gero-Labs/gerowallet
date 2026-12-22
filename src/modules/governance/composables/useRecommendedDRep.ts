@@ -11,12 +11,12 @@
  *    delegate to a DRep whose votes do not count would be a bad one, whoever runs it);
  *  - the wallet already delegates to it, or IS it (its own DRep key);
  *  - the user hid it. Hiding is offered wherever it is shown and honoured everywhere, on this
- *    device, for every wallet: someone who said no once is not asked again on another screen.
+ *    device, for every wallet, until browser restart or permanently when requested.
  *
  * It never delegates and never picks: the host shows the card, and the user presses Delegate, or
  * does not.
  */
-import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, ref, watch, type ComputedRef } from 'vue';
 import blockchainApi from '@/api/blockchain-api';
 import { Blockchain } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
@@ -28,29 +28,14 @@ import { drepDisplayName } from '@/shared/utils/drepView';
 import { drepImageSource } from '@/modules/governance/utils/govAnchor';
 import type { DelegateTarget } from '@/modules/governance/composables/useDRepDelegation';
 import { debugLog } from '@/utils/debug';
+import {
+  recommendationHidden,
+  resetRecommendationDismissalForTests,
+  useRecommendationDismissal,
+  type Dismissal,
+} from '@/shared/composables/recommendationDismissal';
 
-/** Per device, not per wallet: someone who hid the suggestion does not want it back with the next wallet. */
-const HIDDEN_KEY = 'gero.recommendedDRep.hidden.v1';
-
-function readHidden(): boolean {
-  try {
-    return localStorage.getItem(HIDDEN_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-const hidden = ref(readHidden());
-
-// Closing it in one open page closes it in the others at once, not at their next reload: the
-// dashboard and the side panel share this storage, and a `storage` event reaches every OTHER open
-// page of the extension (the page that made the change has set `hidden` itself). A cleared
-// storage arrives with no key.
-if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key === null || event.key === HIDDEN_KEY) hidden.value = readHidden();
-  });
-}
+const hidden = recommendationHidden('drep');
 
 /**
  * Wallets that signed a delegation to this DRep on this page. The account can still name the old
@@ -122,9 +107,9 @@ export interface UseRecommendedDRep {
   loading: ComputedRef<boolean>;
   /** The user signed a delegation to it: do not ask this wallet again on this page. */
   accept: () => void;
-  /** Hide the suggestion on every screen, on this device, for good. */
-  hide: () => void;
-  hidden: Ref<boolean>;
+  /** Hide across wallets and screens until restart, or permanently on explicit request. */
+  hide: (duration?: Dismissal) => void;
+  hidden: ComputedRef<boolean>;
 }
 
 export function useRecommendedDRep(): UseRecommendedDRep {
@@ -133,7 +118,7 @@ export function useRecommendedDRep(): UseRecommendedDRep {
 
   const id = computed(() => {
     // With governance off, every page the suggestion leads to redirects home.
-    if (!featureFlagsStore.isRecommendedDRepEnabled() || !featureFlagsStore.isGovernanceEnabled()) return null;
+    if (hidden.value || !featureFlagsStore.isRecommendedDRepEnabled() || !featureFlagsStore.isGovernanceEnabled()) return null;
     const wallet = walletStore.loggedWallet;
     if (!wallet || wallet.chain !== Blockchain.CARDANO) return null;
     return recommendedDRepId(wallet.network);
@@ -157,7 +142,6 @@ export function useRecommendedDRep(): UseRecommendedDRep {
 
   const suggestion = computed(() => {
     if (!id.value || !inGoodStanding(record.value)) return null;
-    if (hidden.value) return null;
     if (accepted.value.includes(String(walletStore.loggedWallet?.id))) return null;
     if (sameDRep(walletStore.account?.drep_id, id.value)) return null;
     const own = walletStore.keys?.drep129 ?? [];
@@ -176,14 +160,7 @@ export function useRecommendedDRep(): UseRecommendedDRep {
     accepted.value = [...accepted.value, String(walletStore.loggedWallet?.id)];
   }
 
-  function hide(): void {
-    hidden.value = true;
-    try {
-      localStorage.setItem(HIDDEN_KEY, '1');
-    } catch {
-      // Hidden for this page at least.
-    }
-  }
+  const hide = useRecommendationDismissal('drep');
 
   return { suggestion, audience, loading: computed(() => reading.value && !hidden.value), accept, hide, hidden };
 }
@@ -208,5 +185,5 @@ export function delegateTargetOf(record: DRepRecord): DelegateTarget {
 export function resetRecommendedDRepForTests(): void {
   lookups.clear();
   accepted.value = [];
-  hidden.value = readHidden();
+  resetRecommendationDismissalForTests('drep');
 }

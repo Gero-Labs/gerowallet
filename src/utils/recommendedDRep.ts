@@ -26,7 +26,8 @@
  *    no banner, nothing that opens by itself. Pressed, its reasons open in a dialog, so the page
  *    under it never moves. The reasons are facts a user can check
  *    (who runs it, what it votes for, that votes are public and a DRep can be changed).
- *  - Closing it anywhere closes it everywhere, on this device, for good.
+ *  - X hides it across the device until the browser restarts. Only "Don’t show this again"
+ *    hides it across restarts.
  *
  * KEEP THE PROVENANCE IN STEP when an id changes.
  */

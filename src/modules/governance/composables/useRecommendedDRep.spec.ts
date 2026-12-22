@@ -192,7 +192,7 @@ describe('useRecommendedDRep', () => {
     expect((await ask()).suggestion.value).toBeNull();
   });
 
-  it('stays hidden once hidden: on this screen, on the next one, and after a reload', async () => {
+  it('stays hidden on the next screen and comes back after a browser restart', async () => {
     const first = await ask();
     expect(first.suggestion.value).not.toBeNull();
     first.hide();
@@ -201,10 +201,9 @@ describe('useRecommendedDRep', () => {
     scope?.stop();
     expect((await ask()).suggestion.value).toBeNull();
 
-    // A reload: the page state is gone, what the device remembers is not.
     scope?.stop();
     resetRecommendedDRepForTests();
-    expect((await ask()).suggestion.value).toBeNull();
+    expect((await ask()).suggestion.value).not.toBeNull();
   });
 });
 
@@ -241,7 +240,7 @@ describe('useRecommendedDRep across open pages', () => {
 
     localStorage.clear();
     fromAnotherPage(null);
-    expect(here.suggestion.value).not.toBeNull();
+    await vi.waitFor(() => expect(here.suggestion.value).not.toBeNull());
   });
 });
 

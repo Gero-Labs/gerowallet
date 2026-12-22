@@ -53,6 +53,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: (...args: unknown[]) =>
 
 // @ts-ignore — tsconfig ships no `*.vue` shim; vite resolves this fine.
 import MyGovernance from './MyGovernance.vue';
+import { dismissToast, toastMessages } from '@/plugins/snackbar';
 import { walletStore } from '@/stores/walletStore';
 import { governanceStore } from '@/stores/governanceStore';
 import governanceActionsStore from '@/stores/governanceActionsStore';
@@ -134,6 +135,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const toast of [...toastMessages]) dismissToast(toast.id);
   wrapper?.unmount();
   wrapper = null;
   governanceActionsStore.reset();
@@ -162,7 +164,7 @@ describe('My governance: Gero suggests its own DRep to a wallet with none', () =
     expect(choices(page)[2].text()).toContain('governance.alwaysNoConfidence');
   });
 
-  it('can be closed, which leaves the page as it was and is remembered', async () => {
+  it('can be closed for this session without a permanent opt-out', async () => {
     noDRepYet();
     const page = await mountPage();
     await page.get('[data-test="recommended-drep-hide"]').trigger('click');
@@ -170,7 +172,19 @@ describe('My governance: Gero suggests its own DRep to a wallet with none', () =
     expect(card(page).exists()).toBe(false);
     expect(choices(page)).toHaveLength(3);
     expect(page.get('[data-test="my-governance-browse-dreps"]').classes()).toContain('g-btn--primary');
+    expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBeNull();
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
+  });
+
+  it('offers a permanent DRep opt-out in the confirmation after X', async () => {
+    noDRepYet();
+    const page = await mountPage();
+    await page.get('[data-test="recommended-drep-hide"]').trigger('click');
+    expect(toastMessages).toHaveLength(1);
+    expect(toastMessages[0].action?.label).toBe('governance.recommended.neverShow');
+    toastMessages[0].action!.run();
     expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBe('1');
+    expect(localStorage.getItem('gero.recommendedPool.hidden.v1')).toBeNull();
     expect(h.delegateToDRep).not.toHaveBeenCalled();
   });
 

@@ -154,9 +154,23 @@ describe('the pool nudge', () => {
     expect(h.delegate).not.toHaveBeenCalled();
   });
 
-  it('is gone for good once closed, after a reload too', async () => {
+  it('X hides the pool for all wallets until a restart', async () => {
     await press(await mountNudge(), 'hide');
     expect(line(wrapper!).exists()).toBe(false);
+    expect(localStorage.getItem(HIDDEN_KEY)).toBeNull();
+    wallet(null, 2);
+    expect(line(await mountNudge()).exists()).toBe(false);
+    resetRecommendedPoolForTests();
+    expect(line(await mountNudge()).exists()).toBe(true);
+  });
+
+  it('can permanently hide just the pool from the side panel without starting delegation', async () => {
+    const w = await mountNudge({ handoff: true });
+    await press(w, 'toggle');
+    await press(w, 'never');
+    expect(localStorage.getItem(HIDDEN_KEY)).toBe('1');
+    expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBeNull();
+    expect(h.delegate).not.toHaveBeenCalled();
     resetRecommendedPoolForTests();
     expect(line(await mountNudge()).exists()).toBe(false);
   });

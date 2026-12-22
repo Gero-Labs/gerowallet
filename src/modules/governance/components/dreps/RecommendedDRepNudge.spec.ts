@@ -1,7 +1,7 @@
 // The one line about Gero's own DRep on the dashboard and the staking page. What is held here is
 // that it stays a mention: it says who is asking, words it for the wallet in front of it, gives
 // its reasons only when pressed, delegates only when Delegate is pressed, keeps the way to every
-// other DRep beside it, and is gone for good once closed.
+// other DRep beside it, and respects temporary and permanent dismissals.
 //
 // The rule itself (which wallet, which DRep, when) is the real `useRecommendedDRep`, fed from a
 // mocked directory read; only what signs or routes is mocked.
@@ -197,13 +197,21 @@ describe('the DRep nudge: one line, worded for the wallet in front of it', () =>
     expect(h.delegateToDRep).not.toHaveBeenCalled();
   });
 
-  it('is gone for good once closed, here and on every other screen', async () => {
+  it('hides until restart on X and can be dismissed permanently in the reasons dialog', async () => {
     const w = await mountNudge();
     await w.get('[data-test="drep-nudge-hide"]').trigger('click');
     expect(line(w).exists()).toBe(false);
+    expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBeNull();
+    w.unmount();
+    resetRecommendedDRepForTests();
+    const again = await mountNudge();
+    await again.get('[data-test="drep-nudge-toggle"]').trigger('click');
+    await again.get('[data-test="drep-nudge-never"]').trigger('click');
+    expect(line(again).exists()).toBe(false);
+    expect(h.delegateToDRep).not.toHaveBeenCalled();
     expect(localStorage.getItem('gero.recommendedDRep.hidden.v1')).toBe('1');
 
-    w.unmount();
+    again.unmount();
     wrapper = null;
     resetRecommendedDRepForTests();
     expect(line(await mountNudge()).exists()).toBe(false);
