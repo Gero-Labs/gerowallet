@@ -101,7 +101,9 @@
       </GButton>
     </v-card-actions>
 
+    <!-- Made anew for each signature, so a retry starts at the QR code and not at the camera -->
     <KeystoneSignDialog
+      v-if="keystone.open"
       :isOpen="keystone.open"
       :keystoneType="keystone.type"
       :keystoneCbor="keystone.cbor"
@@ -172,10 +174,14 @@ const ERROR_KEYS: Record<SpeedUpErrorCode, string> = {
   FEE_CHANGED: 'bitcoin.speedUp.errorFeeChanged',
   SIGNING_FAILED: 'bitcoin.speedUp.errorSigningFailed',
   SEND_FAILED: 'bitcoin.speedUp.errorSendFailed',
+  FAILED: 'bitcoin.speedUp.errorFailed',
 };
-/** A worker code as text; anything else reads as the network's refusal, never as its own words. */
+/** An error whose message is this app's own text. A device's or a library's words are never shown. */
+class ShownError extends Error {}
+/** A worker code as text. */
 const errorText = (code: unknown): string =>
-  t(typeof code === 'string' && Object.hasOwn(ERROR_KEYS, code) ? ERROR_KEYS[code as SpeedUpErrorCode] : ERROR_KEYS.SEND_FAILED) as string;
+  t(typeof code === 'string' && Object.hasOwn(ERROR_KEYS, code) ? ERROR_KEYS[code as SpeedUpErrorCode] : ERROR_KEYS.FAILED) as string;
+const shownText = (error: unknown): string => (error instanceof ShownError ? error.message : errorText('FAILED'));
 
 const signsWith = computed<'password' | 'passkey' | 'device'>(() => {
   const wallet = loggedWallet.value;
@@ -185,7 +191,7 @@ const signsWith = computed<'password' | 'passkey' | 'device'>(() => {
 const canUseBluetooth = computed(() => loggedWallet.value?.type === WalletType.Ledger && !!loggedWallet.value?.btSupported);
 const ratesAreDefaults = computed(() => !!tiers.value?.fallback && choices.value.some((choice) => choice.eta));
 
-/** The Send screen's speeds that beat the original's fee, fastest first, or else the lowest fee that does. */
+/** The Send screen's speeds that beat the original's fee, fastest first; the lowest fee that does when none can be paid. */
 const choices = computed(() => {
   if (!quote.value || !tiers.value) return [];
   const speeds = [
@@ -198,7 +204,8 @@ const choices = computed(() => {
     return speed ? [{ ...option, label: speed.label, eta: t('bitcoin.etaMinutes', { minutes: speed.minutes }) as string }] : [];
   }).sort((a, b) => b.feeRate - a.feeRate);
   const lowest = quote.value.options.find((option) => option.feeRate === quote.value!.minimumRate);
-  return offered.length || !lowest ? offered : [{ ...lowest, label: t('bitcoin.speedUp.minimum') as string, eta: '' }];
+  if (!lowest || offered.some((option) => !option.error || option.feeRate === lowest.feeRate)) return offered;
+  return [...offered, { ...lowest, label: t('bitcoin.speedUp.minimum') as string, eta: '' }];
 });
 const selected = computed(() => {
   const payable = choices.value.filter((choice) => !choice.error && choice.fee !== undefined);
@@ -231,7 +238,7 @@ const canConfirm = computed(() =>
 async function ask<T>(method: MessageTypes, data: Record<string, unknown>): Promise<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
   const response: any = await Messaging.sendToBackgroundFromOptions({ method, data });
-  if (!response?.data?.success) throw new Error(errorText(response?.data?.error), { cause: response?.data?.error });
+  if (!response?.data?.success) throw new ShownError(errorText(response?.data?.error), { cause: response?.data?.error });
   return (method === MessageTypes.BITCOIN_SUBMIT_SEND ? response.data : response.data.result) as T;
 }
 
@@ -253,7 +260,7 @@ async function load() {
     // Nothing payable: say why instead of a dead button
     if (!selected.value) errorMessage.value = errorText(choices.value[0]?.error);
   } catch (error) {
-    if (current === generation) errorMessage.value = (error as Error).message;
+    if (current === generation) errorMessage.value = shownText(error);
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -262,7 +269,9 @@ async function load() {
 async function send(request: Record<string, unknown>): Promise<string> {
   if (signsWith.value === 'device') {
     const { psbtHex } = await ask<{ psbtHex: string }>(MessageTypes.BITCOIN_PREPARE_SPEED_UP, request);
-    const signedPsbt = await sign(loggedWallet.value, psbtHex, canUseBluetooth.value && useBluetooth.value);
+    const signedPsbt = await sign(loggedWallet.value, psbtHex, canUseBluetooth.value && useBluetooth.value).catch((error) => {
+      throw error instanceof DeviceSignCancelled ? error : new ShownError(t('bitcoin.speedUp.errorDevice') as string);
+    });
     return (await ask<{ txId: string }>(MessageTypes.BITCOIN_SUBMIT_SEND, { signedPsbt })).txId;
   }
   if (signsWith.value === 'password') {
@@ -273,7 +282,7 @@ async function send(request: Record<string, unknown>): Promise<string> {
   try {
     secret = new Uint8Array(await evaluateWalletPrf(loggedWallet.value));
   } catch {
-    throw new Error(t('security.passKeyAuthFailed') as string);
+    throw new ShownError(t('security.passKeyAuthFailed') as string);
   }
   const privateKeyBytes = Array.from(secret);
   try {
@@ -298,7 +307,7 @@ async function confirm() {
   } catch (error) {
     busy.value = false;
     if (error instanceof DeviceSignCancelled) return;
-    const message = (error as Error).message;
+    const message = shownText(error);
     // The coins changed since the quote: show the new fee before asking again
     if ((error as Error).cause === 'FEE_CHANGED') await load();
     errorMessage.value = message;

@@ -74,6 +74,18 @@ describe('Bitcoin speed up', () => {
     expect(quote.options[1]).toEqual({ feeRate: 50, error: 'NOT_ENOUGH' });
   });
 
+  it('still quotes the other rates when one is above the limit', async () => {
+    const txid = await send([coin(1, 60_000)]);
+    const { options } = await quoteSpeedUp(context, txid, [1200, 30]);
+    expect(options.map((o) => [o.feeRate, o.error])).toEqual([[2, undefined], [1200, 'FEE_LIMIT'], [30, undefined]]);
+  });
+
+  it('passes over a coin that came without an address', async () => {
+    const txid = await send([coin(1, 20_000)], 19_000);
+    context.utxos = [{ ...coin(2, 50_000), address: '' }, coin(3, 60_000)];
+    expect((await quoteSpeedUp(context, txid, [50])).options[1]).toMatchObject({ addedCoin: true });
+  });
+
   it('builds only the fee the user confirmed', async () => {
     const txid = await send([coin(1, 60_000)]);
     const { options: [, fast] } = await quoteSpeedUp(context, txid, [9]);

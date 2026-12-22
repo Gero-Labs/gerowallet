@@ -19,6 +19,8 @@ import { outpointsOf, type BitcoinSendRecord } from './sendRecords';
 export const SPEED_UP_ERROR_CODES = [
   'NOT_AVAILABLE', 'CONFIRMED', 'COINS_REUSED', 'OUTPUT_SPENT', 'CHECK_FAILED', 'RATE_TOO_LOW',
   'FEE_LIMIT', 'NOT_ENOUGH', 'SILENT_PAYMENT', 'FEE_CHANGED', 'SIGNING_FAILED', 'SEND_FAILED',
+  // Anything unexpected, such as a device answer that came after its 10 minutes
+  'FAILED',
 ] as const;
 export type SpeedUpErrorCode = typeof SPEED_UP_ERROR_CODES[number];
 
@@ -157,7 +159,7 @@ export function buildReplacement(original: OriginalSend, options: ReplacementOpt
     if (original.silentPayment) throw new SpeedUpError('SILENT_PAYMENT');
     const own = new Set(outpointsOf(original.tx));
     const coins = options.utxos
-      .filter((u) => u.confirmed && !isProtectedUtxo(u, options.network))
+      .filter((u) => u.confirmed && !!u.address && !isProtectedUtxo(u, options.network))
       .filter((u) => !own.has(`${u.txHash}:${u.index}`) && !options.reserved?.has(`${u.txHash}:${u.index}`))
       .sort((a, b) => (BigInt(a.value) < BigInt(b.value) ? -1 : 1));
     const one = coins.find((coin) => settle([coin]));

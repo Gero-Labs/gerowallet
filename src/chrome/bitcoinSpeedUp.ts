@@ -46,9 +46,8 @@ export function readTxid(value: unknown): string {
   return value;
 }
 
-export function readFeeRate(value: unknown): number {
+function readFeeRate(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw new SpeedUpError('RATE_TOO_LOW');
-  if (value > MAX_FEE_RATE_SAT_VB) throw new SpeedUpError('FEE_LIMIT');
   return value;
 }
 
@@ -92,8 +91,9 @@ async function assertUnspent(context: SpeedUpContext, txid: string): Promise<voi
   if (state?.spent) throw new SpeedUpError('OUTPUT_SPENT');
 }
 
-const build = (context: SpeedUpContext, { original, reserved }: Replaceable, feeRate: number): Replacement =>
-  buildReplacement(original, {
+function build(context: SpeedUpContext, { original, reserved }: Replaceable, feeRate: number): Replacement {
+  if (feeRate > MAX_FEE_RATE_SAT_VB) throw new SpeedUpError('FEE_LIMIT');
+  return buildReplacement(original, {
     feeRate,
     network: context.network,
     changeAddress: context.changeAddress,
@@ -101,6 +101,7 @@ const build = (context: SpeedUpContext, { original, reserved }: Replaceable, fee
     utxos: context.utxos,
     reserved,
   });
+}
 
 /** Whether to offer Speed up for a send. Reads only this device. */
 export async function canSpeedUp(context: SpeedUpContext, txid: unknown): Promise<boolean> {

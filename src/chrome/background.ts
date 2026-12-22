@@ -4667,7 +4667,9 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     try {
       // A speed up: the original may have confirmed, or been spent from, while the device signed
       if (signedTx.replaces) await assertStillReplaceable(speedUpContext(walletBg), signedTx.replaces);
-      txId = await broadcastBitcoinTx(walletBg, signedTx.txHex);
+      txId = await (signedTx.replaces
+        ? broadcastBitcoinTx(walletBg, signedTx.txHex).catch(asSendFailed)
+        : broadcastBitcoinTx(walletBg, signedTx.txHex));
     } catch (error) {
       releasePreparedSend(signedTx.psbtHex);
       throw error;
@@ -4798,6 +4800,12 @@ function speedUpContext(walletBg: WalletBg): SpeedUpContext {
   };
 }
 
+/** A replacement whose broadcast failed or went unanswered: the page has one fixed text for it. */
+function asSendFailed(error: unknown): never {
+  console.error('Bitcoin speed up was not accepted:', getErrorMessage(error));
+  throw new SpeedUpError('SEND_FAILED');
+}
+
 /** Answers with `result`, or with a fixed code: no provider or signer text reaches the page. */
 async function answerSpeedUp(
   request: { id?: unknown },
@@ -4814,7 +4822,7 @@ async function answerSpeedUp(
     }
     sendResponse({ id: request.id, data: { success: true, result: await run(walletBg) }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
-    const code = error instanceof SpeedUpError ? error.code : 'SEND_FAILED';
+    const code = error instanceof SpeedUpError ? error.code : 'FAILED';
     if (!(error instanceof SpeedUpError)) console.error('Bitcoin speed up failed:', getErrorMessage(error));
     sendResponse({ id: request.id, data: { success: false, error: code }, target: TARGET, sender: SENDER.extension });
   }
@@ -4843,7 +4851,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
     } catch {
       throw new SpeedUpError('SIGNING_FAILED');
     }
-    const txId = await broadcastBitcoinSend(walletBg, signed.txHex);
+    const txId = await broadcastBitcoinSend(walletBg, signed.txHex).catch(asSendFailed);
     await rememberBitcoinSend(walletBg, signed.txHex, replacement.psbtHex, replacement.silentPayment);
     return { txId };
   });

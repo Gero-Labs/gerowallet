@@ -27,6 +27,7 @@ vi.mock('@/shared/composables/useCurrencyConverter', () => ({
 vi.mock('@/shared/dialogs/KeystoneSignDialog.vue', () => ({ default: { template: '<div />' } }));
 
 import BitcoinSpeedUpDialog from './BitcoinSpeedUpDialog.vue';
+import { DeviceSignCancelled } from '@/modules/transactions/composables/useBitcoinDeviceSign';
 import { walletStore } from '@/stores/walletStore';
 
 const TXID = 'ab'.repeat(32);
@@ -108,7 +109,28 @@ describe('Bitcoin speed up dialog', () => {
     answers['BITCOIN_SPEED_UP'] = { data: { success: false, error: 'sendrawtransaction RPC error -26' } };
     await wrapper.find('.act').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorSendFailed');
+    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorFailed');
+  });
+
+  it('offers the lowest valid fee as well when no speed can be paid', async () => {
+    answers['BITCOIN_SPEED_UP_QUOTE'] = quote([{ feeRate: 2, fee: 282, addedCoin: false }, { feeRate: 9, error: 'NOT_ENOUGH' }, { feeRate: 5, error: 'NOT_ENOUGH' }]);
+    const wrapper = await open();
+    expect(wrapper.findAll('.speed-up__rate').map((r) => r.attributes('aria-checked'))).toEqual(['false', 'false', 'true']);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+  });
+
+  it('shows its own text for a device failure, and nothing when the user cancelled', async () => {
+    (walletStore.loggedWallet as unknown as { type: string }).type = 'Trezor';
+    answers['BITCOIN_PREPARE_SPEED_UP'] = { data: { success: true, result: { psbtHex: 'aa' } } };
+    const wrapper = await open();
+    deviceSign.mockRejectedValueOnce(new Error('Popup closed'));
+    await wrapper.find('.act').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorDevice');
+    deviceSign.mockRejectedValueOnce(new DeviceSignCancelled());
+    await wrapper.find('.act').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
   });
 
   it('says why when no fee can be paid, and offers a retry when the check failed', async () => {
