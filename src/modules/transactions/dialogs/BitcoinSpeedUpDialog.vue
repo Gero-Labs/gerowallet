@@ -10,7 +10,7 @@
     :persistent="busy"
     @close="close()"
   >
-    <v-card-text class="px-5 pt-1 pb-4 speed-up">
+    <v-card-text class="px-0 pt-1 pb-4 speed-up">
       <div v-if="loading" class="speed-up__notice" role="status">
         <v-progress-circular indeterminate size="16" width="2" />
         <span>{{ $t('bitcoin.feeRatesLoading') }}</span>
@@ -93,7 +93,7 @@
       </div>
     </v-card-text>
 
-    <v-card-actions class="px-5 pt-0 pb-5 speed-up__actions">
+    <v-card-actions class="px-0 pt-0 pb-0 speed-up__actions">
       <GButton v-if="!loading && !quote" tier="secondary" @click="load()">{{ $t('common.retry') }}</GButton>
       <GButton v-else tier="primary" :disabled="!canConfirm" :loading="busy" @click="confirm()">
         <v-icon size="small" start>{{ signsWith === 'passkey' ? 'mdi-fingerprint' : 'mdi-speedometer' }}</v-icon>
