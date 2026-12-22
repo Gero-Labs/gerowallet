@@ -13,6 +13,7 @@ import {
   encryptMnemonicWithPrf,
   evaluatePrfForWallet,
 } from '@/shared/utils/webauthn-prf';
+import { openSeedText } from '@/shared/utils/seedSecret';
 
 // An authenticated JSON file proves only that its author knew the file
 // password. Check the original wallet protection and derive all identities
@@ -78,18 +79,22 @@ export async function verifyRestoreAccounts(
     signal.throwIfAborted();
     if (wallet.chain === Blockchain.CARDANO) await ready();
     if (phrase !== undefined) {
-      if (!bip39.validateMnemonic(phrase)) throw new Error('Invalid recovery material');
+      // The sealed phrase carries a Bitcoin wallet's BIP-39 passphrase (seedSecret.ts);
+      // it is kept whole for the re-encryption below.
+      const seed = openSeedText(phrase);
+      if (!bip39.validateMnemonic(seed.mnemonic)) throw new Error('Invalid recovery material');
+      if (seed.passphrase && wallet.chain !== Blockchain.BITCOIN) throw new Error('Invalid recovery material');
       let expected: Uint8Array | undefined;
       try {
         if (wallet.chain === Blockchain.CARDANO) {
-          expected = Bip32PrivateKey.fromBip39Entropy(Buffer.from(bip39.mnemonicToEntropy(phrase), 'hex'), '').bytes();
+          expected = Bip32PrivateKey.fromBip39Entropy(Buffer.from(bip39.mnemonicToEntropy(seed.mnemonic), 'hex'), '').bytes();
         } else if (wallet.chain === Blockchain.BITCOIN) {
           const { deriveBitcoinRootKey, bitcoinMasterFingerprint } = await import('@/chains/bitcoin/bitcoinKeyManager');
-          const root = deriveBitcoinRootKey(phrase);
+          const root = deriveBitcoinRootKey(seed);
           xfp = bitcoinMasterFingerprint(root);
           expected = root.privateKey ?? undefined;
         } else {
-          expected = bip39.mnemonicToSeedSync(phrase);
+          expected = bip39.mnemonicToSeedSync(seed.mnemonic);
         }
         if (!expected || expected.length !== key.length || expected.some((b, i) => b !== key![i])) {
           throw new Error('Inconsistent wallet');
