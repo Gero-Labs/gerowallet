@@ -473,6 +473,7 @@ import { Blockchain, Network } from '@/models/types';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
+import { POOL_DELEGATION_CERTIFICATES, VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import {
   buildClassifyContext,
   buildTxTags,
@@ -557,6 +558,9 @@ const txPoolTicker = ref<string | null>(null);
 const txDRep = ref<any>(null);
 // The DRep's CIP-119 avatar, the same way DRepAvatar loads one (IPFS or https, through Gero's proxies).
 const txDRepImage = computed(() => toInAppImageUrl(drepImageSource(txDRep.value)));
+// The CIP-129 id txDRep was resolved for: only the first vote certificate is resolved, so a
+// title names another certificate's DRep by its id, never by this one's name.
+const txDRepId = ref<string | null>(null);
 
 const openSections = ref<Record<string, boolean>>({});
 const showAllInputs = ref(false);
@@ -586,21 +590,38 @@ const kindIcon = computed(() => TX_KIND_ICON[kind.value]);
 const kindTone = computed(() => TX_KIND_TONE[kind.value]);
 const tags = computed(() => buildTxTags(liveTx.value, classifyCtx.value, t, kind.value));
 
-const DELEGATION_CERTIFICATES = new Set<string>([
-  Cardano.CertificateType.StakeDelegation,
-  Cardano.CertificateType.StakeRegistrationDelegation,
-]);
+/** The DRep a vote delegation names: its given name once resolved, else its id; the two predefined options by name. */
+const dRepLabel = (drep: Cardano.DelegateRepresentative): string => {
+  if ('__typename' in drep) {
+    return drep.__typename === 'AlwaysAbstain' ? t('governance.alwaysAbstain') : t('governance.alwaysNoConfidence');
+  }
+  const id = getDRepCip129(drep);
+  const givenName = id && id === txDRepId.value ? txDRep.value?.metadata?.meta_json?.body?.givenName : undefined;
+  if (typeof givenName === 'string' && givenName.trim()) return givenName.trim();
+  return filters.truncate(id);
+};
 
-// Same title the history row shows, including "Delegating to TICKER" once the pool resolves
+// Same title the history row shows, plus "Delegating to TICKER" once the pool resolves and
+// "Delegating votes to NAME" for a vote delegation. A certificate that does both says both.
 const title = computed(() => {
   const tx = liveTx.value;
   if (isPendingTooLong(tx)) return t('transactions.failedTransaction');
   const certificates: Cardano.Certificate[] = tx.body?.certificates ?? [];
-  if (txPoolTicker.value && certificates.length) {
+  const namesVotes = certificates.some((certificate) => VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename));
+  if ((txPoolTicker.value || namesVotes) && certificates.length) {
     return certificates
-      .map((certificate) => DELEGATION_CERTIFICATES.has(certificate.__typename)
-        ? t('transactions.delegatingTo', { pool: txPoolTicker.value })
-        : getCertificateBaseStatus(certificate.__typename, t))
+      .flatMap((certificate) => {
+        const vote = VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename) && 'dRep' in certificate
+          ? [t('transactions.delegatingVotesTo', { drep: dRepLabel(certificate.dRep) })]
+          : [];
+        if (POOL_DELEGATION_CERTIFICATES.has(certificate.__typename)) {
+          // Until the pool resolves, the plain name: "Delegating votes to NAME" alone would hide the stake.
+          return txPoolTicker.value
+            ? [t('transactions.delegatingTo', { pool: txPoolTicker.value }), ...vote]
+            : [getCertificateBaseStatus(certificate.__typename, t)];
+        }
+        return vote.length ? vote : [getCertificateBaseStatus(certificate.__typename, t)];
+      })
       .filter(Boolean)
       .join(', ');
   }
@@ -1196,6 +1217,7 @@ watch(
     const value = liveTx.value;
     if (!value) return;
     txDRep.value = null;
+    txDRepId.value = null;
     currentPoolMeta.value = null;
     txPoolTicker.value = null;
     const certificates: Cardano.Certificate[] = value.body?.certificates ?? [];
@@ -1210,6 +1232,7 @@ watch(
     if (liveTx.value?.id !== value.id) return;
     currentPoolMeta.value = poolMeta;
     txDRep.value = resolvedDRep;
+    txDRepId.value = dRepCert ? getDRepCip129(dRepCert.dRep) || null : null;
     txPoolTicker.value = pool?.ticker ?? null;
   },
   { immediate: true }

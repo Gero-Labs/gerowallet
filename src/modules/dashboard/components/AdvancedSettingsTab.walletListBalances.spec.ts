@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ setWalletListBalances: vi.fn(async () => undefined), clearCachedValues: vi.fn() }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', () => ({ default: { render: () => null } }));
+vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({ default: { render: () => null } }));
 // A switch that reports its value and flips on click.
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: {
   props: { modelValue: Boolean },

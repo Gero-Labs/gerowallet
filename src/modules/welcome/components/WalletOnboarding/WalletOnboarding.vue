@@ -59,6 +59,7 @@
           :network="network"
           :busy="derivingAccounts"
           @change="onMnemonicChange"
+          @passphrase="restorePassphrase = $event"
           @next="onSeedNext"
           @back="step--"
         />
@@ -68,6 +69,7 @@
           :security-method="securityMethod"
           :name="walletName"
           :mnemonic="mnemonic"
+          :passphrase="restorePassphrase"
           :accounts="multiAccountRestore ? chosenAccounts : undefined"
           @back="step--"
         />
@@ -267,6 +269,8 @@ const selectedMethod = ref<'create' | 'restore' | 'pair' | 'google' | 'googleRes
 const securityMethod = ref<'prf' | 'password'>('prf');
 const walletName = ref<string>(generateWalletName());
 const mnemonic = ref<string[]>([]);
+/** Restore of a Bitcoin wallet: its BIP-39 passphrase, empty for none. Held in memory only. */
+const restorePassphrase = ref('');
 const walletType = ref<WalletTypeValue | undefined>(undefined);
 const connection = ref<ConnectionPayload | null>(null);
 
@@ -284,7 +288,11 @@ const multiAccountRestore = computed(() => multiAccount.value
 // Creating a recovery-phrase or PassKey wallet asks how many accounts to start with.
 const multiAccountCreate = computed(() => selectedMethod.value === 'create' && multiAccountRestore.value);
 const accountCount = ref(1);
-const restoreChain = computed(() => ({ chain: props.network.blockchain, network: props.network.network }));
+const restoreChain = computed(() => {
+  // Bitcoin only (StepSeedPhrase offers it nowhere else): the accounts come from the phrase with it
+  const passphrase = props.network.blockchain === Blockchain.BITCOIN ? restorePassphrase.value : '';
+  return { chain: props.network.blockchain, network: props.network.network, ...(passphrase ? { passphrase } : {}) };
+});
 const FIRST_SCAN = Array.from({ length: ACCOUNTS_PER_SCAN }, (_, i) => i);
 const accountIndices = ref<number[]>(FIRST_SCAN);
 const scannedAccounts = ref<AccountXpub[]>([]);
@@ -395,6 +403,7 @@ const currentStep = computed<StepDef>(() => steps.value[Math.min(step.value, ste
 const onMethodSelect = (m: 'create' | 'restore' | 'pair' | 'google' | 'googleRestore' | 'addAccount'): void => {
   selectedMethod.value = m;
   mnemonic.value = [];
+  restorePassphrase.value = '';
   connection.value = null;
   walletType.value = undefined;
   resetAccounts();

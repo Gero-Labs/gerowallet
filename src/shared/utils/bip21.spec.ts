@@ -94,7 +94,8 @@ describe('parseBip21', () => {
 
   it('lists other parameters as ignored', () => {
     const read = payment(parseBip21(`bitcoin:${MAIN}?somethingyoudontunderstand=50&pj=https://x.example`, true));
-    expect(read.ignored).toEqual(['somethingyoudontundersta…', 'pj']);
+    expect(read.ignored).toEqual(['somethingyoudontundersta…']);
+    expect(read.payjoin).toBe('https://x.example');
   });
 
   it('BIP-321: takes the bc= / tb= address when the path is empty', () => {

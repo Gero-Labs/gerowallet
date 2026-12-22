@@ -66,3 +66,21 @@ export function stakeRegistrationDeposit(certificates: readonly Cardano.Certific
   const registration = certificates?.find(cert => Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes));
   return registration && 'deposit' in registration ? BigInt(registration.deposit ?? 0n) : 0n;
 }
+
+/**
+ * Every certificate that delegates stake to a pool, and every one that delegates the vote. The
+ * combined ones are in both lists: code that asks "did this move the pool / the vote?" and names
+ * only the plain ones misses a user who did both in one transaction.
+ */
+export const POOL_DELEGATION_CERTIFICATES: ReadonlySet<string> = new Set([
+  Cardano.CertificateType.StakeDelegation,
+  Cardano.CertificateType.StakeRegistrationDelegation,
+  Cardano.CertificateType.StakeVoteDelegation,
+  Cardano.CertificateType.StakeVoteRegistrationDelegation,
+]);
+export const VOTE_DELEGATION_CERTIFICATES: ReadonlySet<string> = new Set([
+  Cardano.CertificateType.VoteDelegation,
+  Cardano.CertificateType.VoteRegistrationDelegation,
+  Cardano.CertificateType.StakeVoteDelegation,
+  Cardano.CertificateType.StakeVoteRegistrationDelegation,
+]);

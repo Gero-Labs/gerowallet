@@ -68,6 +68,8 @@ export function useDRepDelegation(): UseDRepDelegation {
   const isDialogOpen = ref(false);
   /** The id currently building, so only the clicked row shows a spinner. */
   const building = ref<string | null>(null);
+  /** Counts the builds started. Only the newest may publish: see `build`. */
+  let latest = 0;
 
   function closeDialog(): void {
     isDialogOpen.value = false;
@@ -76,6 +78,11 @@ export function useDRepDelegation(): UseDRepDelegation {
   /**
    * Build and open. `dRep` is the Conway certificate payload; `target` is what
    * the dialog renders; `nexusDrepId` is what the server-side builder takes.
+   *
+   * The last choice wins. A user can press another option while the first is still building, so a
+   * build that is no longer the newest publishes nothing, and `selectedDRep` is set only together
+   * with the transaction made for it: the dialog must never name one DRep over another's
+   * certificate.
    */
   async function build(
     target: DelegateTarget,
@@ -95,8 +102,8 @@ export function useDRepDelegation(): UseDRepDelegation {
       return;
     }
 
+    const turn = ++latest;
     building.value = target.id || nexusDrepId;
-    selectedDRep.value = target;
 
     try {
       const stakeCredential: Cardano.Credential = {
@@ -106,6 +113,7 @@ export function useDRepDelegation(): UseDRepDelegation {
       const registered = isStakeKeyRegistered(await refreshStakeAccount(wallet, t));
       const stakeKeyDeposit = BigInt(epochParams.stakeKeyDeposit);
       const separate = signsSeparateStakeCertificates(wallet.type);
+      let result: Cardano.Tx;
 
       if (featureFlagsStore.isNexusVoteDelegationEnabled() && wallet.type !== WalletType.Trezor) {
         const { tx_cbor } = await nexusTxApi.buildVoteDelegationTx(
@@ -119,11 +127,10 @@ export function useDRepDelegation(): UseDRepDelegation {
           },
           wallet.network,
         );
-        assertStakeWalletUnchanged(wallet, t);
         if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
-        tx.value = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
+        result = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
       } else {
-        const built = await buildCardanoTransaction({
+        result = await buildCardanoTransaction({
           certificates: delegationCertificates({
             stakeCredential,
             registrationDeposit: registered ? undefined : stakeKeyDeposit,
@@ -139,19 +146,22 @@ export function useDRepDelegation(): UseDRepDelegation {
             keys,
           },
         });
-        assertStakeWalletUnchanged(wallet, t);
-        tx.value = built;
       }
 
+      if (turn !== latest) return;
+      assertStakeWalletUnchanged(wallet, t);
+      selectedDRep.value = target;
+      tx.value = result;
       debugLog('useDRepDelegation: vote delegation transaction built');
       isDialogOpen.value = true;
     } catch (error) {
+      if (turn !== latest) return;
       console.error('Error building DRep delegation transaction:', error);
       snackbar.setError(
         t('errors.buildTransactionFailedReason', { reason: error instanceof Error ? error.message : t('errors.unknownError') }),
       );
     } finally {
-      building.value = null;
+      if (turn === latest) building.value = null;
     }
   }
 
