@@ -257,6 +257,10 @@ import {
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
 import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import * as bitcoin from 'bitcoinjs-lib';
+import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
+import { parsePayjoinEndpoint, type PayjoinEndpoint } from '@/chains/bitcoin/payjoin/payjoinEndpoint';
+import { sendWithPayjoin } from '@/chains/bitcoin/payjoin/payjoinSend';
 import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
@@ -4553,6 +4557,18 @@ async function buildBitcoinSendPsbt(
   );
 }
 
+/**
+ * The Payjoin endpoint a SEND_BITCOIN request names, read again here (never the page's reading),
+ * or null for a plain send: no endpoint, one that does not parse, or a wallet that may not use it.
+ */
+function payjoinEndpointOf(walletBg: WalletBg, value: unknown): PayjoinEndpoint | null {
+  if (typeof value !== 'string' || !value) return null;
+  // OX Agent: [javascript-ssrf] the worker contacts only an endpoint parsePayjoinEndpoint accepts (https, public host)
+  if (!canPayjoinWallet(walletBg.type)) return null;
+  const parsed = parsePayjoinEndpoint(value);
+  return parsed.ok ? parsed.endpoint : null;
+}
+
 /** The Bitcoin chain tip gero-sync last pushed, for a send's locktime. */
 function bitcoinTipForLocktime(): { height: number; time: number } | null {
   const tip = NetworkStore.state.tip;
@@ -4681,6 +4697,37 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
       prfSecret,
       silentPayment ? [silentPayment] : undefined,
     );
+
+    // Payjoin (BIP-78/77) when the payment link named an endpoint: the Original above is
+    // what is sent whenever the receiver's proposal cannot be used.
+    // Never for a silent payment: its output is derived from the inputs, and a receiver adds some.
+    const payjoinEndpoint = silentPayment ? null : payjoinEndpointOf(walletBg, request.data?.payjoin);
+    if (payjoinEndpoint) {
+      const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
+      const network = getBitcoinNetwork(walletBg.network);
+      const result = await sendWithPayjoin({
+        endpoint: payjoinEndpoint,
+        unsigned: bitcoin.Psbt.fromHex(unsignedTx.raw.hex, { network }),
+        signedOriginal: bitcoin.Transaction.fromHex(signedTx.txHex),
+        payeeScript: bitcoin.address.toOutputScript(String(request.data.recipientAddress), network),
+        feeRate: Number(request.data.feeRate),
+        network,
+        isOwnScript: (script) => walletBg.isOwnBitcoinScript(script),
+        signInputs: (psbt, inputIndices) => walletBg.signBitcoinPayjoinInputs(psbt, inputIndices, password, prfSecret),
+        broadcast: (txHex) => broadcastBitcoinTx(walletBg, txHex),
+        fetch: (input, init) => fetch(input, init),
+      });
+      // Messaging from the page has no timeout, so the page waits for the receiver's answer too
+      if (result.payjoin === 'fallback') debugLog(`Payjoin not used (${result.reason}); sent the Original`);
+      startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
+      sendResponse({
+        id: request.id,
+        data: { success: true, txId: result.txId, txHex: result.txHex, payjoin: result.payjoin },
+        target: TARGET,
+        sender: SENDER.extension,
+      });
+      return;
+    }
 
     // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
