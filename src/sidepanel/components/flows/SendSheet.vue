@@ -575,6 +575,7 @@ import { networkStore } from '@/stores/networkStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
+import { friendlyTxError } from '@/shared/utils/txErrors';
 import { nexusTxApi, walletUtxosToNexusInputs, txOutToNexusOutput, requiredAssetsFromOutputs, type BuildTxRequest } from '@/api/nexus-tx-api';
 import { withoutPendingSpends } from '@/shared/utils/pendingSpends';
 import { serializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
@@ -876,7 +877,9 @@ async function withSigning(work: (attempt: SendApproval) => Promise<void>, attem
     }
     catch (error) {
       if (attempt.current() && !(error instanceof StaleApprovalError)) {
-        passwordError.value = getErrorMessage(error, 'Transaction failed') || 'Transaction failed';
+        // A refusal by the network in the user's words (txErrors.ts), never the node's own text.
+        passwordError.value = (error instanceof Error ? friendlyTxError(error) : getErrorMessage(error, ''))
+          || (i18n.t('send.transactionFailed') as string);
       }
     } finally {
       attempt.password = '';

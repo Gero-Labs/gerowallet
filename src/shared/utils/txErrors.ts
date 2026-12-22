@@ -1,12 +1,17 @@
 /**
- * Human-readable mapping for the two transaction failure classes users hit most
- * and understand least: missing Plutus collateral, and insufficient ADA. Every
- * on-chain flow (send, staking, governance, swap, dApp approval, DUST) can route
- * its raw build/submit error through {@link friendlyTxError} so the user sees an
- * actionable message instead of a raw Nexus/ledger string.
+ * Human-readable mapping for the transaction failures users hit most and understand
+ * least: missing Plutus collateral, insufficient ADA, funds that are not available, and
+ * a transaction the network refused because its time window had passed. Every on-chain
+ * flow (send, staking, governance, swap, dApp approval, DUST) can route its raw
+ * build/submit error through {@link friendlyTxError} so the user sees an actionable
+ * message instead of a raw Nexus/ledger string.
+ *
+ * A refusal by the node that has no message of its own here is never shown bare: it is
+ * led by what happened in plain words ("The network didn't accept this transaction.
+ * Nothing was sent."), with the node's sentence after it as the reason.
  *
  * Localized via the shared i18n instance (all callers run in a UI context, so
- * the user's locale is active). Anything not recognized is returned unchanged.
+ * the user's locale is active). Anything else not recognized is returned unchanged.
  */
 import i18n from '@/plugins/i18n';
 import {
@@ -73,6 +78,38 @@ function unwrapPlainOgmiosRejection(message: string): string {
   const reason = message.slice(at + OGMIOS_PLAIN_PREFIX.length).trim();
   if (!reason) return message;
   return reason.length <= OGMIOS_FULL_TEXT_LIMIT ? reason : firstSentence(reason);
+}
+
+/** Any refusal by the node, in either of the two shapes the backend passes it on in. */
+const NODE_REJECTION = /Ogmios rejected (?:tx|transaction)/i;
+
+/** The node's refusal of a transaction outside its validity interval (Ogmios 3118). */
+const VALIDITY_REJECTION = /outside of its validity interval|OutsideValidityInterval/i;
+
+/**
+ * Which way a transaction missed its validity interval, or undefined when the refusal is
+ * about something else. The node sends its numbers with the refusal (`| data={"validityInterval":
+ * {"invalidAfter":N},"currentSlot":M}`, or the same inside JSON a proxy wrapped it in, quotes
+ * escaped): only a lower bound still ahead of the node's slot means "not valid yet". Without the
+ * numbers it is read as expired, which is what a transaction built by the wallet can be: the
+ * wallet sets no lower bound.
+ */
+function validityRejectionKey(raw: string): 'errors.txExpired' | 'errors.txNotYetValid' | undefined {
+  if (!VALIDITY_REJECTION.test(raw)) return undefined;
+  const read = (name: string): number | undefined => {
+    const found = new RegExp(`\\\\?"${name}\\\\?"\\s*:\\s*(\\d+)`).exec(raw);
+    return found ? Number(found[1]) : undefined;
+  };
+  const notBefore = read('invalidBefore');
+  const nodeSlot = read('currentSlot');
+  return notBefore !== undefined && nodeSlot !== undefined && nodeSlot < notBefore
+    ? 'errors.txNotYetValid'
+    : 'errors.txExpired';
+}
+
+/** The node's sentence without the data it appends (`| data={...}`), which is for logs. */
+function withoutNodeData(message: string): string {
+  return message.replace(/\s*\|\s*data=[\s\S]*$/, '').trim();
 }
 
 /**
@@ -147,6 +184,11 @@ export interface FriendlyTxErrorOptions {
    * signing refusal means the approval the transaction was previewed under has run out.
    */
   marketApproval?: boolean;
+  /**
+   * The answer is going inside another sentence (the Submit API's "Your submit endpoint: …"), so a
+   * node refusal with no message of its own stays the node's sentence, without a lead of its own.
+   */
+  asReason?: boolean;
 }
 
 /** True for a 429 from gero-backend's request limiter, by status on the error or by the words in its message. */
@@ -192,7 +234,7 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   if (rawMessage === SUBMIT_API_HASH_MISMATCH_MESSAGE) return i18n.t('settings.submitApi.errors.hashMismatch') as string;
   if (rawMessage === SUBMIT_API_STORAGE_MESSAGE) return i18n.t('settings.submitApi.errors.storageUnavailable') as string;
   if (rawMessage.startsWith(SUBMIT_API_ENDPOINT_PREFIX)) {
-    const reason = friendlyTxError(rawMessage.slice(SUBMIT_API_ENDPOINT_PREFIX.length), options);
+    const reason = friendlyTxError(rawMessage.slice(SUBMIT_API_ENDPOINT_PREFIX.length), { ...options, asReason: true });
     return i18n.t('settings.submitApi.errors.endpointFailed', { reason }) as string;
   }
 
@@ -214,6 +256,12 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   // Same fixed-English-string contract as the signing refusals above.
   if (message.startsWith(TX_SUBMIT_UNCONFIRMED_MESSAGE)) return i18n.t('errors.submitUnconfirmed') as string;
 
+  // The node refused it for its time window: built from a stale tip, or signed long after it was
+  // built. Read from the raw text, which still has the node's numbers (the unwrapping above cuts
+  // the node's essay to its first sentence).
+  const validity = validityRejectionKey(rawMessage);
+  if (validity) return i18n.t(validity) as string;
+
   // The node that took the transaction does not know one of its inputs: spent already, or never
   // on chain (reachable on purpose since "Spend anyway" on unconfirmed funds, issue 1515). Ahead
   // of the insufficient-ADA mapping: the node names the value imbalance beside it, which is the
@@ -230,7 +278,30 @@ export function friendlyTxError(raw: unknown, options: FriendlyTxErrorOptions = 
   const validation = message.match(/^Validation failed:\s*(.+)$/s);
   if (validation) return i18n.t('errors.txRequestRejected', { reason: validation[1].trim() }) as string;
 
+  // Any other refusal by the node: what happened first, in the user's language, and the node's
+  // own sentence after it. On its own that sentence ("The transaction is outside of its validity
+  // interval.") tells a user neither what happened to their money nor what to do.
+  if (NODE_REJECTION.test(rawMessage)) {
+    const reason = withoutNodeData(message);
+    return options.asReason ? reason : i18n.t('errors.txRejectedByNetwork', { reason }) as string;
+  }
+
   return message;
+}
+
+/**
+ * What to show when a transaction could not be BUILT. A failure the wallet has its own words for
+ * (too little ADA, no collateral, a busy server, ...) is shown in those words alone: "Failed to
+ * build transaction: UTxO Balance Insufficient" tells a user nothing they can act on. Anything
+ * else keeps the plain lead with the reason after it.
+ */
+export function buildFailureText(error: unknown): string {
+  const raw = error instanceof Error ? error.message : '';
+  if (!raw) {
+    return i18n.t('errors.buildTransactionFailedReason', { reason: i18n.t('errors.unknownError') }) as string;
+  }
+  const friendly = friendlyTxError(error);
+  return friendly !== raw ? friendly : i18n.t('errors.buildTransactionFailedReason', { reason: raw }) as string;
 }
 
 /**
