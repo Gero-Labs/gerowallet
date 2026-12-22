@@ -251,6 +251,31 @@ it('removes every connector record of a wallet that is being deleted', async () 
   await expect(call('get_balance')).rejects.toThrow('UNKNOWN_PAIRING');
 });
 
+it('revokes a pairing even if the deletion message is lost and the same account returns with the same id', async () => {
+  const { deleteWallet, getDb, getNextWalletId } = await import('@/db/gero-db');
+  const db = await getDb();
+  const wallet = { ...walletStore.loggedWallet, id: await getNextWalletId() };
+  await db.table('wallets').add(wallet);
+  walletStore.loggedWallet = wallet;
+  const { call, id } = await pair();
+  expect(await call('get_balance')).toMatchObject({ ok: true });
+  expect(await getPrivate('agentActivity:' + id)).toBeDefined();
+  await setPrivate('agentAccess:lock', { walletId: wallet.id });
+
+  // Only the database sees the deletion. A PassKey restore picks the same id and account key.
+  walletStore.loggedWallet = null;
+  await deleteWallet(wallet.id);
+  expect(await getNextWalletId()).toBe(wallet.id);
+  await db.table('wallets').add(wallet);
+  walletStore.loggedWallet = wallet;
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { pairings: [] } });
+  await expect(call('get_balance')).rejects.toThrow('UNKNOWN_PAIRING');
+  expect(await getPrivate('agentActivity:' + id)).toBeUndefined();
+  expect(await getPrivate('agentAccess:lock')).toBeUndefined();
+  walletStore.loggedWallet = null;
+  await deleteWallet(wallet.id);
+});
+
 it('does not issue a pairing on a network the build does not serve', async () => {
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
   expect(await settings('AGENT_PAIR_START')).toMatchObject({ success: false, error: 'NETWORK_NOT_ALLOWED' });

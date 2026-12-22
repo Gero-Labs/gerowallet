@@ -47,6 +47,14 @@ export async function removePrivate(key: string): Promise<void> {
   await privateDb().items.delete(key);
 }
 
+/** Serialize related reads and writes across extension pages and the worker.
+ * Only await private-store operations inside the callback so IndexedDB keeps the transaction open.
+ */
+export function withPrivateTransaction<T>(work: () => Promise<T>): Promise<T> {
+  const db = privateDb();
+  return db.transaction('rw', db.items, work);
+}
+
 /** The values stored under `keys`; a key with no value is absent from the map. */
 export async function getPrivateMany(keys: string[]): Promise<Map<string, unknown>> {
   const rows = await privateDb().items.bulkGet(keys);

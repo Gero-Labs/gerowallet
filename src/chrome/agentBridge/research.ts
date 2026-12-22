@@ -2,14 +2,14 @@ import type { Cardano } from '@cardano-sdk/core';
 import { WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
-import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import { getPrivate, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import {
   inspectResource, paymentProof, preparePayment, purchaseLimit, redeem,
   type Challenge, type Checkout, type Receipt,
 } from '@/services/agent/x402';
 import { AGENT_X402_NETWORK } from './config';
 import { comparison, compareMarket, marketAssets } from './market';
-import { purchaseKey, purchaseLimitKey, removeAgentWalletRecords } from './walletRecords';
+import { purchaseKey, purchaseLimitKey, removeCheckoutRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
 import type { AgentResponseBody } from './protocol';
 
@@ -17,6 +17,19 @@ type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft']
 type Guard = (walletId: number) => Promise<void>;
 const key = purchaseKey;
 const limitKey = purchaseLimitKey;
+
+// The owner may delete the wallet while a merchant, guard or confirmation is outstanding.
+// Only update the original reservation. Compare and write together across extension contexts.
+function replacePending(id: number, expected: Receipt, next: Receipt | null): Promise<void> {
+  return withPrivateTransaction(async () => {
+    const stored = await getPrivate<Receipt>(key(id));
+    if (stored?.state !== 'pending' || stored.txId !== expected.txId || stored.at !== expected.at || stored.reviewed) {
+      throw new AgentSettingsError('EXPIRED');
+    }
+    if (next) await setPrivate(key(id), next);
+    else await removePrivate(key(id));
+  });
+}
 
 export function createResearch(guard: Guard) {
   let current: Review | null = null;
@@ -150,7 +163,7 @@ export function createResearch(guard: Guard) {
         if (action !== 'acknowledge' || prior.txId !== data['txId'] || Date.now() < prior.at + 240000) {
           throw new AgentSettingsError('PENDING');
         }
-        await setPrivate(key(walletId), { ...prior, reviewed: true });
+        await replacePending(walletId, prior, { ...prior, reviewed: true });
         return checkout(walletId);
       }
       if (action === 'inspect') {
@@ -174,29 +187,30 @@ export function createResearch(guard: Guard) {
       const { challenge, draft } = review;
       const proof = paymentProof(challenge, draft, data['witnesses']);
       if (prior?.txId === draft.txId) throw new AgentSettingsError('PENDING');
-      const receipt: Receipt = {
+      const pending: Receipt = {
         state: 'pending', merchant: new URL(challenge.url).hostname, amount: challenge.amount, fee: draft.fee,
         txId: draft.txId, at: Date.now(),
       };
       // Reserve before exposing any signed bytes. A worker restart or ambiguous
       // response must never automatically spend again.
-      await setPrivate(key(walletId), receipt);
+      await setPrivate(key(walletId), pending);
       try {
         await guard(walletId);
         if (active(walletId) !== review || challenge.expiresAt <= Date.now() + 5000) throw new AgentSettingsError('EXPIRED');
       } catch (error) {
         // No proof has left the wallet yet.
-        if (prior) await setPrivate(key(walletId), prior);
-        else await removePrivate(key(walletId));
+        await replacePending(walletId, pending, prior);
         throw error;
       }
       current = null;
       let content: string | undefined;
+      let receipt = pending;
       try {
         content = await redeem(challenge.url, proof, draft.txId);
-        receipt.state = 'settled';
-        await setPrivate(key(walletId), receipt);
-      } catch {
+        receipt = { ...pending, state: 'settled' };
+        await replacePending(walletId, pending, receipt);
+      } catch (error) {
+        if (error instanceof AgentSettingsError) throw error;
         // Even a failed HTTP response can follow a successful broadcast.
       }
       await guard(walletId);
@@ -208,7 +222,7 @@ export function createResearch(guard: Guard) {
   /** A wallet is being deleted: its payment records go with it (its id comes back for a later wallet). */
   async function forget(id: number): Promise<void> {
     if (current?.walletId === id) current = null;
-    await removeAgentWalletRecords(id);
+    await removeCheckoutRecords(id);
   }
 
   return { read, owner, forget, clear() { generation++; current = null; } };

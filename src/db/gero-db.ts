@@ -1064,11 +1064,9 @@ export async function deleteWallet(walletId: number|string) {
  * the encrypted Strike API key (`strike_keys_{id}` in chrome.storage.local), the
  * wallet's cached display state (transactions, UTxOs, tokens) in the
  * `gero-store-cache` IndexedDB, a Bitcoin wallet's silent payment scan key
- * and found outputs in the private store, and the AI assistant checkout's
- * payment receipt and purchase limit there (a wallet id comes back for the next
- * PassKey wallet, which must not inherit them; the worker is also told by
- * message, which can be lost). Best effort: a failure here never blocks the
- * deletion that has already happened.
+ * and found outputs in the private store, and the assistant's pairings, logs,
+ * lock note and checkout records if the worker missed the deletion message.
+ * Cleanup is best effort because the wallet record has already been deleted.
  */
 async function deleteWalletLeftovers(walletId: number): Promise<void> {
   if (!Number.isFinite(walletId)) return;

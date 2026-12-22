@@ -57,9 +57,14 @@ describe('deleteWallet leftovers', () => {
   // The connector is told of a deletion by a message (AGENT_WALLET_REMOVED), which can be lost.
   // A wallet id comes back for the next PassKey wallet, so what is kept under the id must go with
   // the record whether or not that message arrived.
-  it("removes the wallet's AI assistant payment receipt and purchase limit, and nobody else's", async () => {
+  it("removes the wallet's assistant records and preserves every other wallet's records", async () => {
     const id = await createNewWallet('Doomed', 'icon', Theme.GERO, MNEMONIC, PASSWORD, Blockchain.CARDANO, Network.PREPROD);
     const other = id + 1000;
+    await setPrivate('agentPairing:deadbeef', { walletIds: [id] });
+    await setPrivate('agentActivity:deadbeef', []);
+    await setPrivate('agentPairing:cafecafe', { walletIds: [other] });
+    await setPrivate('agentActivity:cafecafe', []);
+    await setPrivate('agentAccess:lock', { walletId: other });
     for (const wallet of [id, other]) {
       await setPrivate(`agentAccess:purchase:${wallet}`, { txId: 'ab'.repeat(32), merchant: 'merchant.example', state: 'settled' });
       await setPrivate(`agentAccess:purchaseLimit:${wallet}`, '5000000');
@@ -71,6 +76,11 @@ describe('deleteWallet leftovers', () => {
     expect(await getPrivate(`agentAccess:purchaseLimit:${id}`)).toBeUndefined();
     expect(await getPrivate(`agentAccess:purchase:${other}`)).toBeDefined();
     expect(await getPrivate(`agentAccess:purchaseLimit:${other}`)).toBe('5000000');
+    expect(await getPrivate('agentPairing:deadbeef')).toBeUndefined();
+    expect(await getPrivate('agentActivity:deadbeef')).toBeUndefined();
+    expect(await getPrivate('agentPairing:cafecafe')).toEqual({ walletIds: [other] });
+    expect(await getPrivate('agentActivity:cafecafe')).toEqual([]);
+    expect(await getPrivate('agentAccess:lock')).toEqual({ walletId: other });
   });
 
   it("removes the wallet's silent payment scan key and found outputs, and nobody else's", async () => {

@@ -3,14 +3,13 @@
  *
  * Kept in the extension-origin private store (`agentPairing:<id>`), never in
  * `chrome.storage.local`, which every content script can read and rewrite. A record holds the
- * derived MAC key, never the secret the person copied. Only the worker reads or writes them; pages
- * get `PairingView`s, which carry no key.
+ * derived MAC key, never the secret the person copied. The worker manages pairings and sends
+ * only key-free views to pages. Wallet deletion also removes these rows directly.
  */
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { AGENT_PORT_MAX, AGENT_PORT_MIN, deriveMacKey, isAgentPort, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
 import { isWalletBinding } from './walletBinding';
-
-export const PAIRING_PREFIX = 'agentPairing:';
+import { PAIRING_PREFIX, pairingKeysForWallet } from './walletRecords';
 
 /**
  * What a pairing may do. Each is a separate tick on the pairing screen. `unlock` lets the assistant
@@ -87,6 +86,7 @@ export interface PairingView {
 }
 
 export interface AgentKv {
+  transaction<T>(work: () => Promise<T>): Promise<T>;
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
@@ -140,13 +140,12 @@ export function needsTouch(record: PairingRecord, now: number): boolean {
 export function createPairingStore(kv: AgentKv, deps: { now: () => number; random: (length: number) => Uint8Array }) {
   const keyOf = (id: string) => `${PAIRING_PREFIX}${id}`;
 
-  // Every write of a pairing row goes through this one queue. A row is read and written back in
-  // separate private-store calls, so two writers (a usage time, a scope change, a removal) would
-  // otherwise interleave, and the later write would put back what the other took away: a removed
-  // pairing, or a permission the person had just switched off.
+  // Keep worker writes in request order. The transaction also covers deletion by another
+  // extension page, so a scope or usage update cannot write a removed pairing back.
   let queue: Promise<unknown> = Promise.resolve();
   function exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = queue.then(work, work);
+    const write = () => kv.transaction(work);
+    const run = queue.then(write, write);
     queue = run.catch(() => undefined);
     return run;
   }
@@ -263,16 +262,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      * when a row is to go; the queued step reads again and decides for itself.
      */
     async removeForWallet(walletId: number, keepKey?: string): Promise<string[]> {
-      const toGo = async (): Promise<string[]> => {
-        const keys: string[] = [];
-        for (const [key, value] of await kv.entries(PAIRING_PREFIX)) {
-          const row = value as Partial<Record<keyof PairingRecord, unknown>> | null;
-          if (!row || typeof row !== 'object' || !Array.isArray(row.walletIds) || !row.walletIds.includes(walletId)) continue;
-          if (keepKey !== undefined && row.walletKey === keepKey) continue;
-          keys.push(key);
-        }
-        return keys;
-      };
+      const toGo = async () => pairingKeysForWallet(await kv.entries(PAIRING_PREFIX), walletId, keepKey);
       if ((await toGo()).length === 0) return [];
       return exclusive(async () => {
         const keys = await toGo();

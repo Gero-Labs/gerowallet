@@ -1,22 +1,20 @@
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { Network, WalletType } from '@/models/types';
 import type { Checkout } from '@/services/agent/x402';
+import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import { createResearch } from './research';
 
-const stores = vi.hoisted(() => ({ wallet: {} as Record<string, unknown>, records: new Map<string, unknown>() }));
+const stores = vi.hoisted(() => ({ wallet: {} as Record<string, unknown> }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: {
   epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 },
 } }));
-vi.mock('@/utils/privateStore', () => ({
-  getPrivate: async (k: string) => structuredClone(stores.records.get(k)),
-  setPrivate: async (k: string, v: unknown) => stores.records.set(k, structuredClone(v)),
-  removePrivate: async (k: string) => stores.records.delete(k),
-}));
 vi.mock('./market', () => ({}));
 
+const records = () => getPrivateEntries('agentAccess:');
 const walletId = 7;
 const url = 'https://merchant.example/private-resource';
 const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
@@ -42,14 +40,14 @@ async function review() {
   return { service, pay };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   Object.assign(stores.wallet, {
     loggedWallet: { id: walletId, type: WalletType.Normal, network: Network.PREPROD },
     keys: { payment: [{ address: own }] }, utxos: [[input, { address: own, value: { coins: 10000000n } }]],
     transactions: [], isSyncing: false,
   });
   guard.mockReset();
-  stores.records.clear();
+  for (const [key] of await records()) await removePrivate(key);
   vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
 });
 afterEach(() => {
@@ -72,7 +70,7 @@ describe('owner-only x402 checkout', () => {
     const result = await service.read(walletId, 'get_x402_status', {});
     expect(result).toMatchObject({ result: { offer: null, latestPayment: { state: 'settled' } } });
     expect(JSON.stringify(result)).not.toContain(pay.txId);
-    expect(JSON.stringify([result, ...stores.records.values()])).not.toMatch(/private-pass|private-resource|witnesses/);
+    expect(JSON.stringify([result, await records()])).not.toMatch(/private-pass|private-resource|witnesses/);
     await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
     expect(request).toHaveBeenCalledTimes(2);
   });
@@ -81,7 +79,7 @@ describe('owner-only x402 checkout', () => {
     const { service, pay } = await review();
     let atSend: unknown;
     request.mockImplementationOnce(async () => {
-      atSend = structuredClone([...stores.records.values()]);
+      atSend = (await records()).map(([, value]) => value);
       throw Error('connection lost');
     });
     const results = await Promise.allSettled([service.owner(pay), service.owner(pay)]);
@@ -113,7 +111,35 @@ describe('owner-only x402 checkout', () => {
     guard.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('LOCKED'));
     await expect(service.owner(pay)).rejects.toThrow('LOCKED');
     expect(request).toHaveBeenCalledTimes(1);
-    expect(stores.records.size).toBe(0);
+    expect(await records()).toHaveLength(0);
+  });
+
+  it.each(['deleted', 'replaced'])('does not restore a %s receipt when the merchant answers late', async change => {
+    const { service, pay } = await review();
+    const key = 'agentAccess:purchase:' + walletId;
+    const replacement = change === 'deleted' ? undefined : { state: 'pending', txId: 'another purchase' };
+    request.mockImplementationOnce(async () => {
+      expect(await getPrivate(key)).toMatchObject({ state: 'pending', txId: pay.txId });
+      await service.forget(walletId);
+      if (replacement) await setPrivate(key, replacement);
+      const receipt = encode({ success: true, transaction: pay.txId, network: req.network });
+      return new Response('private-pass', { headers: { 'PAYMENT-RESPONSE': receipt } });
+    });
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    expect(await getPrivate(key)).toEqual(replacement);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the previous receipt deleted if the wallet is removed before sending', async () => {
+    const { service, pay } = await review();
+    await setPrivate('agentAccess:purchase:' + walletId, { state: 'settled', txId: 'previous' });
+    guard.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => {
+      await service.forget(walletId);
+      throw Error('WRONG_WALLET');
+    });
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    expect(await records()).toHaveLength(0);
+    expect(request).toHaveBeenCalledTimes(1);
   });
 
   it('offers no checkout outside Preprod: no service is asked and nothing is built', async () => {
@@ -123,7 +149,7 @@ describe('owner-only x402 checkout', () => {
       await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
     }
     expect(request).not.toHaveBeenCalled();
-    expect(stores.records.size).toBe(0);
+    expect(await records()).toHaveLength(0);
   });
 
   it('has no built-in price cap: with no limit set, a 250 ADA offer is payable from a wallet that holds it', async () => {
@@ -154,19 +180,19 @@ describe('owner-only x402 checkout', () => {
     expect(await restarted.owner({ walletId: 8, action: 'checkout' })).toMatchObject({ limit: null });
     // No limit again.
     expect(await restarted.owner({ walletId, action: 'limit', limit: null })).toMatchObject({ limit: null });
-    expect(stores.records.size).toBe(0);
+    expect(await records()).toHaveLength(0);
   });
 
   it.each(['0', '-1', '1.5', '1e6', '', ' 5', 7, undefined, '1'.repeat(18)])('refuses a malformed limit %j and stores nothing', async limit => {
     const service = createResearch(guard);
     await expect(service.owner({ walletId, action: 'limit', limit })).rejects.toThrow('BAD_REQUEST');
-    expect(stores.records.size).toBe(0);
+    expect(await records()).toHaveLength(0);
   });
 
   // Only an absent entry means "no limit". Anything else that is no limit (a null included) is a
   // record gone wrong, and reading it as "none" would silently take the owner's protection away.
   it.each([null, 0, '', '0', 'abc', {}])('pays nothing while the stored limit is %j, until the owner sets it again', async stored => {
-    stores.records.set('agentAccess:purchaseLimit:' + walletId, stored);
+    await setPrivate('agentAccess:purchaseLimit:' + walletId, stored);
     const service = createResearch(guard);
     await expect(service.owner({ walletId, action: 'checkout' })).rejects.toThrow('LIMIT_UNREADABLE');
     await expect(service.owner(inspect)).rejects.toThrow('LIMIT_UNREADABLE');

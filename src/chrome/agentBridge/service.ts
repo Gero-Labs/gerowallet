@@ -15,7 +15,7 @@ import {
   totalListedLockedLovelace,
   walletStore,
 } from '@/stores/walletStore';
-import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
+import { getPrivate, getPrivateEntries, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { createAssistantLock } from './assistantLock';
@@ -31,6 +31,7 @@ import { walletBindingOf } from './walletBinding';
 const SWITCH_KEY = 'agentAccess:enabled';
 
 const kv: AgentKv = {
+  transaction: withPrivateTransaction,
   get: getPrivate,
   set: setPrivate,
   remove: removePrivate,

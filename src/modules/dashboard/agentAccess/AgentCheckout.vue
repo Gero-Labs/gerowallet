@@ -5,13 +5,12 @@
       <h2 class="t-heading">{{ t('agentWallet.services') }}</h2>
     </div>
     <p class="t-body-sm">{{ t('agentWallet.pilot') }}</p>
-    <div class="limit">
+    <div v-if="canEditLimit" class="limit">
       <form class="request" data-test="agent-limit" @submit.prevent="saveLimit">
         <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" suffix="tADA"
           inputmode="decimal" maxlength="24" persistent-placeholder hide-details :error="!!limitError" autocomplete="off"
           :disabled="busy" variant="outlined" density="comfortable" />
-        <!-- With no state (the stored limit could not be read) saving is the way to set it again. -->
-        <GButton type="submit" :disabled="busy || (!!state && !limitChanged)">{{ t('common.save') }}</GButton>
+        <GButton type="submit" :disabled="!canSaveLimit">{{ t('common.save') }}</GButton>
       </form>
       <!-- One line for the hint, an error or "not saved", so the panel keeps its height. -->
       <p class="t-caption" :class="{ 'text-error': limitError, 'text-warning': !limitError && limitChanged }"
@@ -157,6 +156,11 @@ watch(savedLimit, (next, previous) => { if (limit.value.trim() === (previous ?? 
 // page says so and holds every approval back: a failed or forgotten save must never leave a
 // figure on screen that looks like protection the worker does not hold.
 const limitChanged = computed(() => !!state.value && limit.value.trim() !== savedLimit.value);
+// Only a confirmed invalid record permits a reset without a loaded checkout. For a transient
+// error, wait for Retry to fetch the actual limit before offering an edit or an empty reset.
+const canEditLimit = computed(() => !!state.value || error.value === 'agentWallet.limitUnreadable');
+const canSaveLimit = computed(() => !busy.value && canEditLimit.value && (!state.value || limitChanged.value));
+watch(limit, () => { limitError.value = ''; });
 const limitNote = computed(() => {
   if (limitError.value) return t(limitError.value);
   if (!limitChanged.value) return t('agentWallet.limitHint');
@@ -171,7 +175,7 @@ const overLimit = computed(() => !!state.value?.offer && !!state.value.limit
   && BigInt(state.value.offer.amount) > BigInt(state.value.limit));
 
 async function saveLimit() {
-  if (busy.value) return;
+  if (!canSaveLimit.value) return;
   const typed = limit.value.trim();
   limitError.value = '';
   let next: string | null = null;

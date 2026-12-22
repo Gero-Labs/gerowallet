@@ -1,20 +1,47 @@
 /**
- * What the x402 checkout keeps under a wallet id in the private store, and its removal.
- *
- * Kept free of the stores so `gero-db.ts` can call the removal when a wallet is deleted. The
- * worker is also told of a deletion by a message (`AGENT_WALLET_REMOVED`), but a message can be
- * lost, and a wallet id comes back for the next PassKey wallet: these records must go with the
- * wallet's record whether or not the message arrived. (A pairing needs no such second path: it is
- * bound to the wallet's identity, so one left behind names no wallet.)
+ * Private records shared by the connector and the database deletion path. A PassKey restore
+ * can reuse both the id and the account key, so deletion must also revoke the pairing itself.
  */
-import { removePrivate } from '@/utils/privateStore';
+import { getPrivate, getPrivateEntries, removePrivate, withPrivateTransaction } from '@/utils/privateStore';
+import { ASSISTANT_LOCK_KEY } from './assistantLock';
+
+export const PAIRING_PREFIX = 'agentPairing:';
+export const ACTIVITY_PREFIX = 'agentActivity:';
+
+/** Include expired and malformed rows if they still name the wallet. */
+export function pairingKeysForWallet(entries: [string, unknown][], walletId: number, keepKey?: string): string[] {
+  const keys: string[] = [];
+  for (const [key, value] of entries) {
+    const row = value as { walletIds?: unknown; walletKey?: unknown } | null;
+    if (!Array.isArray(row?.walletIds) || !row.walletIds.includes(walletId)) continue;
+    if (keepKey !== undefined && row.walletKey === keepKey) continue;
+    keys.push(key);
+  }
+  return keys;
+}
 
 /** The latest payment's receipt. */
 export const purchaseKey = (walletId: number): string => 'agentAccess:purchase:' + walletId;
 /** The owner's purchase limit, a lovelace string. Absent: no limit. */
 export const purchaseLimitKey = (walletId: number): string => 'agentAccess:purchaseLimit:' + walletId;
 
-export async function removeAgentWalletRecords(walletId: number): Promise<void> {
+export async function removeCheckoutRecords(walletId: number): Promise<void> {
   await removePrivate(purchaseKey(walletId));
   await removePrivate(purchaseLimitKey(walletId));
+}
+
+/** Backstop when the deletion message never reached the worker. The worker's pairing updates
+ * and activity writes also use a private-store transaction, so none can undo this cleanup.
+ */
+export function removeAgentWalletRecords(walletId: number): Promise<void> {
+  return withPrivateTransaction(async () => {
+    const keys = pairingKeysForWallet(await getPrivateEntries(PAIRING_PREFIX), walletId);
+    for (const key of keys) {
+      await removePrivate(key);
+      await removePrivate(ACTIVITY_PREFIX + key.slice(PAIRING_PREFIX.length));
+    }
+    const lock = await getPrivate<{ walletId: number }>(ASSISTANT_LOCK_KEY);
+    if (lock?.walletId === walletId) await removePrivate(ASSISTANT_LOCK_KEY);
+    await removeCheckoutRecords(walletId);
+  });
 }

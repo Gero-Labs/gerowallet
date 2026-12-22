@@ -84,6 +84,8 @@ describe('agent settings messages', () => {
     await activity.record(other.view.id, 'get_balance', 'ok');
     expect(await settings.AGENT_WALLET_REMOVED({ walletId: 7 })).toEqual({ removed: [mine.view.id] });
     expect((await pairings.list()).map(view => view.id)).toEqual([other.view.id]);
+    // A read finishing after deletion must not re-create the removed log.
+    await activity.record(mine.view.id, 'compare_swap_quotes', 'NOT_PAIRED');
     expect(await activity.list(mine.view.id)).toEqual([]);
     expect(await activity.list(other.view.id)).toHaveLength(1);
     expect(restart).toHaveBeenCalledWith(mine.view.id);

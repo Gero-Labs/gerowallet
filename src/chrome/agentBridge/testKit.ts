@@ -5,6 +5,7 @@ export function memoryKv(): AgentKv & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>();
   return {
     data,
+    transaction: work => work(),
     async get<T>(key: string) {
       return structuredClone(data.get(key)) as T | undefined;
     },

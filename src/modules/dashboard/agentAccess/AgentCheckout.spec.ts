@@ -193,3 +193,23 @@ it('lets the owner set the limit again when the stored one cannot be read', asyn
     page.unmount();
   }
 });
+
+it('requires a retry after a checkout error before the saved limit can be changed', async () => {
+  const limited = { ...pending, limit: '3000000' };
+  env.checkout.mockReset().mockResolvedValueOnce(limited).mockRejectedValueOnce(Error('UNAVAILABLE')).mockResolvedValue(limited);
+  const { page, submit } = await openReview();
+  try {
+    const form = () => page.find('[data-test="agent-limit"]');
+    expect((form().get('input').element as HTMLInputElement).value).toBe('3');
+    await submit();
+    expect(page.text()).toContain('agentWallet.checkPayment');
+    expect(form().exists()).toBe(false);
+    await page.findAll('button').find(button => button.text().includes('common.retry'))!.trigger('click');
+    await flushPromises();
+    expect((form().get('input').element as HTMLInputElement).value).toBe('3');
+    expect(form().get('button').attributes('disabled')).toBeDefined();
+    expect(env.checkout.mock.calls.some(([, action]) => action === 'limit')).toBe(false);
+  } finally {
+    page.unmount();
+  }
+});
