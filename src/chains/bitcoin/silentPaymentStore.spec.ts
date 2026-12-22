@@ -126,6 +126,28 @@ describe('silent payment store', () => {
     expect((await readSilentPaymentState(WALLET))?.scannedTo).toBe(99);
   });
 
+  it('asks for the last blocks again, never below the birthday, and keeps its own cursor', async () => {
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
+    const asked = async () => subscribeFieldOf((await readSilentPaymentState(WALLET))!).scanned_to;
+    await applySilentPaymentOutputs(WALLET, { outputs: [], scanned_to: { height: 102 } });
+    expect(await asked()).toBe(99);
+    await applySilentPaymentOutputs(WALLET, { outputs: [], scanned_to: { height: 150 } });
+    expect(await asked()).toBe(144);
+    await applySilentPaymentOutputs(WALLET, { outputs: [], scanned_to: { height: 146 } });
+    expect((await readSilentPaymentState(WALLET))?.scannedTo).toBe(150);
+  });
+
+  it('takes the new block of an output that was mined again', async () => {
+    await enableSilentPayments(WALLET, 'Testnet', { scan, spendPublicKey: publicKeyOf(spend) }, 100);
+    const orphaned = { ...wireOutput(9), block_height: 149, block_hash: 'cd'.repeat(32) };
+    await applySilentPaymentOutputs(WALLET, { outputs: [orphaned], scanned_to: { height: 150 } });
+    const again = await applySilentPaymentOutputs(WALLET, { outputs: [{ ...orphaned, block_height: 147, block_hash: 'ef'.repeat(32) }], scanned_to: { height: 151 } });
+    expect(again.added).toHaveLength(0);
+    // Its block is under the rollback height, so it stays
+    await lowerSilentPaymentCursor(WALLET, 148);
+    expect(await foundSilentPaymentAddresses(WALLET)).toEqual([orphaned.address]);
+  });
+
   it('changes nothing for a wallet with receiving off', async () => {
     const applied = await applySilentPaymentOutputs(WALLET, { outputs: [wireOutput(9)], scanned_to: { height: 130 } });
     expect(applied.added).toHaveLength(0);

@@ -17,7 +17,7 @@ export const TX_SIZE_CONSTANTS = {
 
   // Input sizes (P2WPKH SegWit)
   INPUT_BASE_SIZE: 41,         // txid (32) + vout (4) + scriptSig (1) + sequence (4)
-  INPUT_WITNESS_SIZE: 107,     // witness stack size (1) + signature (73) + pubkey (33)
+  INPUT_WITNESS_SIZE: 108,     // item count (1) + signature (1 + 72) + pubkey (1 + 33)
 
   // Output sizes
   OUTPUT_P2WPKH_SIZE: 31,      // value (8) + scriptPubKey length (1) + scriptPubKey (22)
@@ -44,18 +44,33 @@ export enum CoinSelectionStrategy {
 }
 
 /**
+ * How many vbytes an output to `address` takes beyond the P2WPKH one calculateTxSize counts, so
+ * a fee is never under the chosen rate. A silent payment pays a Taproot output.
+ */
+export function outputExtraVbytes(address: string): number {
+  const a = address.toLowerCase();
+  const { OUTPUT_P2WPKH_SIZE: base, OUTPUT_P2TR_SIZE: taproot, OUTPUT_P2PKH_SIZE: legacy } = TX_SIZE_CONSTANTS;
+  // P2WSH (62 characters, 64 on regtest) has a 32-byte program too, the size of a Taproot output
+  if (/^t?sp1/.test(a) || /^(bc|tb|bcrt)1(p|q.{58}$)/.test(a)) return taproot - base;
+  if (/^(bc|tb|bcrt)1/.test(a)) return 0;
+  // P2SH (32 vbytes) is counted as P2PKH: never too little
+  return /^[13mn2]/.test(a) ? legacy - base : 0;
+}
+
+/**
  * Calculate transaction virtual size (vbytes) for SegWit P2WPKH
  *
  * Formula: (base_size * 4 + witness_size) / 4
  *
  * @param inputCount Number of inputs
  * @param outputCount Number of outputs
+ * @param extraVbytes What the outputs take beyond P2WPKH ones (outputExtraVbytes)
  * @returns Transaction size in virtual bytes
  */
-export function calculateTxSize(inputCount: number, outputCount: number): number {
+export function calculateTxSize(inputCount: number, outputCount: number, extraVbytes = 0): number {
   const baseSize = TX_SIZE_CONSTANTS.BASE_TX_SIZE +
                    (inputCount * TX_SIZE_CONSTANTS.INPUT_BASE_SIZE) +
-                   (outputCount * TX_SIZE_CONSTANTS.OUTPUT_P2WPKH_SIZE);
+                   (outputCount * TX_SIZE_CONSTANTS.OUTPUT_P2WPKH_SIZE) + extraVbytes;
 
   const witnessSize = inputCount * TX_SIZE_CONSTANTS.INPUT_WITNESS_SIZE;
 
@@ -76,9 +91,10 @@ export function calculateTxSize(inputCount: number, outputCount: number): number
 export function calculateTxFee(
   inputCount: number,
   outputCount: number,
-  feeRate: number
+  feeRate: number,
+  extraVbytes = 0,
 ): bigint {
-  const vsize = calculateTxSize(inputCount, outputCount);
+  const vsize = calculateTxSize(inputCount, outputCount, extraVbytes);
   return BigInt(Math.ceil(vsize * feeRate));
 }
 
@@ -338,6 +354,8 @@ export function selectCoins(
 
   // Calculate total output amount
   const outputTotal = calculateOutputTotal(outputs);
+  const paidExtra = outputs.reduce((sum, output) => sum + outputExtraVbytes(output.address), 0);
+  const withChangeExtra = paidExtra + outputExtraVbytes(changeAddress);
 
   // Initial fee estimate (without change output)
   let selectedUtxos: IUnifiedUtxo[] | null = null;
@@ -354,7 +372,7 @@ export function selectCoins(
     // Estimate fee based on current selection or initial guess
     const estimatedInputCount = selectedUtxos?.length || Math.ceil(confirmedUtxos.length / 2);
     const estimatedOutputCount = outputs.length + (changeAmount > BigInt(0) ? 1 : 0);
-    fee = calculateTxFee(estimatedInputCount, estimatedOutputCount, feeRate);
+    fee = calculateTxFee(estimatedInputCount, estimatedOutputCount, feeRate, changeAmount > BigInt(0) ? withChangeExtra : paidExtra);
 
     const targetAmount = outputTotal + fee;
 
@@ -387,7 +405,7 @@ export function selectCoins(
     let actualOutputCount = outputs.length;
 
     // Calculate preliminary change
-    const preliminaryFee = calculateTxFee(actualInputCount, actualOutputCount, feeRate);
+    const preliminaryFee = calculateTxFee(actualInputCount, actualOutputCount, feeRate, paidExtra);
     const preliminaryChange = selectedTotal - outputTotal - preliminaryFee;
 
     // Determine if we should create a change output
@@ -398,7 +416,7 @@ export function selectCoins(
     if (preliminaryChange > changeThreshold) {
       // Create change output
       actualOutputCount = outputs.length + 1;
-      fee = calculateTxFee(actualInputCount, actualOutputCount, feeRate);
+      fee = calculateTxFee(actualInputCount, actualOutputCount, feeRate, withChangeExtra);
       changeAmount = selectedTotal - outputTotal - fee;
 
       // Final dust check
