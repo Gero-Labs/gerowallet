@@ -1,6 +1,19 @@
 <template>
   <div class="my-governance">
-    <ErrorState v-if="error" :message="error" retryable @retry="loadDRep()" />
+    <template v-if="error">
+      <ErrorState :message="error" retryable @retry="loadDRep()" />
+      <!-- A failed lookup of the delegated DRep also hides this wallet's registration card. -->
+      <GButton
+        v-if="registrationAvailable && ownDRep.registeredHint.value === true"
+        tier="secondary"
+        compact
+        class="align-self-center"
+        data-test="manage-registration"
+        @click="goToRegister()"
+      >
+        {{ $t('governance.manageRegistration') }}
+      </GButton>
+    </template>
 
     <template v-else-if="loading">
       <v-skeleton-loader type="image" class="my-governance__skeleton" />

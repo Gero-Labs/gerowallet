@@ -161,13 +161,39 @@ describe('My governance: this wallet’s own DRep', () => {
     expect(card().find('[data-test="own-drep-lag"]').exists()).toBe(true);
   });
 
-  it('opens Update profile and the registered DRep’s page', async () => {
+  it.each([
+    ['self-represented', OWN_ID],
+    ['delegated elsewhere', OTHER_ID],
+    ['undelegated', ''],
+  ])('opens profile and registration management when %s', async (_, id) => {
+    stakeFollows(id);
     wrapper = mountPage();
     await settle();
     await card().get('[data-test="own-drep-update"]').trigger('click');
     expect(push).toHaveBeenLastCalledWith({ name: 'governanceRegister', query: { update: '1' } });
     await card().get('[data-test="own-drep-retire"]').trigger('click');
     expect(push).toHaveBeenLastCalledWith({ name: 'governanceRegister' });
+  });
+
+  it.each([
+    { registered: true, voting: true },
+    { registered: true, voting: false },
+    { registered: false, voting: true },
+  ])('gates management after a delegated DRep lookup error (registered $registered, voting $voting)', async ({ registered, voting }) => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(voting);
+    getDRepById.mockImplementation(async (id: string) => {
+      if (id === OWN_ID) return registered ? ownRow : null;
+      throw new Error('offline');
+    });
+    wrapper = mountPage();
+    await settle();
+    expect(wrapper.text()).toContain('governance.drepLookupFailed');
+    const manage = wrapper.find('[data-test="manage-registration"]');
+    expect(manage.exists()).toBe(registered && voting);
+    if (registered && voting) {
+      await manage.trigger('click');
+      expect(push).toHaveBeenLastCalledWith({ name: 'governanceRegister' });
+    }
   });
 
   it('delegates the wallet’s own stake to its own DRep through the page’s delegation', async () => {
