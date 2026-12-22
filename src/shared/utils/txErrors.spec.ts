@@ -170,6 +170,39 @@ describe('friendlyTxError on submit failures', () => {
   });
 });
 
+// A mempool refusal reaches the wallet as Ogmios's pointer ("A justification is given as
+// 'data.error'") with the node's own reason only in the data. Shown as it came, the user read a
+// sentence about a field instead of a reason (preprod, 2026-12-22: a confirmed transaction sent again).
+describe('friendlyTxError on a mempool refusal whose reason is in the data', () => {
+  const POINTER = 'The transaction couldn\'t be added to the mempool. A justification is given as \'data.error\'.';
+  const refused = (data: string) => new Error(`Wallet could not send the tx. Ogmios rejected tx: ${POINTER} | data=${data}`);
+
+  it('says the funds are not available when every input is spent, as for any other missing input', () => {
+    const raw = refused('{"error":"All inputs are spent. Transaction has probably already been included"}');
+    expect(friendlyTxError(raw)).toBe(i18n.t('errors.inputsUnavailable'));
+    expect(friendlyTxError(raw)).not.toContain('data.error');
+  });
+
+  it('gives the node\'s own reason for any other mempool refusal, not the pointer to it', () => {
+    const shown = friendlyTxError(refused('{"error":"The mempool refused the transaction for a synthetic reason"}'));
+    expect(shown).toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: The mempool refused the transaction for a synthetic reason');
+    expect(shown).not.toContain('data');
+  });
+
+  it('keeps the node\'s sentence when the data carries no reason it can read', () => {
+    const plain = 'The network didn\'t accept this transaction. Nothing was sent. Reason: ' + POINTER;
+    expect(friendlyTxError(refused('{"error":{"nested":true}}'))).toBe(plain);
+    expect(friendlyTxError(refused('not json'))).toBe(plain);
+    expect(friendlyTxError(new Error(`Ogmios rejected tx: ${POINTER}`))).toBe(plain);
+  });
+
+  it('cuts a long reason to its first sentence and shows no markup from it', () => {
+    const long = 'First sentence of the reason. ' + 'More detail that goes on. '.repeat(20);
+    expect(friendlyTxError(refused(JSON.stringify({ error: long }))))
+      .toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: First sentence of the reason.');
+  });
+});
+
 describe('friendlyTxError on a transaction outside its validity interval', () => {
   // The node's words, as a user's delegation got them on mainnet on 2026-12-21: built from a
   // tip that was a week old, so its bound had passed before it was signed.
@@ -363,6 +396,8 @@ describe('isMissingInputError', () => {
     'BadInputsUTxO',
     'Ogmios rejected tx: (BadInputsUTxO (fromList [TxIn ...]))',
     'The transaction contains unknown UTxO references as inputs',
+    // The node's mempool check when none of the inputs is in its UTxO set (Conway).
+    'Ogmios rejected tx: The transaction couldn\'t be added to the mempool. A justification is given as \'data.error\'. | data={"error":"All inputs are spent. Transaction has probably already been included"}',
   ])('recognises %s', (message) => {
     expect(isMissingInputError(message)).toBe(true);
   });

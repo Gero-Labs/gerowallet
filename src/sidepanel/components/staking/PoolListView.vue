@@ -40,7 +40,7 @@
     </div>
 
     <!-- Pool List -->
-    <div v-else class="pool-list">
+    <div v-else class="pool-list table-frost">
       <!-- Inside the list's own scroll, so opening it never adds a second scrollbar. -->
       <RecommendedPoolNudge handoff class="pool-nudge" />
       <div v-if="pools.length === 0" class="text-center py-6">
@@ -277,6 +277,7 @@ onMounted(() => {
 }
 
 .pool-list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -291,7 +292,6 @@ onMounted(() => {
 }
 
 .pool-item {
-  background: var(--g-raised);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   padding: 10px 12px;

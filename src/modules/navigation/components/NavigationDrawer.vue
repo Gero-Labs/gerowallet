@@ -549,6 +549,7 @@ const toolItems = computed((): NavigationLinkItem[] => {
     },
     { title: t('navigation.mediaPlayer'), icon: assts.mediaPlayer, link: '/media-player', enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN && (musicPlaylist.value?.length ?? 0) > 0 },
     { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled() },
+    { title: t('dev.title'), icon: 'mdi-code-braces', link: '/dev-tools', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() },
     { title: t('navigation.nexus'), icon: assts.nexusLogo, link: '/nexus', enabled: true, special: true },
   ];
 });

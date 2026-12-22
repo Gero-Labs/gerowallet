@@ -176,6 +176,7 @@
         <div class="tx-network-title">{{ $t('signTx.marketRiskTitle') }}</div>
         <div class="tx-network-body">{{ $t('signTx.marketRiskBody') }}</div>
         <v-checkbox
+          v-if="!blocked"
           :model-value="marketAck"
           color="error"
           hide-details
@@ -196,6 +197,7 @@
         <div class="tx-network-title">{{ $t('txGuard.foreignValueTitle') }}</div>
         <div class="tx-network-body">{{ $t('txGuard.foreignValueBody') }}</div>
         <v-checkbox
+          v-if="!blocked"
           :model-value="foreignValueAck"
           color="error"
           hide-details
@@ -216,6 +218,7 @@
         <div class="tx-network-title">{{ $t('txGuard.inputsMisreportedTitle') }}</div>
         <div class="tx-network-body">{{ $t('txGuard.inputsMisreportedBody') }}</div>
         <v-checkbox
+          v-if="!blocked"
           :model-value="inputsMisreportedAck"
           color="error"
           hide-details
@@ -236,6 +239,7 @@
         <div class="tx-network-title">{{ $t('signTx.networkMismatchTitle') }}</div>
         <div class="tx-network-body">{{ $t('signTx.networkMismatchBody') }}</div>
         <v-checkbox
+          v-if="!blocked"
           :model-value="networkAck"
           color="error"
           hide-details
@@ -268,8 +272,10 @@ const props = withDefaults(defineProps<{
   /** The wallet's UTxO list misstated an input this transaction spends (useProvenApprovalUtxos). */
   inputsMisreported?: boolean;
   inputsMisreportedAck?: boolean;
+  /** The screen refuses this transaction whatever is ticked: the banners stay to explain, without their boxes. */
+  blocked?: boolean;
   primaryColor?: string;
-}>(), { foreignValueAck: false, marketAck: false, inputsMisreported: false, inputsMisreportedAck: false, primaryColor: undefined });
+}>(), { foreignValueAck: false, marketAck: false, inputsMisreported: false, inputsMisreportedAck: false, blocked: false, primaryColor: undefined });
 const emit = defineEmits<{
   (e: 'update:networkAck', value: boolean): void;
   (e: 'update:foreignValueAck', value: boolean): void;
