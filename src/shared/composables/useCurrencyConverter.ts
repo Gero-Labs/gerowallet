@@ -4,7 +4,10 @@ import { walletStore } from '@/stores/walletStore';
 import { adaPriceUsd } from '@/shared/utils/adaDisplay';
 import { displayCurrencyOf, displayCurrencySymbol, type DisplayCurrency } from '@/shared/utils/displayCurrency';
 
-/** After a failed read, amounts keep the rates they have (USD without one); asked again no sooner than this. */
+/**
+ * After a failed read, or an answer without the chosen currency, amounts keep the rates they have (USD
+ * without one); asked again no sooner than this.
+ */
 const RETRY_AFTER_MS = 60_000;
 /** The backend holds the daily table for 4 hours, so a page left open asks again after as long. */
 const REFRESH_AFTER_MS = 4 * 60 * 60_000;
@@ -72,7 +75,7 @@ async function requestRates(wallet: NonNullable<typeof walletStore.loggedWallet>
     if (!known.length) throw new Error('No exchange rates in the answer');
     // A currency missing from this answer keeps the rate it had.
     rates.value = { ...rates.value, ...Object.fromEntries(known) as Record<string, number> };
-    nextRequestAt = Date.now() + REFRESH_AFTER_MS;
+    nextRequestAt = Date.now() + (rateOf(currentCurrency.value) > 0 ? REFRESH_AFTER_MS : RETRY_AFTER_MS);
   } catch {
     error.value = 'Failed to load current exchange rate';
     nextRequestAt = Date.now() + RETRY_AFTER_MS;

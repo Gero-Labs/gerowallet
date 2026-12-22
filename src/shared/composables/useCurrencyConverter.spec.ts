@@ -108,11 +108,21 @@ describe('useCurrencyConverter', () => {
     expect(converter.convertFiat(10)).toBeCloseTo(14, 8);
   });
 
-  it('stays in dollars when the answer has no rate for the chosen currency', async () => {
+  it('stays in dollars when the answer has no rate for the chosen currency, and asks again after a while', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
     h.fetchFiatRates.mockResolvedValue({ eur: 0.9, jpy: 0 });
     const { converter } = await setup('jpy');
 
     expect(converter.getCurrencySymbol() + converter.convertFiat(10)).toBe('$10');
+    await flushPromises();
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(1);
+
+    h.fetchFiatRates.mockResolvedValue(RATES);
+    vi.setSystemTime(Date.now() + 61_000);
+    converter.convertFiat(10);
+    await flushPromises();
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(2);
+    expect(converter.getCurrencySymbol() + converter.convertFiat(10)).toBe('¥1600');
   });
 
   it('shows ADA with the live price, and with the daily table while there is none', async () => {
