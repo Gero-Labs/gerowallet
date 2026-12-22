@@ -19,7 +19,7 @@ export const AGENT_BRIDGE_NETWORKS: readonly string[] = [Network.MAINNET, Networ
 /**
  * The one network where the owner's x402 checkout exists. Narrower than the list above on purpose:
  * checkout is the only thing in Agentic Wallet that builds a payment, and `services/agent/x402.ts`
- * builds a capped Preprod payment only. On any other network the worker asks no service and keeps
+ * builds a Preprod payment only. On any other network the worker asks no service and keeps
  * no offer (`research.ts`), `get_x402_status` answers `NETWORK_NOT_ALLOWED` (`bridge.ts`), and the
  * page shows neither the checkout nor a new x402 permission. Adding Mainnet here is not enough to
  * pay on it, and is a reviewed change of its own.

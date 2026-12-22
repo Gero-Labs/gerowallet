@@ -25,8 +25,8 @@ const payTo = address('02');
 const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: own };
 const req = { amount: '2000000', payTo, scheme: 'exact', asset: 'lovelace', network: 'cardano:preprod', maxTimeoutSeconds: 120 };
 const encode = (value: unknown) => btoa(JSON.stringify(value));
-const unpaid = () => new Response(null, { status: 402, headers: {
-  'PAYMENT-REQUIRED': encode({ x402Version: 2, resource: { url }, accepts: [req] }),
+const unpaid = (amount = req.amount) => new Response(null, { status: 402, headers: {
+  'PAYMENT-REQUIRED': encode({ x402Version: 2, resource: { url }, accepts: [{ ...req, amount }] }),
 } });
 const witnesses = Serialization.TransactionWitnessSet.fromCore({
   signatures: new Map([['11'.repeat(32), '22'.repeat(64)]]) as Cardano.Witness['signatures'],
@@ -50,7 +50,7 @@ beforeEach(() => {
   });
   guard.mockReset();
   stores.records.clear();
-  vi.stubGlobal('fetch', request.mockReset().mockImplementation(unpaid));
+  vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -124,6 +124,49 @@ describe('owner-only x402 checkout', () => {
     }
     expect(request).not.toHaveBeenCalled();
     expect(stores.records.size).toBe(0);
+  });
+
+  it('has no built-in price cap: with no limit set, a 250 ADA offer is payable from a wallet that holds it', async () => {
+    stores.wallet['utxos'] = [[input, { address: own, value: { coins: 400000000n } }]];
+    request.mockImplementation(() => unpaid('250000000'));
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: '250000000' }, draft: { fee: expect.any(String) }, limit: null });
+  });
+
+  it('holds a purchase to the limit the owner set, and to nothing else', async () => {
+    const service = createResearch(guard);
+    expect(await service.owner({ walletId, action: 'limit', limit: '1500000' })).toMatchObject({ limit: '1500000' });
+    // A 2 ADA offer above a 1.5 ADA limit is shown, and cannot be approved.
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null, limit: '1500000' });
+    // Raising the limit makes the same offer payable without asking the service again.
+    const raised = await service.owner({ walletId, action: 'limit', limit: '2000000' }) as Checkout;
+    expect(raised).toMatchObject({ offer: { amount: req.amount }, limit: '2000000' });
+    expect(raised.draft).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(1);
+    // Lowering it takes the approval away: the payment that was reviewed is refused.
+    await service.owner({ walletId, action: 'limit', limit: '1000000' });
+    const pay = { walletId, action: 'redeem', witnesses, txId: raised.draft!.txId, reviewId: raised.draft!.reviewId };
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    expect(request).toHaveBeenCalledTimes(1);
+    // Kept across a worker start, for this wallet only.
+    const restarted = createResearch(guard);
+    expect(await restarted.owner({ walletId, action: 'checkout' })).toMatchObject({ limit: '1000000' });
+    expect(await restarted.owner({ walletId: 8, action: 'checkout' })).toMatchObject({ limit: null });
+    // No limit again.
+    expect(await restarted.owner({ walletId, action: 'limit', limit: null })).toMatchObject({ limit: null });
+    expect(stores.records.size).toBe(0);
+  });
+
+  it.each(['0', '-1', '1.5', '1e6', '', ' 5', 7, undefined, '1'.repeat(18)])('refuses a malformed limit %j and stores nothing', async limit => {
+    const service = createResearch(guard);
+    await expect(service.owner({ walletId, action: 'limit', limit })).rejects.toThrow('BAD_REQUEST');
+    expect(stores.records.size).toBe(0);
+  });
+
+  it('never tells an assistant the limit', async () => {
+    const service = createResearch(guard);
+    await service.owner({ walletId, action: 'limit', limit: '1500000' });
+    expect(JSON.stringify(await service.read(walletId, 'get_x402_status', {}))).not.toMatch(/limit|1500000/);
   });
 
   it('also uses ADA held at an owned change address', async () => {

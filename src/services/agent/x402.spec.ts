@@ -33,12 +33,26 @@ describe('x402 direct payments', () => {
     expect(() => resourceUrl(input)).toThrow();
   });
 
-  it.each([{ scheme: 'upto' }, { network: 'cardano:mainnet' }, { asset: 'USDM' }, { amount: '0' }, { amount: '10000001' },
+  it.each([{ scheme: 'upto' }, { network: 'cardano:mainnet' }, { asset: 'USDM' }, { amount: '0' }, { amount: '1' + '0'.repeat(17) },
     { amount: '1e6' }, { maxTimeoutSeconds: 0 }, { payTo: address('03', '61') }, { payTo: address('03', '70') },
     { extra: { confirmationPolicy: { l1Confirmations: 21 } } }, { extra: { confirmationPolicy: { l1Confirmations: '1' } } },
     { extra: { assetTransferMethod: 'script' } }, { extra: { assetTransferMethod: 'masumi' } }, { extra: { splits: [] } }])(
     'rejects unsupported requirements %o', changes => expect(() => parseChallenge(challenge(changes), url, now)).toThrow(),
   );
+
+  it('has no price cap of its own: the limit is the one the owner passes, if any', () => {
+    const big = parseChallenge(challenge({ amount: '250000000' }), url, now);
+    expect(big.amount).toBe('250000000');
+    const rich: Cardano.Utxo = [ownedInput, { address: ownedInput.address, value: { coins: 400_000_000n } }];
+    const owned = new Set([own]);
+    expect(preparePayment(big, [rich], owned, params, now)).not.toBeNull();
+    expect(preparePayment(big, [rich], owned, params, now, null)).not.toBeNull();
+    expect(preparePayment(big, [rich], owned, params, now, 250_000_000n)).not.toBeNull();
+    expect(preparePayment(big, [rich], owned, params, now, 249_999_999n)).toBeNull();
+    // The limit is on the price, before the network fee.
+    expect(preparePayment(offer, [utxo], owned, params, now, 2_000_000n)).not.toBeNull();
+    expect(preparePayment(offer, [utxo], owned, params, now, 1_999_999n)).toBeNull();
+  });
 
   it('accepts the direct payment metadata sent by the Cardano Preprod facilitator', () => {
     const extra = { areFeesSponsored: false, confirmationPolicy: { l1Confirmations: 1 } };

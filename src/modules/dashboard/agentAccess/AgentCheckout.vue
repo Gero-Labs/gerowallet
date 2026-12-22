@@ -5,6 +5,18 @@
       <h2 class="t-heading">{{ t('agentWallet.services') }}</h2>
     </div>
     <p class="t-body-sm">{{ t('agentWallet.pilot') }}</p>
+    <div class="limit">
+      <form class="request" data-test="agent-limit" @submit.prevent="saveLimit">
+        <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" suffix="tADA"
+          inputmode="decimal" maxlength="24" persistent-placeholder hide-details :error="!!limitError" autocomplete="off"
+          :disabled="busy || !state" variant="outlined" density="comfortable" />
+        <GButton type="submit" :disabled="busy || !state || !limitChanged">{{ t('common.save') }}</GButton>
+      </form>
+      <!-- One line for the hint or the error, so the panel keeps its height when either shows. -->
+      <p class="t-caption" :class="{ 'text-error': limitError }" :role="limitError ? 'alert' : undefined">
+        {{ t(limitError || 'agentWallet.limitHint') }}
+      </p>
+    </div>
     <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
     <v-progress-linear v-if="busy" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && !busy" @click="load">{{ t('common.retry') }}</GButton>
@@ -27,6 +39,7 @@
           </template>
         </dl>
         <GNote v-if="expired" tone="info">{{ t('agentWallet.expired') }}</GNote>
+        <GNote v-else-if="overLimit" tone="info">{{ t('agentWallet.overLimit', { limit: ada(state.limit!) }) }}</GNote>
         <GNote v-else-if="!state.draft" tone="info">{{ t('agentWallet.cannotPay') }}</GNote>
         <GNote v-else tone="info" icon="mdi-shield-alert-outline">{{ t('agentWallet.disclosure') }}</GNote>
         <div class="d-flex justify-end flex-wrap ga-2">
@@ -87,7 +100,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { baseUnitsToDecimalString } from '@/shared/utils/amount';
+import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -127,6 +140,40 @@ async function request(action: 'checkout' | 'cancel' | 'inspect' | 'acknowledge'
     state.value = await client.checkout(props.walletId, action, fields);
   } catch {
     error.value = action === 'inspect' ? 'agentWallet.invalidOffer' : 'common.somethingWentWrong';
+  } finally {
+    busy.value = false;
+  }
+}
+// The purchase limit is the owner's own setting, kept by the worker: none is built in.
+const limit = ref('');
+const limitError = ref('');
+const savedLimit = computed(() => state.value?.limit ? baseUnitsToDecimalString(state.value.limit, 6) : '');
+// The field follows the stored limit unless the owner is typing another one.
+watch(savedLimit, (next, previous) => { if (limit.value.trim() === (previous ?? '')) limit.value = next; }, { immediate: true });
+const limitChanged = computed(() => limit.value.trim() !== savedLimit.value);
+const overLimit = computed(() => !!state.value?.offer && !!state.value.limit
+  && BigInt(state.value.offer.amount) > BigInt(state.value.limit));
+
+async function saveLimit() {
+  if (busy.value || !state.value) return;
+  const typed = limit.value.trim();
+  limitError.value = '';
+  let next: string | null = null;
+  if (typed) {
+    const units = /^\d{1,11}(?:[.,]\d{1,6})?$/.test(typed) ? decimalToBaseUnits(typed.replace(',', '.'), 6) : BigInt(0);
+    if (units <= BigInt(0)) {
+      limitError.value = 'agentWallet.limitInvalid';
+      return;
+    }
+    next = units.toString();
+  }
+  error.value = '';
+  busy.value = true;
+  try {
+    state.value = await client.checkout(props.walletId, 'limit', { limit: next });
+    limit.value = savedLimit.value;
+  } catch {
+    error.value = 'common.somethingWentWrong';
   } finally {
     busy.value = false;
   }
@@ -182,6 +229,7 @@ async function pay() {
 <style scoped>
 .checkout, article { display: grid; gap: var(--g-s-4); min-width: 0; }
 .request { display: flex; align-items: center; gap: var(--g-s-3); }
+.limit { display: grid; gap: var(--g-s-2); min-width: 0; }
 dl { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 3fr); gap: var(--g-s-3); }
 dt, p { color: var(--g-text-2); }
 .g-mono { overflow-wrap: anywhere; }
