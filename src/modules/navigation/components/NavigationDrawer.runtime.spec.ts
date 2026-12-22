@@ -131,6 +131,16 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     expect(localStorage.getItem('gero.navigation.toolsOpen')).toBe('false');
   });
 
+  it('keeps Help Center first and Nexus last when all tools are available', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    musicStore.musicPlaylist = [{} as never];
+    const { wrapper } = await mountNativeDrawer();
+    await wrapper.get('.tools-toggle').trigger('click');
+    const links = wrapper.findAll('.tools-list a').filter(link => link.isVisible());
+    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/nexus']);
+  });
+
   it('reveals a nested Help page without changing the saved preference', async () => {
     vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
     const { wrapper, router } = await mountNativeDrawer('/help/articles/backup');
