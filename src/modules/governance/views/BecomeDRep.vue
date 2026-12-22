@@ -2118,7 +2118,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
   gap: var(--g-s-1);
   padding: var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .become-drep__id {
@@ -2404,7 +2404,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
   gap: var(--g-s-2);
   padding: var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .become-drep__preview-head {

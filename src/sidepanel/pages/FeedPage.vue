@@ -113,7 +113,7 @@ export default defineComponent({
 .feed-page__item {
   @include g-glass-tier(false);
   padding: 10px 12px;
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 
 .feed-page__time {

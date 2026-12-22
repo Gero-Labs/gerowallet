@@ -779,7 +779,7 @@ onBeforeUnmount(() => {
    the chain accent on hover. The label/value tone gap is the hierarchy. */
 .pool-card {
   @include g-glass-tier(true);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-1) !important;
   transition: border-color var(--g-dur-fast) ease, transform var(--g-dur-fast) ease,
     box-shadow var(--g-dur-fast) ease;

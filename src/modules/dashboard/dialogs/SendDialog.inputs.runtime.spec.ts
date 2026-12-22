@@ -5,6 +5,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import type { Cardano } from '@cardano-sdk/core';
 import type { TransactionSigningOptions } from '@/shared/composables/useTransactionSigning';
 import type { NexusCallOptions } from '@/api/nexus-tx-api';
+import type { Ref } from 'vue';
 import { WalletType } from '@/models/types';
 
 interface NexusInput { txHash: string; outputIndex: number; address: string; lovelace: string }
@@ -16,8 +17,10 @@ interface BuildRequest {
 }
 
 const mocks = vi.hoisted(() => ({
-  build: vi.fn(), maxAda: vi.fn(), scan: vi.fn(), unstake: vi.fn(),
+  build: vi.fn(), maxAda: vi.fn(), scan: vi.fn(), unstake: vi.fn(), sign: vi.fn(),
   signingOptions: undefined as TransactionSigningOptions | undefined,
+  /** The signer state the last mounted dialog reads. */
+  signer: undefined as undefined | { loading: Ref<boolean>; isSubmit: Ref<boolean>; spendingPassword: Ref<string>; isPrfWallet: Ref<boolean> },
 }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({
   loggedWallet: { id: 1, chain: 'Cardano', network: 'Mainnet', type: 'Normal', baseAddress: 'own-address' },
@@ -65,11 +68,13 @@ vi.mock('@/shared/composables/useTransactionSigning', async () => {
   const { ref } = await import('vue');
   return { useTransactionSigning: (options: TransactionSigningOptions) => {
     mocks.signingOptions = options;
+    const signer = { loading: ref(false), spendingPassword: ref(''), isSubmit: ref(false), isPrfWallet: ref(false) };
+    mocks.signer = signer;
     return {
-      loading: ref(false), spendingPassword: ref(''), isSubmit: ref(false), isBT: ref(false),
-      isPrfWallet: ref(false), isBTSupported: ref(false), canSignOnAnotherDevice: ref(false), requiresRemoteForSend: ref(false),
+      ...signer, isBT: ref(false),
+      isBTSupported: ref(false), canSignOnAnotherDevice: ref(false), requiresRemoteForSend: ref(false),
       passwordRules: ref([]), overlay: ref(false), keystoneType: ref(''), keystoneCbor: ref(''),
-      handleSign: vi.fn(), signOnAnotherDevice: vi.fn(), resetState: vi.fn(),
+      handleSign: mocks.sign, signOnAnotherDevice: vi.fn(), resetState: vi.fn(),
       handlePassKeySuccess: vi.fn(), handlePassKeyError: vi.fn(), handlePassKeyAuthSuccess: vi.fn(), handlePassKeyAuthError: vi.fn(),
       setPasswordFieldRef: vi.fn(), onKeystoneScan: vi.fn(), onKeystoneError: vi.fn(), onKeystoneProgress: vi.fn(),
     };
@@ -110,6 +115,8 @@ enableAutoUnmount(afterEach);
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  // The signer's Sign does nothing unless a test says what it does.
+  mocks.sign.mockReset();
   walletStore.loggedWallet = { ...walletStore.loggedWallet, type: WalletType.Normal };
   walletStore.transactions = [];
   mocks.scan.mockImplementation(() => new Promise(() => {}));
@@ -603,6 +610,67 @@ describe('Quick Send Max over the request limit', () => {
     expect(dialog().get('.continue-button').text()).toBe('wallet.sign');
   });
 
+  // With auto-submit on (the default), Sign signs and sends: it is the slide control. After a stop
+  // it offers to slide again, which retries through the same handler as the Try again button.
+  it('with auto-submit on, a stopped sweep offers to slide again, and the retry is Sign\'s handler', async () => {
+    walletStore.config = { txAutoSubmit: true };
+    try {
+      await openMax();
+      await dialog().get('.continue-button').trigger('click');
+      await flushPromises();
+      mocks.signer!.spendingPassword.value = 'approved';
+      await flushPromises();
+      const slide = () => dialog().get('[role="slider"]');
+      expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
+      expect(dialog().find('.continue-button').exists()).toBe(false);
+
+      // Sending: the signer is busy, the control held.
+      mocks.signer!.loading.value = true;
+      mocks.signingOptions!.onProgress!({ phase: 'sending', step: 1, total: 2 });
+      await flushPromises();
+      expect(slide().attributes('aria-busy')).toBe('true');
+      expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+
+      mocks.signingOptions!.onProgress!(null);
+      mocks.signingOptions!.onInterrupted!({ step: 1, total: 2, mergesSent: 0, reason: 'the node refused it' });
+      mocks.signer!.loading.value = false;
+      await flushPromises();
+      expect(dialog().get('.sweep-progress__alert').text()).toContain('send.sweepStoppedTitle');
+      expect(dialog().get('.send-dialog__auth').isVisible()).toBe(true);
+      expect(slide().attributes('aria-label')).toBe('slideConfirm.tryAgain');
+      expect(slide().attributes('aria-disabled')).toBeUndefined();
+
+      // The retry: Sign's handler, whose first progress clears the stop.
+      mocks.sign.mockImplementation(async () => {
+        mocks.signer!.loading.value = true;
+        mocks.signingOptions!.onProgress!({ phase: 'signing', step: 1, total: 2 });
+      });
+      await slide().trigger('keydown', { key: 'Enter' });
+      await flushPromises();
+      expect(mocks.sign.mock.calls).toEqual([[]]);
+      expect(dialog().find('.sweep-progress__alert').exists()).toBe(false);
+      expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+    } finally {
+      walletStore.config = {};
+    }
+  });
+
+  it('with auto-submit on, offers no slide once the final payment may have gone out', async () => {
+    walletStore.config = { txAutoSubmit: true };
+    try {
+      await openMax();
+      await dialog().get('.continue-button').trigger('click');
+      await flushPromises();
+      expect(dialog().find('[role="slider"]').exists()).toBe(true);
+      mocks.signingOptions!.onInterrupted!({ step: 2, total: 2, mergesSent: 1, reason: 'no receipt', unconfirmedStep: 'payment' });
+      await flushPromises();
+      expect(dialog().find('[role="slider"]').exists()).toBe(false);
+      expect(dialog().find('.continue-button').exists()).toBe(false);
+    } finally {
+      walletStore.config = {};
+    }
+  });
+
   it('forgets where a sweep stopped once the user goes back, since the signer forgets what it sent', async () => {
     await openMax();
     await dialog().get('.continue-button').trigger('click');
@@ -868,5 +936,150 @@ describe('Send entire wallet while staked', () => {
     await flushPromises();
     expect(prompt().exists()).toBe(false);
     expect(mocks.maxAda).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The tap that sends, for a wallet signed here, is the slide control (GSlideConfirm): Sign with
+// auto-submit on, the Confirm after signing with it off. It calls the button's own handler.
+describe('Quick Send slide to send', () => {
+  const slide = () => dialog().get('[role="slider"]');
+  async function pressEnter() {
+    await slide().trigger('keydown', { key: 'Enter' });
+    await flushPromises();
+  }
+  function held() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  afterEach(() => { walletStore.config = {}; });
+
+  /** On the summary of a 2 ADA payment, with this wallet configuration and spending password. */
+  async function atSummary(config: Record<string, unknown>, password = 'approved') {
+    walletStore.config = config;
+    const wrapper = await openSend();
+    await dialog().get('[data-amount]').trigger('click');
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPromises();
+    await dialog().get('.continue-button').trigger('click');
+    await flushPromises();
+    mocks.signer!.spendingPassword.value = password;
+    await flushPromises();
+    return wrapper;
+  }
+
+  it('with auto-submit on, Sign is "Slide to sign and send", and Enter on it calls Sign\'s handler', async () => {
+    await atSummary({ txAutoSubmit: true }, '');
+    expect(dialog().find('.continue-button').exists()).toBe(false);
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
+    expect(slide().attributes('data-test')).toBe('send-dialog-submit');
+    // No password yet: Sign was disabled, and so is the slide.
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    await pressEnter();
+    expect(mocks.sign).not.toHaveBeenCalled();
+
+    mocks.signer!.spendingPassword.value = 'approved';
+    await flushPromises();
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    await pressEnter();
+    // nextStep, as the button: the signer's handleSign, with no argument.
+    expect(mocks.sign.mock.calls).toEqual([[]]);
+  });
+
+  it('with auto-submit off, Sign stays a button and the Confirm that sends becomes "Slide to send"', async () => {
+    await atSummary({});
+    expect(dialog().find('[role="slider"]').exists()).toBe(false);
+    const sign = dialog().get('.continue-button');
+    expect(sign.text()).toBe('wallet.sign');
+    await sign.trigger('click');
+    await flushPromises();
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+
+    // Signed: the next tap submits.
+    mocks.signer!.isSubmit.value = true;
+    await flushPromises();
+    expect(dialog().find('.continue-button').exists()).toBe(false);
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.send');
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    await pressEnter();
+    // The button's call and the slide's are the same.
+    expect(mocks.sign.mock.calls).toEqual([[], []]);
+  });
+
+  it.each([WalletType.Ledger, WalletType.Trezor, WalletType.Keystone])('a %s wallet keeps its Sign and Confirm buttons: the device confirms', async (type) => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type };
+    await atSummary({ txAutoSubmit: true });
+    expect(dialog().find('[role="slider"]').exists()).toBe(false);
+    expect(dialog().get('.continue-button').text()).toBe('wallet.sign');
+    mocks.signer!.isSubmit.value = true;
+    await flushPromises();
+    expect(dialog().find('[role="slider"]').exists()).toBe(false);
+    expect(dialog().get('.continue-button').text()).toBe('common.confirm');
+  });
+
+  it('a Google wallet signs here too: its Sign is the slide, with no password to type', async () => {
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, type: WalletType.Google };
+    await atSummary({ txAutoSubmit: true }, '');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+  });
+
+  it('a PassKey wallet keeps the buttons of its PassKey section', async () => {
+    await atSummary({ txAutoSubmit: false });
+    mocks.signer!.isPrfWallet.value = true;
+    await flushPromises();
+    expect(dialog().find('[role="slider"]').exists()).toBe(false);
+    mocks.signer!.isSubmit.value = true;
+    await flushPromises();
+    expect(dialog().find('[role="slider"]').exists()).toBe(false);
+    expect(dialog().find('.continue-button').exists()).toBe(false);
+  });
+
+  it('holds the slide while the send is out and after it went out: no second send', async () => {
+    await atSummary({ txAutoSubmit: true });
+    const out = held();
+    mocks.sign.mockImplementation(async () => {
+      mocks.signer!.loading.value = true;
+      await out.promise;
+      mocks.signingOptions!.onSuccess!('c'.repeat(64));
+      mocks.signer!.loading.value = false;
+    });
+    await pressEnter();
+    expect(slide().attributes('aria-busy')).toBe('true');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+    await pressEnter();
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+
+    out.resolve();
+    await flushPromises();
+    // Sent: the dialog closes (its parent's isOpen), and until then the control stays held.
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+    await pressEnter();
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a send that failed, offers to slide again, which calls Sign\'s handler again', async () => {
+    await atSummary({ txAutoSubmit: true });
+    // Refused (a wrong password, a node that said no): nothing went out, the reason is on screen.
+    mocks.sign.mockImplementation(async () => {
+      mocks.signer!.loading.value = true;
+      await Promise.resolve();
+      mocks.signer!.loading.value = false;
+    });
+    await pressEnter();
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.tryAgain');
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    await pressEnter();
+    expect(mocks.sign.mock.calls).toEqual([[], []]);
+
+    // Back to the recipients and on again: a new review, the plain instruction.
+    const back = dialog().findAll('button').find((button) => button.text().includes('common.back'))!;
+    await back.trigger('click');
+    await flushPromises();
+    await dialog().get('.continue-button').trigger('click');
+    await flushPromises();
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
   });
 });

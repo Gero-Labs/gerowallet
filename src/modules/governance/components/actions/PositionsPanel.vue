@@ -518,7 +518,7 @@ onMounted(async () => {
   gap: var(--g-s-1);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 /* The NUMBER carries the tone, never the tile: a tinted tile would read as an
    outcome rather than as a count of voters. */

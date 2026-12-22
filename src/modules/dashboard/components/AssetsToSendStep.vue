@@ -776,7 +776,7 @@ function tokenImg(token: { ticker?: string; name?: string; img?: string }): stri
   @include g-glass-tier(false);
   display: flex;
   align-items: center;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 6px 10px;
   gap: 6px;
 }

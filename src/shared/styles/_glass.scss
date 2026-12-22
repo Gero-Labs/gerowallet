@@ -26,6 +26,15 @@
   }
 }
 
+// Concentric corners (liquid-glass.css): a container publishes the radius of what it holds,
+// its own radius minus its inner padding, never below --g-r-nested-min. The glass container
+// mixins include it; a container that is not glass includes it with its own radius and padding.
+// What sits inside takes var(--g-r-in) as its radius (a card's outside any container).
+@mixin g-nest($radius, $inset) {
+  --g-inset: #{$inset};
+  --g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));
+}
+
 // Material 4: panel — the default in-page card.
 @mixin g-glass-panel($important: false) {
   $i: if($important, '!important', '');
@@ -34,6 +43,7 @@
   -webkit-backdrop-filter: blur(20px) saturate(1.8) #{$i};
   border: 1px solid var(--g-hairline-1) #{$i};
   border-radius: var(--g-r-card);
+  @include g-nest(var(--g-r-card), var(--g-s-4));
   @include g-glass-fallbacks(var(--g-surface), $important);
 }
 
@@ -44,7 +54,7 @@
   backdrop-filter: blur(14px) saturate(1.25) #{$i};
   -webkit-backdrop-filter: blur(14px) saturate(1.25) #{$i};
   border: 1px solid var(--g-hairline-1) #{$i};
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   @include g-glass-fallbacks(var(--g-raised), $important);
 }
 
@@ -86,7 +96,31 @@
   backdrop-filter: blur(56px) saturate(1.6) #{$i};
   -webkit-backdrop-filter: blur(56px) saturate(1.6) #{$i};
   border: 1px solid var(--g-hairline-2) #{$i};
+  @include g-nest(var(--g-r-sheet), var(--g-s-5));
   @include g-glass-fallbacks(var(--g-glass-solid), $important);
+}
+
+// Material 7: lens — clear glass that bends what is behind it, for a control that is
+// moving or held (a travelling selection pill, a held thumb), never for one at rest and
+// never over an amount or address. Reads the SVG filters of GlassLensDefs.vue. Mirror of
+// .glass-lens. Opaque under reduced transparency or more contrast, like every material.
+@mixin g-glass-lens($soft: false) {
+  $lens: if($soft, 'g-lens-soft', 'g-lens');
+  background: var(--g-glass-clear);
+  border: 1px solid var(--g-glass-rim);
+  box-shadow: inset 1px 1px 0 var(--g-glass-highlight), var(--g-shadow-lens);
+  backdrop-filter: url('##{$lens}') saturate(1.6);
+  @include g-glass-fallbacks(var(--g-seg-pill));
+}
+
+// Material 8: pill — lit control glass (a selected segment, a glass button, a thumb).
+// Mirror of .glass-pill. Opaque under reduced transparency or more contrast.
+@mixin g-glass-pill {
+  background: var(--g-pill-glass);
+  backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  -webkit-backdrop-filter: blur(3px) saturate(1.8) brightness(1.2);
+  box-shadow: var(--g-pill-glass-light);
+  @include g-glass-fallbacks(var(--g-seg-pill));
 }
 
 // Material 1: chrome — the app frame (side-panel header / bottom nav).

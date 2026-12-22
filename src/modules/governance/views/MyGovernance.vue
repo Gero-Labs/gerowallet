@@ -1257,7 +1257,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-error-line);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__locked-icon {
   width: 40px;
@@ -1288,7 +1288,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 0;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__tile {
   display: flex;
@@ -1436,7 +1436,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   padding: var(--g-s-3);
   margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__pending-text {
   display: flex;

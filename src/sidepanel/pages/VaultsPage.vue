@@ -411,7 +411,7 @@ onMounted(() => {
   flex-shrink: 0;
   width: 112px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px 12px;
   cursor: pointer;
   transition: background var(--g-dur-fast) ease, border-color var(--g-dur-fast) ease;
