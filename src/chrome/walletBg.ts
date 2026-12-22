@@ -2654,9 +2654,9 @@ export class WalletBg {
     prfSecret?: Uint8Array,
   ): Promise<bitcoin.Transaction> {
     const { signPsbtWithMnemonic } = await import('@/chains/bitcoin/bitcoinSigner');
-    const mnemonic = await this.openBitcoinMnemonic(password, prfSecret);
-    await this.assertBitcoinAccount(mnemonic);
-    const signed = signPsbtWithMnemonic(psbt, mnemonic, this.network, this.addressType, this.accountIndex, inputIndices);
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    const signed = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, inputIndices);
     for (const i of inputIndices) signed.finalizeInput(i);
     // The fee is held by the Payjoin checks and the send guards, not by bitcoinjs' own rule
     return signed.extractTransaction(true);
