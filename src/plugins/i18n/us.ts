@@ -2015,8 +2015,8 @@ export default {
   'governance.actionPermissions': 'Action Permissions',
   'governance.actionsOrderNote':
     'Open actions come first, the one closing soonest at the top. Decided actions follow, newest first. This orders the page you are on, not every action on chain.',
-  'governance.actionsSubtitle': 'Browse every on-chain governance action and see where it stands',
-  'governance.actionsTitle': 'Governance Actions',
+  'governance.actionsSubtitle': 'Browse on-chain proposals and see where each one stands',
+  'governance.actionsTitle': 'Proposals',
   'governance.actionType.hardforkinitiation': 'Hard Fork Initiation',
   'governance.actionType.infoaction': 'Info Action',
   'governance.actionType.newcommittee': 'New Committee',

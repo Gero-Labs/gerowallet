@@ -2155,8 +2155,8 @@ export default {
   'governance.actionPermissions': 'Berechtigungen für Aktionen',
   'governance.actionsOrderNote':
     'Offene Aktionen stehen zuerst, die am schnellsten ablaufende ganz oben. Entschiedene Aktionen folgen, die neuesten zuerst. Sortiert wird nur diese Seite, nicht alle Aktionen auf der Chain.',
-  'governance.actionsSubtitle': 'Alle On-Chain-Governance-Aktionen durchsuchen und ihren Stand einsehen',
-  'governance.actionsTitle': 'Governance-Aktionen',
+  'governance.actionsSubtitle': 'On-Chain-Vorschläge durchsuchen und ihren aktuellen Stand einsehen',
+  'governance.actionsTitle': 'Vorschläge',
   'governance.actionType.hardforkinitiation': 'Hard-Fork-Einleitung',
   'governance.actionType.infoaction': 'Info-Aktion',
   'governance.actionType.newcommittee': 'Neues Komitee',

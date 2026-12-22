@@ -57,7 +57,9 @@ describe('Governance navigation', () => {
     await wrapper.get('a[href="/governance/actions"]').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.path).toBe('/governance/actions');
-    expect(wrapper.get('nav a[aria-current="page"]').text()).toContain('governance.actionsTitle');
+    const proposals = wrapper.get('nav a[aria-current="page"]');
+    expect(proposals.get('.governance-nav__label').text()).toBe('governance.actionsTitle');
+    expect(proposals.get('.governance-nav__compact').text()).toBe('governance.actionsTitle');
     await router.push('/governance/actions/abc/0');
     expect(selected()).toBe('/governance/actions');
     await wrapper.get('a[href="/governance/register"]').trigger('click');

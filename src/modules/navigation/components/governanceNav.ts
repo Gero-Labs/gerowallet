@@ -13,7 +13,7 @@ export const GOVERNANCE_TABS = [
   },
   {
     link: '/governance/actions', icon: 'mdi-gavel',
-    titleKey: 'governance.actionsTitle', compactKey: 'common.actions',
+    titleKey: 'governance.actionsTitle', compactKey: 'governance.actionsTitle',
   },
 ] as const;
 
