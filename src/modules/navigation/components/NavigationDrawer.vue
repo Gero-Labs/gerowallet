@@ -19,6 +19,7 @@
 
     <div ref="navigation" class="drawer-links">
       <template v-for="section in sections" :key="section.id">
+        <hr v-if="section.tools" class="drawer-divider" aria-hidden="true" />
         <button
           v-if="section.tools"
           type="button"
@@ -43,19 +44,18 @@
           :class="{ 'tools-list': section.tools }"
           @keydown.esc="section.tools && closeTools()"
         >
-          <template v-for="item in section.items" :key="item.link || item.header || item.href">
-            <v-list-subheader role="listitem" v-if="item.header && item.enabled">
-              {{ item.header }}
-            </v-list-subheader>
+          <template v-for="item in section.items" :key="item.link || item.href">
+            <hr v-if="item.dividerBefore" class="drawer-divider" aria-hidden="true" />
 
             <v-list-item
-              v-else-if="item.link"
+              v-if="item.link"
               :to="item.link"
-              v-show="item.enabled || item.soon"
+              v-show="isVisible(item)"
               :disabled="item.soon || item.loading || item.underMaintenance"
               :active-class="themeDark ? 'activePageDark' : 'activePage'"
               link
-              :class="['menuItem', { 'nexus-item': item.special, 'governance-link': item.link === GOVERNANCE_HOME }]"
+              class="menuItem"
+              :class="{ 'nexus-item': item.special }"
               prepend-gap="11"
               :tabindex="item.soon || item.loading || item.underMaintenance ? -1 : 0"
               :aria-current="activePage === item.link ? 'page' : undefined"
@@ -304,7 +304,7 @@ interface NavigationItem {
   icon?: string;
   link?: string;
   href?: string;
-  header?: string;
+  dividerBefore?: boolean;
   enabled?: boolean;
   soon?: boolean;
   new?: boolean;
@@ -319,8 +319,11 @@ interface NavigationItem {
 
 type NavigationLinkItem = NavigationItem & { link: string };
 type NavigationHrefItem = NavigationItem & { href: string };
-type NavigationHeaderItem = NavigationItem & { header: string };
-type NavigationItemUnion = NavigationLinkItem | NavigationHrefItem | NavigationHeaderItem;
+type NavigationItemUnion = NavigationLinkItem | NavigationHrefItem;
+
+function isVisible(item: NavigationItem): boolean {
+  return !!(item.enabled || item.soon);
+}
 
 const { t } = useTranslation();
 const changeLogRef = ref(changeLog)
@@ -435,7 +438,7 @@ const items = computed((): NavigationItemUnion[] => {
   const isCashbackEnabled = networks.resolveCashbackSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
   const isReferralEnabled = false;
 
-  const financialItems: NavigationLinkItem[] = [
+  const activity: NavigationLinkItem[] = [
     // Midnight and Solana histories live in their own stores (walletStore.transactions is Cardano/Bitcoin).
     { title: t('navigation.transactions'), icon: 'mdi-swap-horizontal', link: '/transactions', enabled: networks.resolveTransactionHistorySupport(loggedWallet.value?.chain, loggedWallet.value?.network) && historyCount.value > 0, notificationDot: hasNewFeaturesInPath(['transactions']) },
     // Midnight P2P swap: a Midnight wallet on a swap network only (midnightSwapConfig.ts), as the route guard.
@@ -446,6 +449,9 @@ const items = computed((): NavigationItemUnion[] => {
     // Mirrors the router's `realfi` guard exactly (`earnAvailable`). Keep the two in
     // step: an item visible here that the guard redirects away from is worse than none.
     { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network) },
+  ];
+
+  const wallets: NavigationLinkItem[] = [
     // GeroVault (multisig vaults). Mirrors the router's GeroVault guard exactly: a
     // Cardano wallet AND the isVaultsEnabled flag (a kill switch, on unless set to false).
     // A row's `new: true` is a NEW chip that never expires on its own: it goes on the rows
@@ -453,6 +459,9 @@ const items = computed((): NavigationItemUnion[] => {
     // (Multisig carried it in 2.8.2). No row carries it in 2.8.3.
     { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled() },
     { title: t('agentWallet.title'), icon: 'mdi-robot-outline', link: '/agentic-wallet', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true },
+  ];
+
+  const cardAndRewards: NavigationLinkItem[] = [
     {
       title: t('navigation.geroCard'),
       icon: assts.cardIcon,
@@ -461,6 +470,12 @@ const items = computed((): NavigationItemUnion[] => {
       underMaintenance: !isGeroCardEnabledByFeatureFlag.value,
       loading: loadingFFs.value
     },
+    { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
+    { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
+    { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
+  ];
+
+  const bitcoinTools: NavigationLinkItem[] = [
     {
       title: t('navigation.goMining'),
       icon: assts.gominingIcon,
@@ -493,16 +508,9 @@ const items = computed((): NavigationItemUnion[] => {
       link: '/sign-message',
       enabled: loggedWallet.value?.chain === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
     },
-    { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
-    { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
-    { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
   ];
 
-  return [
-    { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
-    { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
-    { header: t('navigation.financialHub'), enabled: financialItems.some(item => item.enabled) },
-    ...financialItems,
+  const governance: NavigationLinkItem[] = [
     {
       title: t('navigation.governance'),
       icon: assts.governance,
@@ -511,6 +519,19 @@ const items = computed((): NavigationItemUnion[] => {
       alertDot: governanceAlertCount.value > 0,
       notificationDot: hasNewFeaturesInPath(['navigation', 'governance']),
     },
+  ];
+
+  // Dashboard is always present. Empty groups contribute no divider.
+  const groups = [activity, wallets, cardAndRewards, bitcoinTools, governance];
+  for (const group of groups) {
+    const first = group.find(isVisible);
+    if (first) first.dividerBefore = true;
+  }
+
+  return [
+    { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
+    { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
+    ...groups.flat(),
   ];
 });
 
@@ -807,7 +828,7 @@ onUnmounted(() => {
 <style lang="scss" scoped>
 .wallet-drawer {
   --nav-row: 40px;
-  --nav-heading: 32px;
+  --nav-divider-gap: 7px;
   --nav-inset: 14px;
   --nav-brand: 60px;
 
@@ -817,18 +838,18 @@ onUnmounted(() => {
 
   @media (max-height: 799px) {
     --nav-row: 38px;
-    --nav-heading: 28px;
+    --nav-divider-gap: 5px;
     --nav-brand: 52px;
   }
 
   @media (max-height: 735px) {
     --nav-row: 34px;
-    --nav-heading: 26px;
+    --nav-divider-gap: 4px;
   }
 
   @media (max-height: 679px) {
     --nav-row: 32px;
-    --nav-heading: 24px;
+    --nav-divider-gap: 3px;
     --nav-brand: 48px;
   }
 
@@ -873,10 +894,9 @@ onUnmounted(() => {
   overflow: visible;
 }
 
-.drawer-list:first-child::after {
-  content: '';
-  display: block;
-  margin: 7px 10px;
+.drawer-divider {
+  margin: var(--nav-divider-gap) 10px;
+  border: 0;
   border-top: 1px solid var(--g-hairline-2);
 }
 
@@ -904,7 +924,6 @@ onUnmounted(() => {
 }
 
 .drawer-list .menuItem .g-list-content { padding: 4px 0; }
-.drawer-list .governance-link { margin-top: var(--g-s-2); }
 .tools-toggle {
   display: flex;
   align-items: center;
@@ -1065,21 +1084,6 @@ onUnmounted(() => {
   &:not(.activePage):not(.activePageDark):hover {
     background: var(--g-hairline-1);
   }
-}
-
-.drawer-list .v-list-subheader {
-  min-height: var(--nav-heading);
-  padding: 5px 10px 0;
-  font-weight: 600;
-  font-size: 11px;
-  text-align: left;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--g-text-2);
-  line-height: 12px;
-  width: 100%;
-  position: relative;
-  z-index: 1;
 }
 
 .editable-name {
