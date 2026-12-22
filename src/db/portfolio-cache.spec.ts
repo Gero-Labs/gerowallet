@@ -35,4 +35,16 @@ describe('PortfolioCacheService.loadForTimeframe: 202 PENDING', () => {
     expect(result).toEqual({ adaData: [[2_000, 5]], usdData: [[2_000, 2]], eurData: [[2_000, 1.8]] });
     expect(result.pendingRetryAfterSeconds).toBeUndefined();
   });
+
+  it('keeps the USD series complete and only stores reported EUR totals', async () => {
+    getWalletHistory.mockResolvedValue({
+      state: 'ready',
+      data: [{ timestamp: 1, totalValueAda: 4, totalValueUsd: 1, totalValueEur: 0.8 }, { timestamp: 2, totalValueAda: 5, totalValueUsd: 2 }],
+    });
+    const service = new PortfolioCacheService();
+
+    const result = await service.loadForTimeframe('addr1qxwallet', '7d');
+    expect(result.usdData).toEqual([[1_000, 1], [2_000, 2]]);
+    expect(result.eurData).toEqual([[1_000, 0.8]]);
+  });
 });

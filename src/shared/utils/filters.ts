@@ -1,3 +1,5 @@
+import { amountDecimals } from '@/shared/utils/displayCurrency';
+
 const baseUrl = import.meta.env['VITE_BACKEND_URL'];
 
 // Always use en-US locale for consistent number formatting regardless of user's system locale
@@ -154,8 +156,8 @@ const filters = {
     // that isn't 6 or 4 down to 2. Exception: 0 keeps its legacy meaning of
     // "default" (2 decimals) — many call sites pass 0 for fractional ADA
     // amounts (tx fees, deposits on signing screens) and honoring it literally
-    // would render a real 0.19 ADA fee as "₳0".
-    const formatter = formatterForMaxDecimals(decimalPlaces ? decimalPlaces : 2);
+    // would render a real 0.19 ADA fee as "₳0". A yen amount defaults to whole yen.
+    const formatter = formatterForMaxDecimals(decimalPlaces ? decimalPlaces : amountDecimals(symbolPrefix));
     if (res >= 0) {
       return (signs ? '+ ' : '') + symbolPrefix + formatter.format(res) + symbolSuffix;
     }

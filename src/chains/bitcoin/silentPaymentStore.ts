@@ -124,9 +124,17 @@ export function disableSilentPayments(walletId: number): Promise<void> {
   });
 }
 
-/** The SUBSCRIBE field for a stored state. */
+/**
+ * Blocks under the cursor a new subscription reads again. gero-sync sees a reorg only within one
+ * connection, so a payment mined again at or below the cursor while the wallet was away would
+ * otherwise never be found.
+ */
+export const RESCAN_BLOCKS = 6;
+
+/** The SUBSCRIBE field for a stored state. The stored cursor itself stays. */
 export function subscribeFieldOf(state: SilentPaymentState): SilentPaymentSubscribeField {
-  return { scan_key: state.scanKey, spend_pub_key: state.spendPubKey, birthday: state.birthday, scanned_to: state.scannedTo };
+  const scannedTo = Math.max(0, Math.min(state.scannedTo, Math.max(state.birthday - 1, state.scannedTo - RESCAN_BLOCKS)));
+  return { scan_key: state.scanKey, spend_pub_key: state.spendPubKey, birthday: state.birthday, scanned_to: scannedTo };
 }
 
 /** The address of a Taproot output key on `network`. */
@@ -172,6 +180,7 @@ export function applySilentPaymentOutputs(walletId: number, frame: Record<string
     if (!state) return { added: [], refused: 0, full: false, addresses: [] };
     const held = await readFoundSilentPayments(walletId);
     const seen = new Set(held.map((o) => `${o.txid}:${o.vout}`));
+    let moved = false;
     const added: FoundSilentPayment[] = [];
     let refused = 0;
     let full = false;
@@ -182,7 +191,15 @@ export function applySilentPaymentOutputs(walletId: number, frame: Record<string
         continue;
       }
       const id = `${output.txid}:${output.vout}`;
-      if (seen.has(id)) continue;
+      if (seen.has(id)) {
+        // Mined again in another block: a rollback drops outputs by the height kept here
+        const at = held.findIndex((o) => o.txid === output.txid && o.vout === output.vout);
+        if (at >= 0 && held[at].blockHash !== output.blockHash) {
+          held[at] = { ...held[at], height: output.height, blockHash: output.blockHash };
+          moved = true;
+        }
+        continue;
+      }
       if (held.length + added.length >= MAX_FOUND_OUTPUTS) {
         full = true;
         continue;
@@ -190,7 +207,7 @@ export function applySilentPaymentOutputs(walletId: number, frame: Record<string
       seen.add(id);
       added.push(output);
     }
-    if (added.length) await setPrivate(outputsKey(walletId), [...held, ...added]);
+    if (added.length || moved) await setPrivate(outputsKey(walletId), [...held, ...added]);
     const scanned = (frame['scanned_to'] as { height?: unknown } | undefined)?.height;
     // A frame with a refused output, or one that did not fit, does not move the cursor: the blocks
     // are read again later, so no payment is skipped for good

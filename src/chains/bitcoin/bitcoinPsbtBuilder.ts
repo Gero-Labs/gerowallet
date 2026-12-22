@@ -11,7 +11,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { assertFeeRateWithinLimits, assertFeeWithinLimits, spendableUtxos } from './bitcoinSendGuards';
 import { HDKey } from '@scure/bip32';
 import type { IUnifiedUtxo, IOutput, IBuildTxParams, IUnsignedTx } from '@/chains/common/interfaces';
-import { selectCoins, CoinSelectionStrategy, calculateTxSize } from './bitcoinCoinSelection';
+import { selectCoins, CoinSelectionStrategy, calculateTxSize, outputExtraVbytes } from './bitcoinCoinSelection';
 import { antiFeeSniping, type SnipingInput, type TipForLocktime } from './antiFeeSniping';
 
 /** The unsigned PSBT in the three forms callers use. */
@@ -421,7 +421,7 @@ export function buildSendAllPsbt(
 
   // Extract transaction to get size
   // Note: This won't work without signatures, so we'll estimate manually
-  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1);
+  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1, outputExtraVbytes(recipientAddress));
   const fee = BigInt(Math.ceil(estimatedVsize * feeRate));
 
   // Calculate amount to send (all inputs minus fee)

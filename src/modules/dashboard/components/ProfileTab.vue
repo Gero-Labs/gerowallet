@@ -230,6 +230,7 @@ import { geroStore } from '@/stores/geroStore';
 import geroStoreDefault from '@/stores/geroStore';
 import WalletStore from '@/stores/walletStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { DISPLAY_CURRENCIES } from '@/shared/utils/displayCurrency';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { DEFAULT_CARDANO_EXPLORER } from '@/shared/utils/explorer';
 import { EXPLORER_LOGOS } from '@/shared/utils/explorerLogos';
@@ -266,11 +267,10 @@ const availableLanguages = computed(() => {
 const { loggedWallet } = toRefs(walletStore);
 const { wallets } = toRefs(geroStore);
 
-// Reactive data
-const currencies = ref([
-  { text: 'USD ($)', value: 'usd' },
-  { text: 'EUR (€)', value: 'eur' },
-]);
+// The setting is saved per wallet. Plain ADA is for wallets that hold ADA.
+const currencies = computed(() => DISPLAY_CURRENCIES
+  .filter(({ code }) => code !== 'ada' || loggedWallet.value?.chain === Blockchain.CARDANO)
+  .map(({ code, symbol }) => ({ text: `${code.toUpperCase()} (${symbol})`, value: code })));
 
 const { resetRateLoaded } = useCurrencyConverter();
 
@@ -283,7 +283,6 @@ const selectedCurrency = computed({
     if (walletStore.loggedWallet?.id) {
       try {
         await setWalletConfiguration(walletStore.loggedWallet.id, 'currency', newCurrency);
-        console.log(`Currency changed to: ${newCurrency} and saved to IndexedDB`);
       } catch (error) {
         console.error('Error saving currency to IndexedDB:', error);
       }

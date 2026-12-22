@@ -66,9 +66,9 @@
             <CopyButton x-small :value="tx.block_hash" />
           </dd>
         </div>
-        <div v-if="!tx.pending && tx.confirmations !== undefined" class="tx-fact">
+        <div v-if="!tx.pending && confirmations !== undefined" class="tx-fact">
           <dt class="t-label">{{ $t('bitcoin.confirmations') }}</dt>
-          <dd class="g-num">{{ formatInt(tx.confirmations) }}</dd>
+          <dd class="g-num">{{ formatInt(confirmations) }}</dd>
         </div>
         <div v-if="tx.fee !== undefined" class="tx-fact">
           <dt class="t-label">{{ $t('signTx.networkFee') }}</dt>
@@ -215,12 +215,13 @@ import time from '@/plugins/time';
 import networks from '@/utils/networks';
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
+import { isBitcoinTip, networkStore } from '@/stores/networkStore';
 import { formatBtc, formatInt, formatSats } from '@/shared/utils/format';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { buildClassifyContext, TX_KIND_ICON, TX_KIND_TONE, type TxKind } from '@/modules/dashboard/utils/transactionClassifier';
-import { TransactionType, type UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
+import { confirmationsAt, TransactionType, type UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 
 // The Bitcoin counterpart of TransactionDetails.vue, in the same layout (shared
 // styles in _tx-details.scss). Used by the dashboard dialog and the history
@@ -310,15 +311,18 @@ const subLine = computed(() => {
   return parts.join(' · ');
 });
 
+// Counted from the live tip: a confirmed transaction is not sent again as blocks follow
+const confirmations = computed(() =>
+  confirmationsAt(tx.value, isBitcoinTip(networkStore.tip) ? networkStore.tip.height : null));
 const status = computed<'confirmed' | 'pending'>(() =>
-  !tx.value.pending && (tx.value.confirmations ?? FINAL_CONFIRMATIONS) >= FINAL_CONFIRMATIONS ? 'confirmed' : 'pending'
+  !tx.value.pending && (confirmations.value ?? FINAL_CONFIRMATIONS) >= FINAL_CONFIRMATIONS ? 'confirmed' : 'pending'
 );
 const statusIcon = computed(() => (status.value === 'confirmed' ? 'mdi-check-circle-outline' : 'mdi-clock-outline'));
 const statusLabel = computed(() => {
   if (replacedId.value === tx.value.id) return t('bitcoin.speedUp.replaced');
   if (tx.value.pending) return t('transactions.pending');
   if (status.value === 'confirmed') return t('transactions.confirmed');
-  const count = tx.value.confirmations ?? 0;
+  const count = confirmations.value ?? 0;
   return tc('bitcoin.confirmationsCount', count, { count });
 });
 

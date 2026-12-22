@@ -95,7 +95,8 @@ import { getTokenByUnit } from '@/modules/market/composables/useMarketData';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useMidnightLoading } from '@/shared/composables/useMidnightLoading';
 import { useNightFiat } from '@/shared/composables/useNightFiat';
-import { formatPrice, formatUsd, formatSignedChange } from '@/shared/utils/format';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { formatPrice, formatMoney, formatSignedChange } from '@/shared/utils/format';
 import midnightLogo from '@/assets/svg/midnight.svg';
 
 
@@ -111,6 +112,7 @@ const nightCurrency = computed(() => (isMainnet.value ? 'NIGHT' : 'tNIGHT'));
 // NIGHT fiat price - mainnet only (testnet tNIGHT has no market). Mirrors the
 // sidepanel BalanceSection's usage of the same composable (mirror-dashboard rule).
 const nightFiat = useNightFiat();
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 watch(isMainnet, (on) => { if (on) void nightFiat.refresh(); }, { immediate: true });
 
 const NIGHT_DIVISOR = 10n ** BigInt(MIDNIGHT_DECIMALS.NIGHT);
@@ -227,8 +229,8 @@ const tokenRows = computed<MidnightHoldingRow[]>(() =>
       name: meta.name,
       balanceFormatted: `${formatBigDecimal(amount, divisor, 2)} ${meta.symbol}`,
       breakdownText: '',
-      price: hasPrice ? formatPrice(priceUsd) : '—',
-      value: hasPrice ? formatUsd(units * priceUsd) : '—',
+      price: hasPrice ? formatPrice(convertFiat(priceUsd), getCurrencySymbol()) : '—',
+      value: hasPrice ? formatMoney(convertFiat(units * priceUsd), getCurrencySymbol()) : '—',
       change24h: hasPrice && market?.change24h != null ? formatSignedChange(market.change24h) : '—',
       change24hRaw: hasPrice ? market?.change24h ?? null : null,
       mcap: '—',
@@ -250,8 +252,8 @@ const rows = computed<MidnightHoldingRow[]>(() => [
     name: 'Midnight Native Token',
     balanceFormatted: `${formatBigDecimal(totalNight.value, NIGHT_DIVISOR, 2)} ${nightCurrency.value}`,
     breakdownText: breakdownText.value,
-    price: hasNightPrice.value && nightFiat.usd.value ? formatPrice(nightFiat.usd.value) : '—',
-    value: hasNightPrice.value ? formatUsd(nightValueUsd.value) : '—',
+    price: hasNightPrice.value && nightFiat.usd.value ? formatPrice(convertFiat(nightFiat.usd.value), getCurrencySymbol()) : '—',
+    value: hasNightPrice.value ? formatMoney(convertFiat(nightValueUsd.value), getCurrencySymbol()) : '—',
     change24h: hasNightPrice.value && nightFiat.change24h.value !== null
       ? formatSignedChange(nightFiat.change24h.value)
       : '—',
