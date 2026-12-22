@@ -6,14 +6,20 @@
     :height="MATCH_DIALOG_HEIGHT"
     icon="mdi-account-search-outline"
     :title="t('governance.matchTitle')"
-    :subtitle="t('governance.matchSubtitle')"
     @close="$emit('close')"
   >
     <div class="match" :style="{ height: `${matchBodyHeight}px` }">
       <!-- Your priorities -->
       <section class="match__criteria">
         <div class="match__criteria-head">
-          <span class="t-label">{{ $t('governance.matchPriorities') }}</span>
+          <div class="d-flex align-center ga-2">
+            <span class="t-label">{{ $t('governance.matchPriorities') }}</span>
+            <InfoTooltip
+              open-on-tap
+              :label="$t('governance.matchPriorities')"
+              :text="[$t('governance.matchSubtitle'), $t('governance.matchFooterNote')].join(' ')"
+            />
+          </div>
           <AsOf :timestamp="fetchedAt" />
         </div>
 
@@ -116,18 +122,18 @@
 
         <!-- Concentration fact -->
         <div class="match__fact">
-          <span class="t-label">{{ $t('governance.matchConcentrationTitle') }}</span>
+          <div class="d-flex align-center ga-2">
+            <span class="t-label">{{ $t('governance.matchConcentrationTitle') }}</span>
+            <InfoTooltip v-if="topShare !== null" open-on-tap :label="$t('governance.matchConcentrationTitle')" :text="$t('governance.matchConcentrationHint')" />
+          </div>
           <template v-if="topShare !== null">
             <span class="match__fact-track" role="img" :aria-label="concentrationLabel">
               <span class="match__fact-fill" :style="{ width: `${topShare}%` }"></span>
             </span>
             <span class="t-body-sm">{{ concentrationLabel }}</span>
-            <span class="t-caption">{{ $t('governance.matchConcentrationHint') }}</span>
           </template>
           <span v-else class="t-caption">{{ $t('governance.matchConcentrationPending') }}</span>
         </div>
-
-        <p class="match__footnote t-caption">{{ $t('governance.matchFooterNote') }}</p>
       </section>
 
       <!-- Results -->
@@ -140,12 +146,19 @@
 
         <template v-else>
           <div class="match__results-head">
-            <span class="t-body-sm">
-              <b class="match__count g-num">{{ $t('governance.matchPoolCount', { n: result.poolSize }) }}</b>
-              <template v-if="shownMatches.length">
-                · {{ $t('governance.matchShowing', { n: shownMatches.length }) }}
-              </template>
-            </span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-body-sm">
+                <b class="match__count g-num">{{ $t('governance.matchPoolCount', { n: result.poolSize }) }}</b>
+                <template v-if="shownMatches.length">
+                  · {{ $t('governance.matchShowing', { n: shownMatches.length }) }}
+                </template>
+              </span>
+              <InfoTooltip
+                open-on-tap
+                :label="$t('governance.matchWhyThisList')"
+                :text="[$t('governance.matchWhyThisListBody'), $t('governance.matchPoolScope', { n: records.length })].join(' ')"
+              />
+            </div>
             <GButton tier="tertiary" compact @click="reshuffle()">
               <v-icon size="small" start>mdi-shuffle-variant</v-icon>{{ $t('governance.matchReshuffle') }}
             </GButton>
@@ -229,15 +242,6 @@
               </div>
             </div>
           </div>
-
-          <div class="match__why">
-            <v-icon size="small" color="var(--g-accent)">mdi-information-outline</v-icon>
-            <div>
-              <span class="t-body-sm match__why-title">{{ $t('governance.matchWhyThisList') }}</span>
-              <p class="t-caption match__why-body">{{ $t('governance.matchWhyThisListBody') }}</p>
-              <p class="t-caption match__why-body">{{ $t('governance.matchPoolScope', { n: records.length }) }}</p>
-            </div>
-          </div>
         </template>
       </section>
     </div>
@@ -245,6 +249,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onUnmounted, reactive, ref, watch } from 'vue';
 import type { PropType } from 'vue';
 import { setWalletConfiguration } from '@/db/wallet-db';
@@ -754,11 +759,6 @@ function chipsFor(entry: DRepMatchEntry): CriterionChip[] {
   background: var(--g-warning);
   transition: width var(--g-dur-base) var(--g-ease);
 }
-.match__footnote {
-  margin: var(--g-s-3) 0 0;
-  padding-top: var(--g-s-3);
-  border-top: 1px solid var(--g-hairline-1);
-}
 .match__results {
   display: flex;
   flex-direction: column;
@@ -863,19 +863,5 @@ function chipsFor(entry: DRepMatchEntry): CriterionChip[] {
   flex-direction: column;
   align-items: stretch;
   gap: var(--g-s-1);
-}
-.match__why {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--g-s-2);
-  padding: var(--g-s-3);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
-}
-.match__why-title {
-  color: var(--g-text-1);
-}
-.match__why-body {
-  margin: var(--g-s-1) 0 0;
 }
 </style>

@@ -473,6 +473,7 @@ import { Blockchain, Network } from '@/models/types';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
+import { POOL_DELEGATION_CERTIFICATES, VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import {
   buildClassifyContext,
   buildTxTags,
@@ -589,17 +590,6 @@ const kindIcon = computed(() => TX_KIND_ICON[kind.value]);
 const kindTone = computed(() => TX_KIND_TONE[kind.value]);
 const tags = computed(() => buildTxTags(liveTx.value, classifyCtx.value, t, kind.value));
 
-const DELEGATION_CERTIFICATES = new Set<string>([
-  Cardano.CertificateType.StakeDelegation,
-  Cardano.CertificateType.StakeRegistrationDelegation,
-]);
-
-// Certificates that only delegate votes: their title names the DRep, as a pool delegation names the pool.
-const VOTE_DELEGATION_CERTIFICATES = new Set<string>([
-  Cardano.CertificateType.VoteDelegation,
-  Cardano.CertificateType.VoteRegistrationDelegation,
-]);
-
 /** The DRep a vote delegation names: its given name once resolved, else its id; the two predefined options by name. */
 const dRepLabel = (drep: Cardano.DelegateRepresentative): string => {
   if ('__typename' in drep) {
@@ -612,7 +602,7 @@ const dRepLabel = (drep: Cardano.DelegateRepresentative): string => {
 };
 
 // Same title the history row shows, plus "Delegating to TICKER" once the pool resolves and
-// "Delegating votes to NAME" for a vote delegation.
+// "Delegating votes to NAME" for a vote delegation. A certificate that does both says both.
 const title = computed(() => {
   const tx = liveTx.value;
   if (isPendingTooLong(tx)) return t('transactions.failedTransaction');
@@ -620,14 +610,17 @@ const title = computed(() => {
   const namesVotes = certificates.some((certificate) => VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename));
   if ((txPoolTicker.value || namesVotes) && certificates.length) {
     return certificates
-      .map((certificate) => {
-        if (txPoolTicker.value && DELEGATION_CERTIFICATES.has(certificate.__typename)) {
-          return t('transactions.delegatingTo', { pool: txPoolTicker.value });
+      .flatMap((certificate) => {
+        const vote = VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename) && 'dRep' in certificate
+          ? [t('transactions.delegatingVotesTo', { drep: dRepLabel(certificate.dRep) })]
+          : [];
+        if (POOL_DELEGATION_CERTIFICATES.has(certificate.__typename)) {
+          // Until the pool resolves, the plain name: "Delegating votes to NAME" alone would hide the stake.
+          return txPoolTicker.value
+            ? [t('transactions.delegatingTo', { pool: txPoolTicker.value }), ...vote]
+            : [getCertificateBaseStatus(certificate.__typename, t)];
         }
-        if (VOTE_DELEGATION_CERTIFICATES.has(certificate.__typename) && 'dRep' in certificate) {
-          return t('transactions.delegatingVotesTo', { drep: dRepLabel(certificate.dRep) });
-        }
-        return getCertificateBaseStatus(certificate.__typename, t);
+        return vote.length ? vote : [getCertificateBaseStatus(certificate.__typename, t)];
       })
       .filter(Boolean)
       .join(', ');
