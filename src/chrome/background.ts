@@ -23,6 +23,9 @@ import {
   helperProofProcessor, helperStatus, removeHelperKeys, runHelperSelfTest, setHelperAccelerator,
 } from '@/chains/midnight/midnightHelperProver';
 import { midnightTxIdentifiers } from '@/chains/midnight/midnightTxIdentifiers';
+import { decodeSilentPaymentAddress, looksLikeSilentPaymentAddress, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
+import { SILENT_PAYMENT_HARDWARE_ERROR, silentPaymentPlaceholderAddress } from '@/chains/bitcoin/silentPaymentPsbt';
+import { SILENT_PAYMENTS_UNAVAILABLE } from '@/chains/bitcoin/silentPaymentFlag';
 import { midnightTimer } from '@/chains/midnight/midnightTiming';
 import type { WalletProvingRequest } from '@/chains/midnight/midnightProvingTarget';
 import { Buffer } from 'buffer';
@@ -47,7 +50,7 @@ import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
@@ -101,6 +104,8 @@ import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks
 import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/vaultProposals/proposalReminders';
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
+import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
+import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -251,6 +256,10 @@ import {
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
 import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
+import * as bitcoin from 'bitcoinjs-lib';
+import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
+import { parsePayjoinEndpoint, type PayjoinEndpoint } from '@/chains/bitcoin/payjoin/payjoinEndpoint';
+import { sendWithPayjoin } from '@/chains/bitcoin/payjoin/payjoinSend';
 import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
 import type { WalletBg } from '@/chrome/walletBg';
 import {
@@ -303,6 +312,17 @@ let resolveBooted: () => void = () => {};
  *  for this (capped), so a Settings tab opened right after an extension reload does not get an
  *  empty state from a worker that is still starting. */
 const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+
+/**
+ * Settles once this worker start has dealt with the session it restored from storage: true when
+ * the wallet is one the database still holds, on a network this build has, an overdue auto-lock
+ * has been applied and the wallet is logged in again (or no wallet was open); false when any of
+ * that failed. The AI assistant connector (agentBridge/service.ts) knows no wallet and dials no
+ * bridge before it, or after a false: the store hydrated from storage can read "open and unlocked"
+ * for a session that is about to be locked or logged out.
+ */
+let settleSessionChecked: (ok: boolean) => void = () => {};
+const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
 const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
@@ -372,7 +392,13 @@ loadWallets().then(async () => {
         const unlockMethodConfig = await configTable.where({ key: 'unlockMethod' }).first();
         // Clear a stray lock when no unlock method is configured (incl. MPC set to
         // None) so the user is never trapped on a lock screen they can't dismiss.
-        if (!unlockMethodConfig?.value) {
+        // A lock an AI assistant asked for (lock_wallet) is not a stray one: it holds
+        // until the person unlocks or logs out. Its note is read inside this try, so
+        // an unreadable store leaves the wallet locked.
+        if (isStrayLock({
+          hasUnlockMethod: !!unlockMethodConfig?.value,
+          keptForAssistant: await assistantLockHolds(walletStore.loggedWallet.id),
+        })) {
           WalletStore.setLocked(false);
           console.log('🔓 Cleared stale lock — no unlock method configured');
         }
@@ -387,9 +413,11 @@ loadWallets().then(async () => {
 
     // CRITICAL: Check auto-lock BEFORE logging in to catch expired sessions
     // This prevents the activity tracker from resetting lastActivityTimestamp
-    await runAutoLockCheck();
+    const autoLockChecked = await runAutoLockCheck();
 
     await walletManager.login(walletStore.loggedWallet);
+    // An auto-lock check that could not run leaves the session unchecked (see sessionChecked).
+    settleSessionChecked(autoLockChecked);
 
     // Initialize WalletConnect in background (non-blocking), gated by the flag.
     if (await isWalletConnectEnabled()) {
@@ -401,8 +429,13 @@ loadWallets().then(async () => {
     }
   } else {
     Loading.setLoading(false)
+    settleSessionChecked(true);
   }
-}).finally(() => resolveBooted()).catch((e) => console.warn('⚠️ worker boot failed:', e));
+}).finally(() => {
+  resolveBooted();
+  // Reached without an answer above: the start failed part-way. A second call changes nothing.
+  settleSessionChecked(false);
+}).catch((e) => console.warn('⚠️ worker boot failed:', e));
 
 // MoonPay frame headers: stripped only for frames this extension opens. Session
 // rules don't survive a browser restart, so (re)install on every worker start.
@@ -883,8 +916,8 @@ function clearProcessedDomains() {
 // Set an interval to clear the processed domains every 24 hours (86,400,000 milliseconds)
 // const oneDayInMilliseconds = 24 * 60 * 60 * 1000;
 
-/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). */
-async function runAutoLockCheck(): Promise<void> {
+/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). False when it could not run. */
+async function runAutoLockCheck(): Promise<boolean> {
   try {
     const { getDb } = await import('@/db/wallet-db');
     await checkAutoLock({
@@ -900,8 +933,10 @@ async function runAutoLockCheck(): Promise<void> {
       lock: () => lockWallet(),
       now: () => Date.now(),
     });
+    return true;
   } catch (error) {
     console.error('❌ Error checking auto-lock:', error);
+    return false;
   }
 }
 
@@ -3383,6 +3418,11 @@ const vaultProposals = createVaultProposalBackground({
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
+// AI assistant connector (agentBridge/): read-only answers to a paired assistant through the local
+// Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
+// request.data (it can carry a pairing code in the answer) or a frame.
+for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
+startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
@@ -4459,6 +4499,17 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
 });
 
 /**
+ * The silent payment recipient a send names (BIP-352 `sp1…` / `tsp1…`), or null for an
+ * ordinary address. A silent payment address of another network, or a malformed one, is refused.
+ */
+function silentPaymentRecipientOf(walletBg: WalletBg, recipientAddress: unknown): SilentPaymentRecipient | null {
+  if (typeof recipientAddress !== 'string' || !looksLikeSilentPaymentAddress(recipientAddress)) return null;
+  const recipient = decodeSilentPaymentAddress(recipientAddress, walletBg.network);
+  if (!recipient) throw new Error('Invalid recipient address');
+  return recipient;
+}
+
+/**
  * The PSBT for a plain Bitcoin send from the logged wallet: SEND_BITCOIN and
  * BITCOIN_PREPARE_SEND build it the same way. The page names recipient, amount
  * and fee rate only; inputs, change and key paths come from the worker.
@@ -4466,10 +4517,18 @@ app.addToOptions(MessageTypes.SYNC_BITCOIN, async (request, sendResponse) => {
 async function buildBitcoinSendPsbt(
   walletBg: WalletBg,
   data: { recipientAddress?: unknown; amount?: unknown; feeRate?: unknown },
+  silentPayment: SilentPaymentRecipient | null = null,
 ) {
   const { buildSimpleSendPsbt } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-  const { recipientAddress, amount, feeRate } = data ?? {};
-  if (typeof recipientAddress !== 'string' || !recipientAddress) throw new Error('Invalid recipient address');
+  const { amount, feeRate } = data ?? {};
+  const named = data?.recipientAddress;
+  if (typeof named !== 'string' || !named) throw new Error('Invalid recipient address');
+  let recipientAddress = named;
+  if (silentPayment) {
+    // Coins are chosen for a placeholder of the real output's size; the signer swaps it
+    // (silentPaymentPsbt.ts)
+    recipientAddress = silentPaymentPlaceholderAddress(silentPayment, walletBg.network);
+  }
   if ((typeof amount !== 'number' && typeof amount !== 'string') || !/^\d+$/.test(String(amount))) throw new Error('Invalid amount');
   if (typeof feeRate !== 'number') throw new Error('Invalid fee rate');
 
@@ -4496,6 +4555,18 @@ async function buildBitcoinSendPsbt(
     // sets, or for Taproot coins sometimes one input's relative lock (BIP-326)
     { tip: bitcoinTipForLocktime(), now: Date.now() },
   );
+}
+
+/**
+ * The Payjoin endpoint a SEND_BITCOIN request names, read again here (never the page's reading),
+ * or null for a plain send: no endpoint, one that does not parse, or a wallet that may not use it.
+ */
+function payjoinEndpointOf(walletBg: WalletBg, value: unknown): PayjoinEndpoint | null {
+  if (typeof value !== 'string' || !value) return null;
+  // OX Agent: [javascript-ssrf] the worker contacts only an endpoint parsePayjoinEndpoint accepts (https, public host)
+  if (!canPayjoinWallet(walletBg.type)) return null;
+  const parsed = parsePayjoinEndpoint(value);
+  return parsed.ok ? parsed.endpoint : null;
 }
 
 /** The Bitcoin chain tip gero-sync last pushed, for a send's locktime. */
@@ -4547,6 +4618,13 @@ app.addToOptions(MessageTypes.BITCOIN_PREPARE_SEND, async (request, sendResponse
   try {
     const walletBg = bitcoinHardwareWallet(request, sendResponse);
     if (!walletBg) return;
+    // OX Agent: [javascript-authorization-security] no hardware signer Gero supports implements
+    // BIP-352: a silent payment address is refused before anything is built, never paid as
+    // the placeholder output
+    if (silentPaymentRecipientOf(walletBg, request.data?.recipientAddress)) {
+      sendResponse({ id: request.id, data: { success: false, error: SILENT_PAYMENT_HARDWARE_ERROR }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
     const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
     rememberPreparedSend(String(walletBg.id), unsignedTx.raw.hex);
     sendResponse({
@@ -4607,15 +4685,49 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
     // Convert privateKeyBytes array back to Uint8Array if passed (PRF wallets)
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
 
-    // Steps 1-2: build the PSBT from the store's UTxOs
-    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data);
+    // Steps 1-2: build the PSBT from the store's UTxOs (a silent payment address is paid
+    // through a placeholder output the signer fills in from the inputs' keys)
+    const silentPayment = silentPaymentRecipientOf(walletBg, request.data?.recipientAddress);
+    const unsignedTx = await buildBitcoinSendPsbt(walletBg, request.data, silentPayment);
 
     // Step 3: Sign PSBT
     const signedTx = await walletBg.signBitcoinTransaction(
       unsignedTx.raw.hex,
       password,
-      prfSecret
+      prfSecret,
+      silentPayment ? [silentPayment] : undefined,
     );
+
+    // Payjoin (BIP-78/77) when the payment link named an endpoint: the Original above is
+    // what is sent whenever the receiver's proposal cannot be used.
+    // Never for a silent payment: its output is derived from the inputs, and a receiver adds some.
+    const payjoinEndpoint = silentPayment ? null : payjoinEndpointOf(walletBg, request.data?.payjoin);
+    if (payjoinEndpoint) {
+      const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
+      const network = getBitcoinNetwork(walletBg.network);
+      const result = await sendWithPayjoin({
+        endpoint: payjoinEndpoint,
+        unsigned: bitcoin.Psbt.fromHex(unsignedTx.raw.hex, { network }),
+        signedOriginal: bitcoin.Transaction.fromHex(signedTx.txHex),
+        payeeScript: bitcoin.address.toOutputScript(String(request.data.recipientAddress), network),
+        feeRate: Number(request.data.feeRate),
+        network,
+        isOwnScript: (script) => walletBg.isOwnBitcoinScript(script),
+        signInputs: (psbt, inputIndices) => walletBg.signBitcoinPayjoinInputs(psbt, inputIndices, password, prfSecret),
+        broadcast: (txHex) => broadcastBitcoinTx(walletBg, txHex),
+        fetch: (input, init) => fetch(input, init),
+      });
+      // Messaging from the page has no timeout, so the page waits for the receiver's answer too
+      if (result.payjoin === 'fallback') debugLog(`Payjoin not used (${result.reason}); sent the Original`);
+      startAfterSendRefresh(() => refreshBitcoinAfterSend(walletBg));
+      sendResponse({
+        id: request.id,
+        data: { success: true, txId: result.txId, txHex: result.txHex, payjoin: result.payjoin },
+        target: TARGET,
+        sender: SENDER.extension,
+      });
+      return;
+    }
 
     // Steps 4-5: broadcast; the wallet refresh then runs without being waited for
     const txId = await broadcastBitcoinSend(walletBg, signedTx.txHex);
@@ -5376,6 +5488,22 @@ async function lockWallet(): Promise<void> {
     await walletManager.lock();
   } finally {
     Messaging.declinePopupApprovalsOnLock();
+  }
+}
+
+/**
+ * `lock_wallet` from a paired AI assistant: the same lock, for the one wallet the request was
+ * checked for. The person may switch wallets while it is on its way, so it locks only while that
+ * wallet is still the logged one (asked in the step that sets the lock) and says whether it did.
+ * A lock that was held back leaves the open wallet's waiting approvals alone.
+ */
+async function lockWalletForAssistant(walletId: number): Promise<boolean> {
+  let heldBack = false;
+  try {
+    heldBack = !(await walletManager.lockIfLogged(walletId));
+    return !heldBack;
+  } finally {
+    if (!heldBack) Messaging.declinePopupApprovalsOnLock();
   }
 }
 
@@ -6265,6 +6393,48 @@ app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse
     }
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+// BIP-352 silent payment receiving (Receive screen). The page gets the address and a count,
+// never a key; turning it on opens the phrase with the spending password or PassKey.
+app.addToOptions(MessageTypes.BITCOIN_SP_STATUS, async (request, sendResponse) => {
+  try {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    const result = await walletBg.bitcoinSilentPaymentStatus();
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch {
+    sendResponse({ id: request.id, data: { success: false, error: 'STATUS_FAILED' }, target: TARGET, sender: SENDER.extension });
+  }
+});
+
+app.addToOptions(MessageTypes.BITCOIN_SP_ENABLE, async (request, sendResponse) => {
+  const { password, privateKeyBytes, sinceMs } = request.data ?? {};
+  const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
+  // A "received since" time in the past, or none (scan from now); the worker caps how far back
+  const since = typeof sinceMs === 'number' && Number.isSafeInteger(sinceMs) && sinceMs > 0 && sinceMs <= Date.now() ? sinceMs : null;
+  try {
+    const walletBg = walletManager.getWallet();
+    // OX Agent: [javascript-authorization-security] only the logged Bitcoin software wallet turns
+    // receiving on for its own account; hardware and watch wallets hold no phrase
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || isBitcoinHardwareType(walletBg.type)) {
+      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin software wallet' }, target: TARGET, sender: SENDER.extension });
+      return;
+    }
+    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
+    const result = await walletBg.enableBitcoinSilentPayments(typeof password === 'string' ? password : undefined, prfSecret, since);
+    await walletManager.refreshSilentPayments(walletBg, true);
+    sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
+  } catch (error) {
+    // OX Agent: Sensitive Data Protection prevented - a fixed code, never the error's text
+    const code = getErrorMessage(error) === SILENT_PAYMENTS_UNAVAILABLE ? SILENT_PAYMENTS_UNAVAILABLE : 'ENABLE_FAILED';
+    sendResponse({ id: request.id, data: { success: false, error: code }, target: TARGET, sender: SENDER.extension });
+  } finally {
+    prfSecret?.fill(0);
   }
 });
 

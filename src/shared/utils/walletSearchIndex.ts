@@ -131,10 +131,10 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    // The Earn page: RealFi, or FluidTokens lending (earnAvailability.ts; the sample-data
-    // development build is left out of search).
-    realfi: (!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled())
-      || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
+    // The Earn page: RealFi, or FluidTokens lending, on Cardano mainnet only (earnAvailability.ts;
+    // the development build's preprod and sample data are left out of search).
+    realfi: chain === Blockchain.CARDANO && network === Network.MAINNET
+      && ((!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled()) || flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
@@ -286,7 +286,6 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { keywords: ['remote signing', 'cross-device', 'cross device', 'paired devices', 'phone signing', 'fernsignierung', 'gekoppelte geräte', 'firma remota', 'dispositivos vinculados', 'リモート署名', 'ペアリング済みデバイス'], tab: 'security', titleKey: 'crossDevice.settings.title', subtitleKey: 'settings.security', icon: 'mdi-cellphone-link', requires: 'remoteSigning' },
   { keywords: ['verify address', 'verify on device', 'ledger', 'trezor', 'hardware wallet', 'adresse verifizieren', 'verificar dirección', 'アドレスを確認', 'ハードウェアウォレット'], tab: 'security', titleKey: 'settings.verifyAddress', subtitleKey: 'settings.security', icon: 'mdi-shield-check', requires: 'verifyAddress' },
   { keywords: ['website protection', 'malicious', 'cardano shield', 'phishing', 'webseiten-schutz', 'bösartig', 'protección de sitios web', 'protección contra sitios maliciosos', 'sitio malicioso', 'ウェブサイト保護', 'フィッシング', '詐欺'], tab: 'security', titleKey: 'settings.websiteProtection', subtitleKey: 'settings.security', icon: 'mdi-shield-check' },
-  { keywords: ['import wallets', 'restore wallets', 'import json', 'wallets importieren', 'importar billeteras', 'ウォレットをインポート', '復元', 'JSONを読み込む'], tab: 'security', titleKey: 'walletImport.title', subtitleKey: 'settings.security', icon: 'mdi-file-import-outline' },
   { keywords: ['export wallets', 'back up wallets', 'wallet backup', 'export json', 'wallets sichern', 'exportar billeteras', 'ウォレットのバックアップ', 'エクスポート', 'JSONを保存'], tab: 'security', titleKey: 'walletBackup.title', subtitleKey: 'settings.security', icon: 'mdi-shield-lock-outline' },
   // Notifications
   { keywords: ['notifications', 'push', 'alerts', 'notify', 'benachrichtigungen', 'mitteilungen', 'notificaciones', 'alertas', '通知', 'プッシュ通知', 'アラート'], tab: 'notifications', titleKey: 'notify.browser.title', subtitleKey: 'settings.notifications', icon: 'mdi-bell-outline' },

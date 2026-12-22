@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { Network, WalletType } from '@/models/types';
+import type { Checkout } from '@/services/agent/x402';
+import { createResearch } from './research';
+
+const stores = vi.hoisted(() => ({ wallet: {} as Record<string, unknown>, records: new Map<string, unknown>() }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
+vi.mock('@/stores/networkStore', () => ({ networkStore: {
+  epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 },
+} }));
+vi.mock('@/utils/privateStore', () => ({
+  getPrivate: async (k: string) => structuredClone(stores.records.get(k)),
+  setPrivate: async (k: string, v: unknown) => stores.records.set(k, structuredClone(v)),
+  removePrivate: async (k: string) => stores.records.delete(k),
+}));
+vi.mock('./market', () => ({}));
+
+const walletId = 7;
+const url = 'https://merchant.example/private-resource';
+const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+const own = address('01');
+const payTo = address('02');
+const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: own };
+const req = { amount: '2000000', payTo, scheme: 'exact', asset: 'lovelace', network: 'cardano:preprod', maxTimeoutSeconds: 120 };
+const encode = (value: unknown) => btoa(JSON.stringify(value));
+const unpaid = () => new Response(null, { status: 402, headers: {
+  'PAYMENT-REQUIRED': encode({ x402Version: 2, resource: { url }, accepts: [req] }),
+} });
+const witnesses = Serialization.TransactionWitnessSet.fromCore({
+  signatures: new Map([['11'.repeat(32), '22'.repeat(64)]]) as Cardano.Witness['signatures'],
+}).toCbor();
+const inspect = { walletId, action: 'inspect', url };
+const request = vi.fn();
+const guard = vi.fn(async (_id: number) => {});
+async function review() {
+  const service = createResearch(guard);
+  const { draft } = await service.owner(inspect) as Checkout;
+  expect(draft).toBeTruthy();
+  const pay = { walletId, action: 'redeem', witnesses, txId: draft!.txId, reviewId: draft!.reviewId };
+  return { service, pay };
+}
+
+beforeEach(() => {
+  Object.assign(stores.wallet, {
+    loggedWallet: { id: walletId, type: WalletType.Normal, network: Network.PREPROD },
+    keys: { payment: [{ address: own }] }, utxos: [[input, { address: own, value: { coins: 10000000n } }]],
+    transactions: [], isSyncing: false,
+  });
+  guard.mockReset();
+  stores.records.clear();
+  vi.stubGlobal('fetch', request.mockReset().mockImplementation(unpaid));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('owner-only x402 checkout', () => {
+  it('binds approval to the exact review and only shares a redacted summary', async () => {
+    const { service, pay } = await review();
+    await expect(service.owner({ ...pay, reviewId: 'different' })).rejects.toThrow('EXPIRED');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await service.read(walletId, 'get_x402_status', { url })).toEqual({ ok: false, code: 'BAD_REQUEST' });
+    const status = await service.read(walletId, 'get_x402_status', {});
+    expect(status).toMatchObject({ result: { offer: { merchant: 'merchant.example', amount: req.amount } } });
+    expect(JSON.stringify(status)).not.toMatch(/private-resource|addr_test|txCbor/);
+    const receipt = encode({ success: true, transaction: pay.txId, network: req.network });
+    request.mockResolvedValueOnce(new Response('private-pass', { headers: { 'PAYMENT-RESPONSE': receipt } }));
+    expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' }, content: 'private-pass' });
+    const result = await service.read(walletId, 'get_x402_status', {});
+    expect(result).toMatchObject({ result: { offer: null, latestPayment: { state: 'settled' } } });
+    expect(JSON.stringify(result)).not.toContain(pay.txId);
+    expect(JSON.stringify([result, ...stores.records.values()])).not.toMatch(/private-pass|private-resource|witnesses/);
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends once on double approval and preserves an uncertain payment across worker restarts', async () => {
+    const { service, pay } = await review();
+    let atSend: unknown;
+    request.mockImplementationOnce(async () => {
+      atSend = structuredClone([...stores.records.values()]);
+      throw Error('connection lost');
+    });
+    const results = await Promise.allSettled([service.owner(pay), service.owner(pay)]);
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect(atSend).toMatchObject([{ state: 'pending', txId: pay.txId }]);
+    const restarted = createResearch(guard);
+    await expect(restarted.owner(inspect)).rejects.toThrow('PENDING');
+    await expect(restarted.owner({ walletId, action: 'acknowledge', txId: pay.txId })).rejects.toThrow('PENDING');
+    expect(request).toHaveBeenCalledTimes(2);
+    stores.wallet['transactions'] = [{ tx_hash: pay.txId, pending: false, block_height: 10 }];
+    expect(await restarted.read(walletId, 'get_x402_status', {})).toMatchObject({ result: { latestPayment: { state: 'confirmed' } } });
+  });
+
+  it('requires manual acknowledgement of an unresolved payment after expiry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { service, pay } = await review();
+    request.mockRejectedValueOnce(Error('connection lost'));
+    await service.owner(pay);
+    vi.setSystemTime(Date.now() + 241000);
+    await expect(service.owner(inspect)).rejects.toThrow('PENDING');
+    await service.owner({ walletId, action: 'acknowledge', txId: pay.txId });
+    expect(await service.owner(inspect)).toMatchObject({ offer: { url } });
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('rolls back the reservation when access ends before the signed request leaves', async () => {
+    const { service, pay } = await review();
+    guard.mockResolvedValueOnce(undefined).mockRejectedValueOnce(Error('LOCKED'));
+    await expect(service.owner(pay)).rejects.toThrow('LOCKED');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(stores.records.size).toBe(0);
+  });
+
+  it('also uses ADA held at an owned change address', async () => {
+    stores.wallet['keys'] = { payment: [], change: [{ address: own }] };
+    await review();
+  });
+
+  it('discards an offer if the wallet changed during the unpaid request', async () => {
+    const service = createResearch(guard);
+    request.mockImplementationOnce(() => { service.clear(); return unpaid(); });
+    await expect(service.owner(inspect)).rejects.toThrow('EXPIRED');
+    expect(await service.owner({ walletId, action: 'checkout' })).toMatchObject({ offer: null, draft: null });
+  });
+});
