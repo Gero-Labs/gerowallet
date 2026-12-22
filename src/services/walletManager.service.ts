@@ -1180,10 +1180,27 @@ export class WalletManager {
    * User must unlock with PIN/Pattern/Spending Password + 2FA (not supported for now) to access UI
    */
   async lock(): Promise<void> {
+    await this.applyLock();
+  }
+
+  /**
+   * Locks only while `walletId` is the logged wallet, and says whether it did. For a lock that was
+   * checked for one wallet and arrives later (a paired assistant's `lock_wallet`): the person may
+   * have switched wallets meanwhile, and the lock must not land on the wallet that is open now.
+   */
+  async lockIfLogged(walletId: number): Promise<boolean> {
+    return this.applyLock(walletId);
+  }
+
+  private async applyLock(onlyWalletId?: number): Promise<boolean> {
+    const anotherWalletOpen = () => onlyWalletId !== undefined && walletStore.loggedWallet?.id !== onlyWalletId;
+    if (anotherWalletOpen()) return false;
     // A verified Gero Drops claim is not signable across a lock: the user builds it again.
     clearDropClaimSigning();
     await clearMidnightPrivateSession();
     try {
+      // Asked again in the step that sets the lock: the wait above lets a wallet switch in.
+      if (anotherWalletOpen()) return false;
       // Clear cached MPC root-key bytes — signing an MPC wallet after a lock
       // requires re-unlock, same as PRF wallets require a fresh WebAuthn prompt.
       mpcSessionCache.clearAll();
@@ -1201,6 +1218,7 @@ export class WalletManager {
       }
       // Note: Don't clear auto-lock-check alarm - it continues running to check when wallet is unlocked again
       debugLog('WalletManager: Wallet locked successfully');
+      return true;
     } catch (error) {
       console.error('Error locking wallet:', error);
       throw error;
