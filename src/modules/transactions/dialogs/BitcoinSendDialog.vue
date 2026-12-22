@@ -398,7 +398,6 @@ const ticker = computed(() =>
 );
 
 const STATUS_ICONS = {
-  success: 'mdi-check-circle-outline',
   error: 'mdi-alert-circle-outline',
   info: 'mdi-information-outline',
 } as const;
@@ -425,7 +424,7 @@ const feeTiers = computed(() => [
 
 // Transaction state
 const loading = ref(false);
-const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+const txStatus = ref<{ type: 'error' | 'info'; message: string }>({ type: 'info', message: '' });
 
 // Validation errors
 const addressError = ref('');
