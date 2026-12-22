@@ -138,7 +138,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     const { wrapper } = await mountNativeDrawer();
     await wrapper.get('.tools-toggle').trigger('click');
     const links = wrapper.findAll('.tools-list a').filter(link => link.isVisible());
-    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/nexus']);
+    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/dev-tools', '/nexus']);
   });
 
   it('reveals a nested Help page without changing the saved preference', async () => {
@@ -175,6 +175,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     await nextTick();
     expect(tools.get('a[href="/media-player"]').isVisible()).toBe(false);
     expect(tools.get('a[href="/pool-operator"]').isVisible()).toBe(false);
+    expect(tools.get('a[href="/dev-tools"]').isVisible()).toBe(false);
   });
 
   it('updates the reserved width when resizing between laptop and desktop', async () => {

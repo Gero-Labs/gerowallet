@@ -203,7 +203,7 @@ describe('chain isolation', () => {
   const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning', '/sign-message'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
-    '/swap', '/cashback', '/media-player', '/pool-operator',
+    '/swap', '/cashback', '/media-player', '/pool-operator', '/dev-tools',
   ];
 
   it('never offers a Midnight page outside Midnight', () => {
@@ -229,7 +229,7 @@ describe('chain isolation', () => {
     expect(offeredPages(cardanoMainnet)).toEqual([
       '/', '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/transactions',
       '/transactions?tab=utxos', '/staking', '/realfi', '/card', '/swap', '/cashback', '/blog', '/copilot-feed',
-      '/pool-operator', '/nexus',
+      '/pool-operator', '/dev-tools', '/nexus',
     ]);
     expect(offeredPages(midnightMainnet)).toEqual([
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',

@@ -20,6 +20,11 @@
     :width="428"
     img-color="var(--g-text-1)"
   >
+    <template v-if="canImport" #meta>
+      <GButton tier="tertiary" compact prepend-icon="mdi-file-import-outline" @click="openTransactionImport">
+        {{ $t('dev.import') }}
+      </GButton>
+    </template>
     <!-- A sweep's payment is out: what went where, instead of closing like a single send.
          Before the empty-wallet state, since a Max may well have emptied the wallet. -->
     <template v-if="sweepDone">
@@ -365,6 +370,7 @@ import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import CustomStepper from '@/shared/components/CustomStepper.vue';
 import TransactionAuthSection from '@/shared/components/TransactionAuthSection.vue';
+import GButton from '@/shared/components/GButton/GButton.vue';
 import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import SummaryStep from '../components/SummaryStep.vue';
 import SendRecipientCard from '../components/SendRecipientCard.vue';
@@ -625,6 +631,18 @@ const deposits = useDepositGuard(recipientAddresses);
 const depositBlock = deposits.block;
 // Optional: a test may mount the dialog without a router. The vault screens sit behind their flag.
 const router = inject(routerKey, null);
+// The import shortcut closes Quick Send. Never offer to replace a draft in progress.
+const canImport = computed(() => !!router && loggedWallet.value?.chain === Blockchain.CARDANO &&
+  currentStep.value === 1 && !txSignLoading.value && !sweepDone.value && !publicMessage.value &&
+  recipients.value.length <= 1 && recipients.value.every(recipient =>
+    !recipient.address && !Object.keys(recipient.selectedCollectibles).length &&
+    recipient.selectedTokens.length <= 1 && !Number(recipient.selectedTokens[0]?.quantity)));
+function openTransactionImport() {
+  if (!router || !canImport.value) return;
+  resetState();
+  emit('close');
+  void router.push({ name: 'devTools' });
+}
 const canOpenVaults = computed(() => !!router && featureFlagsStore.isVaultsEnabled());
 
 // The release cap (GV-37) reads the review's built transaction: a deposit past a vault's cap is said on

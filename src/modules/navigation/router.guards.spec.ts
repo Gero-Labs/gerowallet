@@ -44,6 +44,20 @@ beforeEach(async () => {
 });
 
 describe('production options router guards', () => {
+  it('offers developer tools only to an unlocked Cardano wallet', async () => {
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/welcome');
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'Mainnet' };
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/');
+    state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'Preview' };
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.name).toBe('devTools');
+    await router.push('/');
+    state.wallet.isLocked = true;
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/welcome');
+  });
   it('preserves the full requested route through authentication and accepts public help while locked', async () => {
     await router.push('/transactions?tab=utxos&tx=abc');
     expect(router.currentRoute.value.path).toBe('/welcome');
