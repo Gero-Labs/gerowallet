@@ -59,12 +59,12 @@ function history(): [number, number][] {
   return Array.from({ length: 24 }, (_, i) => [now - (24 - i) * 3_600_000, 26_000 + i] as [number, number]);
 }
 
-async function renderChart(portfolioValueAda: number) {
+async function renderChart(portfolioValueAda: number, overrides: Record<string, unknown> = {}) {
   const series = history();
   const wrapper = mount(PortfolioChart, {
     props: {
       chartData: series, chartDataUsd: series, chartDataFiat: series, fiatSymbol: '¥', loading: false, progressiveLoading: true,
-      portfolioValueAda, portfolioValueUsd: portfolioValueAda / 2, portfolioValueFiat: portfolioValueAda * 80,
+      portfolioValueAda, portfolioValueUsd: portfolioValueAda / 2, portfolioValueFiat: portfolioValueAda * 80, ...overrides,
     },
     global: {
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
@@ -122,6 +122,18 @@ describe('PortfolioChart currencies', () => {
     }
 
     expect(seen).toEqual(['₳', '$', '¥', '₳']);
+    wrapper.unmount();
+  });
+
+  it('leaves the fiat out while its rate is unknown: no series, no value', async () => {
+    const wrapper = await renderChart(1000, { chartDataFiat: [], portfolioValueFiat: 0, fiatSymbol: undefined });
+    const seen = [symbol(wrapper)];
+    for (let i = 0; i < 2; i++) {
+      await wrapper.find('.portfolio-amount').trigger('click');
+      seen.push(symbol(wrapper));
+    }
+
+    expect(seen).toEqual(['₳', '$', '₳']);
     wrapper.unmount();
   });
 

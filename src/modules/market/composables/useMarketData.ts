@@ -11,7 +11,8 @@ import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
 import { parseTokenSunset, type TokenSunset } from '@/shared/utils/tokenSunset';
 import { nativeChangesFromRate, organicShareOf } from '@/modules/market/utils/marketTableMetrics';
-import { keepHeldPrices } from '@/modules/market/utils/heldPrices';
+import { heldPricesWhileLoading, keepHeldPrices, valuationAdaPrice } from '@/modules/market/utils/heldPrices';
+import { scaleCandles } from '@/modules/market/composables/useTokenCandles';
 import {
   currencyRateOrNull,
   flowOf,
@@ -184,7 +185,7 @@ let listRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let listRetryUsed = false;
 
 // Load the shared exchange rates as soon as the market module is in use.
-const { loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
+const { loadExchangeRate: _loadExchangeRate, usdToEurRate } = useCurrencyConverter();
 _loadExchangeRate();
 let consumerCount = 0;
 
@@ -662,10 +663,13 @@ async function getTokenCandles(unit: string, timeframe: string, currency?: strin
     const toIso = now.toISOString();
     const history = await marketApi.getPriceHistory(assetId, from, toIso);
     if (history.length > 0) {
-      // Use priceUsd for USD/EUR, priceAda for ADA (EUR uses USD as base — no native EUR in history)
-      const priceField = currency === 'ada' ? 'priceAda' : 'priceUsd';
-      console.debug(`📊 Built ${history.length} price points into candles for ${assetId} (${timeframe}, ${currency || 'ada'})`);
-      return buildCandlesFromHistory(history, timeframe, priceField);
+      // The history has no EUR price: EUR candles are the USD ones at today's rate, none without it.
+      if (currency === 'eur') {
+        return usdToEurRate.value > 0
+          ? scaleCandles(buildCandlesFromHistory(history, timeframe, 'priceUsd'), usdToEurRate.value)
+          : [];
+      }
+      return buildCandlesFromHistory(history, timeframe, currency === 'ada' ? 'priceAda' : 'priceUsd');
     }
   } catch (err) {
     console.warn(`Market: Failed to fetch price history for ${unit} (${timeframe})`, err);
@@ -702,7 +706,11 @@ const tokensByUnit = computed(() => {
 export function getTokenByUnit(unit: string): MarketToken | undefined {
   return tokensByUnit.value.get(unit);
 }
-provideMarketAdaPrice(() => getTokenByUnit('lovelace')?.price || 0);
+const holdingsAdaPrice = computed(() => valuationAdaPrice(
+  getTokenByUnit('lovelace'),
+  heldPricesWhileLoading(allTokens.value, walletStore.loggedWallet?.stakeAddress),
+));
+provideMarketAdaPrice(() => holdingsAdaPrice.value);
 
 /**
  * Resolve a token's logo image from market data (single source of truth), keyed by unit.

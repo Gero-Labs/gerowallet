@@ -4,16 +4,18 @@ import { walletStore } from '@/stores/walletStore';
 import { adaPriceUsd } from '@/shared/utils/adaDisplay';
 import { displayCurrencyOf, displayCurrencySymbol, type DisplayCurrency } from '@/shared/utils/displayCurrency';
 
-/** After a failed read, amounts stay in USD and the rates are asked for again no sooner than this. */
+/** After a failed read, amounts keep the rates they have (USD without one); asked again no sooner than this. */
 const RETRY_AFTER_MS = 60_000;
+/** The backend holds the daily table for 4 hours, so a page left open asks again after as long. */
+const REFRESH_AFTER_MS = 4 * 60 * 60_000;
 
 /** Units per 1 USD, by lower-case code, as the backend answers them; empty until the first answer. */
 const rates = shallowRef<Record<string, number>>({});
 const loading = ref(false);
 const error = ref<string | null>(null);
 // Plain values: convertFiat runs inside computeds, which must not re-run when a request starts or fails.
-let requested = false;
-let retryAt = 0;
+let pending: Promise<void> | null = null;
+let nextRequestAt = 0;
 
 const usable = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 
@@ -28,7 +30,13 @@ function rateOf(currency: DisplayCurrency): number {
   return usable(rate) ? rate : 0;
 }
 
-const usdToEurRate = computed(() => rateOf('eur') || 1);
+/** ADA/USD for every conversion between the two: the live price, else the daily table's; 0 while unknown. */
+const adaUsdPrice = computed(() => {
+  const adaPerUsd = rateOf('ada');
+  return adaPerUsd > 0 ? 1 / adaPerUsd : 0;
+});
+/** 0 while unknown: a caller must not show a USD figure as EUR. */
+const usdToEurRate = computed(() => rateOf('eur'));
 const currentCurrency = computed<DisplayCurrency>(() => displayCurrencyOf(walletStore.config?.currency));
 /**
  * The currency amounts are really in: the chosen one once its rate is known, USD until then. A
@@ -44,42 +52,49 @@ export interface SecondFiat {
   rate: number;
 }
 
-/** The fiat the portfolio chart and the token drawer offer next to USD: the chosen one, else EUR. */
-const secondFiat = computed<SecondFiat>(() => {
+/**
+ * The fiat the portfolio chart and the token drawer offer next to USD: the chosen one, else EUR.
+ * Null while its rate is unknown: there is then nothing to offer but USD.
+ */
+const secondFiat = computed<SecondFiat | null>(() => {
   const chosen = shownCurrency.value;
   const code = chosen === 'usd' || chosen === 'ada' ? 'eur' : chosen;
-  return { code, symbol: displayCurrencySymbol(code), rate: code === 'eur' ? usdToEurRate.value : rateOf(code) };
+  const rate = rateOf(code);
+  return rate > 0 ? { code, symbol: displayCurrencySymbol(code), rate } : null;
 });
 
+async function requestRates(wallet: NonNullable<typeof walletStore.loggedWallet>): Promise<void> {
+  loading.value = true;
+  error.value = null;
+  try {
+    const answer: unknown = await new Api(wallet, wallet.provider).fetchFiatRates();
+    const known = Object.entries(answer && typeof answer === 'object' ? answer : {}).filter(([, rate]) => usable(rate));
+    if (!known.length) throw new Error('No exchange rates in the answer');
+    // A currency missing from this answer keeps the rate it had.
+    rates.value = { ...rates.value, ...Object.fromEntries(known) as Record<string, number> };
+    nextRequestAt = Date.now() + REFRESH_AFTER_MS;
+  } catch {
+    error.value = 'Failed to load current exchange rate';
+    nextRequestAt = Date.now() + RETRY_AFTER_MS;
+  } finally {
+    loading.value = false;
+    pending = null;
+  }
+}
+
 export function useCurrencyConverter() {
-  const loadExchangeRate = async () => {
-    if (requested || Date.now() < retryAt) return;
-    if (!walletStore.loggedWallet) return;
-
-    requested = true;
-    loading.value = true;
-    error.value = null;
-
-    try {
-      const api = new Api(walletStore.loggedWallet, walletStore.loggedWallet.provider);
-      const answer: unknown = await api.fetchFiatRates();
-      const known = Object.entries(answer && typeof answer === 'object' ? answer : {}).filter(([, rate]) => usable(rate));
-      if (!known.length) throw new Error('No exchange rates in the answer');
-      rates.value = Object.fromEntries(known) as Record<string, number>;
-    } catch {
-      error.value = 'Failed to load current exchange rate';
-      requested = false;
-      retryAt = Date.now() + RETRY_AFTER_MS;
-    } finally {
-      loading.value = false;
-    }
+  const loadExchangeRate = async (): Promise<void> => {
+    if (pending) return pending;
+    if (Date.now() < nextRequestAt || !walletStore.loggedWallet) return;
+    pending = requestRates(walletStore.loggedWallet);
+    await pending;
   };
 
-  /** A USD amount in the shown currency; `toEur` converts to EUR whatever the setting. */
+  /** A USD amount in the shown currency; `toEur` converts to EUR whatever the setting (0 while unknown). */
   const convertFiat = (usdAmount: number, toEur: boolean = false): number => {
     if (!usdAmount) return 0;
     const currency = toEur ? 'eur' : currentCurrency.value;
-    if (currency !== 'usd' && !rates.value[currency]) void loadExchangeRate();
+    if (currency !== 'usd' && Date.now() >= nextRequestAt) void loadExchangeRate();
     return usdAmount * (toEur ? usdToEurRate.value : rateOf(shownCurrency.value));
   };
 
@@ -87,8 +102,7 @@ export function useCurrencyConverter() {
 
   /** Ask for the rates again at the next conversion; the known ones stay in use meanwhile. */
   const resetRateLoaded = () => {
-    requested = false;
-    retryAt = 0;
+    nextRequestAt = 0;
   };
 
   const forceReloadRate = async () => {
@@ -99,6 +113,7 @@ export function useCurrencyConverter() {
   return {
     convertFiat,
     usdToEurRate,
+    adaUsdPrice,
     secondFiat,
     loading,
     error,

@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({
   news: { getTokenNews: vi.fn() },
   // The display currency: USD, with EUR as the other fiat, unless a test says otherwise.
   shown: 'usd',
-  fiat: { code: 'eur', symbol: '€', rate: 1 },
+  fiat: { code: 'eur', symbol: '€', rate: 1 } as { code: string; symbol: string; rate: number } | null,
+  // The converter's ADA/USD: the live price, or the daily table's.
+  adaUsd: 1,
 }));
 // The terminal routes are not deployed yet: every one answers "unavailable" unless a test says otherwise.
 vi.mock('@/api/market-terminal-api', () => ({ default: mocks.terminal }));
@@ -28,10 +30,12 @@ vi.mock('@/modules/market/composables/useWatchlist', () => ({ useWatchlist: () =
 vi.mock('@/modules/market/composables/useWalletPnl', () => ({ useWalletPnl: () => ({ getTokenPnl: () => null }) }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { chain: 'Cardano', network: 'Preprod' }, programmableTokens: {} } }));
-vi.mock('@/stores/priceStore', () => ({ priceStore: { adaUsd: { lastPrice: 1 } } }));
+vi.mock('@/stores/priceStore', () => ({ priceStore: { adaUsd: null } }));
 vi.mock('@/shared/composables/useCurrencyConverter', async () => {
   const { ref } = await import('vue');
-  return { useCurrencyConverter: () => ({ secondFiat: ref(mocks.fiat), shownCurrency: ref(mocks.shown) }) };
+  return { useCurrencyConverter: () => ({
+    secondFiat: ref(mocks.fiat), shownCurrency: ref(mocks.shown), adaUsdPrice: ref(mocks.adaUsd), loadExchangeRate: vi.fn(),
+  }) };
 });
 vi.mock('@/modules/market/composables/useNativeCurrency', async () => {
   const { ref } = await import('vue');
@@ -68,8 +72,6 @@ vi.mock('./ProgrammableSendDialog.vue', () => ({
 
 import TokenDetailPanel from './TokenDetailPanel.vue';
 import { walletStore } from '@/stores/walletStore';
-import { priceStore } from '@/stores/priceStore';
-import { provideMarketAdaPrice } from '@/shared/utils/adaDisplay';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useSheetVisibility } from '@/shared/composables/useSheetVisibility';
 import { resetTokenRouteAvailability } from '@/modules/market/composables/useTokenRouteAvailability';
@@ -80,7 +82,7 @@ const unavailable = { state: 'unavailable', status: 404 } as const;
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
-  Object.assign(mocks, { shown: 'usd', fiat: { code: 'eur', symbol: '€', rate: 1 } });
+  Object.assign(mocks, { shown: 'usd', fiat: { code: 'eur', symbol: '€', rate: 1 }, adaUsd: 1 });
   mocks.candles.mockReset().mockResolvedValue([]);
   mocks.fourHour.mockReset().mockResolvedValue([]);
   Object.values(mocks.terminal).forEach(fn => fn.mockReset().mockResolvedValue(unavailable));
@@ -517,18 +519,29 @@ describe('TokenDetailPanel currency', () => {
     expect(active(ada)).toBe('USD');
   });
 
-  it('converts to ADA with the market price while the live ticker is missing', async () => {
-    Object.assign(mocks, { shown: 'ada' });
-    const ticker = priceStore.adaUsd;
-    priceStore.adaUsd = null as unknown as typeof ticker;
-    provideMarketAdaPrice(() => 0.5);
-    try {
-      const wrapper = render(token('01', { mcap: 9_800_000 }));
-      await flushPromises();
-      expect(wrapper.text()).toContain('19.60M');
-    } finally {
-      priceStore.adaUsd = ticker;
-      provideMarketAdaPrice(() => 0);
-    }
+  it('converts to ADA with the converter\'s price while the live ticker is missing', async () => {
+    Object.assign(mocks, { shown: 'ada', adaUsd: 0.5 });
+    const wrapper = render(token('01', { mcap: 9_800_000 }));
+    await flushPromises();
+    expect(wrapper.text()).toContain('19.60M');
+  });
+
+  it('shows no ADA figures while no ADA price is known, instead of zeros', async () => {
+    Object.assign(mocks, { shown: 'ada', adaUsd: 0 });
+    const wrapper = render(token('01', { mcap: 9_800_000, volume24h: 1000 }));
+    await flushPromises();
+
+    const stats = wrapper.get('.token-info-grid').text();
+    expect(stats).toContain('market.marketCapmarket.na');
+    expect(stats).toContain('market.volume24hmarket.na');
+  });
+
+  it('offers no second fiat while its rate is unknown', async () => {
+    Object.assign(mocks, { fiat: null });
+    const wrapper = render();
+    await flushPromises();
+
+    expect(pills(wrapper)).toEqual(['ADA', 'USD']);
+    expect(wrapper.get('.text-h5').text()).toBe('$1.00');
   });
 });

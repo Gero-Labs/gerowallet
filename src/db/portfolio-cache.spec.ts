@@ -35,4 +35,16 @@ describe('PortfolioCacheService.loadForTimeframe: 202 PENDING', () => {
     expect(result).toEqual({ adaData: [[2_000, 5]], usdData: [[2_000, 2]], eurData: [[2_000, 1.8]] });
     expect(result.pendingRetryAfterSeconds).toBeUndefined();
   });
+
+  it('leaves a snapshot without a EUR total out of EUR until the rate is known', async () => {
+    getWalletHistory.mockResolvedValue({
+      state: 'ready',
+      data: [{ timestamp: 1, totalValueAda: 4, totalValueUsd: 1, totalValueEur: 0.8 }, { timestamp: 2, totalValueAda: 5, totalValueUsd: 2 }],
+    });
+    const service = new PortfolioCacheService();
+
+    expect((await service.loadForTimeframe('addr1qxwallet', '7d')).eurData).toEqual([[1_000, 0.8]]);
+    service.usdToEurRate = 0.9;
+    expect((await service.loadForTimeframe('addr1qxwallet', '7d')).eurData).toEqual([[1_000, 0.8], [2_000, 1.8]]);
+  });
 });

@@ -19,15 +19,16 @@ function getResolutionForTimeframe(timeframe: string): string {
 }
 
 /**
- * Transform WalletSnapshot array to PortfolioDataPoint array for a specific currency
+ * Transform WalletSnapshot array to PortfolioDataPoint array for a specific currency. A snapshot
+ * without a EUR total takes the USD one at today's rate, and is left out of EUR while that is unknown (0).
  */
 function snapshotsToDataPoints(
   snapshots: WalletSnapshot[],
   currency: 'ADA' | 'USD' | 'EUR',
-  usdToEurRate: number = 1
+  usdToEurRate: number
 ): PortfolioDataPoint[] {
   return snapshots
-    .filter(s => s.timestamp > 0)
+    .filter(s => s.timestamp > 0 && (currency !== 'EUR' || s.totalValueEur != null || usdToEurRate > 0))
     .map(s => {
       const timestamp = s.timestamp * 1000; // API returns seconds, we store milliseconds
       let value: number;
@@ -64,7 +65,8 @@ interface PortfolioResult {
 }
 
 export class PortfolioCacheService {
-  public usdToEurRate: number = 1;
+  /** Units of EUR per 1 USD; 0 while unknown. */
+  public usdToEurRate: number = 0;
 
   /**
    * Fetch portfolio data from Market API for a given timeframe and adaOnly mode

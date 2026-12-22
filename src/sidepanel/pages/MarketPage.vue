@@ -149,7 +149,7 @@
         </div>
         <div class="detail-row" v-if="selectedToken.liquidity">
           <span class="text-caption grey--text">{{ $t('miniGero.liquidity') }}</span>
-          <span class="text-body-2 white--text">{{ formatCompact(selectedToken.liquidity) }}</span>
+          <span class="text-body-2 white--text">{{ formatAdaCompact(selectedToken.liquidity) }}</span>
         </div>
         <div class="detail-row" v-if="selectedToken.holders">
           <span class="text-caption grey--text">{{ $t('miniGero.holders') }}</span>
@@ -362,6 +362,11 @@ function formatCompact(usd: number): string {
   if (!usd) return '--';
   const symbol = getCurrencySymbol();
   return symbol + formatBalance(convertFiat(usd), amountDecimals(symbol));
+}
+
+/** Liquidity is the one market figure the backend sends in ADA; volume, market cap and TVL are USD. */
+function formatAdaCompact(ada: number): string {
+  return '₳' + formatBalance(ada);
 }
 
 function getTokenImg(token: { ticker?: string; name?: string; img?: string }): string {

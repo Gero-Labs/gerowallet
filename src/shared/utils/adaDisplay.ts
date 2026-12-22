@@ -17,8 +17,8 @@ export function provideMarketAdaPrice(read: () => number): void {
 }
 
 /**
- * ADA/USD, 0 while unknown. The market list's price first, as in useHoldingsValuation: token
- * values are priced with it, so dividing by the same quote gives an ADA holding back exactly.
+ * The live ADA/USD, 0 while unknown. The price the holdings are valued with comes first
+ * (valuationAdaPrice), so dividing by the same quote gives an ADA holding back exactly.
  */
 export function adaPriceUsd(): number {
   return marketPrice.value() || priceStore.adaUsd?.lastPrice || 0;

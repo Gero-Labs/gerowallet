@@ -73,6 +73,41 @@ describe('useCurrencyConverter', () => {
     expect(converter.getCurrencySymbol() + converter.convertFiat(10)).toBe('C$14');
   });
 
+  it('asks again after a reset, also with a known rate, which stays in use meanwhile', async () => {
+    const { converter, walletStore } = await setup('eur');
+    h.fetchFiatRates.mockResolvedValue({ ...RATES, cad: 1.6 });
+    walletStore.config = { currency: 'cad' };
+    converter.resetRateLoaded();
+
+    expect(converter.convertFiat(10)).toBeCloseTo(14, 8);
+    await flushPromises();
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(2);
+    expect(converter.convertFiat(10)).toBeCloseTo(16, 8);
+  });
+
+  it('asks again after four hours, and keeps the rates it has when that fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { converter } = await setup('cad');
+    vi.setSystemTime(Date.now() + 3.9 * 3600_000);
+    converter.convertFiat(10);
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(1);
+
+    h.fetchFiatRates.mockRejectedValue(new Error('offline'));
+    vi.setSystemTime(Date.now() + 0.2 * 3600_000);
+    converter.convertFiat(10);
+    await flushPromises();
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(2);
+    expect(converter.getCurrencySymbol() + converter.convertFiat(10)).toBe('C$14');
+  });
+
+  it('sends one request for callers that ask at the same time', async () => {
+    const { converter } = await setup('cad', { load: false });
+    await Promise.all([converter.loadExchangeRate(), converter.loadExchangeRate()]);
+
+    expect(h.fetchFiatRates).toHaveBeenCalledTimes(1);
+    expect(converter.convertFiat(10)).toBeCloseTo(14, 8);
+  });
+
   it('stays in dollars when the answer has no rate for the chosen currency', async () => {
     h.fetchFiatRates.mockResolvedValue({ eur: 0.9, jpy: 0 });
     const { converter } = await setup('jpy');
@@ -87,6 +122,17 @@ describe('useCurrencyConverter', () => {
 
     priceStore.adaUsd = { lastPrice: 0.5 } as never;
     expect(converter.convertFiat(10)).toBeCloseTo(20, 8);
+  });
+
+  it('gives one ADA price: the live one, else the daily table, 0 while neither is known', async () => {
+    const { converter, priceStore } = await setup('usd', { load: false });
+    expect(converter.adaUsdPrice.value).toBe(0);
+
+    await converter.loadExchangeRate();
+    expect(converter.adaUsdPrice.value).toBeCloseTo(0.125, 8);
+
+    priceStore.adaUsd = { lastPrice: 0.5 } as never;
+    expect(converter.adaUsdPrice.value).toBeCloseTo(0.5, 8);
   });
 
   it('keeps the digits of a very small price', async () => {
@@ -109,5 +155,14 @@ describe('useCurrencyConverter', () => {
       walletStore.config = { currency };
       expect(converter.secondFiat.value).toEqual({ code: 'eur', symbol: '€', rate: 0.9 });
     }
+  });
+
+  it.each(['usd', 'ada', 'eur', 'jpy'])('offers no second fiat in %s while no rate is known', async (currency) => {
+    h.fetchFiatRates.mockRejectedValue(new Error('offline'));
+    const { converter } = await setup(currency);
+
+    expect(converter.secondFiat.value).toBeNull();
+    expect(converter.usdToEurRate.value).toBe(0);
+    expect(converter.convertFiat(10, true)).toBe(0);
   });
 });
