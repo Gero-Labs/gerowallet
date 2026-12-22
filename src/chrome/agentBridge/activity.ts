@@ -4,8 +4,7 @@
  */
 import { AGENT_ACTIVITY_MAX_AGE_MS, AGENT_ACTIVITY_MAX_ENTRIES } from './config';
 import type { AgentKv } from './pairings';
-
-export const ACTIVITY_PREFIX = 'agentActivity:';
+import { ACTIVITY_PREFIX, PAIRING_PREFIX } from './walletRecords';
 
 export interface ActivityEntry {
   at: number;
@@ -31,11 +30,13 @@ export function createActivityLog(kv: AgentKv, now: () => number) {
 
   return {
     record(pairingId: string, method: string, outcome: string): Promise<void> {
-      const next = chain.then(async () => {
+      const next = chain.then(() => kv.transaction(async () => {
+        // A request can finish after deletion. Keep its log deleted too.
+        if (!await kv.get(PAIRING_PREFIX + pairingId)) return;
         const entries = await read(pairingId);
         entries.push({ at: now(), method: method.slice(0, 64), outcome: outcome.slice(0, 32) });
         await kv.set(`${ACTIVITY_PREFIX}${pairingId}`, entries.slice(-AGENT_ACTIVITY_MAX_ENTRIES));
-      });
+      }));
       chain = next.catch(() => undefined);
       return next;
     },

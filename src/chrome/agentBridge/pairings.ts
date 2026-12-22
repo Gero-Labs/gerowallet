@@ -3,13 +3,13 @@
  *
  * Kept in the extension-origin private store (`agentPairing:<id>`), never in
  * `chrome.storage.local`, which every content script can read and rewrite. A record holds the
- * derived MAC key, never the secret the person copied. Only the worker reads or writes them; pages
- * get `PairingView`s, which carry no key.
+ * derived MAC key, never the secret the person copied. The worker manages pairings and sends
+ * only key-free views to pages. Wallet deletion also removes these rows directly.
  */
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { AGENT_PORT_MAX, AGENT_PORT_MIN, deriveMacKey, isAgentPort, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
-
-export const PAIRING_PREFIX = 'agentPairing:';
+import { isWalletBinding } from './walletBinding';
+import { PAIRING_PREFIX, pairingKeysForWallet } from './walletRecords';
 
 /**
  * What a pairing may do. Each is a separate tick on the pairing screen. `unlock` lets the assistant
@@ -55,7 +55,23 @@ export interface PairingRecord {
   lastUsedAt: number | null;
   /** Wallet ids this pairing may read. */
   walletIds: number[];
+  /**
+   * The identity of the wallet it was made for (`walletBindingOf`). The id alone does not name a
+   * wallet: a deleted wallet's id comes back for the next PassKey wallet. Never sent to a page.
+   */
+  walletKey: string;
   scopes: AgentScopes;
+}
+
+/** The wallet a gate is asked about: its id and its identity digest. */
+export interface WalletRef {
+  id: number;
+  key: string;
+}
+
+/** Whether this pairing was made for this wallet: its id AND its identity, never the id alone. */
+export function namesWallet(pairing: Pick<PairingRecord, 'walletIds' | 'walletKey'>, wallet: WalletRef): boolean {
+  return pairing.walletIds.includes(wallet.id) && isWalletBinding(pairing.walletKey) && pairing.walletKey === wallet.key;
 }
 
 /** A pairing as a page sees it. */
@@ -70,6 +86,7 @@ export interface PairingView {
 }
 
 export interface AgentKv {
+  transaction<T>(work: () => Promise<T>): Promise<T>;
   get<T>(key: string): Promise<T | undefined>;
   set(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
@@ -94,6 +111,9 @@ function isRecord(value: unknown): value is PairingRecord {
     && (r.usedAt === null || typeof r.usedAt === 'number')
     && (r.lastUsedAt === null || r.lastUsedAt === undefined || typeof r.lastUsedAt === 'number')
     && Array.isArray(r.walletIds) && r.walletIds.every(id => Number.isSafeInteger(id))
+    // A row written before pairings carried the wallet's identity names no wallet: it is dropped
+    // like any malformed row, and the person pairs again.
+    && isWalletBinding(r.walletKey)
     && !!r.scopes && typeof r.scopes === 'object'
     && AGENT_SCOPE_KEYS.every((key) => {
       const value = (r.scopes as Record<string, unknown>)[key];
@@ -120,13 +140,12 @@ export function needsTouch(record: PairingRecord, now: number): boolean {
 export function createPairingStore(kv: AgentKv, deps: { now: () => number; random: (length: number) => Uint8Array }) {
   const keyOf = (id: string) => `${PAIRING_PREFIX}${id}`;
 
-  // Every write of a pairing row goes through this one queue. A row is read and written back in
-  // separate private-store calls, so two writers (a usage time, a scope change, a removal) would
-  // otherwise interleave, and the later write would put back what the other took away: a removed
-  // pairing, or a permission the person had just switched off.
+  // Keep worker writes in request order. The transaction also covers deletion by another
+  // extension page, so a scope or usage update cannot write a removed pairing back.
   let queue: Promise<unknown> = Promise.resolve();
   function exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = queue.then(work, work);
+    const write = () => kv.transaction(work);
+    const run = queue.then(write, write);
     queue = run.catch(() => undefined);
     return run;
   }
@@ -187,9 +206,9 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      * Makes a pairing for the logged wallet. The code is returned once, to be shown once; only the
      * key derived from it is kept.
      */
-    create(walletId: number | null): Promise<CreatePairingResult> {
+    create(wallet: WalletRef | null): Promise<CreatePairingResult> {
       return exclusive<CreatePairingResult>(async () => {
-        if (walletId === null || !Number.isSafeInteger(walletId)) return { ok: false, code: 'NO_WALLET' };
+        if (!wallet || !Number.isSafeInteger(wallet.id) || !isWalletBinding(wallet.key)) return { ok: false, code: 'NO_WALLET' };
         const { live: existing, stale } = await scan();
         for (const key of stale) await dropIfStale(key);
         if (existing.length >= AGENT_MAX_PAIRINGS) return { ok: false, code: 'TOO_MANY' };
@@ -208,7 +227,8 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
           createdAt: deps.now(),
           usedAt: null,
           lastUsedAt: null,
-          walletIds: [walletId],
+          walletIds: [wallet.id],
+          walletKey: wallet.key,
           scopes: { ...DEFAULT_SCOPES },
         };
         await kv.set(keyOf(id), record);
@@ -233,6 +253,26 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
     },
 
     /**
+     * Removes every row that names this wallet id, and answers their ids: live, expired or
+     * malformed alike, so nothing of a deleted wallet waits for a later scan. With `keepKey` (the
+     * identity of the wallet that holds the id now) the pairings of that wallet stay: what goes is
+     * the pairings of a wallet that had the id before it.
+     *
+     * Asked on every status poll, so it looks first without the write queue and enters it only
+     * when a row is to go; the queued step reads again and decides for itself.
+     */
+    async removeForWallet(walletId: number, keepKey?: string): Promise<string[]> {
+      const toGo = async () => pairingKeysForWallet(await kv.entries(PAIRING_PREFIX), walletId, keepKey);
+      if ((await toGo()).length === 0) return [];
+      return exclusive(async () => {
+        const keys = await toGo();
+        for (const key of keys) await kv.remove(key);
+        // A row is stored under its own id: the key names the pairing even when the row is broken.
+        return keys.map(key => key.slice(PAIRING_PREFIX.length));
+      });
+    },
+
+    /**
      * Changes what a pairing may read. Only known scope names with boolean values are taken.
      *
      * `mayWiden` is asked when the change would turn on something that is off, and refuses by
@@ -241,7 +281,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      * the same permission away would see it still on, count as giving nothing, and then turn it
      * back on unasked.
      */
-    async setScopes(id: string, patch: unknown, mayWiden: (pairing: PairingView) => Promise<void>): Promise<PairingView | null> {
+    async setScopes(id: string, patch: unknown, mayWiden: (pairing: PairingView & { walletKey: string }) => Promise<void>): Promise<PairingView | null> {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
       const changes = Object.entries(patch);
       for (const [key, value] of changes) {
@@ -250,7 +290,7 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return exclusive(async () => {
         const record = await read(id);
         if (!record) return null;
-        if (changes.some(([key, value]) => value === true && !record.scopes[key as AgentScope])) await mayWiden(viewOf(record));
+        if (changes.some(([key, value]) => value === true && !record.scopes[key as AgentScope])) await mayWiden({ ...viewOf(record), walletKey: record.walletKey });
         const scopes = { ...record.scopes };
         for (const [key, value] of changes) scopes[key as AgentScope] = value as boolean;
         const next = { ...record, scopes };

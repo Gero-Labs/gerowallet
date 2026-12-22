@@ -21,7 +21,7 @@ import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessS
 import { readFeatureFlagMirror, writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
-import { getPrivate, getPrivateEntries, removePrivate } from '@/utils/privateStore';
+import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 
 const fixture = vi.hoisted(() => ({
   link: {} as { bridge: AgentBridge; pairings: PairingStore; ready?: () => boolean },
@@ -99,7 +99,7 @@ beforeEach(async () => {
   fixture.lock.mockClear();
   startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
   Object.assign(walletStore, {
-    loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, name: 'Test' },
+    loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, name: 'Test', publicKey: 'aa'.repeat(64) },
     isLocked: false, isSyncing: false, account: null, tokens: {}, transactions: [], utxos: [],
     unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   });
@@ -226,14 +226,91 @@ it('does not count a contradicted output as held ADA', async () => {
   expect(held).toBe(5_000_000n);
 });
 
-it('does not issue a mainnet pairing for a Preprod-only release', async () => {
+// A PassKey wallet takes the highest id plus one (`getNextWalletId`), so the id of a deleted
+// wallet comes back. A pairing is for the wallet it was made with, not for whoever holds its id.
+it('gives a wallet that took a deleted wallet\'s id nothing of the old pairing', async () => {
+  const { call } = await pair();
+  expect(await call('get_balance')).toMatchObject({ ok: true });
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, publicKey: 'bb'.repeat(64), name: 'Created later' };
+  expect(await call('get_balance')).toEqual({ ok: false, code: 'WALLET_NOT_ALLOWED' });
+  expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: 'WALLET_NOT_ALLOWED' } } });
+  // Agentic Wallet on the new wallet lists nothing of the old one, and the old pairing is gone.
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { pairings: [] } });
+  expect(await getPrivateEntries('agentPairing:')).toEqual([]);
+});
+
+it('removes every connector record of a wallet that is being deleted', async () => {
+  const { call } = await pair();
+  expect(await call('get_balance')).toMatchObject({ ok: true });
+  expect(await settings('AGENT_RESEARCH', { walletId: 7, action: 'limit', limit: '5000000' })).toMatchObject({ success: true });
+  await setPrivate('agentAccess:purchase:7', { txId: 'ab'.repeat(32), merchant: 'merchant.example', amount: '1', fee: '1', at: 1, state: 'settled' });
+  expect(await settings('AGENT_WALLET_REMOVED', { walletId: 7 })).toMatchObject({ success: true });
+  for (const prefix of ['agentPairing:', 'agentActivity:', 'agentAccess:purchase']) {
+    expect(await getPrivateEntries(prefix)).toEqual([]);
+  }
+  await expect(call('get_balance')).rejects.toThrow('UNKNOWN_PAIRING');
+});
+
+it('revokes a pairing even if the deletion message is lost and the same account returns with the same id', async () => {
+  const { deleteWallet, getDb, getNextWalletId } = await import('@/db/gero-db');
+  const db = await getDb();
+  const wallet = { ...walletStore.loggedWallet, id: await getNextWalletId() };
+  await db.table('wallets').add(wallet);
+  walletStore.loggedWallet = wallet;
+  const { call, id } = await pair();
+  expect(await call('get_balance')).toMatchObject({ ok: true });
+  expect(await getPrivate('agentActivity:' + id)).toBeDefined();
+  await setPrivate('agentAccess:lock', { walletId: wallet.id });
+
+  // Only the database sees the deletion. A PassKey restore picks the same id and account key.
+  walletStore.loggedWallet = null;
+  await deleteWallet(wallet.id);
+  expect(await getNextWalletId()).toBe(wallet.id);
+  await db.table('wallets').add(wallet);
+  walletStore.loggedWallet = wallet;
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { pairings: [] } });
+  await expect(call('get_balance')).rejects.toThrow('UNKNOWN_PAIRING');
+  expect(await getPrivate('agentActivity:' + id)).toBeUndefined();
+  expect(await getPrivate('agentAccess:lock')).toBeUndefined();
+  walletStore.loggedWallet = null;
+  await deleteWallet(wallet.id);
+});
+
+it('does not issue a pairing on a network the build does not serve', async () => {
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
+  expect(await settings('AGENT_PAIR_START')).toMatchObject({ success: false, error: 'NETWORK_NOT_ALLOWED' });
+});
+
+it('pairs a Mainnet wallet and answers its reads', async () => {
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
-  expect(await settings('AGENT_PAIR_START')).toMatchObject({ success: false });
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { canPair: true, networks: [Network.MAINNET, Network.PREPROD] } });
+  const { call } = await pair();
+  expect(await call('wallet_status')).toMatchObject({ result: { wallet: { allowed: true, network: Network.MAINNET } } });
+  expect(await call('get_balance')).toMatchObject({ ok: true });
+});
+
+// Checkout builds a payment, and exists on Preprod only: on Mainnet the assistant is told so, and
+// the owner's own request fetches no service and builds nothing.
+it('keeps the x402 checkout off a Mainnet wallet, for the assistant and for the owner', async () => {
+  // Paired as a Mainnet wallet from the start: a wallet does not change network.
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
+  const { id, call } = await pair();
+  await settings('AGENT_SET_SCOPES', { id, scopes: { x402: true } });
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  expect(await call('get_x402_status')).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
+  for (const action of ['inspect', 'checkout', 'cancel']) {
+    expect(await settings('AGENT_RESEARCH', { walletId: 7, action, url: 'https://merchant.example/' }))
+      .toEqual({ success: false, error: 'NETWORK_NOT_ALLOWED' });
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  // The other reads of the same pairing go on.
+  expect(await call('get_balance')).toMatchObject({ ok: true });
 });
 
 it('rejects lock requests for a saved pairing on an unsupported network', async () => {
   const { call } = await pair();
-  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
   const response = await call('lock_wallet');
   expect(fixture.lock).not.toHaveBeenCalled();
   expect(response).toMatchObject({ ok: false });

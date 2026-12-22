@@ -139,6 +139,12 @@ describe('Delete wallet on account #0', () => {
     await confirmRemoval('settings.deleteWallet');
 
     expect(env.removeWallet.mock.calls).toEqual([[1], [2]]);
+    // The AI assistant connector forgets each wallet before its record goes (its id can come back).
+    const told = env.send.mock.calls
+      .map(([request], index) => ({ request, order: env.send.mock.invocationCallOrder[index] }))
+      .filter(({ request }) => request.method === 'AGENT_WALLET_REMOVED');
+    expect(told.map(({ request }) => request.data.walletId)).toEqual([1, 2]);
+    told.forEach(({ order }, index) => expect(order).toBeLessThan(env.removeWallet.mock.invocationCallOrder[index]));
     expect(sent()).not.toContain(MessageTypes.LOGIN);
     expect(sent()).toContain(MessageTypes.LOGOUT);
   });

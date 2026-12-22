@@ -1,19 +1,35 @@
 import type { Cardano } from '@cardano-sdk/core';
-import { Network, WalletType } from '@/models/types';
+import { WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
-import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import { getPrivate, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import {
-  inspectResource, paymentProof, preparePayment, redeem,
+  inspectResource, paymentProof, preparePayment, purchaseLimit, redeem,
   type Challenge, type Checkout, type Receipt,
 } from '@/services/agent/x402';
+import { AGENT_X402_NETWORK } from './config';
 import { comparison, compareMarket, marketAssets } from './market';
+import { purchaseKey, purchaseLimitKey, removeCheckoutRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
 import type { AgentResponseBody } from './protocol';
 
 type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft'] };
 type Guard = (walletId: number) => Promise<void>;
-const key = (id: number) => 'agentAccess:purchase:' + id;
+const key = purchaseKey;
+const limitKey = purchaseLimitKey;
+
+// The owner may delete the wallet while a merchant, guard or confirmation is outstanding.
+// Only update the original reservation. Compare and write together across extension contexts.
+function replacePending(id: number, expected: Receipt, next: Receipt | null): Promise<void> {
+  return withPrivateTransaction(async () => {
+    const stored = await getPrivate<Receipt>(key(id));
+    if (stored?.state !== 'pending' || stored.txId !== expected.txId || stored.at !== expected.at || stored.reviewed) {
+      throw new AgentSettingsError('EXPIRED');
+    }
+    if (next) await setPrivate(key(id), next);
+    else await removePrivate(key(id));
+  });
+}
 
 export function createResearch(guard: Guard) {
   let current: Review | null = null;
@@ -29,6 +45,24 @@ export function createResearch(guard: Guard) {
     return receipt;
   }
 
+  /**
+   * The most one purchase may cost, as this wallet's owner set it. Null: they set none, and no
+   * amount is built in. Only an ABSENT entry means none. A stored value that is no limit, a null
+   * included, is a record gone wrong: read as "none" it would silently take the owner's
+   * protection away, so nothing is paid on its word until they set the limit again.
+   */
+  async function limitOf(id: number): Promise<bigint | null> {
+    const stored = await getPrivate<unknown>(limitKey(id));
+    if (stored === undefined) return null;
+    try {
+      const limit = purchaseLimit(stored);
+      if (limit !== null) return limit;
+    } catch {
+      // Refused below.
+    }
+    throw new AgentSettingsError('LIMIT_UNREADABLE');
+  }
+
   function active(id: number): Review | null {
     if (current && current.challenge.expiresAt <= Date.now()) current = null;
     return current?.walletId === id ? current : null;
@@ -36,9 +70,11 @@ export function createResearch(guard: Guard) {
 
   async function checkout(id: number): Promise<Checkout> {
     const receipt = await lastReceipt(id);
+    const limit = await limitOf(id);
     const review = active(id);
     const offer = review?.challenge;
     return {
+      limit: limit?.toString() ?? null,
       offer: offer ? { url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
       draft: review?.draft ?? null, receipt,
     };
@@ -59,7 +95,9 @@ export function createResearch(guard: Guard) {
       return { ok: true, result: { network: 'cardano:mainnet', assets: matches.slice(0, 12), truncated: matches.length > 12 } };
     }
     if (method !== 'get_x402_status' || (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length))) return bad;
-    const { offer, receipt } = await checkout(id);
+    // The status needs no limit, and never reads it: an assistant is told nothing about it.
+    const receipt = await lastReceipt(id);
+    const offer = active(id)?.challenge ?? null;
     return { ok: true, result: {
       network: 'cardano:preprod', asset: 'lovelace',
       offer: offer && { merchant: new URL(offer.url).hostname, amount: offer.amount, expiresAt: offer.expiresAt },
@@ -67,13 +105,13 @@ export function createResearch(guard: Guard) {
     } };
   }
 
-  function prepare(challenge: Challenge) {
+  function prepare(challenge: Challenge, limit: bigint | null) {
     const wallet = walletStore.loggedWallet;
-    if (wallet?.network !== Network.PREPROD || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
+    if (wallet?.network !== AGENT_X402_NETWORK || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
       || wallet.prfEncryptedPrivateKey || walletStore.isSyncing || !networkStore.epochParams) return null;
     const keys = walletStore.keys;
     const addresses = new Set<string>([...(keys?.payment ?? []), ...(keys?.change ?? [])].map(k => k.address));
-    return preparePayment(challenge, walletStore.utxos as Cardano.Utxo[], addresses, networkStore.epochParams, Date.now());
+    return preparePayment(challenge, walletStore.utxos as Cardano.Utxo[], addresses, networkStore.epochParams, Date.now(), limit);
   }
 
   // Only reachable through the extension-page registry. No MCP caller can choose
@@ -89,12 +127,33 @@ export function createResearch(guard: Guard) {
       if (!request) throw new AgentSettingsError('BAD_REQUEST');
       return compareMarket(request);
     }
+    // Everything below is checkout, which exists on one network. On any other no service is
+    // asked, no offer is kept and nothing is built, whatever the page sent.
+    if (walletStore.loggedWallet?.network !== AGENT_X402_NETWORK) throw new AgentSettingsError('NETWORK_NOT_ALLOWED');
     if (action === 'checkout') return checkout(walletId);
     if (busy) throw new AgentSettingsError('BUSY');
     busy = true;
     try {
       if (action === 'cancel') {
         current = null;
+        return checkout(walletId);
+      }
+      if (action === 'limit') {
+        let limit: bigint | null;
+        try {
+          limit = purchaseLimit(data['limit']);
+        } catch {
+          throw new AgentSettingsError('BAD_REQUEST');
+        }
+        if (limit === null) await removePrivate(limitKey(walletId));
+        else await setPrivate(limitKey(walletId), limit.toString());
+        // An offer under review is judged again by the new limit: one it no longer allows loses
+        // its approval, one it now allows can be approved without asking the service again.
+        const review = active(walletId);
+        if (review) {
+          const draft = prepare(review.challenge, limit);
+          current = { ...review, draft: draft && { ...draft, reviewId: crypto.randomUUID() } };
+        }
         return checkout(walletId);
       }
       const prior = await lastReceipt(walletId);
@@ -104,55 +163,67 @@ export function createResearch(guard: Guard) {
         if (action !== 'acknowledge' || prior.txId !== data['txId'] || Date.now() < prior.at + 240000) {
           throw new AgentSettingsError('PENDING');
         }
-        await setPrivate(key(walletId), { ...prior, reviewed: true });
+        await replacePending(walletId, prior, { ...prior, reviewed: true });
         return checkout(walletId);
       }
       if (action === 'inspect') {
+        // Before any service is asked: an unreadable limit pays nothing.
+        await limitOf(walletId);
         current = null;
         const challenge = await inspectResource(data['url']);
+        const limit = await limitOf(walletId);
         await guard(walletId);
         if (started !== generation) throw new AgentSettingsError('EXPIRED');
-        const draft = prepare(challenge);
+        const draft = prepare(challenge, limit);
         current = { walletId, challenge, draft: draft && { ...draft, reviewId: crypto.randomUUID() } };
         return checkout(walletId);
       }
       if (action !== 'redeem' || typeof data['witnesses'] !== 'string') throw new AgentSettingsError('BAD_REQUEST');
+      // Read again here: the limit may have been lowered since the review was shown.
+      const limit = await limitOf(walletId);
       const review = active(walletId);
       if (!review?.draft || data['reviewId'] !== review.draft.reviewId || data['txId'] !== review.draft.txId
-        || prepare(review.challenge)?.txId !== data['txId']) throw new AgentSettingsError('EXPIRED');
+        || prepare(review.challenge, limit)?.txId !== data['txId']) throw new AgentSettingsError('EXPIRED');
       const { challenge, draft } = review;
       const proof = paymentProof(challenge, draft, data['witnesses']);
       if (prior?.txId === draft.txId) throw new AgentSettingsError('PENDING');
-      const receipt: Receipt = {
+      const pending: Receipt = {
         state: 'pending', merchant: new URL(challenge.url).hostname, amount: challenge.amount, fee: draft.fee,
         txId: draft.txId, at: Date.now(),
       };
       // Reserve before exposing any signed bytes. A worker restart or ambiguous
       // response must never automatically spend again.
-      await setPrivate(key(walletId), receipt);
+      await setPrivate(key(walletId), pending);
       try {
         await guard(walletId);
         if (active(walletId) !== review || challenge.expiresAt <= Date.now() + 5000) throw new AgentSettingsError('EXPIRED');
       } catch (error) {
         // No proof has left the wallet yet.
-        if (prior) await setPrivate(key(walletId), prior);
-        else await removePrivate(key(walletId));
+        await replacePending(walletId, pending, prior);
         throw error;
       }
       current = null;
       let content: string | undefined;
+      let receipt = pending;
       try {
         content = await redeem(challenge.url, proof, draft.txId);
-        receipt.state = 'settled';
-        await setPrivate(key(walletId), receipt);
-      } catch {
+        receipt = { ...pending, state: 'settled' };
+        await replacePending(walletId, pending, receipt);
+      } catch (error) {
+        if (error instanceof AgentSettingsError) throw error;
         // Even a failed HTTP response can follow a successful broadcast.
       }
       await guard(walletId);
-      return { offer: null, draft: null, receipt, content };
+      return { limit: limit?.toString() ?? null, offer: null, draft: null, receipt, content };
     } finally {
       busy = false;
     }
   }
-  return { read, owner, clear() { generation++; current = null; } };
+  /** A wallet is being deleted: its payment records go with it (its id comes back for a later wallet). */
+  async function forget(id: number): Promise<void> {
+    if (current?.walletId === id) current = null;
+    await removeCheckoutRecords(id);
+  }
+
+  return { read, owner, forget, clear() { generation++; current = null; } };
 }

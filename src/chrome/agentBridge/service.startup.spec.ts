@@ -91,7 +91,7 @@ beforeEach(async () => {
     alarms: { onAlarm: { addListener: vi.fn() } },
   });
   Object.assign(walletStore, {
-    loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, name: 'Test' },
+    loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, name: 'Test', publicKey: 'aa'.repeat(64) },
     isLocked: false, isSyncing: false, account: null, tokens: {}, transactions: [], utxos: [],
     unconfirmedFunds: { count: 0, lovelace: '0', units: [] },
   });
