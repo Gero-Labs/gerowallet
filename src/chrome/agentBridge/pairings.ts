@@ -254,19 +254,31 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
     },
 
     /**
-     * Removes every pairing made for this wallet id, and answers their ids. With `keepKey` (the
+     * Removes every row that names this wallet id, and answers their ids: live, expired or
+     * malformed alike, so nothing of a deleted wallet waits for a later scan. With `keepKey` (the
      * identity of the wallet that holds the id now) the pairings of that wallet stay: what goes is
      * the pairings of a wallet that had the id before it.
+     *
+     * Asked on every status poll, so it looks first without the write queue and enters it only
+     * when a row is to go; the queued step reads again and decides for itself.
      */
-    removeForWallet(walletId: number, keepKey?: string): Promise<string[]> {
-      return exclusive(async () => {
-        const removed: string[] = [];
-        for (const record of (await scan()).live) {
-          if (!record.walletIds.includes(walletId) || (keepKey !== undefined && record.walletKey === keepKey)) continue;
-          await kv.remove(keyOf(record.id));
-          removed.push(record.id);
+    async removeForWallet(walletId: number, keepKey?: string): Promise<string[]> {
+      const toGo = async (): Promise<string[]> => {
+        const keys: string[] = [];
+        for (const [key, value] of await kv.entries(PAIRING_PREFIX)) {
+          const row = value as Partial<Record<keyof PairingRecord, unknown>> | null;
+          if (!row || typeof row !== 'object' || !Array.isArray(row.walletIds) || !row.walletIds.includes(walletId)) continue;
+          if (keepKey !== undefined && row.walletKey === keepKey) continue;
+          keys.push(key);
         }
-        return removed;
+        return keys;
+      };
+      if ((await toGo()).length === 0) return [];
+      return exclusive(async () => {
+        const keys = await toGo();
+        for (const key of keys) await kv.remove(key);
+        // A row is stored under its own id: the key names the pairing even when the row is broken.
+        return keys.map(key => key.slice(PAIRING_PREFIX.length));
       });
     },
 

@@ -9,13 +9,14 @@ import {
 } from '@/services/agent/x402';
 import { AGENT_X402_NETWORK } from './config';
 import { comparison, compareMarket, marketAssets } from './market';
+import { purchaseKey, purchaseLimitKey, removeAgentWalletRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
 import type { AgentResponseBody } from './protocol';
 
 type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft'] };
 type Guard = (walletId: number) => Promise<void>;
-const key = (id: number) => 'agentAccess:purchase:' + id;
-const limitKey = (id: number) => 'agentAccess:purchaseLimit:' + id;
+const key = purchaseKey;
+const limitKey = purchaseLimitKey;
 
 export function createResearch(guard: Guard) {
   let current: Review | null = null;
@@ -207,8 +208,7 @@ export function createResearch(guard: Guard) {
   /** A wallet is being deleted: its payment records go with it (its id comes back for a later wallet). */
   async function forget(id: number): Promise<void> {
     if (current?.walletId === id) current = null;
-    await removePrivate(key(id));
-    await removePrivate(limitKey(id));
+    await removeAgentWalletRecords(id);
   }
 
   return { read, owner, forget, clear() { generation++; current = null; } };

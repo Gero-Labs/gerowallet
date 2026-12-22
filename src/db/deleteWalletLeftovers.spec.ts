@@ -54,6 +54,25 @@ describe('deleteWallet leftovers', () => {
     expect([...left.keys()]).toEqual(['networkStore.assets']);
   });
 
+  // The connector is told of a deletion by a message (AGENT_WALLET_REMOVED), which can be lost.
+  // A wallet id comes back for the next PassKey wallet, so what is kept under the id must go with
+  // the record whether or not that message arrived.
+  it("removes the wallet's AI assistant payment receipt and purchase limit, and nobody else's", async () => {
+    const id = await createNewWallet('Doomed', 'icon', Theme.GERO, MNEMONIC, PASSWORD, Blockchain.CARDANO, Network.PREPROD);
+    const other = id + 1000;
+    for (const wallet of [id, other]) {
+      await setPrivate(`agentAccess:purchase:${wallet}`, { txId: 'ab'.repeat(32), merchant: 'merchant.example', state: 'settled' });
+      await setPrivate(`agentAccess:purchaseLimit:${wallet}`, '5000000');
+    }
+
+    await deleteWallet(id);
+
+    expect(await getPrivate(`agentAccess:purchase:${id}`)).toBeUndefined();
+    expect(await getPrivate(`agentAccess:purchaseLimit:${id}`)).toBeUndefined();
+    expect(await getPrivate(`agentAccess:purchase:${other}`)).toBeDefined();
+    expect(await getPrivate(`agentAccess:purchaseLimit:${other}`)).toBe('5000000');
+  });
+
   it("removes the wallet's silent payment scan key and found outputs, and nobody else's", async () => {
     const id = await createNewWallet('Doomed BTC', 'icon', Theme.GERO, MNEMONIC, PASSWORD, Blockchain.BITCOIN, Network.TESTNET);
     const other = id + 1000;

@@ -55,6 +55,37 @@ describe('the wallet a pairing is for', () => {
   });
 });
 
+describe('forgetting a wallet', () => {
+  it("removes every row that names a deleted wallet's id, expired or malformed too", async () => {
+    const { pairings, kv } = setup();
+    const live = await paired(pairings);
+    const lapsed = await paired(pairings);
+    // Never used, and made long ago: expired, but still a row with this wallet's id in it.
+    (kv.data.get('agentPairing:' + lapsed) as { createdAt: number }).createdAt = -AGENT_PAIRING_UNUSED_TTL_MS;
+    // A row that lost its fields still names the wallet.
+    kv.data.set('agentPairing:deadbeef', { id: 'deadbeef', walletIds: [7] });
+    kv.data.set('agentPairing:cafecafe', { id: 'cafecafe', walletIds: [8] });
+    expect((await pairings.removeForWallet(7)).sort()).toEqual([live, lapsed, 'deadbeef'].sort());
+    expect([...kv.data.keys()]).toEqual(['agentPairing:cafecafe']);
+  });
+
+  // AGENT_STATUS asks this every few seconds while Agentic Wallet is open: with nothing to forget
+  // it must not wait behind, or hold up, a write of a pairing row.
+  it('does not enter the write queue when there is nothing to forget', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    let release = (): void => undefined;
+    const held = pairings.setScopes(id, { history: true }, () => new Promise<void>((resolve) => { release = resolve; }));
+    const answered = await Promise.race([
+      pairings.removeForWallet(7, WALLET.key),
+      new Promise(resolve => setTimeout(() => resolve('waited for the queue'), 50)),
+    ]);
+    release();
+    await held;
+    expect(answered).toEqual([]);
+  });
+});
+
 describe('pairing store writes', () => {
   it('requires separate opt-ins for both new and existing pairings', async () => {
     const { pairings, kv } = setup();
