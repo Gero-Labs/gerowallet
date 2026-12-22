@@ -136,13 +136,8 @@
      in light so that content keeps the ink text ramp. */
   --g-scrim-cover: #000;
 
-  /* Glass materials (liquid-glass.css classes and _glass.scss mixins read these).
-     src/shared/styles/glassTokens.spec.ts pins the dark values.
-     Liquid glass (2026-12-10): on the black canvas a blurred dark pane had nothing to
-     show, so every surface now carries its own light. A sheen brightest at the top, a
-     rim (--g-glass-edge), a specular top edge with a faint catch light at the bottom
-     (--g-glass-*-light), and on page cards and sheets a soft depth shadow. The fills
-     lift just off black, so a card reads as a pane in front of the page. */
+  /* Glass for the app frame, floating surfaces and controls. Cards use
+     --g-surface and --g-raised from the base palette. */
   --g-glass-chrome-fill: rgba(255, 255, 255, 0.012);
   --g-glass-chrome-solid: rgba(0, 0, 0, 0.96);
   --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%);
@@ -155,17 +150,7 @@
   --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%);
   --g-glass-liquid-fill: rgba(12, 15, 21, 0.42);
   --g-glass-highlight: rgba(255, 255, 255, 0.24);
-  --g-glass-fill-tier: rgba(255, 255, 255, 0.025);
-  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.05);
-  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.075);
-  /* Panel (page cards) and tier (cards inside a glass surface): sheen, rim, light, depth. */
-  --g-glass-panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.02) 30%, rgba(255, 255, 255, 0) 60%, rgba(255, 255, 255, 0.025) 100%);
-  --g-glass-edge: rgba(255, 255, 255, 0.10);
-  --g-glass-panel-light: inset 1px 1px 0 rgba(255, 255, 255, 0.16), inset -1px -1px 0 rgba(255, 255, 255, 0.04), inset 0 16px 28px -24px rgba(255, 255, 255, 0.22);
-  --g-glass-depth: 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
-  --g-glass-tier-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 55%);
-  --g-glass-tier-edge: rgba(255, 255, 255, 0.08);
-  --g-glass-tier-light: inset 1px 1px 0 rgba(255, 255, 255, 0.10), inset -1px -1px 0 rgba(255, 255, 255, 0.025);
+  --g-glass-popover-light: inset 1px 1px 0 rgba(255, 255, 255, 0.10), inset -1px -1px 0 rgba(255, 255, 255, 0.025);
   /* Sheets and dialogs: a brighter rim than a card; the app frame: a lit inner edge. */
   --g-glass-overlay-edge: rgba(255, 255, 255, 0.14);
   --g-glass-chrome-light: inset -1px 0 0 rgba(255, 255, 255, 0.04);
@@ -239,8 +224,6 @@
   --g-veil-93: #000000EE;
   /* A band set into a menu (search footer) */
   --g-recess: rgba(0, 0, 0, 0.15);
-  /* The legacy see-through card (liquid-glass-card) */
-  --g-glass-card-fill: rgba(255, 255, 255, 0.18);
   /* Legacy solid fields and wells */
   --g-field: #0F0F0F;
   --g-field-line: #272930;
@@ -498,11 +481,7 @@
   --g-scrim-cover: #F6F8FA;
   --g-ribbon-text: var(--g-on-error);
 
-  /* Frost: white see-through panes over the inverted chain artwork, a bright
-     white top edge and a soft ink shade at the bottom. Dialogs and menus carry
-     more white than cards so dense forms and numbers stay legible. Liquid glass
-     (2026-12-10): a white page shows no shadow of a white pane's colour, so light
-     depth is a soft ink shadow and a faint ink rim, the top edge pure white. */
+  /* Floating surfaces over the light canvas. */
   --g-glass-chrome-fill: rgba(255, 255, 255, 0.35);
   --g-glass-chrome-solid: rgba(255, 255, 255, 0.96);
   --g-glass-overlay-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0.1) 45%, rgba(255, 255, 255, 0.3) 100%);
@@ -515,16 +494,7 @@
   --g-glass-liquid-sheen: linear-gradient(135deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0.15) 45%, rgba(255, 255, 255, 0.4) 100%);
   --g-glass-liquid-fill: rgba(255, 255, 255, 0.55);
   --g-glass-highlight: rgba(255, 255, 255, 0.9);
-  --g-glass-fill-tier: rgba(255, 255, 255, 0.4);
-  --g-glass-fill-tier-hover: rgba(255, 255, 255, 0.6);
-  --g-glass-fill-tier-active: rgba(255, 255, 255, 0.75);
-  --g-glass-panel-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.2) 40%, rgba(255, 255, 255, 0) 65%, rgba(15, 26, 36, 0.02) 100%);
-  --g-glass-edge: rgba(15, 26, 36, 0.09);
-  --g-glass-panel-light: inset 1px 1px 0 rgba(255, 255, 255, 1), inset -1px -1px 0 rgba(15, 26, 36, 0.04);
-  --g-glass-depth: 0 2px 6px rgba(15, 26, 36, 0.06), 0 16px 40px rgba(15, 26, 36, 0.10);
-  --g-glass-tier-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 60%);
-  --g-glass-tier-edge: rgba(15, 26, 36, 0.07);
-  --g-glass-tier-light: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 0 rgba(15, 26, 36, 0.03);
+  --g-glass-popover-light: inset 1px 1px 0 rgba(255, 255, 255, 0.95), inset -1px -1px 0 rgba(15, 26, 36, 0.03);
   --g-glass-overlay-edge: rgba(255, 255, 255, 0.85);
   --g-glass-chrome-light: inset -1px 0 0 rgba(255, 255, 255, 0.9);
   --g-seg-track: rgba(15, 26, 36, 0.06);
@@ -576,7 +546,6 @@
   --g-veil-90: rgba(255, 255, 255, 0.90);
   --g-veil-93: rgba(255, 255, 255, 0.93);
   --g-recess: rgba(15, 26, 36, 0.04);
-  --g-glass-card-fill: rgba(255, 255, 255, 0.6);
   --g-field: #F6F8FA;
   --g-field-line: rgba(15, 26, 36, 0.12);
   --g-control: #EEF1F4;

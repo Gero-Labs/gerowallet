@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The glass materials and base styles read theme tokens. Each token's DARK value
-// is pinned. Change one here only with a dark-theme design decision behind it:
-// the liquid glass surfaces (2026-12-10) lifted the panel, tier and chrome fills
-// off black and brightened the sheet's top edge, so a card reads as lit glass.
+// Pin the dark palette and check the matching light theme. Page cards
+// share the same solid palette as table containers and nested tiles.
 const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8');
 const tokens = read('tokens.css');
 const glassCss = read('liquid-glass.css');
@@ -33,14 +31,12 @@ const DARK_LITERALS: Record<string, string> = {
   '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
   '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
   '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
-  '--g-glass-fill': 'rgba(20, 23, 30, 0.44)',
+  '--g-surface': '#0C0E12',
+  '--g-raised': '#12151B',
   '--g-glass-liquid-sheen':
     'linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%)',
   '--g-glass-liquid-fill': 'rgba(12, 15, 21, 0.42)',
   '--g-glass-highlight': 'rgba(255, 255, 255, 0.24)',
-  '--g-glass-fill-tier': 'rgba(255, 255, 255, 0.025)',
-  '--g-glass-fill-tier-hover': 'rgba(255, 255, 255, 0.05)',
-  '--g-glass-fill-tier-active': 'rgba(255, 255, 255, 0.075)',
   '--g-shimmer': 'rgba(255, 255, 255, 0.06)',
   '--g-scrollbar-hover': 'rgba(255, 255, 255, 0.22)',
   '--g-chip-neutral': 'rgb(85, 85, 85)',
@@ -69,7 +65,7 @@ const COVER_SITES = [
 const COLOR_LITERAL = /(?:rgba?|hsla?)\(\s*\d|#[0-9a-f]{3,8}\b/i;
 
 describe('glass and base-style theme tokens', () => {
-  it.each(Object.entries(DARK_LITERALS))('%s keeps its pre-theme dark value', (name, literal) => {
+  it.each(Object.entries(DARK_LITERALS))('%s keeps its dark value', (name, literal) => {
     expect(valueIn(darkBlock, name)).toBe(literal);
   });
 
@@ -123,10 +119,10 @@ describe('glass and base-style theme tokens', () => {
   it('class and mixin of each material read the same tokens', () => {
     // [mixin, tokens, has a class form] — the tier states exist as mixins only.
     const pairs: Array<[string, string[], boolean]> = [
-      ['g-glass-panel', ['--g-glass-fill'], true],
-      ['g-glass-tier', ['--g-glass-fill-tier'], true],
-      ['g-glass-tier-hover', ['--g-glass-fill-tier-hover'], false],
-      ['g-glass-tier-active', ['--g-glass-fill-tier-active'], false],
+      ['g-glass-panel', ['--g-surface'], true],
+      ['g-glass-tier', ['--g-raised'], true],
+      ['g-glass-tier-hover', ['--g-overlay'], false],
+      ['g-glass-tier-active', ['--g-accent', '--g-raised'], false],
       ['g-glass-overlay', ['--g-glass-overlay-sheen', '--g-glass-overlay-fill', '--g-glass-solid'], true],
       ['g-glass-chrome', ['--g-glass-chrome-fill', '--g-glass-chrome-solid'], true],
     ];
@@ -145,7 +141,7 @@ describe('glass and base-style theme tokens', () => {
 // Concentric corners: a rounded shape nested in another takes the container's radius minus the
 // gap between their edges (never below --g-r-nested-min). Containers publish it as --g-r-in;
 // nested cards and fields read it, and it is a card's radius outside any container.
-describe('concentric corners', () => {
+describe('card surfaces and concentric corners', () => {
   const rule = (text: string, selector: string): string => {
     const at = text.indexOf(`${selector} {`);
     expect(at, selector).toBeGreaterThan(-1);
@@ -156,6 +152,24 @@ describe('concentric corners', () => {
     expect(at, name).toBeGreaterThan(-1);
     return glassScss.slice(at, glassScss.indexOf('\n}', at));
   };
+
+  it.each([
+    ['.glass-panel', 'g-glass-panel', '--g-surface'],
+    ['.glass-tier', 'g-glass-tier', '--g-raised'],
+  ])('keeps %s and its Vuetify and SCSS variants flat', (selector, name, token) => {
+    for (const variant of [selector, '.v-card' + selector]) {
+      const start = glassCss.indexOf(variant);
+      expect(start).toBeGreaterThan(-1);
+      const body = glassCss.slice(start, glassCss.indexOf('}', start));
+      expect(body).toContain(`background: var(${token})`);
+      expect(body).toContain('box-shadow: none');
+      expect(body).not.toMatch(/backdrop-filter|gradient\(/);
+    }
+    expect(mixin(name)).toContain(`background: var(${token})`);
+    expect(mixin(name)).toContain('@include g-card-edge($important)');
+    expect(mixin('g-card-edge')).toContain('box-shadow: none');
+    expect(mixin(name) + mixin('g-card-edge')).not.toMatch(/backdrop-filter|gradient\(/);
+  });
 
   it('has a floor and a card-sized default', () => {
     expect(valueIn(darkBlock, '--g-r-nested-min')).toBe('var(--g-r-chip)');

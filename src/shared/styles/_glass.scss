@@ -35,58 +35,43 @@
   --g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));
 }
 
-// Material 4: panel — the default in-page card: sheen, rim, specular top edge, depth.
+// Page cards, tables and nested tiles use solid fills in both themes.
+@mixin g-card-edge($important) {
+  $i: if($important, '!important', '');
+  border: 1px solid var(--g-hairline-1) #{$i};
+  box-shadow: none #{$i};
+  @media (prefers-contrast: more) {
+    border-color: var(--g-hairline-3) #{$i};
+  }
+}
+
+// Material 4. The legacy mixin name matches .glass-panel.
 @mixin g-glass-panel($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill) #{$i};
-  backdrop-filter: blur(20px) saturate(1.8) #{$i};
-  -webkit-backdrop-filter: blur(20px) saturate(1.8) #{$i};
-  border: 1px solid var(--g-glass-edge) #{$i};
+  background: var(--g-surface) #{$i};
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth) #{$i};
   @include g-nest(var(--g-r-card), var(--g-s-4));
-  @include g-glass-fallbacks(var(--g-surface), $important);
+  @include g-card-edge($important);
 }
 
-// Material 6: tier — a card nested inside another glass surface: lit like the
-// panel, no depth shadow (tiers repeat in lists).
+// Material 6. Nested cards follow the parent radius.
 @mixin g-glass-tier($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier) #{$i};
-  backdrop-filter: blur(14px) saturate(1.25) #{$i};
-  -webkit-backdrop-filter: blur(14px) saturate(1.25) #{$i};
-  border: 1px solid var(--g-glass-tier-edge) #{$i};
+  background: var(--g-raised) #{$i};
   border-radius: var(--g-r-in);
-  box-shadow: var(--g-glass-tier-light) #{$i};
-  @include g-glass-fallbacks(var(--g-raised), $important);
+  @include g-card-edge($important);
 }
 
-// Interactive tier states. Hover lifts the edge (never a solid repaint);
-// active/selected deepens the tint so the state survives on any backdrop.
 @mixin g-glass-tier-hover($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier-hover) #{$i};
+  background: var(--g-overlay) #{$i};
   border-color: var(--g-hairline-3) #{$i};
-  @include g-glass-state-fallback($important);
 }
 
 @mixin g-glass-tier-active($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier-active) #{$i};
+  background: color-mix(in srgb, var(--g-accent) 10%, var(--g-raised)) #{$i};
   border-color: color-mix(in srgb, var(--g-accent) 45%, transparent) #{$i};
-  @include g-glass-state-fallback($important);
-}
-
-// A :hover / selected rule outranks the base rule's fallback (extra
-// specificity), so the states repeat the opaque override themselves.
-@mixin g-glass-state-fallback($important: false) {
-  $i: if($important, '!important', '');
-  @media (prefers-reduced-transparency: reduce) {
-    background: var(--g-raised) #{$i};
-  }
-  @media (prefers-contrast: more) {
-    background: var(--g-raised) #{$i};
-  }
 }
 
 // Material 2: overlay — sheets and dialog cards that float above the page

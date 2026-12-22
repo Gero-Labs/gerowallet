@@ -1,43 +1,10 @@
-/* ============================================================
-   Glass canon (design-system, 2026-09-22): glass is the BASELINE.
-   Every surface — page cards, nested cards, rows, tiles, dialog
-   internals — is a see-through material by default. A solid surface
-   is the exception and needs a UX justification (readability or
-   accessibility) in a comment where it is declared. The sanctioned
-   exceptions are:
-     - menus / tooltips / dropdowns (Material 3): float over dense
-       numeric tables and must stay legible;
-     - chips, avatars, progress tracks and code/JSON blocks;
-     - fields and sliders use a highlight without a separate blur;
-     - table ROWS: the enclosing card carries the material; 50 blurred
-       rows inside a blurred card is a real GPU cost;
-     - the prefers-reduced-transparency / prefers-contrast fallbacks
-       below, which go opaque for everyone at once.
+/* Page cards and table containers are solid. Keep the existing panel
+   and tier class names for callers, including the liquid-glass aliases.
+   Glass belongs on controls, the app frame and floating UI. Mirror the
+   shared rules in _glass.scss when an SFC uses a mixin instead of a class.
 
-   Eight materials in three groups:
-     floating (chrome, overlay, popover) — "this floats above content";
-     surface (panel, tier, liquid) — the in-page cards themselves;
-     controls (lens, pill) — a moving lens or a resting glass button.
-   Nested cards go on `glass-tier`, never on a solid token: a card
-   inside a glass panel is a lighter pane over it, not an opaque slab.
-   SFC styles that can't put a class on the element reach the same
-   recipes through the mixins in _glass.scss (auto-injected) so the
-   material — and its accessibility fallbacks — never gets forked.
-
-   The legacy class names (liquid-glass, -subtle, -compact) are kept
-   as aliases of the PANEL material. They used to alias the popover
-   material, which at 97% opacity rendered every "liquid-glass" card
-   solid; the ~70 template usages now read as the glass they claim.
-   Menus that relied on the old alias moved to `glass-popover`.
-
-   SPECIFICITY NOTE: src/options/App.vue declares an unscoped
-   `.v-card { background-color: ... !important }` (0,1,0). SFC styles are
-   injected AFTER these imported stylesheets, so a bare `.glass-panel`
-   (also 0,1,0) would LOSE the tie on source order and every glass
-   v-card would render solid. The `.v-card.<class>` selectors below
-   (0,2,0) exist purely to outrank it. When that global rule is deleted,
-   the `.v-card.` variants can go too.
-   ============================================================ */
+   Vuetify and App.vue set .v-card backgrounds, borders and radii. The
+   .v-card variants below take precedence over those defaults. */
 
 /* Readability pass (design-system, 2026-07-14): the floating materials had
    their opacity + blur raised so small/mono content stays legible over busy
@@ -109,47 +76,31 @@
   -webkit-backdrop-filter: blur(26px) saturate(1.25) !important;
   border: 1px solid var(--g-hairline-2) !important;
   border-radius: var(--g-r-card) !important;
-  box-shadow: var(--g-glass-tier-light), var(--g-shadow-menu) !important;
+  box-shadow: var(--g-glass-popover-light), var(--g-shadow-menu) !important;
 }
 
-/* Material 4: panel — THE default in-page card (hero panels, table/widget
-   cards, page sections). Visibly see-through, and lit: a sheen brightest at the
-   top, a rim, a specular top edge and a soft depth shadow, so the card reads as
-   glass even over the plain canvas, where the blur has nothing to show. Base rule stays unflagged for
-   plain-div consumers; the flagged .v-card variant exists because of the
-   specificity note above (App.vue's global .v-card background would repaint
-   them solid, and Vuetify's .v-sheet.v-card radius/border would win the tie).
-   Mirror of `g-glass-panel` in _glass.scss — change both together. */
+/* Material 4. Flat cards, table containers and page sections. */
 .glass-panel,
 .liquid-glass,
 .liquid-glass-subtle,
 .liquid-glass-compact {
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill);
-  backdrop-filter: blur(20px) saturate(1.8);
-  -webkit-backdrop-filter: blur(20px) saturate(1.8);
-  border: 1px solid var(--g-glass-edge);
+  background: var(--g-surface);
+  border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth);
+  box-shadow: none;
 }
 
 .v-card.glass-panel,
 .v-card.liquid-glass,
 .v-card.liquid-glass-subtle,
 .v-card.liquid-glass-compact {
-  background: var(--g-glass-panel-sheen), var(--g-glass-fill) !important;
-  border: 1px solid var(--g-glass-edge) !important;
+  background: var(--g-surface) !important;
+  border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
-  box-shadow: var(--g-glass-panel-light), var(--g-glass-depth);
+  box-shadow: none;
 }
 
-/* Material 5: liquid (cards sitting directly on imagery: the welcome
-   wallet rows over the chain backdrop, mini-Gero's Midnight cards over the
-   star field). Apple's Liquid Glass translated to the web: a visibly
-   see-through pane — a light dark tint so text stays legible over a bright
-   backdrop, a diagonal sheen that reads as refraction, and a bright top
-   edge where light catches the material. Depth comes from the blur + that
-   edge, never a glow. The .v-card variant exists for the same reason as
-   Material 4's (see the specificity note above). */
+/* Material 5. Floating notifications. */
 .glass-liquid {
   background:
     var(--g-glass-liquid-sheen),
@@ -202,30 +153,19 @@
   box-shadow: var(--g-pill-glass-light);
 }
 
-/* Material 6: tier — a card nested inside another glass surface (pool cards
-   in the staking panel, governance action rows, blog cards, choice cards and
-   summary boxes inside dialogs). A lighter pane over the parent: cooler tint
-   than the panel, shorter blur so it reads as a second sheet rather than a
-   second wall. Lit like the panel (sheen, rim, specular top edge) but with no
-   depth shadow: tiers repeat in lists, and a shadow per row is paint for little.
-   Interactive tiers lift the hairline to the accent on hover
-   (see `g-glass-tier-hover`); the selected state deepens the tint
-   (`g-glass-tier-active`) instead of painting a solid token.
-   Mirror of `g-glass-tier` in _glass.scss — change both together. */
+/* Material 6. Nested cards and tiles inherit their container's inner radius. */
 .glass-tier {
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier);
-  backdrop-filter: blur(14px) saturate(1.25);
-  -webkit-backdrop-filter: blur(14px) saturate(1.25);
-  border: 1px solid var(--g-glass-tier-edge);
+  background: var(--g-raised);
+  border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-in);
-  box-shadow: var(--g-glass-tier-light);
+  box-shadow: none;
 }
 
 .v-card.glass-tier {
-  background: var(--g-glass-tier-sheen), var(--g-glass-fill-tier) !important;
-  border: 1px solid var(--g-glass-tier-edge) !important;
+  background: var(--g-raised) !important;
+  border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-in) !important;
-  box-shadow: var(--g-glass-tier-light);
+  box-shadow: none;
 }
 
 /* ---- Concentric corners ----
@@ -269,43 +209,41 @@
   .glass-overlay, .liquid-glass-dialog,
   .v-card.liquid-glass-dialog { background: var(--g-glass-solid) !important; }
   .glass-popover, .v-card.glass-popover { background: var(--g-glass-solid) !important; }
-  /* Unflagged: the base surface rules are unflagged too, so source order wins. */
-  .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact { background: var(--g-surface); }
-  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact { background: var(--g-surface) !important; }
   .glass-liquid { background: var(--g-raised); }
   .v-card.glass-liquid { background: var(--g-raised) !important; }
-  .glass-tier { background: var(--g-raised); }
-  .v-card.glass-tier { background: var(--g-raised) !important; }
 }
 
 /* User preference: no transparency */
 @media (prefers-reduced-transparency: reduce) {
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
-  .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier,
+  .glass-popover, .glass-liquid,
   .glass-pill,
   .v-navigation-drawer.liquid-glass-nav-drawer,
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,
-  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact,
-  .v-card.glass-liquid, .v-card.glass-tier {
+  .v-card.glass-liquid {
     background: var(--g-overlay) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
 }
 
-/* Increased-contrast preference: solid surfaces, strongest hairline */
+/* Increase the border contrast on solid cards, including Vuetify variants. */
 @media (prefers-contrast: more) {
+  .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-tier,
+  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier {
+    border-color: var(--g-hairline-3) !important;
+  }
+
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
-  .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier,
+  .glass-popover, .glass-liquid,
   .glass-pill,
   .v-navigation-drawer.liquid-glass-nav-drawer,
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,
-  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact,
-  .v-card.glass-liquid, .v-card.glass-tier {
+  .v-card.glass-liquid {
     background: var(--g-overlay) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;

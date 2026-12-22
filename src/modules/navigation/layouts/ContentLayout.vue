@@ -1227,30 +1227,6 @@ div.v-toolbar__content {
   min-height: var(--g-s-5);
 }
 
-.liquid-glass-card,
-.v-card.liquid-glass-card {
-  left: 0;
-  margin-top: 10px;
-  background-color: var(--g-glass-card-fill) !important;
-  background-image: none !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid var(--g-hairline-2) !important;
-  border-radius: 12px !important;
-  transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
-  cursor: pointer !important;
-  overflow: hidden !important;
-}
-
-.liquid-glass-card:hover,
-.v-card.liquid-glass-card:hover {
-  background-color: var(--g-glass-card-fill) !important;
-  backdrop-filter: blur(15px) !important;
-  -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid var(--g-tint-20) !important;
-  transform: translateY(-2px) !important;
-  box-shadow: var(--g-shadow-lift) !important;
-}
 .notifications-card {
   @include g-glass-overlay(true);
   border: 1px solid var(--g-hairline-3) !important;
