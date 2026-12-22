@@ -116,6 +116,16 @@ describe('owner-only x402 checkout', () => {
     expect(stores.records.size).toBe(0);
   });
 
+  it('offers no checkout outside Preprod: no service is asked and nothing is built', async () => {
+    stores.wallet['loggedWallet'] = { id: walletId, type: WalletType.Normal, network: Network.MAINNET };
+    const service = createResearch(guard);
+    for (const action of ['inspect', 'checkout', 'cancel', 'redeem', 'acknowledge']) {
+      await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
+    }
+    expect(request).not.toHaveBeenCalled();
+    expect(stores.records.size).toBe(0);
+  });
+
   it('also uses ADA held at an owned change address', async () => {
     stores.wallet['keys'] = { payment: [], change: [{ address: own }] };
     await review();

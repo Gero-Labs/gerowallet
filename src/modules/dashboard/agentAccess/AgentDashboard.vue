@@ -55,7 +55,7 @@
     <template v-if="status && !filters">
       <GNote v-if="offText" icon="mdi-pause-circle-outline">{{ offText }}</GNote>
       <GNote v-else-if="!status.canPair" tone="info" icon="mdi-information-outline">
-        {{ t('settings.agentAccess.cannotPairHere', { networks: networkList }) }}
+        {{ t('settings.agentAccess.cannotPairHere', { networks: networkChoice }) }}
       </GNote>
       <GNote v-else-if="full" tone="info" icon="mdi-information-outline">
         {{ t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS }) }}
@@ -64,10 +64,10 @@
       <v-tabs v-if="toolsAvailable" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
         <v-tab value="overview">{{ t('market.overview') }}</v-tab>
         <v-tab value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
-        <v-tab value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
+        <v-tab v-if="checkoutOffered" value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
       </v-tabs>
       <AgentTrading v-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
-      <AgentCheckout v-else-if="toolsAvailable && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
+      <AgentCheckout v-else-if="checkoutOffered && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
       <AgentUsage
         v-if="section === 'overview' && !incomplete"
         v-model:period="period"
@@ -135,6 +135,7 @@
                 <AgentPermissions
                   :pairing="app"
                   :research="status.flag"
+                  :payments="onCheckoutNetwork"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"
@@ -259,7 +260,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import { AGENT_MAX_PAIRINGS, AGENT_X402_NETWORK } from '@/chrome/agentBridge/config';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
@@ -295,7 +296,7 @@ const {
   setup,
   offText,
   errorText,
-  networkList,
+  networkChoice,
   linkText,
   walletLine,
   formatDate,
@@ -313,7 +314,13 @@ const {
 const hidden = computed(() => !!walletStore.config?.hideBalances);
 const section = ref('overview');
 const toolsAvailable = computed(() => runs.value && !hidden.value && status.value?.canPair && status.value.walletId != null);
-watch(toolsAvailable, available => { if (!available) section.value = 'overview'; });
+// Checkout exists on one network (the worker refuses it elsewhere): a Mainnet wallet gets the
+// reads and the price comparison, not the Services tab or a new x402 permission.
+const onCheckoutNetwork = computed(() => walletStore.loggedWallet?.network === AGENT_X402_NETWORK);
+const checkoutOffered = computed(() => !!toolsAvailable.value && onCheckoutNetwork.value);
+watch([toolsAvailable, checkoutOffered], ([available, checkout]) => {
+  if (!available || (!checkout && section.value === 'x402')) section.value = 'overview';
+});
 const period = ref<Period>('7D');
 const selected = ref('');
 const expanded = ref('');

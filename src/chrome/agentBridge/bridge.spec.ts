@@ -153,7 +153,7 @@ describe('agent bridge', () => {
     expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: 'WALLET_NOT_ALLOWED' } } });
     wallet = walletOf({ chain: Blockchain.BITCOIN });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'CHAIN_NOT_SUPPORTED' });
-    wallet = walletOf({ network: Network.MAINNET });
+    wallet = walletOf({ network: Network.PREVIEW });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
     wallet = null;
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NO_WALLET' });
@@ -161,10 +161,18 @@ describe('agent bridge', () => {
     expect(await call('wallet_status')).toEqual({ ok: false, code: 'NOT_ENABLED' });
   });
 
+  it('serves a Mainnet wallet as it serves a Preprod one', async () => {
+    wallet = walletOf({ network: Network.MAINNET });
+    expect(await call('wallet_status')).toMatchObject({ ok: true, result: { wallet: { allowed: true, network: Network.MAINNET } } });
+    expect(await call('get_balance')).toMatchObject({ ok: true, result: { spendableLovelace: '12500000' } });
+    expect(await call('lock_wallet')).toEqual({ ok: true, result: { status: 'locked' } });
+    expect(lock).toHaveBeenCalledWith(7);
+  });
+
   it('holds the network list for status, lock and unlock too, not only for reads', async () => {
     await pairings.setScopes(pairingId, { unlock: true }, freely);
     for (const [overrides, code] of [
-      [{ network: Network.MAINNET }, 'NETWORK_NOT_ALLOWED'],
+      [{ network: Network.PREVIEW }, 'NETWORK_NOT_ALLOWED'],
       [{ chain: Blockchain.BITCOIN }, 'CHAIN_NOT_SUPPORTED'],
     ] as const) {
       wallet = walletOf(overrides);

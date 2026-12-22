@@ -6069,7 +6069,7 @@ export default {
   'settings.agentAccess.scope.x402': 'x402 offers and payment status',
   'agentWallet.services': 'x402 services',
   'agentWallet.compare': 'Compare quotes',
-  'agentWallet.indicative': 'Public Cardano mainnet prices from Nexus. Quotes exclude wallet discounts and cannot be traded on Preprod.',
+  'agentWallet.indicative': 'Public Cardano mainnet prices from Nexus. Quotes are for comparison only and exclude wallet discounts.',
   'agentWallet.sizesHint': 'Enter up to three different amounts. Expand a route to see its fees and minimum output.',
   'agentWallet.size': 'Amount {n}',
   'agentWallet.marketsDown': 'Nexus prices are unavailable. Try again later.',

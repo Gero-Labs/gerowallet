@@ -21,7 +21,7 @@
  * never hold off auto-lock (`autoLockTripwire.spec.ts`).
  */
 import { Blockchain } from '@/models/types';
-import { AGENT_BRIDGE_NETWORKS, AGENT_MAX_FRAME_CHARS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
+import { AGENT_BRIDGE_NETWORKS, AGENT_MAX_FRAME_CHARS, AGENT_X402_NETWORK, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
 import { needsTouch, type PairingStore } from './pairings';
 import {
@@ -241,6 +241,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     if (wallet.isLocked) return fail('LOCKED');
     const unserved = unservedReason(wallet);
     if (unserved) return fail(unserved);
+    // Checkout exists on one network only: on another there is no offer or payment to report.
+    if (scope === 'x402' && wallet.network !== AGENT_X402_NETWORK) return fail('NETWORK_NOT_ALLOWED');
     if (!pairing.scopes[scope]) return fail('SCOPE_DENIED');
     if (!allowRead(pairingId)) return fail('RATE_LIMITED');
     if (tool) return tool.run(wallet.snapshot(), args);

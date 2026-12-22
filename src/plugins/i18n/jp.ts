@@ -5895,7 +5895,7 @@ export default {
   "settings.agentAccess.scope.x402": "x402のオファーと支払い状況",
   "agentWallet.services": "x402サービス",
   "agentWallet.compare": "見積もりを比較",
-  "agentWallet.indicative": "NexusのCardanoメインネットの公開価格です。ウォレット割引は含まれません。Preprodではこの価格で取引できません。",
+  "agentWallet.indicative": "NexusのCardanoメインネットの公開価格です。比較用の参考価格で、ウォレット割引は含まれません。",
   "agentWallet.sizesHint": "異なる数量を3件まで入力してください。ルートを開くと手数料と最低受取額が表示されます。",
   "agentWallet.size": "数量{n}",
   "agentWallet.marketsDown": "Nexusの価格を取得できません。しばらくしてから再試行してください。",

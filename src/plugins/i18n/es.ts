@@ -6003,7 +6003,7 @@ export default {
   'settings.agentAccess.scope.x402': 'Ofertas y estado de pagos x402',
   'agentWallet.services': 'Servicios x402',
   'agentWallet.compare': 'Comparar cotizaciones',
-  'agentWallet.indicative': 'Precios públicos de la red principal de Cardano en Nexus. Las cotizaciones excluyen descuentos de la billetera y no se pueden ejecutar en Preprod.',
+  'agentWallet.indicative': 'Precios públicos de la red principal de Cardano en Nexus. Las cotizaciones son solo para comparar y excluyen descuentos de la billetera.',
   'agentWallet.sizesHint': 'Ingresa hasta tres montos distintos. Despliega una ruta para ver las comisiones y el mínimo que recibirías.',
   'agentWallet.size': 'Monto {n}',
   'agentWallet.marketsDown': 'Los precios de Nexus no están disponibles. Inténtalo más tarde.',

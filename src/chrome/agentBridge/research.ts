@@ -1,5 +1,5 @@
 import type { Cardano } from '@cardano-sdk/core';
-import { Network, WalletType } from '@/models/types';
+import { WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
@@ -7,6 +7,7 @@ import {
   inspectResource, paymentProof, preparePayment, redeem,
   type Challenge, type Checkout, type Receipt,
 } from '@/services/agent/x402';
+import { AGENT_X402_NETWORK } from './config';
 import { comparison, compareMarket, marketAssets } from './market';
 import { AgentSettingsError } from './settings';
 import type { AgentResponseBody } from './protocol';
@@ -69,7 +70,7 @@ export function createResearch(guard: Guard) {
 
   function prepare(challenge: Challenge) {
     const wallet = walletStore.loggedWallet;
-    if (wallet?.network !== Network.PREPROD || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
+    if (wallet?.network !== AGENT_X402_NETWORK || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
       || wallet.prfEncryptedPrivateKey || walletStore.isSyncing || !networkStore.epochParams) return null;
     const keys = walletStore.keys;
     const addresses = new Set<string>([...(keys?.payment ?? []), ...(keys?.change ?? [])].map(k => k.address));
@@ -89,6 +90,9 @@ export function createResearch(guard: Guard) {
       if (!request) throw new AgentSettingsError('BAD_REQUEST');
       return compareMarket(request);
     }
+    // Everything below is checkout, which exists on one network. On any other no service is
+    // asked, no offer is kept and nothing is built, whatever the page sent.
+    if (walletStore.loggedWallet?.network !== AGENT_X402_NETWORK) throw new AgentSettingsError('NETWORK_NOT_ALLOWED');
     if (action === 'checkout') return checkout(walletId);
     if (busy) throw new AgentSettingsError('BUSY');
     busy = true;
