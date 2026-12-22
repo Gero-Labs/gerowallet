@@ -47,7 +47,7 @@
       </section>
 
       <!-- Markets -->
-      <section class="fl-card">
+      <section class="fl-card table-frost">
         <div class="fl-card__head">
           <h3 class="t-body-lg">{{ $t('fluidLending.markets.title') }}</h3>
           <div class="fl-filter" role="group" :aria-label="$t('fluidLending.markets.filterLabel')">
@@ -107,7 +107,7 @@
       </section>
 
       <!-- Positions -->
-      <section class="fl-card">
+      <section class="fl-card table-frost">
         <h3 class="t-body-lg mb-3">{{ $t('fluidLending.positions.lendingTitle') }}</h3>
         <p v-if="!snapshot.lending.length" class="t-body-sm fl-muted">{{ $t('fluidLending.positions.noLending') }}</p>
         <div v-else class="fl-table-wrap">

@@ -169,7 +169,7 @@
             </article>
           </div>
         </section>
-        <section class="glass-panel recent" v-if="!incomplete">
+        <section class="glass-panel table-frost recent" v-if="!incomplete">
           <div class="heading">
             <h2 class="t-body-lg">{{ t('agentWallet.recent') }}</h2>
             <v-btn

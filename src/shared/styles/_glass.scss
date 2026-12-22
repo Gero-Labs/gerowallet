@@ -35,7 +35,7 @@
   --g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));
 }
 
-// Page cards, tables and nested tiles use solid fills in both themes.
+// Cards and tiles default to solid fills. Table containers add the shared .table-frost class.
 @mixin g-card-edge($important) {
   $i: if($important, '!important', '');
   border: 1px solid var(--g-hairline-1) #{$i};

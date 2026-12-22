@@ -1,5 +1,5 @@
 <template>
-  <section class="card-tx glass-panel" aria-labelledby="card-tx-title">
+  <section class="card-tx glass-panel table-frost" aria-labelledby="card-tx-title">
     <header class="card-tx__head">
       <h2 id="card-tx-title" class="t-heading">{{ t('card.recentTransactions') }}</h2>
       <div class="card-tx__tools">

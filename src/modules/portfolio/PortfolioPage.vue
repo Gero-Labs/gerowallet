@@ -44,7 +44,7 @@
       <!-- Holdings table: same glass-panel shell + chip bar pattern as Cardano. -->
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- Filter chip bar mirrors Cardano. Holdings is the only meaningful
                  view for Midnight today; Collectibles/Market/Watchlist are
                  surfaced as disabled-state chips so the layout stays uniform. -->
@@ -113,7 +113,7 @@
 
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- The chip bar of Cardano's card: Holdings and Collectibles, the two views
                  Solana has (`?view=collectibles` opens the second, as on Cardano). -->
             <div class="filter-toolbar d-flex align-center px-3 py-1" style="gap: 6px;">
@@ -280,7 +280,7 @@
       <!-- Filter Chip Bar + Table -->
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- Filter chips + search + filter menu — single row -->
             <div ref="chipToolbarRef" class="filter-toolbar d-flex align-center px-3" style="gap: 6px; padding-top: 6px; padding-bottom: 6px;">
               <!-- Category chips (scrollable, collapse to icons at small widths) -->
@@ -1595,7 +1595,7 @@ function closeDustRegistration() {
 }
 
 .holdings-table-card :deep(.v-data-table__th) {
-  /* Let the table and header share the card's solid fill. */
+  /* Let the table and header share the container's frost. */
   background: transparent;
   color: var(--g-text-3) !important;
   text-transform: uppercase;

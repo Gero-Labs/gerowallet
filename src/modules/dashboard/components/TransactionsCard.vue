@@ -1,5 +1,5 @@
 <template>
-  <v-card class="tx-list glass-panel fill-height d-flex flex-column" variant="outlined" :loading="loadingTxs">
+  <v-card class="tx-list glass-panel table-frost fill-height d-flex flex-column" variant="outlined" :loading="loadingTxs">
     <div class="tx-list__head">
       <div class="tx-list__title-row">
         <router-link v-if="!isFullList" to="/transactions" class="tx-list__title t-heading">

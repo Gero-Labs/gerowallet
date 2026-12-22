@@ -1,7 +1,7 @@
 <template>
   <!-- Midnight: NIGHT + DUST rows from midnightStore (mirrors the dashboard's
        Midnight holdings) — the Cardano rows below make no sense on this chain. -->
-  <div v-if="isMidnight" class="token-list glass-panel">
+  <div v-if="isMidnight" class="token-list glass-panel table-frost">
     <div class="token-item ada-row">
       <div class="token-left">
         <v-avatar size="36" class="token-avatar ada-avatar">
@@ -56,7 +56,7 @@
     </div>
   </div>
 
-  <div v-else class="token-list glass-panel">
+  <div v-else class="token-list glass-panel table-frost">
     <!-- ADA pinned at top (hidden on a truly empty wallet) -->
     <div v-if="!isEmpty" class="token-item ada-row" @click="handleSelect(adaToken)">
       <div class="token-left">
