@@ -38,7 +38,11 @@ export interface Cip119Reference {
 /** A CIP-119 `image` (schema.org ImageObject). `contentUrl` may be a data: URI. */
 export interface Cip119Image {
   contentUrl: string;
-  /** Optional integrity hash of the image bytes, as CIP-119 defines it. */
+  /**
+   * SHA-256 of the image file's bytes, lowercase hex. CIP-119 requires it when
+   * `contentUrl` is a link (so a reader can tell the hosted picture was not
+   * swapped) and has no use for it on a data: URI, which carries its own bytes.
+   */
   sha256?: string;
 }
 
@@ -95,7 +99,8 @@ export interface Cip119Verification {
 /** A validation failure, as a stable code the view maps to an i18n key. */
 export interface Cip119Issue {
   field: keyof Cip119Profile | 'anchorUrl';
-  code: 'required' | 'tooLong' | 'invalidAddress' | 'invalidUri' | 'tooMany';
+  /** `missingHash`: a linked image without the SHA-256 that CIP-119 requires for it. */
+  code: 'required' | 'tooLong' | 'invalidAddress' | 'invalidUri' | 'tooMany' | 'missingHash';
 }
 
 // ── Limits ──
@@ -111,6 +116,12 @@ export const MAX_PROSE_LENGTH = 1000;
 export const MAX_PAYMENT_ADDRESS_LENGTH = 256;
 export const MAX_ANCHOR_URL_LENGTH = 128;
 export const MAX_REFERENCES = 10;
+/**
+ * The largest picture file the form will hash. Ours, not the standard's: a
+ * profile picture is a few hundred kilobytes, and this stops a mis-picked file
+ * of any size from being read into memory.
+ */
+export const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
 
 /**
  * The CIP-119 `@context`. Frozen and emitted verbatim: it is part of the hashed
@@ -197,10 +208,48 @@ export function isAnchorUrl(value: string | null | undefined): boolean {
 }
 
 /** Same scheme rule as the anchor, but reference URIs may also be ipfs:. */
-function isReferenceUri(value: string | null | undefined): boolean {
+export function isReferenceUri(value: string | null | undefined): boolean {
   const uri = trimmed(value);
   if (!uri) return false;
   return /^(https?|ipfs):\/\/[^\s]+$/i.test(uri);
+}
+
+/**
+ * True when `value` can be published as the link to a profile picture: the same
+ * schemes as a reference. A data: URI is a different form of the field (the
+ * bytes themselves) and is not a link.
+ */
+export function isImageUrl(value: string | null | undefined): boolean {
+  return isReferenceUri(value);
+}
+
+/** True for a SHA-256 digest as hex: 64 characters, either case. */
+export function isSha256Hex(value: string | null | undefined): boolean {
+  return /^[0-9a-f]{64}$/i.test(trimmed(value));
+}
+
+/**
+ * SHA-256 of a picture file's bytes, lowercase hex: the `sha256` CIP-119 puts
+ * beside an image link. WebCrypto, so no dependency; it exists in extension
+ * pages and under vitest alike. Async because WebCrypto is.
+ */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * What is wrong with one reference row, if anything. One rule for the whole
+ * profile (`validateCip119Profile`) and for the form, which needs to say WHICH
+ * row is unfinished. A row with nothing typed in it is not a problem: it is
+ * dropped when the document is built.
+ */
+export function referenceIssue(reference: Pick<Cip119Reference, 'label' | 'uri'>): 'required' | 'invalidUri' | null {
+  const label = trimmed(reference.label);
+  const uri = trimmed(reference.uri);
+  if (!label && !uri) return null;
+  if (!label || !uri) return 'required';
+  return isReferenceUri(uri) ? null : 'invalidUri';
 }
 
 /**
@@ -319,9 +368,17 @@ export function validateCip119Profile(profile: Cip119Profile): Cip119Issue[] {
     issues.push({ field: 'paymentAddress', code: 'invalidAddress' });
   }
 
+  // The image is optional, but a half-given one is an error rather than
+  // something to drop: a fingerprint with no link was chosen on purpose, and a
+  // link with no fingerprint is not valid CIP-119 (the standard requires the
+  // SHA-256 beside a linked image, so readers can tell it was not swapped).
   const contentUrl = trimmed(profile.image?.contentUrl);
-  if (contentUrl && !/^(https?|ipfs|data):/i.test(contentUrl)) {
-    issues.push({ field: 'image', code: 'invalidUri' });
+  const imageHash = trimmed(profile.image?.sha256);
+  if (!contentUrl) {
+    if (imageHash) issues.push({ field: 'image', code: 'required' });
+  } else if (!/^data:/i.test(contentUrl)) {
+    if (!isImageUrl(contentUrl)) issues.push({ field: 'image', code: 'invalidUri' });
+    else if (!isSha256Hex(imageHash)) issues.push({ field: 'image', code: 'missingHash' });
   }
 
   const references = profile.references ?? [];
@@ -329,14 +386,8 @@ export function validateCip119Profile(profile: Cip119Profile): Cip119Issue[] {
   // A half-filled row (label without uri, or an unusable scheme) is an error
   // rather than something to silently drop — the user typed it on purpose.
   for (const reference of references) {
-    const label = trimmed(reference.label);
-    const uri = trimmed(reference.uri);
-    if (!label && !uri) continue;
-    if (!label || !uri) {
-      issues.push({ field: 'references', code: 'required' });
-    } else if (!isReferenceUri(uri)) {
-      issues.push({ field: 'references', code: 'invalidUri' });
-    }
+    const code = referenceIssue(reference);
+    if (code) issues.push({ field: 'references', code });
   }
 
   return issues;
