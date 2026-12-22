@@ -122,5 +122,17 @@ describe('Become a DRep for a vault', () => {
     const { wrapper } = await mountPage({ vault: context.vaultId, update: '1' });
     expect(wrapper.find('.become-drep__registered').exists()).toBe(false);
     expect(wrapper.find('.become-drep__steps').exists()).toBe(true);
+    // An update, so the steps say so: no deposit step, and no "Update profile" of the single-wallet kind.
+    // The step labels are built in the script, so they go through the real translator.
+    expect(wrapper.find('.become-drep__steps').text()).toContain('Host the new file');
+    expect(wrapper.find('.become-drep__steps').text()).not.toContain('Deposit and keys');
+    expect(wrapper.find('[data-test="become-drep-update-source"]').exists()).toBe(false);
+  });
+
+  it('offers no single-wallet update on a registered vault’s panel', async () => {
+    chain.record = { registered: true, deposit: '500000000', votes: [] };
+    const { wrapper } = await mountPage({ vault: context.vaultId });
+    expect(wrapper.find('.become-drep__registered').exists()).toBe(true);
+    expect(wrapper.find('[data-test="become-drep-update"]').exists()).toBe(false);
   });
 });

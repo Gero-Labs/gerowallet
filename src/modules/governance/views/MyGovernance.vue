@@ -396,6 +396,19 @@
           </p>
         </div>
 
+        <!-- This wallet's own DRep, once it is registered: what it is, where its own stake goes,
+             and the way to its profile and its retirement. It takes the place of the invitation
+             below, which used to stay up for a registered DRep whose stake follows someone else. -->
+        <OwnDRepCard
+          v-if="ownDRep.registeredHint.value === true"
+          :stake="ownStake"
+          :stake-follows="drepName"
+          :manageable="registrationAvailable"
+          @update="goToRegister(true)"
+          @manage="goToRegister()"
+          @delegate="delegateToOwnDRep"
+        />
+
         <!-- Become a DRep. Hidden when the wallet already is one. -->
         <!-- Registration rides the voting sub-flag, because it posts a deposit
              and a certificate on chain. Offering the card without it produced a
@@ -403,7 +416,7 @@
              dashboard: every OTHER way in (nav drawer, global search, the vote
              CTAs) already checked the flag, and only this one did not. -->
         <div
-          v-if="status.status !== 'selfDRep' && registrationAvailable"
+          v-if="status.status !== 'selfDRep' && registrationAvailable && invitesRegistration"
           class="my-governance__promo glass-panel"
         >
           <span class="my-governance__choice-icon">
@@ -459,7 +472,7 @@
  * DRep with no votes has no rationale rate, and printing 0% would accuse them
  * of withholding rationales nobody asked for.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
 import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
@@ -479,6 +492,8 @@ import type { DelegatedDRepRecord, DRepVoteRecord } from '@/shared/composables/u
 import { useWithdrawal } from '@/shared/composables/useWithdrawal';
 import DelegationAlertsPanel from '@/modules/governance/components/alerts/DelegationAlertsPanel.vue';
 import DRepAvatar from '@/modules/governance/components/dreps/DRepAvatar.vue';
+import OwnDRepCard from '@/modules/governance/components/OwnDRepCard.vue';
+import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { formatInt } from '@/shared/utils/format';
 import filters from '@/shared/utils/filters';
@@ -897,13 +912,50 @@ const registrationAvailable = computed(
   () => featureFlagsStore.isGovernanceEnabled() && featureFlagsStore.isGovernanceVotingEnabled(),
 );
 
-function goToRegister(): void {
+function goToRegister(update = false): void {
   // A guard redirect REJECTS the push promise (vue-router 3.4+), and
   // `router.onError` does not see it — that is the "Redirected when going from
   // ... via a navigation guard" left unhandled in the console. The flag can also
   // flip between render and click, so this stays defensive even now that the
   // affordances are gated.
-  void Promise.resolve(router.push({ name: 'governanceRegister' })).catch(() => undefined);
+  // `update` opens the registered DRep's "Update profile" directly (`?update=1`).
+  const to = update ? { name: 'governanceRegister', query: { update: '1' } } : { name: 'governanceRegister' };
+  void Promise.resolve(router.push(to)).catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// This wallet's own DRep
+// ---------------------------------------------------------------------------
+
+/**
+ * Whether this wallet's DRep is registered is not the same question as where its stake goes:
+ * `selfDRep` is true only when the stake follows the wallet's own DRep key. A DRep whose stake
+ * follows someone else was shown the invitation to register, with no sign of its own DRep at all.
+ */
+const ownDRep = useOwnDRep();
+// This view is kept alive: both run on the first show (one lookup, shared), the second on each return.
+onMounted(() => void ownDRep.refresh());
+onActivated(() => void ownDRep.refresh());
+
+/**
+ * The invitation to register is for a wallet known NOT to be a DRep: no DRep key at all, an answer
+ * of "not registered", or a lookup that failed (the page it leads to asks again). While the answer
+ * is on its way it stays out, so a registered DRep is never invited, not even for a moment.
+ */
+const invitesRegistration = computed(() => {
+  if (!ownDRep.credentialHex.value) return true;
+  const hint = ownDRep.registeredHint.value;
+  return hint === false || (hint === null && ownDRep.lookup.value.failed);
+});
+
+/** Where this wallet's own stake goes, from its own DRep's point of view. */
+const ownStake = computed<'own' | 'other' | 'none'>(() => {
+  if (status.value.status === 'selfDRep') return 'own';
+  return walletStore.account?.drep_id ? 'other' : 'none';
+});
+
+function delegateToOwnDRep(drep: { id: string; name: string; hex: string; has_script: boolean }): void {
+  void delegateToDRep(drep);
 }
 
 /**
