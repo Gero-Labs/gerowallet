@@ -6004,6 +6004,7 @@ export default {
   "settings.agentAccess.otherWalletHint": "許可を増やすには、このウォレットを開いてロックを解除してください。項目をオフにすることと、アシスタントの削除はいつでもできます。",
   "settings.agentAccess.cannotPairHere": "アシスタントをペアリングするには、{networks}のウォレットを開いてロックを解除してください。",
   "settings.agentAccess.pairStepPaste": "ペアリングコードを求められたら、このコードを貼り付けてください。",
+  "settings.agentAccess.copyCode": "ペアリングコードをコピー",
   "settings.agentAccess.pairAppLabel": "お使いのAIアプリ",
   "settings.agentAccess.pairAppOther": "Cursorまたはその他のアプリ",
   "settings.agentAccess.pairDesktopInstall": "セットアップガイドからgero.mcpbをダウンロードし、Claude Desktopで開いてください。",
