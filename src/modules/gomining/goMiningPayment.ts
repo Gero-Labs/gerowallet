@@ -71,14 +71,14 @@ export function satsToBtcInput(sats: number): string {
 /**
  * The network fee for paying `amountSats` at `feeRate` sat/vB: inputs picked
  * largest first, as the wallet's coin selection does by default, plus the payment
- * and a change output. Null when the UTxOs cannot cover amount and fee.
+ * and a change output (`extraVbytes`: outputExtraVbytes of both addresses). Null when the UTxOs cannot cover amount and fee.
  */
-export function estimatePaymentFeeSats(utxoValues: readonly bigint[], amountSats: number, feeRate: number): number | null {
+export function estimatePaymentFeeSats(utxoValues: readonly bigint[], amountSats: number, feeRate: number, extraVbytes = 0): number | null {
   const sorted = [...utxoValues].sort((a, b) => (b > a ? 1 : b < a ? -1 : 0));
   let total = BigInt(0);
   for (let i = 0; i < sorted.length; i++) {
     total += sorted[i];
-    const fee = calculateTxSize(i + 1, 2) * feeRate;
+    const fee = calculateTxSize(i + 1, 2, extraVbytes) * feeRate;
     if (total >= BigInt(amountSats) + BigInt(Math.ceil(fee))) return Math.ceil(fee);
   }
   return null;

@@ -374,7 +374,7 @@ import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
 import { formatBtc, formatSats } from '@/shared/utils/format';
-import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, outputExtraVbytes } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
@@ -522,11 +522,11 @@ function estimateInputCount(): number {
 }
 
 // Fee for a specific tier
-function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow'): number {
+function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow', inputCount = estimateInputCount()): number {
   if (!feeRates.value) return 0;
-  const inputCount = estimateInputCount();
   // Whole sats, rounded up as the worker rounds the fee it pays
-  return Math.ceil(calculateTxSize(inputCount, 2) * feeRates.value[tier]);
+  const extra = outputExtraVbytes(recipientAddress.value.trim()) + outputExtraVbytes(loggedWallet.value?.baseAddress ?? '');
+  return Math.ceil(calculateTxSize(inputCount, 2, extra) * feeRates.value[tier]);
 }
 
 // Estimated fee for selected tier
@@ -797,7 +797,9 @@ function setMaxAmount() {
   forgetLinkAmount();
   // Without the rates the fee reads 0 and Max would fill in the whole balance
   if (!feeRates.value) return;
-  const maxAmount = Number(availableBalance.value - BigInt(estimatedFeeSats.value));
+  // Max spends every coin, whatever amount was typed before
+  const fee = estimatedFeeSatsFor(selectedFeePriority.value, Math.max(1, bitcoinUtxos.value.length));
+  const maxAmount = Number(availableBalance.value - BigInt(fee));
   if (maxAmount > 0) {
     amountBtc.value = (maxAmount / 100000000).toFixed(8);
     validateAmount();
@@ -1044,7 +1046,8 @@ watch(() => props.modelValue, (val) => {
   updateFeeEstimate();
 }, { immediate: true });
 // An amount typed before the rates arrived was checked against a fee of 0
-watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
+// The recipient's address type is part of the fee too
+watch([feeRates, recipientAddress], () => { if (amountBtc.value) validateAmount(); });
 </script>
 
 <style scoped lang="scss">
