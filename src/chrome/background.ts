@@ -47,7 +47,7 @@ import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
@@ -101,6 +101,8 @@ import { vaultProposalHooks } from '@/services/vaultProposals/vaultProposalHooks
 import { VAULT_REMINDER_ALARM, VAULT_REMINDER_PERIOD_MINUTES } from '@/services/vaultProposals/proposalReminders';
 import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
+import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
+import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -304,6 +306,17 @@ let resolveBooted: () => void = () => {};
  *  for this (capped), so a Settings tab opened right after an extension reload does not get an
  *  empty state from a worker that is still starting. */
 const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+
+/**
+ * Settles once this worker start has dealt with the session it restored from storage: true when
+ * the wallet is one the database still holds, on a network this build has, an overdue auto-lock
+ * has been applied and the wallet is logged in again (or no wallet was open); false when any of
+ * that failed. The AI assistant connector (agentBridge/service.ts) knows no wallet and dials no
+ * bridge before it, or after a false: the store hydrated from storage can read "open and unlocked"
+ * for a session that is about to be locked or logged out.
+ */
+let settleSessionChecked: (ok: boolean) => void = () => {};
+const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
 const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
@@ -373,7 +386,13 @@ loadWallets().then(async () => {
         const unlockMethodConfig = await configTable.where({ key: 'unlockMethod' }).first();
         // Clear a stray lock when no unlock method is configured (incl. MPC set to
         // None) so the user is never trapped on a lock screen they can't dismiss.
-        if (!unlockMethodConfig?.value) {
+        // A lock an AI assistant asked for (lock_wallet) is not a stray one: it holds
+        // until the person unlocks or logs out. Its note is read inside this try, so
+        // an unreadable store leaves the wallet locked.
+        if (isStrayLock({
+          hasUnlockMethod: !!unlockMethodConfig?.value,
+          keptForAssistant: await assistantLockHolds(walletStore.loggedWallet.id),
+        })) {
           WalletStore.setLocked(false);
           console.log('🔓 Cleared stale lock — no unlock method configured');
         }
@@ -388,9 +407,11 @@ loadWallets().then(async () => {
 
     // CRITICAL: Check auto-lock BEFORE logging in to catch expired sessions
     // This prevents the activity tracker from resetting lastActivityTimestamp
-    await runAutoLockCheck();
+    const autoLockChecked = await runAutoLockCheck();
 
     await walletManager.login(walletStore.loggedWallet);
+    // An auto-lock check that could not run leaves the session unchecked (see sessionChecked).
+    settleSessionChecked(autoLockChecked);
 
     // Initialize WalletConnect in background (non-blocking), gated by the flag.
     if (await isWalletConnectEnabled()) {
@@ -402,8 +423,13 @@ loadWallets().then(async () => {
     }
   } else {
     Loading.setLoading(false)
+    settleSessionChecked(true);
   }
-}).finally(() => resolveBooted()).catch((e) => console.warn('⚠️ worker boot failed:', e));
+}).finally(() => {
+  resolveBooted();
+  // Reached without an answer above: the start failed part-way. A second call changes nothing.
+  settleSessionChecked(false);
+}).catch((e) => console.warn('⚠️ worker boot failed:', e));
 
 // MoonPay frame headers: stripped only for frames this extension opens. Session
 // rules don't survive a browser restart, so (re)install on every worker start.
@@ -884,8 +910,8 @@ function clearProcessedDomains() {
 // Set an interval to clear the processed domains every 24 hours (86,400,000 milliseconds)
 // const oneDayInMilliseconds = 24 * 60 * 60 * 1000;
 
-/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). */
-async function runAutoLockCheck(): Promise<void> {
+/** One auto-lock tick (see checkAutoLock in services/autoLock.ts). False when it could not run. */
+async function runAutoLockCheck(): Promise<boolean> {
   try {
     const { getDb } = await import('@/db/wallet-db');
     await checkAutoLock({
@@ -901,8 +927,10 @@ async function runAutoLockCheck(): Promise<void> {
       lock: () => lockWallet(),
       now: () => Date.now(),
     });
+    return true;
   } catch (error) {
     console.error('❌ Error checking auto-lock:', error);
+    return false;
   }
 }
 
@@ -3384,6 +3412,11 @@ const vaultProposals = createVaultProposalBackground({
   log: (message) => debugLog('🔐', message),
 });
 for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProposalHandler(method, vaultProposals));
+// AI assistant connector (agentBridge/): read-only answers to a paired assistant through the local
+// Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
+// request.data (it can carry a pairing code in the answer) or a frame.
+for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
+startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
@@ -5376,6 +5409,22 @@ async function lockWallet(): Promise<void> {
     await walletManager.lock();
   } finally {
     Messaging.declinePopupApprovalsOnLock();
+  }
+}
+
+/**
+ * `lock_wallet` from a paired AI assistant: the same lock, for the one wallet the request was
+ * checked for. The person may switch wallets while it is on its way, so it locks only while that
+ * wallet is still the logged one (asked in the step that sets the lock) and says whether it did.
+ * A lock that was held back leaves the open wallet's waiting approvals alone.
+ */
+async function lockWalletForAssistant(walletId: number): Promise<boolean> {
+  let heldBack = false;
+  try {
+    heldBack = !(await walletManager.lockIfLogged(walletId));
+    return !heldBack;
+  } finally {
+    if (!heldBack) Messaging.declinePopupApprovalsOnLock();
   }
 }
 

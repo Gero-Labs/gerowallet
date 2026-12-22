@@ -220,6 +220,24 @@ export function mustLockAfterLogin(input: LoginLockInput): boolean {
   return !input.priorLoggedIn || input.priorLocked;
 }
 
+export interface RestoredLockInput {
+  /** The wallet's secrets record has an unlock method configured. */
+  hasUnlockMethod: boolean;
+  /** An AI assistant asked for this lock (`lock_wallet`, agentBridge/assistantLock.ts). */
+  keptForAssistant: boolean;
+}
+
+/**
+ * Whether a lock a worker start finds in storage is a stray one to clear. Gero offers no lock for a
+ * wallet with no unlock method, so one found there came from a bug or from an unlock method removed
+ * since, and is cleared. A lock an AI assistant asked for is the exception: it holds until the
+ * person unlocks or logs out. The lock screens always offer "Log out instead", so a kept lock traps
+ * nobody.
+ */
+export function isStrayLock(input: RestoredLockInput): boolean {
+  return !input.hasUnlockMethod && !input.keptForAssistant;
+}
+
 // ---------------------------------------------------------------------------
 // Second factor
 // ---------------------------------------------------------------------------
