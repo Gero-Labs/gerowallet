@@ -142,3 +142,83 @@ describe('nexusTxApi refuses a built transaction that differs from the request',
     await expect(nexusTxApi.buildTransferTx(transfer, 'Preprod')).resolves.toMatchObject({ tx_cbor: '' });
   });
 });
+
+describe('nexusTxApi.buildDRepUpdateTx', () => {
+  beforeEach(() => post.mockReset());
+
+  const DREP = '5'.repeat(56);
+  const anchor = { url: 'https://example.org/drep.jsonld', dataHash: '6'.repeat(64) };
+  const request = {
+    drepCredentialHash: DREP, changeAddress: OWN, utxos: [UTXO],
+    anchorUrl: anchor.url, anchorDataHash: anchor.dataHash,
+  };
+  const update = (a: unknown, credential: Cardano.Credential = keyCred('5')) => ({
+    __typename: Cardano.CertificateType.UpdateDelegateRepresentative, dRepCredential: credential, anchor: a,
+  });
+  const built = (certificates: unknown[], outputs = [out(OWN, 99_800_000n)]) =>
+    cbor({ outputs, certificates: certificates as Cardano.Certificate[] });
+
+  it('posts the request to the update route of the wallet’s network and returns the verified CBOR', async () => {
+    const txCbor = built([update(anchor)]);
+    nexusReturns(txCbor);
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).resolves.toMatchObject({ tx_cbor: txCbor });
+    expect(post).toHaveBeenCalledTimes(1);
+    const [url, body] = post.mock.calls[0];
+    expect(url).toMatch(/^\/api\/tx\/build\/drep-update\?network=/);
+    expect(url).not.toContain('drep-registration');
+    expect(body).toEqual(request);
+  });
+
+  it('refuses a registration in its place: that would take a deposit', async () => {
+    nexusReturns(built([{
+      __typename: Cardano.CertificateType.RegisterDelegateRepresentative,
+      dRepCredential: keyCred('5'), deposit: 500_000_000n, anchor,
+    }]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod'))
+      .rejects.toMatchObject({ name: 'TxIntentMismatchError', violations: ['unexpectedCertificate'] });
+  });
+
+  it('refuses a retirement in its place', async () => {
+    nexusReturns(built([{
+      __typename: Cardano.CertificateType.UnregisterDelegateRepresentative, dRepCredential: keyCred('5'), deposit: 500_000_000n,
+    }]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['unexpectedCertificate'] });
+  });
+
+  it.each([
+    ['another link', { ...anchor, url: 'https://evil.example/drep.jsonld' }],
+    ['another hash', { ...anchor, dataHash: '7'.repeat(64) }],
+    ['no anchor, which would remove the profile', null],
+  ])('refuses an update carrying %s', async (_, carried) => {
+    nexusReturns(built([update(carried)]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['unexpectedCertificate'] });
+  });
+
+  it('refuses an update of another DRep, and a second certificate beside the update', async () => {
+    nexusReturns(built([update(anchor, keyCred('7'))]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['unexpectedCertificate'] });
+    nexusReturns(built([update(anchor), update(anchor)]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['unexpectedCertificate'] });
+  });
+
+  it('refuses an update that also pays someone else', async () => {
+    nexusReturns(built([update(anchor)], [out(ATTACKER, 90_000_000n), out(OWN, 9_800_000n)]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['foreignOutput'] });
+  });
+
+  it('accepts a script DRep only when the request says it is one', async () => {
+    const script = { type: Cardano.CredentialType.ScriptHash, hash: DREP as Cardano.Credential['hash'] };
+    nexusReturns(built([update(anchor, script)]));
+    await expect(nexusTxApi.buildDRepUpdateTx(request, 'Preprod')).rejects.toMatchObject({ violations: ['unexpectedCertificate'] });
+    nexusReturns(built([update(anchor, script)]));
+    await expect(nexusTxApi.buildDRepUpdateTx({ ...request, scriptCredential: true }, 'Preprod')).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ['the link', { anchorUrl: ' ' }],
+    ['the hash', { anchorDataHash: '' }],
+  ])('asks Nexus for nothing when %s is missing', async (_, missing) => {
+    await expect(nexusTxApi.buildDRepUpdateTx({ ...request, ...missing }, 'Preprod')).rejects.toThrow(/both/);
+    expect(post).not.toHaveBeenCalled();
+  });
+});

@@ -8,7 +8,7 @@ import { KeystoneSDK, UR, URDecoder } from '@keystonehq/keystone-sdk';
 import { HDKey } from '@scure/bip32';
 import { mnemonicToSeedSync } from 'bip39';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { Ed25519KeyHashHex, Hash28ByteBase16 } from '@cardano-sdk/crypto';
+import { Ed25519KeyHashHex, Hash28ByteBase16, Hash32ByteBase16 } from '@cardano-sdk/crypto';
 import type { Keys } from '@/models/types';
 import {
   createKeystoneSignRequest, generateBitcoinPSBTQR, generateBitcoinSyncQR, getKeystoneAccountsUR, keystoneFirmwareVersion,
@@ -424,6 +424,19 @@ describe('Keystone Cardano sign request: extra signers', () => {
     it('asks the DRep key to sign the wallet\'s own DRep registration, and nothing for another DRep', async () => {
       expect(await signersOf({ certificates: [drepRegistrationOf(drepCred)] })).toEqual([{ keyHash: drepCred.hash, keyPath: DREP_PATH }]);
       expect(await signersOf({ certificates: [drepRegistrationOf(foreignStakeCred)] })).toEqual([]);
+    });
+
+    // A profile update (`update_drep_cert`) is witnessed by the DRep key, like the registration it follows.
+    it('asks the DRep key to sign an update of the wallet\'s own DRep profile, and nothing for another DRep', async () => {
+      const updateOf = (dRepCredential: Cardano.Credential): Cardano.Certificate => ({
+        __typename: Cardano.CertificateType.UpdateDelegateRepresentative, dRepCredential,
+        anchor: { url: 'https://example.org/drep.jsonld', dataHash: Hash32ByteBase16('cd'.repeat(32)) },
+      });
+      expect(await signersOf({ certificates: [updateOf(drepCred)] })).toEqual([{ keyHash: drepCred.hash, keyPath: DREP_PATH }]);
+      expect(await signersOf({ certificates: [updateOf(foreignStakeCred)] })).toEqual([]);
+      // A hash request shows the device only the hash; the DRep key signs only what it shows.
+      await expect(request({ certificates: [updateOf(drepCred)] }, 40))
+        .rejects.toThrow('This transaction is too large for your Keystone to show');
     });
 
     it('asks the DRep key to sign a vote cast as the wallet\'s DRep, and nothing for another voter', async () => {

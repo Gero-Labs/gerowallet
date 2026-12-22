@@ -66,8 +66,12 @@ describe('submitted transaction visibility', () => {
     });
     const hash = tx.body().hash();
     vi.spyOn(bg.api, 'submitTx').mockResolvedValue(hash);
+    const expectStakeChange = vi.spyOn(bg.syncService, 'expectStakeAccountChange');
     expect(await bg.submitTx(tx.toCbor(), [input])).toBe(hash);
     await vi.waitFor(() => expect(walletStore.transactions).toHaveLength(1));
+    // Only a certificate changes the delegation the account push never carries.
+    if (kind === 'delegation') expect(expectStakeChange).toHaveBeenCalledWith(hash);
+    else expect(expectStakeChange).not.toHaveBeenCalled();
     expect(walletStore.transactions[0]).toMatchObject({ id: hash, pending: true, ada: kind === 'swap' ? -1_200_000 : kind === 'withdrawal' ? 800_000 : -200_000 });
     const db = await bg.getDb();
     const stored = await db.table('transactions').get(hash);

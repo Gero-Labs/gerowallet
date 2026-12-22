@@ -35,17 +35,24 @@
            built from head counts would read as a competing tally, and head
            counts are not what ratifies an action. -->
       <section class="positions__summary glass-panel">
-        <span class="t-label positions__eyebrow">{{ $t('governance.positionsTitle') }}</span>
+        <div class="d-flex align-center ga-2">
+          <span class="t-label positions__eyebrow">{{ $t('governance.positionsTitle') }}</span>
+          <InfoTooltip
+            open-on-tap
+            :label="$t('governance.positionsTitle')"
+            :text="[$t('governance.positionsCountsNote'), $t('governance.positionsLatestOnly')].join(' ')"
+          />
+        </div>
         <div class="positions__tiles">
           <div v-for="tile in tiles" :key="tile.choice" class="positions__tile">
             <span class="t-label">{{ tile.label }}</span>
             <span class="t-title g-num" :class="`positions__count--${tile.tone}`">{{ tile.count }}</span>
           </div>
         </div>
-        <p class="t-caption positions__note">{{ $t('governance.positionsCountsNote') }}</p>
         <p v-if="roleSplit" class="t-caption positions__note">{{ roleSplit }}</p>
-        <p v-if="summary.withRationale" class="t-caption positions__note">
+        <p v-if="summary.withRationale" class="t-caption positions__note d-flex align-center ga-2">
           {{ $t('governance.rationaleCoverage', { n: summary.withRationale, total: summary.total }) }}
+          <InfoTooltip open-on-tap :label="$t('governance.colRationale')" :text="$t('governance.rationaleExternalNote')" />
         </p>
         <!-- Upstream does not always count, and "of ." is not a sentence. -->
         <p v-if="truncated" class="t-caption positions__note positions__note--warn">
@@ -166,31 +173,15 @@
           </GButton>
         </div>
 
-        <p class="t-caption positions__note">
+        <p class="t-caption positions__note d-flex align-center ga-2">
           {{
             total === null
               ? $t('governance.showingPositionsPartial', { shown: visibleRows.length })
               : $t('governance.showingPositions', { shown: visibleRows.length, total: total })
           }}
+          <InfoTooltip open-on-tap location="top" :label="$t('governance.sortBy')" :text="orderNote" />
         </p>
       </template>
-
-      <div class="positions__footnotes">
-        <p class="t-caption positions__note">{{ $t('governance.positionsLatestOnly') }}</p>
-        <!-- Only where a rationale can actually be OPENED: with every anchor on
-             ipfs://, nothing on this tab opens anywhere. -->
-        <p v-if="summary.withRationale" class="t-caption positions__note">
-          {{ $t('governance.rationaleExternalNote') }}
-        </p>
-        <!-- The ordering sentence follows the ordering. It used to assert
-             "newest first" while the reader had chosen oldest first, and while
-             a list with no block times at all cannot be ordered by time. -->
-        <p class="t-caption positions__note">{{ orderNote }}</p>
-        <p v-if="summary.anyVotedAt && summary.anyMissingVotedAt" class="t-caption positions__note">
-          {{ $t('governance.positionsUndatedLast') }}
-        </p>
-        <p class="t-caption positions__note">{{ $t('governance.positionsNeutrality') }}</p>
-      </div>
     </template>
 
     <!-- Mounted only while open: opening it is what sends the request, and a
@@ -207,6 +198,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import type { PropType } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -445,7 +437,11 @@ const yourName = computed(() =>
  * end in either direction, so a mixed list discloses that separately rather
  * than letting "newest first" cover rows that carry no time at all.
  */
-const orderNote = computed(() => String(t(orderNoteKey(sort.value, summary.value))));
+const orderNote = computed(() => [
+  t(orderNoteKey(sort.value, summary.value)),
+  summary.value.anyVotedAt && summary.value.anyMissingVotedAt ? t('governance.positionsUndatedLast') : '',
+  t('governance.positionsNeutrality'),
+].filter(Boolean).join(' '));
 
 /** Only DReps have a profile route; SPO and committee voters have none here. */
 function routeFor(row: PositionRow): Record<string, unknown> | null {
@@ -586,10 +582,5 @@ onMounted(async () => {
 .positions__more {
   display: flex;
   justify-content: center;
-}
-.positions__footnotes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
 }
 </style>

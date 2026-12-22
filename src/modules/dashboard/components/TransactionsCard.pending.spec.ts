@@ -170,6 +170,28 @@ describe('pool lookup isolation', () => {
 });
 
 
+it('names the pool of a combined pool and vote delegation, and finds it under the delegation filter', async () => {
+  vi.mocked(blockchainApi.getPoolById).mockResolvedValue({ ticker: 'GERO' } as never);
+  const row = (id: string, certificates: unknown[]) => ({
+    id, pending: true, tx_timestamp: Math.floor(Date.now() / 1000), ada: -200000, sentAmount: 200000, receivedAmount: 0,
+    assets: [], sentAssets: [], receivedAssets: [], utxo: { inputs: [], outputs: [] },
+    body: { inputs: [], outputs: [], certificates },
+  });
+  walletStore.transactions = [
+    row('both', [{ __typename: Cardano.CertificateType.StakeVoteDelegation, poolId: 'pool-gero' }]),
+    row('vote', [{ __typename: Cardano.CertificateType.VoteDelegation }]),
+  ] as never;
+  const wrapper = mountHistory();
+  try {
+    await vi.waitFor(() => expect(wrapper.find('[data-id="both"]').text()).toContain('transactions.delegatingTo:GERO'));
+    (wrapper.vm as unknown as { filterTypes: string[] }).filterTypes = ['delegation'];
+    await nextTick();
+    expect(wrapper.findAll('[data-id]').map(r => r.attributes('data-id'))).toEqual(['both']);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('keeps labels tied to their pool across overlapping history batches', async () => {
   const resolvers = new Map<string, (pool: { ticker: string }) => void>();
   const responses = new Map(['pool-a', 'pool-b'].map(id => [id,

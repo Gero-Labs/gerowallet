@@ -1,0 +1,158 @@
+import type { Cardano } from '@cardano-sdk/core';
+import { Network, WalletType } from '@/models/types';
+import { networkStore } from '@/stores/networkStore';
+import { walletStore } from '@/stores/walletStore';
+import { getPrivate, removePrivate, setPrivate } from '@/utils/privateStore';
+import {
+  inspectResource, paymentProof, preparePayment, redeem,
+  type Challenge, type Checkout, type Receipt,
+} from '@/services/agent/x402';
+import { comparison, compareMarket, marketAssets } from './market';
+import { AgentSettingsError } from './settings';
+import type { AgentResponseBody } from './protocol';
+
+type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft'] };
+type Guard = (walletId: number) => Promise<void>;
+const key = (id: number) => 'agentAccess:purchase:' + id;
+
+export function createResearch(guard: Guard) {
+  let current: Review | null = null;
+  let busy = false;
+  let generation = 0;
+
+  async function lastReceipt(id: number) {
+    const receipt = await getPrivate<Receipt>(key(id)) ?? null;
+    if (receipt?.state === 'pending' && walletStore.loggedWallet?.id === id
+      && walletStore.transactions?.some(tx => tx.tx_hash === receipt.txId && !tx.pending && tx.block_height > 0)) {
+      return { ...receipt, state: 'confirmed' as const };
+    }
+    return receipt;
+  }
+
+  function active(id: number): Review | null {
+    if (current && current.challenge.expiresAt <= Date.now()) current = null;
+    return current?.walletId === id ? current : null;
+  }
+
+  async function checkout(id: number): Promise<Checkout> {
+    const receipt = await lastReceipt(id);
+    const review = active(id);
+    const offer = review?.challenge;
+    return {
+      offer: offer ? { url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
+      draft: review?.draft ?? null, receipt,
+    };
+  }
+
+  // The authenticated MCP dispatch is limited to these reads. There is no resource
+  // URL, payment proof, merchant content, wallet address or tx identifier on this path.
+  async function read(id: number, method: string, args: unknown): Promise<AgentResponseBody> {
+    const bad = { ok: false, code: 'BAD_REQUEST' } as const;
+    if (method === 'compare_swap_quotes') {
+      const request = comparison(args);
+      return request ? { ok: true, result: await compareMarket(request) } : bad;
+    }
+    if (method === 'find_market_assets') {
+      const ticker = (args as { ticker?: unknown })?.ticker;
+      if (typeof ticker !== 'string' || !ticker.trim() || ticker.length > 32 || Object.keys(args as object).length !== 1) return bad;
+      const matches = (await marketAssets()).filter(t => t.ticker.toUpperCase() === ticker.trim().toUpperCase());
+      return { ok: true, result: { network: 'cardano:mainnet', assets: matches.slice(0, 12), truncated: matches.length > 12 } };
+    }
+    if (method !== 'get_x402_status' || (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length))) return bad;
+    const { offer, receipt } = await checkout(id);
+    return { ok: true, result: {
+      network: 'cardano:preprod', asset: 'lovelace',
+      offer: offer && { merchant: new URL(offer.url).hostname, amount: offer.amount, expiresAt: offer.expiresAt },
+      latestPayment: receipt && { merchant: receipt.merchant, amount: receipt.amount, fee: receipt.fee, at: receipt.at, state: receipt.state },
+    } };
+  }
+
+  function prepare(challenge: Challenge) {
+    const wallet = walletStore.loggedWallet;
+    if (wallet?.network !== Network.PREPROD || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
+      || wallet.prfEncryptedPrivateKey || walletStore.isSyncing || !networkStore.epochParams) return null;
+    const keys = walletStore.keys;
+    const addresses = new Set<string>([...(keys?.payment ?? []), ...(keys?.change ?? [])].map(k => k.address));
+    return preparePayment(challenge, walletStore.utxos as Cardano.Utxo[], addresses, networkStore.epochParams, Date.now());
+  }
+
+  // Only reachable through the extension-page registry. No MCP caller can choose
+  // a destination, build a payment, supply witnesses, or fetch a paid response.
+  async function owner(data: Record<string, unknown>) {
+    const { walletId, action } = data;
+    if (typeof walletId !== 'number') throw new AgentSettingsError('BAD_REQUEST');
+    const started = generation;
+    await guard(walletId);
+    if (action === 'assets') return marketAssets();
+    if (action === 'compare') {
+      const request = comparison(data['pair']);
+      if (!request) throw new AgentSettingsError('BAD_REQUEST');
+      return compareMarket(request);
+    }
+    if (action === 'checkout') return checkout(walletId);
+    if (busy) throw new AgentSettingsError('BUSY');
+    busy = true;
+    try {
+      if (action === 'cancel') {
+        current = null;
+        return checkout(walletId);
+      }
+      const prior = await lastReceipt(walletId);
+      if (prior?.state === 'pending' && !prior.reviewed) {
+        // Never resubmit. Even after the maximum three-minute TTL the merchant may
+        // already have submitted it. Require a person to check before a fresh order.
+        if (action !== 'acknowledge' || prior.txId !== data['txId'] || Date.now() < prior.at + 240000) {
+          throw new AgentSettingsError('PENDING');
+        }
+        await setPrivate(key(walletId), { ...prior, reviewed: true });
+        return checkout(walletId);
+      }
+      if (action === 'inspect') {
+        current = null;
+        const challenge = await inspectResource(data['url']);
+        await guard(walletId);
+        if (started !== generation) throw new AgentSettingsError('EXPIRED');
+        const draft = prepare(challenge);
+        current = { walletId, challenge, draft: draft && { ...draft, reviewId: crypto.randomUUID() } };
+        return checkout(walletId);
+      }
+      if (action !== 'redeem' || typeof data['witnesses'] !== 'string') throw new AgentSettingsError('BAD_REQUEST');
+      const review = active(walletId);
+      if (!review?.draft || data['reviewId'] !== review.draft.reviewId || data['txId'] !== review.draft.txId
+        || prepare(review.challenge)?.txId !== data['txId']) throw new AgentSettingsError('EXPIRED');
+      const { challenge, draft } = review;
+      const proof = paymentProof(challenge, draft, data['witnesses']);
+      if (prior?.txId === draft.txId) throw new AgentSettingsError('PENDING');
+      const receipt: Receipt = {
+        state: 'pending', merchant: new URL(challenge.url).hostname, amount: challenge.amount, fee: draft.fee,
+        txId: draft.txId, at: Date.now(),
+      };
+      // Reserve before exposing any signed bytes. A worker restart or ambiguous
+      // response must never automatically spend again.
+      await setPrivate(key(walletId), receipt);
+      try {
+        await guard(walletId);
+        if (active(walletId) !== review || challenge.expiresAt <= Date.now() + 5000) throw new AgentSettingsError('EXPIRED');
+      } catch (error) {
+        // No proof has left the wallet yet.
+        if (prior) await setPrivate(key(walletId), prior);
+        else await removePrivate(key(walletId));
+        throw error;
+      }
+      current = null;
+      let content: string | undefined;
+      try {
+        content = await redeem(challenge.url, proof, draft.txId);
+        receipt.state = 'settled';
+        await setPrivate(key(walletId), receipt);
+      } catch {
+        // Even a failed HTTP response can follow a successful broadcast.
+      }
+      await guard(walletId);
+      return { offer: null, draft: null, receipt, content };
+    } finally {
+      busy = false;
+    }
+  }
+  return { read, owner, clear() { generation++; current = null; } };
+}

@@ -105,6 +105,21 @@ describe('transaction titles and types', () => {
     });
   });
 
+  it('gives a combined pool and vote change a specific history title', () => {
+    const item = tx({
+      ada: -180000, sentAmount: 180000,
+      utxo: { inputs: [io(OWN_PAYMENT)], outputs: [io(OWN_CHANGE)] },
+      body: { certificates: [{ __typename: Cardano.CertificateType.StakeVoteDelegation }] },
+    });
+    expect(buildTxTitle(item, ctx, t)).not.toBe('transactions.transaction');
+    const named = tx({
+      ada: -180000, sentAmount: 180000,
+      utxo: { inputs: [io(OWN_PAYMENT)], outputs: [io(OWN_CHANGE)] },
+      body: { certificates: [{ __typename: Cardano.CertificateType.StakeVoteDelegation, poolId: 'pool1a' }] },
+    });
+    expect(buildTxTitle(named, ctx, t, new Map([['pool1a', 'GERO']]))).toMatch(/delegatingTo.*voteDelegation/);
+  });
+
   it('gives a transaction that moved nothing for the wallet a title, never an empty one', () => {
     const item = tx({
       utxo: { inputs: [io(OTHER), io(OWN_PAYMENT)], outputs: [io(OTHER), io(OWN_PAYMENT)] },

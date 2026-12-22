@@ -15,6 +15,9 @@
  * - `label` and `message` are kept as cleaned, shortened text, shown as the link's words;
  * - `lightning` / `lno` are Lightning offers, which Gero cannot pay: skipped when the link also has
  *   an on-chain address, refused when it has none;
+ * - `pj` is a Payjoin endpoint (BIP-78, BIP-77), kept as written (the first one) for the Send screen,
+ *   which reads it with `parsePayjoinEndpoint`; `pjos` is read as known and needs nothing, because
+ *   Gero always asks the receiver not to substitute the payment output;
  * - a `req-` parameter is a requirement Gero does not understand, so the whole link is refused
  *   (BIP-21); any other parameter is listed as ignored, shown to the user and never acted on.
  */
@@ -53,6 +56,8 @@ export interface Bip21Payment {
   readonly lightningSkipped: boolean;
   /** Parameter names the link carries that are not read (shown, never acted on). */
   readonly ignored: readonly string[];
+  /** The `pj=` value, decoded once and not yet checked (`parsePayjoinEndpoint`). */
+  readonly payjoin?: string;
 }
 
 export type Bip21Result =
@@ -61,7 +66,7 @@ export type Bip21Result =
 
 const AMOUNT = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,8}))?$/;
 const MAX_SATS = 2_100_000_000_000_000n;
-const KNOWN = new Set(['amount', 'label', 'message', 'bc', 'tb', 'lightning', 'lno']);
+const KNOWN = new Set(['amount', 'label', 'message', 'bc', 'tb', 'lightning', 'lno', 'pj', 'pjos']);
 
 /** Text that is meant as a Bitcoin payment link (the scheme, in any case), whether or not it reads. */
 export function isBip21Link(text: string): boolean {
@@ -123,6 +128,7 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
   let message: string | undefined;
   let paramAddress: string | undefined;
   let lightning = false;
+  let payjoin: string | undefined;
   const ignored: string[] = [];
   const query = q === -1 ? '' : rest.slice(q + 1);
 
@@ -145,6 +151,8 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
       message = clean(value, BIP21_TEXT_MAX) || undefined;
     } else if (name === 'lightning' || name === 'lno') {
       lightning = true;
+    } else if (name === 'pj') {
+      if (payjoin === undefined && value) payjoin = value;
     } else if ((name === 'bc' && mainnet) || (name === 'tb' && !mainnet)) {
       if (paramAddress === undefined && value) paramAddress = value;
     } else if (!KNOWN.has(name)) {
@@ -167,6 +175,7 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
       ...(message ? { message } : {}),
       lightningSkipped: lightning,
       ignored,
+      ...(payjoin ? { payjoin } : {}),
     },
   };
 }
