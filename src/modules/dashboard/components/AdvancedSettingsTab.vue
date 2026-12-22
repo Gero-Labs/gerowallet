@@ -111,6 +111,10 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
+      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, offered to Cardano wallets
+           only. With another chain's wallet open the row still shows the pairings that exist, so
+           they can be removed from here too. -->
+      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" @manage="manageAgent" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -194,6 +198,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import SubmitApiSettingsRow from '@/modules/dashboard/components/SubmitApiSettingsRow.vue';
+import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { Blockchain, type Wallet } from '@/models/types';
@@ -208,7 +213,7 @@ import cardStore from '@/stores/modules/card';
 import { clearCachedValues } from '@/services/walletLibrary/walletValues';
 
 // Define emits
-const emit = defineEmits(['loading']);
+const emit = defineEmits(['loading', 'close']);
 
 // Get reactive store properties
 const { loggedWallet, config } = toRefs(walletStore);
@@ -219,6 +224,12 @@ const vmProxy = getCurrentInstance()!.proxy as {
   $nextTick: (callback: () => void) => void;
 };
 const router = vmProxy.$router
+
+function manageAgent() {
+  if (loggedWallet.value?.chain !== Blockchain.CARDANO || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  emit('close');
+  router.push('/agentic-wallet');
+}
 
 // Reactive data
 const reSyncLoading = ref<boolean>(false);

@@ -525,7 +525,10 @@ describe('DROPS_PREPARE_CLAIM wiring', () => {
       expect(start, `${marker} not found`).toBeGreaterThan(-1);
       return manager.slice(start, start + 400);
     };
-    expect(body('async lock(): Promise<void> {')).toContain('clearDropClaimSigning()');
+    // Both locks (the person's, and a paired assistant's for one named wallet) run the same steps.
+    expect(body('async lock(): Promise<void> {')).toContain('await this.applyLock();');
+    expect(body('async lockIfLogged(walletId: number): Promise<boolean> {')).toContain('return this.applyLock(walletId);');
+    expect(body('private async applyLock(onlyWalletId?: number): Promise<boolean> {')).toContain('clearDropClaimSigning()');
     // login() logs the outgoing wallet out on a switch.
     expect(body('async logout(clearAllMpcCaches = true')).toContain('clearDropClaimSigning()');
   });

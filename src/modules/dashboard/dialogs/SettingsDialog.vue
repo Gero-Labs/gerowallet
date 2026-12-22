@@ -52,7 +52,7 @@
         <ConnectedDappsTab />
         <SecurityTab :active="isOpen && tab === securityTabIndex" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
-        <AdvancedSettingsTab @loading="loadingChange" />
+        <AdvancedSettingsTab @loading="loadingChange" @close="$emit('close')" />
       </v-window>
     </v-card-text>
   </BaseDialog>

@@ -18,7 +18,7 @@ vi.mock('vue-router', async importOriginal => {
 vi.mock('@/stores/walletStore', () => ({ default: { state: state.wallet }, walletStore: state.wallet }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = { state: { isInitialized: true }, ...Object.fromEntries([
-    'GeroCard', 'GoMining', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults',
+    'GeroCard', 'GoMining', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess',
   ].map(key => [`is${key}Enabled`, () => state.enabled])) };
   return { default: flags, featureFlagsStore: flags };
 });
@@ -82,6 +82,20 @@ describe('production options router guards', () => {
     expect(router.currentRoute.value.path).toBe('/');
     await router.push('/missing/deep/path');
     expect(router.currentRoute.value.path).toBe('/');
+  });
+  it('gates Agentic Wallet direct links by authentication, Cardano and the live flag', async () => {
+    await router.push('/agentic-wallet');
+    expect(router.currentRoute.value.path).toBe('/welcome');
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/agentic-wallet');
+    expect(router.currentRoute.value.path).toBe('/');
+    state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'preprod' };
+    state.enabled = false;
+    await router.push('/agentic-wallet');
+    expect(router.currentRoute.value.path).toBe('/');
+    state.enabled = true;
+    await router.push('/agentic-wallet');
+    expect(router.currentRoute.value.name).toBe('agentWallet');
   });
   it('sends a saved link to the retired Babylon page to the dashboard', async () => {
     state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'testnet' };
