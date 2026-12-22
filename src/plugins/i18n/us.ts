@@ -2701,6 +2701,7 @@ export default {
   'navigation.tools': 'Tools',
   'navigation.transactionId': 'Transaction ID',
   'navigation.transactionSummary': 'Transaction Summary',
+  'navigation.toolsSupport': 'Tools & Support',
   'navigation.transactions': 'Transactions',
   'navigation.midnightProofServer': 'Proof Server',
   'navigation.typeYourSpendingPassword': 'Type your spending password',

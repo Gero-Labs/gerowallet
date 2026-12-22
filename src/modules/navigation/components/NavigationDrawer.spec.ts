@@ -230,19 +230,15 @@ describe('NavigationDrawer: the Governance section', () => {
     }
   });
 
-  it('heads the section, between Financial hub and Activities & rewards', () => {
+  it('groups Cashback with financial links and keeps Governance above Tools & Support', () => {
     wrapper = mountDrawer('/governance/me');
-    const headings = sectionHeadings(wrapper);
-
-    // Also proves the negative case above is not vacuous: this selector really
-    // does find the heading when the section is on.
-    expect(headings).toContain('navigation.governance');
-    expect(headings.indexOf('navigation.governance')).toBeGreaterThan(
-      headings.indexOf('navigation.financialHub'),
-    );
-    expect(headings.indexOf('navigation.governance')).toBeLessThan(
-      headings.indexOf('navigation.activitiesRewards'),
-    );
+    expect(sectionHeadings(wrapper)).toEqual(['navigation.financialHub', 'navigation.governance']);
+    const links = rowLinks(wrapper);
+    expect(links).toContain('/cashback');
+    expect(links.indexOf('/cashback')).toBeLessThan(links.indexOf('/governance/me'));
+    expect(links.indexOf('/governance/actions')).toBeLessThan(links.indexOf('/nexus'));
+    expect(wrapper.get('.tools-list').find('[to="/governance/actions"]').exists()).toBe(false);
+    expect(wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('false');
   });
 
   // The Gero DAO row was retired along with its route (see router.ts — a direct

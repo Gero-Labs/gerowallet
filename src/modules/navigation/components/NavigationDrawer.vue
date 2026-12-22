@@ -2,163 +2,177 @@
   <v-navigation-drawer
     v-model="drawer"
     :temporary="mobile"
-    width="270"
-    height="100vh"
-    style="min-width: 270px; min-height: 100%"
-    class="px-3 liquid-glass-nav-drawer"
+    :width="drawerWidth(width)"
+    class="liquid-glass-nav-drawer wallet-drawer"
     :absolute="mobile"
   >
-    <!-- Prepend slot -->
     <template #prepend>
-      <v-list-item class="text-center">
-        <div class="pb-2 g-list-content" style="padding-top: 22px;">
-          <v-list-item-title>
-            <img
-              :src="navLogo"
-              width="64"
-              alt="logo"
-            />
-          </v-list-item-title>
-          <v-list-item-subtitle>
-            <v-btn color="warning" variant="text" plain @click="changeLogRef.setEnabled(true)">
-              {{ `v${version}` }}<span class="ml-1" v-if="isBeta">(Beta)</span>
-              <v-icon size="small" class="ml-1">mdi-lightning-bolt</v-icon>
-            </v-btn>
-          </v-list-item-subtitle>
-        </div>
-      </v-list-item>
+      <div class="drawer-brand">
+        <img :src="navLogo" width="30" height="30" alt="logo" />
+        <span class="brand-name">Gero<span>Wallet</span></span>
+        <v-btn class="version-button" color="warning" variant="text" size="small" @click="changeLogRef.setEnabled(true)">
+          {{ `v${version}` }}<span class="ml-1" v-if="isBeta">(Beta)</span>
+          <v-icon size="small" class="ml-1">mdi-lightning-bolt</v-icon>
+        </v-btn>
+      </div>
     </template>
 
-    <!-- Navigation items -->
-    <v-list nav density="compact">
-      <template :key="index" v-for="(item, index) in items" >
-        <v-list-subheader role="listitem" class="pt-2 pb-1" v-if="item.header && item.enabled" style="font-weight: 600; height: 18px; margin-top: 6px; margin-bottom: 10px;" >
-          {{ item.header }}
-        </v-list-subheader>
-
-        <v-list-item
-          v-else-if="item.link"
-          :to="item.link"
-          v-show="item.enabled || item.soon"
-          :disabled="item.soon || item.loading || item.underMaintenance"
-          :active-class="themeDark ? 'activePageDark' : 'activePage'"
-          link
-          :class="['menuItem', { 'nexus-item': item.special }]"
-          style="height: 34px"
-
-          @mouseenter="prefetchItem(item)"
-          @focusin="prefetchItem(item)"
-          @pointerdown="prefetchItem(item)"
+    <div ref="navigation" class="drawer-links">
+      <template v-for="section in sections" :key="section.id">
+        <button
+          v-if="section.tools"
+          type="button"
+          class="tools-toggle"
+          :class="{ 'tools-current': activeTool && !toolsOpen }"
+          :aria-expanded="toolsOpen"
+          :aria-controls="section.id"
+          @click="toggleTools"
+          @keydown.esc="closeTools"
         >
-          <template #prepend>
-            <v-avatar rounded="0" size="18" :style="item.soon || item.loading || item.underMaintenance ? { filter: 'opacity(0.5)' } : {}">
-              <v-badge :model-value="!!item.notificationDot" dot color="error" overlap bordered>
-                <v-icon v-if="item.icon?.startsWith('mdi-')" size="18" color="var(--g-accent)">{{ item.icon }}</v-icon>
-                <!-- Non-special SVG marks tint to the chain accent via a mask (a
-                     color filter can't resolve an arbitrary themeable hex). -->
-                <span
-                  v-else-if="!item.special"
-                  class="nav-svg-icon"
-                  role="img"
-                  :aria-label="item.title"
-                  :style="{ maskImage: cssUrl(item.icon), WebkitMaskImage: cssUrl(item.icon) }"
-                />
-                <v-img
-                  v-else
-                  width="18"
-                  height="18"
-                  :src="item.icon"
-                  :alt="item.title"
+          <v-icon size="18" color="var(--g-accent)">mdi-view-grid-outline</v-icon>
+          <span>{{ t('navigation.toolsSupport') }}</span>
+          <v-icon class="tools-chevron" size="17">mdi-chevron-down</v-icon>
+        </button>
+        <v-list
+          v-show="!section.tools || toolsOpen"
+          :id="section.id"
+          nav
+          density="compact"
+          tabindex="-1"
+          class="drawer-list"
+          :class="{ 'tools-list': section.tools }"
+          @keydown.esc="section.tools && closeTools()"
+        >
+          <template v-for="item in section.items" :key="item.link || item.header || item.href">
+            <v-list-subheader role="listitem" v-if="item.header && item.enabled">
+              {{ item.header }}
+            </v-list-subheader>
 
-                />
-              </v-badge>
-            </v-avatar>
-          </template>
-
-          <div class="g-list-content">
-            <v-list-item-title style="font-weight: 500">
-              {{ item.title }}
-            </v-list-item-title>
-          </div>
-          <template #append v-if="(item.title === 'Media Player' && musicPlaylist?.length > 0) || item.loading || item.underMaintenance || item.new">
-            <!-- Mini Player Button for Media Player item -->
-            <v-tooltip v-if="item.title === 'Media Player' && musicPlaylist?.length > 0" location="end" >
-              <template v-slot:activator="{ props: activatorProps }">
-                <v-btn
-                  icon variant="text"
-                  size="x-small"
-                  v-bind="activatorProps"
-
-                  @click.stop.prevent="toggleMiniPlayer"
-                  :color="context.shown ? 'primary' : ''"
-                >
-                  <v-icon size="16">mdi-play-box-multiple</v-icon>
-                </v-btn>
-              </template>
-              <span>{{ $t('navigation.miniPlayer') }}</span>
-            </v-tooltip>
-            <v-progress-circular v-else-if="item.loading" size="16" width="2" indeterminate></v-progress-circular>
-            <v-chip
-              v-else-if="item.underMaintenance"
-              variant="outlined"
-              class="px-1"
-              size="x-small"
-              color="warning"
-              style="margin-left: 1px; margin-bottom: 1px; scale: 0.9"
-            ><v-icon color="warning" size="x-small" class="mr-1">mdi-hammer-screwdriver</v-icon> {{ $t('common.maintenance') }}</v-chip>
-            <v-chip
-              v-else-if="item.new"
-              class="my-2 px-2"
-              color="primary"
-              size="x-small"
+            <v-list-item
+              v-else-if="item.link"
+              :to="item.link"
+              v-show="item.enabled || item.soon"
+              :disabled="item.soon || item.loading || item.underMaintenance"
+              :active-class="themeDark ? 'activePageDark' : 'activePage'"
+              link
+              :class="['menuItem', { 'nexus-item': item.special }]"
+              prepend-gap="11"
+              :tabindex="item.soon || item.loading || item.underMaintenance ? -1 : 0"
+              :aria-current="(section.tools ? activeTool : path) === item.link ? 'page' : undefined"
+              :active="section.tools ? activeTool === item.link : undefined"
+              @mouseenter="prefetchItem(item)"
+              @focusin="prefetchItem(item)"
+              @pointerdown="prefetchItem(item)"
             >
-              {{ $t('common.new') }}
-            </v-chip>
+              <template #prepend>
+                <v-avatar rounded="0" size="18" :style="item.soon || item.loading || item.underMaintenance ? { filter: 'opacity(0.5)' } : {}">
+                  <v-badge :model-value="!!item.notificationDot" dot color="error" overlap bordered>
+                    <v-icon v-if="item.icon?.startsWith('mdi-')" size="18" color="var(--g-accent)">{{ item.icon }}</v-icon>
+                    <!-- Non-special SVG marks tint to the chain accent via a mask (a
+                         color filter can't resolve an arbitrary themeable hex). -->
+                    <span
+                      v-else-if="!item.special"
+                      class="nav-svg-icon"
+                      aria-hidden="true"
+                      :style="{ maskImage: cssUrl(item.icon), WebkitMaskImage: cssUrl(item.icon) }"
+                    />
+                    <v-img
+                      v-else
+                      width="18"
+                      height="18"
+                      :src="item.icon"
+                      alt=""
+                    />
+                  </v-badge>
+                </v-avatar>
+              </template>
+
+              <div class="g-list-content">
+                <v-list-item-title>
+                  {{ item.title }}
+                </v-list-item-title>
+              </div>
+              <template #append v-if="(item.link === '/media-player' && musicPlaylist?.length > 0) || item.loading || item.underMaintenance || item.new">
+                <!-- Mini Player Button for Media Player item -->
+                <v-tooltip v-if="item.link === '/media-player' && musicPlaylist?.length > 0" location="end" >
+                  <template v-slot:activator="{ props: activatorProps }">
+                    <v-btn
+                      icon variant="text"
+                      size="x-small"
+                      v-bind="activatorProps"
+                      :aria-label="$t('navigation.miniPlayer')"
+                      @click.stop.prevent="toggleMiniPlayer"
+                      :color="context.shown ? 'primary' : ''"
+                    >
+                      <v-icon size="16">mdi-play-box-multiple</v-icon>
+                    </v-btn>
+                  </template>
+                  <span>{{ $t('navigation.miniPlayer') }}</span>
+                </v-tooltip>
+                <v-progress-circular v-else-if="item.loading" size="16" width="2" indeterminate></v-progress-circular>
+                <v-chip
+                  v-else-if="item.underMaintenance"
+                  variant="outlined"
+                  class="px-1"
+                  size="x-small"
+                  color="warning"
+                  style="margin-left: 1px; margin-bottom: 1px; scale: 0.9"
+                ><v-icon color="warning" size="x-small" class="mr-1">mdi-hammer-screwdriver</v-icon> {{ $t('common.maintenance') }}</v-chip>
+                <v-chip
+                  v-else-if="item.new"
+                  class="my-2 px-2"
+                  color="primary"
+                  size="x-small"
+                >
+                  {{ $t('common.new') }}
+                </v-chip>
+              </template>
+            </v-list-item>
+
+            <v-list-item
+              v-else-if="item.href"
+              :disabled="item.soon"
+
+              :active-class="themeDark ? 'activePageDark' : 'activePage'"
+              link
+              @click="openExternalLink(item.href)"
+            >
+              <template #prepend>
+                <v-avatar>
+                  <v-img :src="item.icon" :alt="item.title"></v-img>
+                </v-avatar>
+              </template>
+
+              <div class="g-list-content">
+                <v-list-item-title style="font-weight: 500">
+                  {{ item.title }}
+                  <v-chip
+                    v-if="item.soon"
+                    class="ma-2"
+                    color="primary"
+                    size="x-small"
+                    variant="outlined">
+                    {{ $t('common.comingSoon') }}
+                  </v-chip>
+                </v-list-item-title>
+              </div>
+
+              <template #append>
+                <v-icon size="small">mdi-open-in-new</v-icon>
+              </template>
+            </v-list-item>
           </template>
-        </v-list-item>
-
-        <v-list-item
-          v-else-if="item.href"
-          :disabled="item.soon"
-
-          :active-class="themeDark ? 'activePageDark' : 'activePage'"
-          link
-          @click="openExternalLink(item.href)"
-        >
-          <template #prepend>
-            <v-avatar>
-              <v-img :src="item.icon" :alt="item.title"></v-img>
-            </v-avatar>
-          </template>
-
-          <div class="g-list-content">
-            <v-list-item-title style="font-weight: 500">
-              {{ item.title }}
-              <v-chip
-                v-if="item.soon"
-                class="ma-2"
-                color="primary"
-                size="x-small"
-                variant="outlined">
-                {{ $t('common.comingSoon') }}
-              </v-chip>
-            </v-list-item-title>
-          </div>
-
-          <template #append>
-            <v-icon size="small">mdi-open-in-new</v-icon>
-          </template>
-        </v-list-item>
+        </v-list>
       </template>
-    </v-list>
+    </div>
 
     <!-- Append slot -->
     <template #append>
       <v-divider></v-divider>
-      <v-list-item lines="two" class="account-header px-0" prepend-gap="12">
+      <v-list-item lines="two" class="account-header px-0" prepend-gap="10">
         <template #prepend>
           <span class="account-avatar">
-            <v-avatar size="40">
+            <v-avatar size="34">
               <v-img v-if="account" :src="avatar" alt="" />
             </v-avatar>
             <v-avatar v-if="account && chainIcon" class="account-chain" size="16" role="img"
@@ -170,11 +184,16 @@
 
         <div class="py-0 g-list-content" style="align-self: initial">
           <v-list-item-title class="mb-0" style="font-size: 14px" v-if="account && !editingName">
-            <span
+            <button
+              type="button"
               class="editable-name"
               @click="startEditingName"
-              :title="t('settings.editWalletName')"
-            >{{ accountTitle }}<v-icon size="x-small" class="ml-1 edit-icon">mdi-pencil</v-icon></span>
+              :title="accountTitle"
+              :aria-label="t('settings.editWalletName') + ' ' + accountTitle"
+            >
+              <span>{{ accountTitle }}</span>
+              <v-icon size="x-small" class="ml-1 edit-icon">mdi-pencil</v-icon>
+            </button>
           </v-list-item-title>
           <v-list-item-title class="mb-0" style="font-size: 14px; display: flex; align-items: center;" v-if="account && editingName">
             <input
@@ -221,7 +240,7 @@
           <div class="d-flex flex-row">
             <v-tooltip location="top" v-if="hasUnlockMethod"  content-class="custom-tooltip">
               <template v-slot:activator="{ props: activatorProps }">
-                <v-btn icon variant="text" :aria-label="t('security.lock')" @click="submitLock" v-bind="activatorProps" >
+                <v-btn icon size="small" variant="text" :aria-label="t('security.lock')" @click="submitLock" v-bind="activatorProps" >
                   <v-icon size="18">mdi-lock</v-icon>
                 </v-btn>
               </template>
@@ -230,7 +249,7 @@
 
             <v-tooltip location="top"  content-class="custom-tooltip">
               <template v-slot:activator="{ props: activatorProps }">
-                <v-btn icon variant="text" :aria-label="t('wallet.logout')" @click="submitLogout" v-bind="activatorProps" >
+                <v-btn icon size="small" variant="text" :aria-label="t('wallet.logout')" @click="submitLogout" v-bind="activatorProps" >
                   <v-avatar rounded="0" size="18" class="g-ink-in-light">
                     <v-img :src="assts.logout" alt="logout"></v-img>
                   </v-avatar>
@@ -249,7 +268,9 @@
 import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
 import { isPublicRoute } from '@/modules/navigation/helpAccess';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { ref, computed, watch, onMounted, nextTick, getCurrentInstance, toRefs } from 'vue'
+import { ref, computed, watch, onMounted, nextTick, getCurrentInstance, toRefs, useId } from 'vue'
+import { useLocalStorage } from '@vueuse/core';
+import { drawerWidth } from '@/modules/navigation/drawerSize';
 import { useDisplay, useTheme } from 'vuetify';
 import networks from '@/utils/networks'
 import { musicStore } from '@/stores/musicStore'
@@ -311,7 +332,7 @@ const emit = defineEmits(['update:modelValue'])
 
 // Composition injections are available in setup; $vuetify is installed later
 // by the options mixin, after this component's setup has finished.
-const { mobile } = useDisplay();
+const { mobile, width } = useDisplay();
 const theme = useTheme();
 const themeDark = computed(() => theme.current.value.dark);
 const vmProxy = getCurrentInstance()!.proxy
@@ -422,23 +443,12 @@ const items = computed((): NavigationItemUnion[] => {
   isStakingEnabled = isStakingEnabled &&
     networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
 
-  // Check if any Activities & Rewards items are enabled
   const isClaimRewardsEnabled = false;
   const isCashbackEnabled = networks.resolveCashbackSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
   const isReferralEnabled = false;
-  const hasActivitiesRewardsItems = isClaimRewardsEnabled || isCashbackEnabled || isReferralEnabled;
-
-  const { t } = useTranslation();
 
   return [
     { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
-    {
-      title: t(featureFlagsStore.isHelpCenterEnabled() ? 'help.title' : 'navigation.blog'),
-      icon: assts.blog,
-      link: featureFlagsStore.isHelpCenterEnabled() ? '/help' : '/blog',
-      enabled: true,
-      underMaintenance: !featureFlagsStore.isHelpCenterEnabled() && !isBlogEnabledByFeatureFlag.value,
-    },
     { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
     { header: t('navigation.financialHub'), enabled: true },
     // Midnight and Solana histories live in their own stores (walletStore.transactions is Cardano/Bitcoin).
@@ -498,6 +508,9 @@ const items = computed((): NavigationItemUnion[] => {
       link: '/sign-message',
       enabled: loggedWallet.value?.chain === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
     },
+    { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
+    { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
+    { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
     // ── Governance ───────────────────────────────────────────────────────
     // A section of its own rather than one expandable row. `governanceEnabled`
     // mirrors the router's `governance` guard exactly (network support AND the
@@ -521,31 +534,11 @@ const items = computed((): NavigationItemUnion[] => {
       notificationDot:
         item.link === '/governance/me' && hasNewFeaturesInPath(['navigation', 'governance']),
     })),
-    { header: t('navigation.activitiesRewards'), enabled: hasActivitiesRewardsItems },
-    { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
-    { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
-    { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
-    { header: t('navigation.media'), enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN },
-    // Only show the player when the wallet actually holds playable media —
-    // an empty player is dead weight (and the Media header auto-hides with it).
-    { title: t('navigation.mediaPlayer'), icon: assts.mediaPlayer, link: '/media-player', enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN && (musicPlaylist.value?.length ?? 0) > 0 },
-    { header: t('navigation.developers'), enabled: true },
-    { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled() },
-    // Nexus infra product spotlight: colored brand logo + animated gradient border.
-    { title: t('navigation.nexus'), icon: assts.nexusLogo, link: '/nexus', enabled: true, special: true },
-    // Uncomment to add more items:
-    // { header: 'Tools' },
-    // { title: 'Airdrop', icon: 'mdi-gift', link: '/airdrop', soon: true },
-    // { title: 'IPFS Cache', icon: 'mdi-cube', link: '/ipfs-cache', soon: true },
-    // { title: 'Snapshot', icon: 'mdi-camera-enhance', link: '/snapshot', soon: true },
-    // { header: 'Documentation' },
-    // { title: 'Guides', icon: 'mdi-book-open-variant', href: 'https://docs.adabox.io/' },
-    // { title: 'Whitepaper', icon: 'mdi-file-certificate-outline', href: 'https://docs.adabox.io/whitepapers/forge-whitepaper' }
   ].filter(i => i).map((item, i, all) => {
     // Auto-hide section headers with no enabled children: a header stays
     // enabled only if at least one non-header item before the next header is
     // enabled. Keeps chains with sparse feature sets (e.g. Midnight) from
-    // rendering orphaned "Financial hub" / "Media" headings.
+    // rendering an orphaned "Financial hub" heading.
     if (!('header' in item) || !item.header || !item.enabled) return item;
     for (let j = i + 1; j < all.length && !('header' in all[j]); j++) {
       if (all[j].enabled) return item;
@@ -553,6 +546,54 @@ const items = computed((): NavigationItemUnion[] => {
     return { ...item, enabled: false };
   })
 })
+
+const toolItems = computed((): NavigationLinkItem[] => {
+  const helpEnabled = featureFlagsStore.isHelpCenterEnabled();
+  return [
+    { title: t('navigation.mediaPlayer'), icon: assts.mediaPlayer, link: '/media-player', enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN && (musicPlaylist.value?.length ?? 0) > 0 },
+    { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled() },
+    { title: t('navigation.nexus'), icon: assts.nexusLogo, link: '/nexus', enabled: true, special: true },
+    {
+      title: t(helpEnabled ? 'help.title' : 'navigation.blog'),
+      icon: assts.blog,
+      link: helpEnabled ? '/help' : '/blog',
+      enabled: true,
+      underMaintenance: !helpEnabled && !isBlogEnabledByFeatureFlag.value,
+    },
+  ];
+});
+
+const drawerId = useId();
+const sections = computed(() => [
+  { id: drawerId + '-pages', tools: false, items: items.value },
+  { id: drawerId + '-tools', tools: true, items: toolItems.value },
+]);
+const navigation = ref<HTMLElement | null>(null);
+const path = computed(() => router.currentRoute.value.path);
+const activeTool = computed(() => toolItems.value.find(item =>
+  item.enabled && (path.value === item.link || path.value.startsWith(item.link + '/')),
+)?.link);
+
+// A deep link opens the group for that visit without overwriting the user's preference.
+const toolsPreference = useLocalStorage('gero.navigation.toolsOpen', false, { writeDefaults: false });
+const closedOnPage = ref(false);
+const toolsOpen = computed(() => toolsPreference.value || (!!activeTool.value && !closedOnPage.value));
+watch(path, () => { closedOnPage.value = false; });
+
+function toggleTools() {
+  const open = !toolsOpen.value;
+  closedOnPage.value = !open;
+  toolsPreference.value = open;
+  if (open) {
+    nextTick(() => navigation.value?.querySelector('.tools-list')?.scrollIntoView?.({ block: 'nearest' }));
+  }
+}
+
+function closeTools() {
+  if (!toolsOpen.value) return;
+  toggleTools();
+  navigation.value?.querySelector<HTMLButtonElement>('.tools-toggle')?.focus();
+}
 
 // Loading state for swap feature flag
 const loadingFFs = computed(() => {
@@ -581,6 +622,13 @@ const drawer = computed({
     emit('update:modelValue', val)
   }
 })
+
+// Reveal the selected page after route changes and on reopening a short drawer.
+watch([path, activeTool, drawer, navigation], () => {
+  if (drawer.value) {
+    navigation.value?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
+  }
+}, { flush: 'post' });
 
 // Watch mobile breakpoint to auto-close drawer
 watch(mobile,
@@ -789,12 +837,143 @@ onUnmounted(() => {
 }
 </style>
 <style lang="scss" scoped>
-.menuItem {
+.wallet-drawer {
+  --nav-row: 40px;
+  --nav-heading: 32px;
+  --nav-inset: 14px;
+  --nav-brand: 60px;
+
+  @media (max-width: 1439px) {
+    --nav-inset: 10px;
+  }
+
+  @media (max-height: 799px) {
+    --nav-row: 38px;
+    --nav-heading: 28px;
+    --nav-brand: 52px;
+  }
+
+  @media (max-height: 735px) {
+    --nav-row: 34px;
+    --nav-heading: 26px;
+  }
+
+  @media (max-height: 679px) {
+    --nav-row: 32px;
+    --nav-heading: 24px;
+    --nav-brand: 48px;
+  }
+
+  :deep(.v-navigation-drawer__content) {
+    overscroll-behavior: contain;
+    scroll-padding-block: 8px;
+    scrollbar-width: thin;
+  }
+}
+
+.drawer-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--nav-brand);
+  margin-inline: var(--nav-inset);
+  border-bottom: 1px solid var(--g-hairline-2);
+
+  img { object-fit: contain; }
+  .brand-name {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    span { color: var(--g-accent); font-weight: 500; }
+  }
+  .version-button {
+    min-width: 0;
+    margin-inline-start: auto;
+    padding-inline: 4px;
+    font-size: 12px;
+    text-transform: none;
+    letter-spacing: normal;
+  }
+}
+
+.drawer-links {
+  padding: 6px var(--nav-inset);
+}
+
+.drawer-list {
+  padding: 0;
+  overflow: visible;
+}
+
+.drawer-list:first-child::after {
+  content: '';
+  display: block;
+  margin: 7px 10px;
+  border-top: 1px solid var(--g-hairline-2);
+}
+
+.tools-toggle,
+.drawer-list .menuItem {
   border: 1px solid transparent;
   border-radius: var(--g-r-control);
-  /* Shorter, tighter rows (Vuetify dense defaults to 40px min-height + 8px gap). */
-  min-height: 34px !important;
-  margin-bottom: 4px !important;
+  min-height: var(--nav-row);
+  padding: 0 9px;
+  margin: 0;
+
+  &:focus-visible {
+    outline: 2px solid var(--g-accent);
+    outline-offset: -2px;
+  }
+}
+
+.tools-toggle,
+.drawer-list .v-list-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.drawer-list .menuItem .g-list-content { padding: 4px 0; }
+.tools-toggle {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding-block: 4px;
+  text-align: start;
+  color: var(--g-text-1);
+  &:hover { background: var(--g-hairline-1); }
+  .tools-chevron {
+    margin-inline-start: auto;
+    color: var(--g-text-2);
+    transition: transform var(--g-dur-fast) var(--g-ease);
+  }
+  &[aria-expanded="true"] .tools-chevron { transform: rotate(180deg); }
+}
+
+.tools-list {
+  margin: 2px 0 2px 18px;
+  padding-inline-start: 4px;
+  border-inline-start: 1px solid var(--g-hairline-2);
+  .menuItem { min-height: min(var(--nav-row), 36px); }
+  .v-list-item-title { font-size: 13px; }
+}
+
+@media (pointer: coarse) {
+  .wallet-drawer .tools-toggle,
+  .wallet-drawer .drawer-list .menuItem { min-height: 44px; }
+}
+
+.account-header {
+  margin-inline: var(--nav-inset);
+  min-height: 60px;
+  padding-block: 6px;
+}
+
+.wallet-drawer .account-header :deep(.v-list-item__append .v-list-item__spacer) {
+  width: 2px;
 }
 
 .menuItem :deep(.v-list-item__avatar) {
@@ -879,12 +1058,14 @@ onUnmounted(() => {
 }
 
 /* Active nav item — clean tinted highlight (modern, no gradient) */
-.activePage,
-.activePageDark {
+.tools-toggle.tools-current,
+.drawer-list .activePage,
+.drawer-list .activePageDark {
   color: var(--g-accent);
   background: color-mix(in srgb, var(--g-accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--g-accent) 28%, transparent);
   border-radius: var(--g-r-control);
+  box-shadow: inset 3px 0 var(--g-accent);
 
   .v-image {
     filter: brightness(0) saturate(100%) invert(62%) sepia(93%) saturate(1287%) hue-rotate(136deg) brightness(102%) contrast(101%) !important;
@@ -927,15 +1108,17 @@ onUnmounted(() => {
   }
 }
 
-.v-list-subheader {
+.drawer-list .v-list-subheader {
+  min-height: var(--nav-heading);
+  padding: 5px 10px 0;
+  font-weight: 600;
   font-size: 11px;
   text-align: left;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--g-text-3);
+  color: var(--g-text-2);
   line-height: 12px;
   width: 100%;
-  padding-left: 12px;
   position: relative;
   z-index: 1;
 }
@@ -944,17 +1127,24 @@ onUnmounted(() => {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  vertical-align: middle;
   border-radius: 4px;
-  margin-left: -2px;
-  padding: 0 2px;
   transition: background 0.15s;
 
+  > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .edit-icon {
+    flex: none;
     opacity: 0;
     transition: opacity 0.15s;
   }
 
-  &:hover {
+  &:hover, &:focus-visible {
     background: var(--g-hairline-1);
 
     .edit-icon {
@@ -995,6 +1185,7 @@ onUnmounted(() => {
 }
 
 .name-edit-input {
+  min-width: 0;
   font-size: 14px;
   line-height: 20px;
   height: 20px;

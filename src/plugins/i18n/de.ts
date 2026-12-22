@@ -2866,6 +2866,7 @@ export default {
   'navigation.tools': 'Werkzeuge',
   'navigation.transactionId': 'Transaktions-ID',
   'navigation.transactionSummary': 'Transaktionsübersicht',
+  'navigation.toolsSupport': 'Tools & Support',
   'navigation.transactions': 'Transaktionen',
   'navigation.midnightProofServer': 'Proof-Server',
   'navigation.typeYourSpendingPassword': 'Gib dein Ausgabepasswort ein',

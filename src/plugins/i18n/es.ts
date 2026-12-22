@@ -2677,6 +2677,7 @@ export default {
   'navigation.tools': 'Herramientas',
   'navigation.transactionId': 'ID de transacción',
   'navigation.transactionSummary': 'Resumen de la transacción',
+  'navigation.toolsSupport': 'Herramientas y ayuda',
   'navigation.transactions': 'Transacciones',
   'navigation.midnightProofServer': 'Pruebas criptográficas',
   'navigation.typeYourSpendingPassword': 'Escribe tu contraseña de gasto',

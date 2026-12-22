@@ -2582,6 +2582,7 @@ export default {
   "navigation.tools": "ツール",
   "navigation.transactionId": "トランザクションID",
   "navigation.transactionSummary": "トランザクションの概要",
+  "navigation.toolsSupport": "ツールとサポート",
   "navigation.transactions": "トランザクション",
   "navigation.midnightProofServer": "証明サーバー",
   "navigation.typeYourSpendingPassword": "送信パスワードを入力",
