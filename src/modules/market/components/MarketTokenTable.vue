@@ -366,7 +366,7 @@
         class="allocation-bar"
         height="14"
         :model-value="totalAllocation > 0 ? (item.allocation / totalAllocation) * 100 : 0"
-        color="var(--g-accent)"
+        color="var(--g-alloc-fill)"
         bg-color="var(--g-hairline-1)"
         rounded
       >
@@ -1036,13 +1036,6 @@ html .market-new-chip {
   border-radius: var(--g-r-control);
   min-width: 60px;
   max-width: 100px;
-}
-
-/* The percentage sits on the fill: dark keeps the chain gradient (the global
-   progress rule's default), light a pale accent so the ink label stays readable.
-   The global rule in ContentLayout reads --g-progress-fill. */
-.allocation-bar {
-  --g-progress-fill: var(--g-alloc-fill);
 }
 
 .allocation-label {

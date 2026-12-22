@@ -978,15 +978,22 @@ watch(network, async (value) => {
   --gero-secondary: var(--g-text-2);
   --gero-muted: var(--g-text-3);
   --gero-bg: var(--g-surface);
-  --gero-surface: var(--g-glass-overlay-fill);
+  --gero-surface: var(--g-raised);
   --gero-panel: var(--g-glass-popover-fill);
   --gero-logo-plate: var(--g-logo-plate);
   --gero-line: var(--g-hairline-2);
-  --gero-sheen: var(--g-glass-liquid-sheen);
-  --gero-shadow: var(--g-shadow-glass);
+  --gero-sheen: none;
+  --gero-shadow: none;
   --gero-warning: var(--g-warning);
   --gero-error: var(--g-error);
   --gero-success: var(--g-success);
+}
+/* The widget supplies its own card gradient in both themes. Keep the
+   page card and its nested surfaces consistent with wallet tables. */
+.gero-swap-embed > gero-swap :deep(.gero-swap-root) {
+  --gs-card: var(--g-surface);
+  --gs-surface: var(--g-raised);
+  --gs-shadow: none;
 }
 .gero-swap-embed--dialog > gero-swap,
 .gero-swap-embed--sidepanel > gero-swap { height: 100%; min-height: 0; }

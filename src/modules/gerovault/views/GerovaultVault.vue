@@ -47,7 +47,7 @@
       >
         {{ $t('gerovault.look.customize') }}
       </GButton>
-      <div class="gerovault-vault__glass glass-liquid">
+      <div class="gerovault-vault__glass glass-panel">
         <div class="gerovault-vault__who">
           <VaultLookAvatar class="gerovault-vault__avatar" :look="record.look" :name="record.name" size="lg" />
           <div class="gerovault-vault__identity">
