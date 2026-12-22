@@ -86,6 +86,8 @@ email-templates/
 # Solana Foundation skill (.claude/skills/solana-dev/) ship with the repo so `claude`
 # picks them up on a fresh clone.
 .claude/*
+# Rule files split out of CLAUDE.md: shared, so new ones must be committed too.
+!.claude/rules/
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/gerowallet-dev/
