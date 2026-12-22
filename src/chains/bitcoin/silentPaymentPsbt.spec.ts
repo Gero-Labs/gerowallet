@@ -14,6 +14,7 @@ import * as bip39 from 'bip39';
 import { HDKey } from '@scure/bip32';
 import { signAndFinalizePsbt } from './bitcoinSigner';
 import { buildSimpleSendPsbt } from './bitcoinPsbtBuilder';
+import { deriveBitcoinRootKey } from './bitcoinKeyManager';
 import {
   bytesToHex, decodeSilentPaymentAddress, deriveSilentPaymentKeys, publicKeyOf, silentPaymentAddressOf,
   silentPaymentOutputs, silentPaymentSpendKey,
@@ -99,5 +100,63 @@ describe('spending a found silent payment output', () => {
     const hash = tx.hashForWitnessV1(0, [NodeBuffer.from(taprootScriptOf(outputKey))], [50_000], bitcoin.Transaction.SIGHASH_DEFAULT);
     expect(ecc.verifySchnorr(hash, outputKey, sig.subarray(0, 64))).toBe(true);
     expect(bytesToHex(publicKeyOf(own.spend))).toHaveLength(66);
+  });
+});
+
+// A real wallet with and without a BIP-39 passphrase: every silent payment key comes from the
+// phrase plus passphrase, as the worker opens it (walletBg.openBitcoinSeed), never from the
+// phrase alone
+describe.each([
+  { label: 'without a passphrase', passphrase: '' },
+  { label: 'with a passphrase', passphrase: 'TREZOR correct horse' },
+])('silent payments for a wallet $label', ({ passphrase }) => {
+  const seed = { mnemonic: MNEMONIC, passphrase };
+  const walletRoot = deriveBitcoinRootKey(seed);
+
+  function walletUtxo(index: number, txid: string, value: bigint): IUnifiedUtxo {
+    const key = walletRoot.derive(`m/84'/1'/0'/0/${index}`);
+    const address = bitcoin.payments.p2wpkh({ pubkey: NodeBuffer.from(key.publicKey!), network }).address!;
+    return { txHash: txid, index: 0, address, value, confirmed: true, derivationChain: 0, derivationIndex: index } as IUnifiedUtxo;
+  }
+
+  it('derives its own scan and spend keys, and so its own sp address', () => {
+    const own = deriveSilentPaymentKeys(walletRoot, NET, 0);
+    const phraseOnly = deriveSilentPaymentKeys(root, NET, 0);
+    const same = passphrase === '';
+    expect(bytesToHex(own.scan) === bytesToHex(phraseOnly.scan)).toBe(same);
+    expect(bytesToHex(own.spend) === bytesToHex(phraseOnly.spend)).toBe(same);
+    expect(silentPaymentAddressOf(own, NET) === silentPaymentAddressOf(phraseOnly, NET)).toBe(same);
+  });
+
+  it('pays an sp address with the input keys of this wallet', () => {
+    const utxos = [walletUtxo(0, '44'.repeat(32), 80_000n)];
+    const change = walletUtxo(1, '00'.repeat(32), 0n).address;
+    const unsigned = buildSimpleSendPsbt(utxos, silentPaymentPlaceholderAddress(recipient, NET), 30_000n, change, 2, NET);
+
+    const signed = signAndFinalizePsbt(unsigned.raw.hex, seed, NET, 'segwit', 0, { recipients: [recipient] });
+
+    const [expected] = silentPaymentOutputs(
+      [{ privateKey: walletRoot.derive("m/84'/1'/0'/0/0").privateKey!, taproot: false }],
+      [{ txid: '44'.repeat(32), vout: 0 }],
+      [recipient],
+    );
+    const scripts = signed.raw.tx.outs.map((o) => Buffer.from(o.script).toString('hex'));
+    expect(scripts).toContain(taprootScriptOf(expected).toString('hex'));
+  });
+
+  it('spends an output found for its own spend key', () => {
+    const own = deriveSilentPaymentKeys(walletRoot, NET, 0);
+    const tweak = new Uint8Array(32).fill(7);
+    const outputKey = ecc.pointFromScalar(silentPaymentSpendKey(own.spend, tweak), true)!.slice(1);
+    const address = bitcoin.address.fromOutputScript(NodeBuffer.from(taprootScriptOf(outputKey)), network);
+    const utxo = { txHash: '55'.repeat(32), index: 0, address, value: 40_000n, confirmed: true } as IUnifiedUtxo;
+    const dest = walletUtxo(2, '00'.repeat(32), 0n).address;
+    const unsigned = buildSimpleSendPsbt([utxo], dest, 10_000n, dest, 2, NET);
+
+    const signed = signAndFinalizePsbt(unsigned.raw.hex, seed, NET, 'segwit', 0, { found: { [address]: bytesToHex(tweak) } });
+
+    const tx = signed.raw.tx;
+    const hash = tx.hashForWitnessV1(0, [NodeBuffer.from(taprootScriptOf(outputKey))], [40_000], bitcoin.Transaction.SIGHASH_DEFAULT);
+    expect(ecc.verifySchnorr(hash, outputKey, tx.ins[0].witness[0].subarray(0, 64))).toBe(true);
   });
 });
