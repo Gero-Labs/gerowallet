@@ -11,11 +11,11 @@ import ImportedReview from './ImportedReview.vue';
 import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import DevTools from './DevTools.vue';
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn(), deployments: vi.fn((): unknown[] => []), flag: { value: true } }));
+const mocks = vi.hoisted(() => ({ send: vi.fn(), snackbar: vi.fn(), deployments: vi.fn((): unknown[] => []), flag: { value: true }, replace: vi.fn() }));
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({
   loggedWallet: {}, utxos: [], keys: { payment: [], change: [] }, config: { txAutoSubmit: true }, isLocked: false,
 }) }));
-vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: { value: { name: 'devTools' } }, replace: vi.fn() }) }));
+vi.mock('vue-router', () => ({ useRouter: () => ({ currentRoute: { value: { name: 'devTools' } }, replace: mocks.replace }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: mocks.send } }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: {} }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => false, isDeveloperToolsEnabled: () => mocks.flag.value } }));
@@ -65,13 +65,28 @@ beforeEach(() => {
 });
 
 describe('developer workspace', () => {
-  it('renders nothing while the developer tools flag is off', () => {
+  // The guard let the route through and the flag went off before the page mounted (a lazy
+  // chunk, a flag update): no change ever reaches a watcher, so the page must leave by itself.
+  it('leaves for the dashboard when the flag is already off as the page mounts, instead of staying blank', () => {
     mocks.flag.value = false;
     const view = mount(DevTools, { global });
     expect(view.find('textarea').exists()).toBe(false);
     expect(view.find('[data-test="example"]').exists()).toBe(false);
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(mocks.replace).toHaveBeenCalledWith('/');
     expect(mocks.send).not.toHaveBeenCalled();
     view.unmount();
+  });
+  it('stays put behind the lock screen when it mounts locked, and when it opens normally', () => {
+    walletStore.isLocked = true;
+    const locked = mount(DevTools, { global });
+    expect(locked.find('textarea').exists()).toBe(false);
+    locked.unmount();
+    walletStore.isLocked = false;
+    const open = mount(DevTools, { global });
+    expect(open.find('textarea').exists()).toBe(true);
+    expect(mocks.replace).not.toHaveBeenCalled();
+    open.unmount();
   });
   it('resets decoded data on edit, lock and account change without sending any messages', async () => {
     const view = mount(DevTools, { global });
