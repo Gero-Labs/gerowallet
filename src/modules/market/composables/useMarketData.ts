@@ -5,6 +5,7 @@ import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
 import networks from '@/utils/networks';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { provideMarketAdaPrice } from '@/shared/utils/adaDisplay';
 import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { isRealFiAsset } from '@/modules/realfi/assets';
 import { launchpadOf } from '@/modules/market/utils/launchpads';
@@ -182,7 +183,7 @@ let listRetryTimer: ReturnType<typeof setTimeout> | null = null;
 // One quick retry per failure streak; a loaded list re-arms it.
 let listRetryUsed = false;
 
-// Load the shared USD→EUR rate as soon as the market module is in use.
+// Load the shared exchange rates as soon as the market module is in use.
 const { loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
 _loadExchangeRate();
 let consumerCount = 0;
@@ -701,6 +702,7 @@ const tokensByUnit = computed(() => {
 export function getTokenByUnit(unit: string): MarketToken | undefined {
   return tokensByUnit.value.get(unit);
 }
+provideMarketAdaPrice(() => getTokenByUnit('lovelace')?.price || 0);
 
 /**
  * Resolve a token's logo image from market data (single source of truth), keyed by unit.

@@ -61,7 +61,7 @@ async function renderChart() {
   const now = Date.now();
   const series = Array.from({ length: 24 }, (_, i) => [now - (24 - i) * 3_600_000, i * 5] as [number, number]);
   const wrapper = mount(PortfolioChart, {
-    props: { chartData: series, chartDataUsd: series, chartDataEur: [], loading: false, progressiveLoading: true },
+    props: { chartData: series, chartDataUsd: series, chartDataFiat: [], loading: false, progressiveLoading: true },
     global: {
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
       stubs: { 'v-icon': true, 'v-tooltip': true, 'v-progress-circular': true, 'v-btn': true, 'v-menu': true, 'v-list': true, 'v-list-item': true, 'v-chip': true },

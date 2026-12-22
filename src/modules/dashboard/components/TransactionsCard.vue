@@ -254,7 +254,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatChainAmount(entry.key) }}</template>
                 </span>
-                <span v-if="nativePrice > 0 && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
+                <span v-if="showsFiat && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatChainFiat(entry.key) }}</template>
                 </span>
@@ -309,7 +309,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatRowAmount(item) }}</template>
                 </span>
-                <span v-if="nativePrice > 0 && !noBalanceChange(item)" class="tx-row__fiat g-num">
+                <span v-if="showsFiat && !noBalanceChange(item)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatRowFiat(item) }}</template>
                 </span>
@@ -385,6 +385,7 @@ import { networkStore } from '@/stores/networkStore';
 import { priceStore } from '@/stores/priceStore';
 import stakingStoreActions from '@/stores/stakingStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import debounce from 'lodash/debounce';
 import { POOL_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.types';
@@ -451,6 +452,8 @@ const hideBalances = computed(() => walletStore.config?.hideBalances || false);
 
 // Live ticker price of the native coin: BTC on Bitcoin, ADA everywhere else
 const nativePrice = computed(() => (isBitcoin.value ? priceStore.btcUsd?.lastPrice : priceStore.adaUsd?.lastPrice) || 0);
+/** A row's second line, its value: needs a price, and has nothing to add for plain ADA. */
+const showsFiat = computed(() => nativePrice.value > 0 && !showsPlainAda());
 // Bitcoin records hold satoshis (8 decimals); the other chains' hold 6-decimal base units
 const nativeDecimals = computed(() => (isBitcoin.value ? 8 : 6));
 

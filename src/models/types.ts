@@ -280,6 +280,9 @@ const Currency = {
   GBP: { short: 'gbp', description: 'Sterling', symbol: '£' },
   USD: { short: 'usd', description: 'United States Dollar', symbol: '$' },
   ILS: { short: 'ils', description: 'Israeli Shekel', symbol: '₪' },
+  JPY: { short: 'jpy', description: 'Japanese Yen', symbol: '¥' },
+  // Not a fiat: amounts in plain ADA
+  ADA: { short: 'ada', description: 'Cardano', symbol: '₳' },
 };
 
 export type Asset = {

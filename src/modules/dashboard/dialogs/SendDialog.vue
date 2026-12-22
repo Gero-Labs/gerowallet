@@ -176,7 +176,7 @@
                     <span v-if="feePending" class="g-skeleton global-total__skeleton global-total__skeleton--total" aria-hidden="true"></span>
                     <div v-else-if="globalTotal.ada > 0 || globalTotal.usd > 0">
                       <span class="global-total__ada">{{ globalTotal.formattedTotal }}</span>
-                      <span class="global-total__fiat">{{ '≈' }} {{ hideBalances ? '$•••' : globalTotal.formattedUsd }}</span>
+                      <span v-if="!showsPlainAda()" class="global-total__fiat">{{ '≈' }} {{ hideBalances ? `${getCurrencySymbol()}•••` : globalTotal.formattedFiat }}</span>
                     </div>
                     <span v-else class="global-total__ada g-num">—</span>
                   </div>
@@ -396,6 +396,9 @@ import { BrowserTxConstruction } from '@/chrome/cardanoJsSdkCbor';
 import assets from '@/utils/assets';
 import { debugLog } from '@/utils/debug';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { formatMoney } from '@/shared/utils/format';
 import { loadingState } from '@/stores/loading';
 import { routerKey } from 'vue-router';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -426,6 +429,7 @@ const nativeTicker = computed(() => networks.resolveCurrencyTicker(loggedWallet.
 // state the user just chose, so it stays readable — but its fiat conversion is
 // masked everywhere else in the app (see TransactionsCard), so mask it here too.
 const hideBalances = computed(() => walletStore.config?.hideBalances || false);
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
 // Midnight wallets render `MidnightSendDialog` instead of the Cardano stepper
 // (see template's v-if at the top of the file). That dialog owns its own
@@ -973,9 +977,7 @@ const globalTotal = computed(() => {
       : '₳0',
     formattedFee,
     formattedWithdrawal,
-    formattedUsd: totalUsd > 0
-      ? `$${totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : '$0.00',
+    formattedFiat: formatMoney(totalUsd > 0 ? convertFiat(totalUsd) : 0, getCurrencySymbol()),
   };
 });
 

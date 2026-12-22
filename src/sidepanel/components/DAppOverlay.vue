@@ -1494,6 +1494,8 @@ import WalletStore from '@/stores/walletStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
 import { priceStore } from '@/stores/priceStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { WalletType, Network, Blockchain } from '@/models/types';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
@@ -1630,11 +1632,11 @@ const primaryColor = computed(() => themeColors.value.primary);
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 function formatFiatFromAda(adaAmountStr: string): string | null {
   const adaPrice = priceStore.adaUsd?.lastPrice || 0;
-  if (!adaPrice) return null; // no price data yet — omit rather than show a stale/zero amount
+  if (!adaPrice || showsPlainAda()) return null; // no price data yet — omit rather than show a stale/zero amount
   const ada = parseFloat(adaAmountStr);
   if (!Number.isFinite(ada)) return null;
-  const converted = convertFiat(ada * adaPrice);
-  return `≈ ${getCurrencySymbol()}${converted.toFixed(2)}`;
+  const symbol = getCurrencySymbol();
+  return `≈ ${symbol}${convertFiat(ada * adaPrice).toFixed(amountDecimals(symbol))}`;
 }
 
 const spendingPassword = ref('');

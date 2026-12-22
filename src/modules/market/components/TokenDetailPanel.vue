@@ -135,7 +135,7 @@
               class="currency-pill"
               :class="{ active: selectedCurrency === c }"
               @click="selectedCurrency = c"
-            >{{ c === 'NATIVE' ? nativeTicker : c }}</span>
+            >{{ c === 'NATIVE' ? nativeTicker : c === 'FIAT' ? secondFiat.code.toUpperCase() : c }}</span>
           </div>
         </div>
 
@@ -403,6 +403,7 @@ import CrossDexPrices from './CrossDexPrices.vue';
 import { useWalletPnl } from '@/modules/market/composables/useWalletPnl';
 import { priceStore } from '@/stores/priceStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { adaPriceUsd, showsPlainAda } from '@/shared/utils/adaDisplay';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
@@ -516,22 +517,30 @@ const { t } = useTranslation();
 const { isWatched, toggleWatchlist } = useWatchlist();
 const { getTokenCandles } = useMarketData();
 const { getTokenPnl } = useWalletPnl();
-const { usdToEurRate } = useCurrencyConverter();
+const { secondFiat, shownCurrency } = useCurrencyConverter();
 const { currencySymbol: nativeSymbol, currencyTicker: nativeTicker } = useNativeCurrency();
 
-type Currency = 'NATIVE' | 'USD' | 'EUR';
+/** FIAT is the currency chosen in the settings, or EUR when that is USD or ADA (secondFiat). */
+type Currency = 'NATIVE' | 'USD' | 'FIAT';
 const isAda = computed(() => props.token.unit === 'lovelace' || props.token.ticker === 'ADA');
-const currencyOptions = computed<Currency[]>(() => isAda.value ? ['USD', 'EUR'] : ['NATIVE', 'USD', 'EUR']);
-const selectedCurrency = ref<Currency>('USD');
+const currencyOptions = computed<Currency[]>(() => isAda.value ? ['USD', 'FIAT'] : ['NATIVE', 'USD', 'FIAT']);
+/** The setting picks the pill the drawer opens on; ADA itself is not priced in ADA. */
+const preferredCurrency = computed<Currency>(() => {
+  if (shownCurrency.value === 'ada') return isAda.value ? 'USD' : 'NATIVE';
+  return shownCurrency.value === 'usd' ? 'USD' : 'FIAT';
+});
+const selectedCurrency = ref<Currency>(preferredCurrency.value);
+watch(preferredCurrency, (preferred) => { selectedCurrency.value = preferred; });
 
 // Currency conversion helpers
-const adaUsdPrice = computed(() => priceStore.adaUsd?.lastPrice || 0);
+// The live ticker, or the market list's price while there is none: 0 would turn every figure in ADA into 0.
+const adaUsdPrice = computed(() => priceStore.adaUsd?.lastPrice || adaPriceUsd());
 
 /** Convert a USD value to the selected currency */
 function convertUsd(usdValue: number): number {
   switch (selectedCurrency.value) {
     case 'NATIVE': return adaUsdPrice.value > 0 ? usdValue / adaUsdPrice.value : 0;
-    case 'EUR': return usdValue * (usdToEurRate.value || 1);
+    case 'FIAT': return usdValue * secondFiat.value.rate;
     case 'USD':
     default: return usdValue;
   }
@@ -540,7 +549,7 @@ function convertUsd(usdValue: number): number {
 const currencySymbol = computed(() => {
   switch (selectedCurrency.value) {
     case 'NATIVE': return nativeSymbol.value;
-    case 'EUR': return '€';
+    case 'FIAT': return secondFiat.value.symbol;
     case 'USD':
     default: return '$';
   }
@@ -551,18 +560,18 @@ const displayPrice = computed(() => {
   const tok = props.token;
   switch (selectedCurrency.value) {
     case 'NATIVE': return formatPrice(tok.priceAda, nativeSymbol.value);
-    case 'EUR': return formatPrice(tok.price * (usdToEurRate.value || 1), '€');
+    case 'FIAT':
     case 'USD':
-    default: return formatPrice(tok.price, '$');
+    default: return formatPrice(convertUsd(tok.price), currencySymbol.value);
   }
 });
 
 const secondaryPrice = computed(() => {
   const tok = props.token;
   switch (selectedCurrency.value) {
-    case 'NATIVE': return '$' + formatPriceRaw(tok.price);
-    case 'USD': return formatPriceRaw(tok.priceAda) + ' ' + nativeSymbol.value;
-    case 'EUR': return formatPriceRaw(tok.priceAda) + ' ' + nativeSymbol.value;
+    case 'NATIVE': return showsPlainAda() ? '' : '$' + formatPriceRaw(tok.price);
+    case 'USD':
+    case 'FIAT': return formatPriceRaw(tok.priceAda) + ' ' + nativeSymbol.value;
     default: return '';
   }
 });
@@ -648,13 +657,14 @@ const chartHeight = computed(() => {
 const candles: Ref<CandlestickDataPoint[]> = ref([]);
 const candlesLoading = ref(true);
 
-/** Map selected currency to the backend currency param (ada/usd/eur) */
-function candleCurrency(): string {
-  if (selectedCurrency.value === 'NATIVE') return 'ada';
-  return selectedCurrency.value.toLowerCase();
+/** The backend answers candles in ADA, USD or EUR. Another fiat is the USD ones at today's rate. */
+function candleSource(): { currency: 'ada' | 'usd' | 'eur'; rate: number } {
+  if (selectedCurrency.value === 'NATIVE') return { currency: 'ada', rate: 1 };
+  if (selectedCurrency.value === 'USD') return { currency: 'usd', rate: 1 };
+  const { code, rate } = secondFiat.value;
+  return code === 'eur' ? { currency: 'eur', rate: 1 } : { currency: 'usd', rate };
 }
 
-// Backend returns candles already converted — just pass through
 const convertedCandles = computed(() => candles.value.map(candle => ({ ...candle, time: candle.time as Time })));
 
 const staleDataWarning = computed(() => {
@@ -675,11 +685,14 @@ async function loadCandles() {
 
   try {
     const unit = props.token.unit === 'lovelace' ? 'lovelace' : props.token.unit;
+    const { currency, rate } = candleSource();
     const result = selectedTimeframe.value === FOUR_HOUR_TIMEFRAME
-      ? await loadFourHourCandles(unit, candleCurrency())
-      : await getTokenCandles(unit, selectedTimeframe.value, candleCurrency());
+      ? await loadFourHourCandles(unit, currency)
+      : await getTokenCandles(unit, selectedTimeframe.value, currency);
     if (requestId === candleRequestId) {
-      candles.value = result;
+      candles.value = rate === 1 ? result : result.map(candle => ({
+        ...candle, open: candle.open * rate, high: candle.high * rate, low: candle.low * rate, close: candle.close * rate,
+      }));
     }
   } finally {
     if (requestId === candleRequestId) {
@@ -760,7 +773,7 @@ function copyPolicyId() {
 function convertAda(adaValue: number): number {
   switch (selectedCurrency.value) {
     case 'USD': return adaValue * adaUsdPrice.value;
-    case 'EUR': return adaValue * adaUsdPrice.value * (usdToEurRate.value || 1);
+    case 'FIAT': return adaValue * adaUsdPrice.value * secondFiat.value.rate;
     case 'NATIVE':
     default: return adaValue;
   }
@@ -805,7 +818,7 @@ watch(selectedTimeframe, () => {
   loadCandles();
 });
 
-watch(selectedCurrency, () => {
+watch([selectedCurrency, () => secondFiat.value.code], () => {
   loadCandles();
 });
 </script>

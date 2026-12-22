@@ -155,7 +155,7 @@
           <span class="text-caption grey--text">{{ $t('miniGero.holders') }}</span>
           <span class="text-body-2 white--text">{{ selectedToken.holders.toLocaleString('en-US') }}</span>
         </div>
-        <div class="detail-row" v-if="!selectedToken.isNative">
+        <div class="detail-row" v-if="!selectedToken.isNative && !showsPlainAda()">
           <span class="text-caption grey--text">{{ $t('miniGero.priceInAda') }}</span>
           <span class="text-body-2 white--text">{{ formatAdaPrice(selectedToken.priceAda) }}</span>
         </div>
@@ -215,6 +215,12 @@ import type { Cardano } from '@cardano-sdk/core';
 import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import BottomSheet from '../components/BottomSheet.vue';
 import { useChainContext } from '../composables/useChainContext';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
+import { formatBalance } from '@/shared/utils/format';
+
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
 const { themeColors } = useChainContext();
 const primaryColor = computed(() => themeColors.value.primary);
@@ -333,10 +339,12 @@ function selectToken(token: MarketToken) {
   showDetail.value = true;
 }
 
-function formatPrice(price: number): string {
-  if (!price) return '--';
-  if (price < 0.001) return '<$0.001';
-  return '$' + price.toLocaleString('en-US', {
+function formatPrice(usd: number): string {
+  if (!usd) return '--';
+  const symbol = getCurrencySymbol();
+  const price = convertFiat(usd);
+  if (price < 0.001) return `<${symbol}0.001`;
+  return symbol + price.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: price < 1 ? 6 : 2,
   });
@@ -350,12 +358,10 @@ function formatAdaPrice(price: number): string {
   });
 }
 
-function formatCompact(value: number): string {
-  if (!value) return '--';
-  if (value >= 1_000_000_000) return '$' + (value / 1_000_000_000).toFixed(2) + 'B';
-  if (value >= 1_000_000) return '$' + (value / 1_000_000).toFixed(2) + 'M';
-  if (value >= 1_000) return '$' + (value / 1_000).toFixed(2) + 'K';
-  return '$' + value.toFixed(2);
+function formatCompact(usd: number): string {
+  if (!usd) return '--';
+  const symbol = getCurrencySymbol();
+  return symbol + formatBalance(convertFiat(usd), amountDecimals(symbol));
 }
 
 function getTokenImg(token: { ticker?: string; name?: string; img?: string }): string {

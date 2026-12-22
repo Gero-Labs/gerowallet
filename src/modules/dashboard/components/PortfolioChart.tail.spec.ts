@@ -32,6 +32,7 @@ vi.mock('@/shared/components/CopyButton.vue', () => ({ default: { name: 'CopyBut
 vi.mock('@/shared/components/OdometerCounter.vue', () => ({ default: { name: 'OdometerCounter', render: () => null } }));
 
 import PortfolioChart from './PortfolioChart.vue';
+import { walletStore } from '@/stores/walletStore';
 
 class FakeResizeObserver {
   observe() {}
@@ -62,8 +63,8 @@ async function renderChart(portfolioValueAda: number) {
   const series = history();
   const wrapper = mount(PortfolioChart, {
     props: {
-      chartData: series, chartDataUsd: series, chartDataEur: [], loading: false, progressiveLoading: true,
-      portfolioValueAda, portfolioValueUsd: portfolioValueAda / 2,
+      chartData: series, chartDataUsd: series, chartDataFiat: series, fiatSymbol: '¥', loading: false, progressiveLoading: true,
+      portfolioValueAda, portfolioValueUsd: portfolioValueAda / 2, portfolioValueFiat: portfolioValueAda * 80,
     },
     global: {
       config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
@@ -102,6 +103,39 @@ describe('PortfolioChart live tail', () => {
     await flushPromises();
 
     expect(h.setData.mock.calls.length).toBe(draws);
+    wrapper.unmount();
+  });
+});
+
+describe('PortfolioChart currencies', () => {
+  const symbol = (wrapper: Awaited<ReturnType<typeof renderChart>>) => wrapper.find('.currency-symbol').text();
+  const counter = (wrapper: Awaited<ReturnType<typeof renderChart>>) => wrapper.findComponent({ name: 'OdometerCounter' }).vm.$attrs;
+  afterEach(() => { walletStore.config = {} as typeof walletStore.config; });
+
+  it('cycles through ADA, USD and the chosen fiat, yen without decimals', async () => {
+    const wrapper = await renderChart(1000);
+    const seen = [symbol(wrapper)];
+    for (let i = 0; i < 3; i++) {
+      await wrapper.find('.portfolio-amount').trigger('click');
+      seen.push(symbol(wrapper));
+      if (symbol(wrapper) === '¥') expect(counter(wrapper)).toMatchObject({ value: 80_000, format: 'int' });
+    }
+
+    expect(seen).toEqual(['₳', '$', '¥', '₳']);
+    wrapper.unmount();
+  });
+
+  it('has only ADA in plain ADA, also when chosen while another currency is shown', async () => {
+    const wrapper = await renderChart(1000);
+    await wrapper.find('.portfolio-amount').trigger('click');
+    expect(symbol(wrapper)).toBe('$');
+
+    walletStore.config = { currency: 'ada' } as typeof walletStore.config;
+    await flushPromises();
+    expect(symbol(wrapper)).toBe('₳');
+    await wrapper.find('.portfolio-amount').trigger('click');
+    expect(symbol(wrapper)).toBe('₳');
+    expect(wrapper.find('.portfolio-amount').classes()).not.toContain('clickable');
     wrapper.unmount();
   });
 });
