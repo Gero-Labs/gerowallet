@@ -6761,6 +6761,7 @@ export default {
   'settings.agentAccess.otherWalletHint': 'Um mehr zu erlauben, öffnen und entsperren Sie dieses Wallet. Sie können weiterhin einzelne Punkte ausschalten oder den Assistenten entfernen.',
   'settings.agentAccess.cannotPairHere': 'Öffnen und entsperren Sie ein Wallet auf {networks}, um einen Assistenten zu koppeln.',
   'settings.agentAccess.pairStepPaste': 'Wenn nach einem Kopplungscode gefragt wird, fügen Sie diesen ein.',
+  'settings.agentAccess.copyCode': 'Kopplungscode kopieren',
   'settings.agentAccess.pairAppLabel': 'Ihre KI-App',
   'settings.agentAccess.pairAppOther': 'Cursor oder eine andere App',
   'settings.agentAccess.pairDesktopInstall': 'Laden Sie gero.mcpb aus der Einrichtungsanleitung herunter und öffnen Sie die Datei mit Claude Desktop.',

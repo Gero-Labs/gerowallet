@@ -6194,6 +6194,7 @@ export default {
   'settings.agentAccess.otherWalletHint': 'Para permitir más, abre y desbloquea esta billetera. Aún puedes desactivar elementos o quitar el asistente.',
   'settings.agentAccess.cannotPairHere': 'Abre y desbloquea una billetera de {networks} para vincular un asistente.',
   'settings.agentAccess.pairStepPaste': 'Cuando te pida un código de vinculación, pega este.',
+  'settings.agentAccess.copyCode': 'Copiar el código de vinculación',
   'settings.agentAccess.pairAppLabel': 'Tu app de IA',
   'settings.agentAccess.pairAppOther': 'Cursor u otra app',
   'settings.agentAccess.pairDesktopInstall': 'Descarga gero.mcpb desde la guía de configuración y ábrelo con Claude Desktop.',
