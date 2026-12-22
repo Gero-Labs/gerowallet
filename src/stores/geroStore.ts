@@ -615,6 +615,8 @@ export default {
       walletId?: number;
       midnightAddresses?: { unshielded: string; shielded: string; dust: string };
       generatedMnemonic?: boolean;
+      /** Bitcoin only: the BIP-39 passphrase, empty for none. */
+      bip39Passphrase?: string;
     }
   ) {
     const walletId = await createNewWallet(name, icon, theme, mnemonic, password, chain, network, addressType, options);

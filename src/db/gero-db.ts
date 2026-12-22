@@ -10,6 +10,7 @@ import { withoutViewingKey } from '@/chains/midnight/midnightRecordScrub';
 import { previewMoveOf, RETIRED_STAGENET } from '@/chains/midnight/midnightPreviewMove';
 import { sealKeySecret, sealTextSecret } from '@/shared/utils/secretWriters';
 import { SecretPurpose } from '@/shared/utils/secretEnvelope';
+import { isValidBip39Passphrase, sealableSeedText } from '@/shared/utils/seedSecret';
 import { resolvePrivateKey } from '@/shared/utils/resolver';
 import { debugLog } from '@/utils/debug';
 import { Bip32Ed25519, Bip32PrivateKey, Bip32PublicKeyHex, SodiumBip32Ed25519 } from '@cardano-sdk/crypto';
@@ -475,6 +476,16 @@ export class DuplicateWalletError extends Error {
 }
 
 /**
+ * A BIP-39 passphrase is offered for Bitcoin wallets only: Gero derives Cardano,
+ * Midnight and Solana keys from the phrase alone, so the same words there would be
+ * another wallet than the user expects.
+ */
+function assertPassphraseChain(chain: string, passphrase: string): void {
+  if (!isValidBip39Passphrase(passphrase)) throw new Error('Invalid BIP-39 passphrase');
+  if (passphrase && chain !== Blockchain.BITCOIN) throw new Error('Only Bitcoin wallets take a BIP-39 passphrase');
+}
+
+/**
  * Derive the chain-specific public key that identifies a wallet.
  *
  * This is exactly the value `createNewWallet` persists as `wallet.publicKey`,
@@ -493,6 +504,8 @@ export class DuplicateWalletError extends Error {
  *                            WASM into the background bundle, so callers pass
  *                            them in; without them the Midnight identity is
  *                            unknown and no duplicate can be detected.
+ * @param passphrase - Bitcoin only: the BIP-39 passphrase, empty for none. The
+ *                     same words with another passphrase are another wallet.
  */
 export async function deriveWalletPublicKey(
   mnemonic: string,
@@ -500,10 +513,12 @@ export async function deriveWalletPublicKey(
   network: string,
   addressType: string = getDefaultAddressType(chain),
   midnightAddresses?: MidnightAddresses,
+  passphrase: string = '',
 ): Promise<string> {
+  assertPassphraseChain(chain, passphrase);
   if (chain === Blockchain.BITCOIN) {
     const { deriveBitcoinAccountXpub } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    return deriveBitcoinAccountXpub(mnemonic, network, addressType);
+    return deriveBitcoinAccountXpub({ mnemonic, passphrase }, network, addressType);
   }
 
   if (chain === Blockchain.SOLANA) {
@@ -586,8 +601,19 @@ export async function createNewWallet(
      * needs backing up.
      */
     generatedMnemonic?: boolean;
+    /**
+     * Bitcoin only: the BIP-39 passphrase ("25th word"), empty or absent for none.
+     * Every key of the wallet comes from the phrase with it, and it is sealed with
+     * the phrase (seedSecret.ts), so it needs the phrase backup kept.
+     */
+    bip39Passphrase?: string;
   }
 ) {
+  const passphrase = options?.bip39Passphrase ?? '';
+  assertPassphraseChain(chain, passphrase);
+  if (passphrase && options?.usePrf && options.backupMnemonic === false) {
+    throw new Error('A wallet with a BIP-39 passphrase keeps its recovery phrase');
+  }
   let isRestore = !options?.generatedMnemonic;
   if (!mnemonic) {
     isRestore = false;
@@ -607,7 +633,7 @@ export async function createNewWallet(
   if (chain === Blockchain.BITCOIN) {
     // Bitcoin key derivation
     const { deriveBitcoinRootKey, bitcoinMasterFingerprint } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    rootKey = deriveBitcoinRootKey(mnemonic);
+    rootKey = deriveBitcoinRootKey({ mnemonic, passphrase });
     xfp = bitcoinMasterFingerprint(rootKey);
   } else if (chain === Blockchain.MIDNIGHT) {
     // Midnight key derivation: BIP39 → 64-byte seed. The Midnight SDK
@@ -631,7 +657,9 @@ export async function createNewWallet(
 
   // The stored public key comes from the same helper the restore flow uses for
   // its duplicate check, so the two can never drift out of sync.
-  publicKey = await deriveWalletPublicKey(mnemonic, chain, network, addressType, options?.midnightAddresses);
+  publicKey = await deriveWalletPublicKey(mnemonic, chain, network, addressType, options?.midnightAddresses, passphrase);
+  // What is sealed as the recovery phrase: the phrase itself, or with the passphrase
+  const sealedPhrase = sealableSeedText(mnemonic, passphrase);
 
   // Reject a restore of a seed that is already stored for this chain+network.
   // The restore UI checks first (and prompts); this is the last line of defence
@@ -712,7 +740,7 @@ export async function createNewWallet(
       // Default to true unless explicitly disabled
       const shouldBackupMnemonic = options.backupMnemonic !== false;
       const prfEncryptedMnemonic = shouldBackupMnemonic
-        ? await encryptMnemonicWithPrf(mnemonic, options.credentialId, newWalletId.toString(), prfOutput)
+        ? await encryptMnemonicWithPrf(sealedPhrase, options.credentialId, newWalletId.toString(), prfOutput)
         : undefined;
 
       // Step 4: Optionally hash spending password if password unlock is enabled
@@ -770,7 +798,7 @@ export async function createNewWallet(
     // ============================================================================
     console.log('🔑 Password Encryption Branch Entered (usePrf was false)');
 
-    const encryptedMnemonic: string = await sealTextSecret(mnemonic, password, SecretPurpose.Mnemonic);
+    const encryptedMnemonic: string = await sealTextSecret(sealedPhrase, password, SecretPurpose.Mnemonic);
 
     // Root key bytes per chain: Bitcoin/Midnight store the raw key bytes, Cardano
     // the 96-byte Bip32 key. One strong layer either way (the old crypto-ts outer
