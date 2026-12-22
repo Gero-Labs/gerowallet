@@ -254,7 +254,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatChainAmount(entry.key) }}</template>
                 </span>
-                <span v-if="nativePrice > 0 && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
+                <span v-if="showsFiat && !chainNoChange(entry.key)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatChainFiat(entry.key) }}</template>
                 </span>
@@ -309,7 +309,7 @@
                   <template v-if="hideBalances">••••••</template>
                   <template v-else>{{ formatRowAmount(item) }}</template>
                 </span>
-                <span v-if="nativePrice > 0 && !noBalanceChange(item)" class="tx-row__fiat g-num">
+                <span v-if="showsFiat && !noBalanceChange(item)" class="tx-row__fiat g-num">
                   <template v-if="hideBalances">{{ getCurrencySymbol() }}•••</template>
                   <template v-else>{{ formatRowFiat(item) }}</template>
                 </span>
@@ -380,13 +380,14 @@ import time from '@/plugins/time';
 import assts from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { loadingState } from '@/stores/loading';
-import { Cardano } from '@cardano-sdk/core';
 import { Blockchain } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { priceStore } from '@/stores/priceStore';
 import stakingStoreActions from '@/stores/stakingStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import debounce from 'lodash/debounce';
+import { POOL_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import { isCardanoTx, StoredTransaction, TxAsset } from '@/models/transaction.types';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { applyTokenImageOverride, resolveAsset } from '@/shared/utils/resolver';
@@ -451,6 +452,8 @@ const hideBalances = computed(() => walletStore.config?.hideBalances || false);
 
 // Live ticker price of the native coin: BTC on Bitcoin, ADA everywhere else
 const nativePrice = computed(() => (isBitcoin.value ? priceStore.btcUsd?.lastPrice : priceStore.adaUsd?.lastPrice) || 0);
+/** A row's second line, its value: needs a price, and has nothing to add for plain ADA. */
+const showsFiat = computed(() => nativePrice.value > 0 && !showsPlainAda());
 // Bitcoin records hold satoshis (8 decimals); the other chains' hold 6-decimal base units
 const nativeDecimals = computed(() => (isBitcoin.value ? 8 : 6));
 
@@ -667,8 +670,7 @@ const transactions = computed<StoredTransaction[]>(() => {
           case 'sent': return net < 0;
           case 'received': return net > 0;
           case 'delegation': return isCardanoTx(tx) && tx.body?.certificates?.some(
-            c => c.__typename === Cardano.CertificateType.StakeDelegation ||
-                 c.__typename === Cardano.CertificateType.StakeRegistrationDelegation
+            c => POOL_DELEGATION_CERTIFICATES.has(c.__typename)
           );
           case 'withdrawal': return isWithdrawal(tx, ctx);
           case 'internal': return isInternalTransfer(tx, ctx);
@@ -764,8 +766,7 @@ const visiblePools = computed(() => {
   for (const row of displayedTransactions.value) {
     if (!isCardanoTx(row)) continue;
     for (const cert of row.body?.certificates ?? []) {
-      if (cert.__typename === Cardano.CertificateType.StakeDelegation ||
-          cert.__typename === Cardano.CertificateType.StakeRegistrationDelegation) {
+      if ('poolId' in cert && POOL_DELEGATION_CERTIFICATES.has(cert.__typename)) {
         ids.add(cert.poolId);
       }
     }
@@ -1134,7 +1135,7 @@ a.tx-list__title:hover {
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   color: var(--g-text-2);
   cursor: pointer;
   transition: background-color var(--g-dur-fast) var(--g-ease), color var(--g-dur-fast) var(--g-ease);
@@ -1244,7 +1245,7 @@ a.tx-list__title:hover {
 .tx-row {
   display: flex;
   align-items: center;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   transition: background-color var(--g-dur-fast) var(--g-ease), box-shadow var(--g-dur-fast) var(--g-ease);
 }
 

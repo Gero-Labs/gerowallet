@@ -10,7 +10,7 @@
         <tr>
           <th style="font-size: 11px">DEX</th>
           <th class="text-right" style="font-size: 11px">{{ $t('common.labelParens', { label: $t('market.price'), value: currencyTicker }) }}</th>
-          <th class="text-right" style="font-size: 11px">{{ $t('common.labelParens', { label: $t('market.price'), value: 'USD' }) }}</th>
+          <th v-if="!showsPlainAda()" class="text-right" style="font-size: 11px">{{ $t('common.labelParens', { label: $t('market.price'), value: shownCurrency.toUpperCase() }) }}</th>
           <th class="text-right" style="font-size: 11px">TVL</th>
           <th class="text-right" style="font-size: 11px">{{ $t('market.volume24h') }}</th>
         </tr>
@@ -22,9 +22,9 @@
             <v-chip v-if="p.isBest" size="x-small" color="primary" class="ml-1">{{ $t('market.bestPrice') }}</v-chip>
           </td>
           <td class="text-right" style="font-size: 12px">{{ formatPrice(p.priceAda) }}</td>
-          <td class="text-right" style="font-size: 12px">${{ formatPrice(p.priceUsd) }}</td>
+          <td v-if="!showsPlainAda()" class="text-right" style="font-size: 12px">{{ getCurrencySymbol() }}{{ formatPrice(p.priceUsd == null ? null : convertFiat(p.priceUsd)) }}</td>
           <td class="text-right" style="font-size: 12px">{{ formatCompact(p.liquidity || p.tvl || 0) }} {{ currencySymbol }}</td>
-          <td class="text-right" style="font-size: 12px">${{ formatCompact(p.volume24h || 0) }}</td>
+          <td class="text-right" style="font-size: 12px">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(p.volume24h || 0)) }}</td>
         </tr>
       </tbody>
     </v-table>
@@ -37,9 +37,12 @@ import { ref, watch, onMounted } from 'vue';
 import marketApi, { type TokenPriceResponse } from '@/api/market-api';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 
 const { t } = useTranslation();
 const { currencySymbol, currencyTicker } = useNativeCurrency();
+const { convertFiat, getCurrencySymbol, shownCurrency } = useCurrencyConverter();
 
 const props = defineProps<{ assetId: string }>();
 

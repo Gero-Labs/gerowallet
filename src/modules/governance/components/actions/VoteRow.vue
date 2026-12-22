@@ -158,7 +158,7 @@ function openVoter(): void {
   min-height: var(--g-row-h-table);
   padding: var(--g-s-1) var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 /* Your own representative's row keeps its accent, and the "Yours" chip beside
    the name keeps saying so in words — the border is never the only cue. */

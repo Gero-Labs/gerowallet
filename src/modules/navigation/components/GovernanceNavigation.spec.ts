@@ -95,22 +95,26 @@ describe('Governance registration', () => {
     resetOwnDRepForTests();
   });
 
-  it('reads "Become a DRep" for a wallet that is not one', async () => {
-    const { wrapper } = await mountNavigation();
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
-  });
-
-  it('reads "My DRep" once the wallet’s own history shows its registration, at the same route', async () => {
-    walletStore.transactions = [registration] as never;
-    const { wrapper } = await mountNavigation();
-    expect(labelOf(wrapper, '/governance/register')).toBe('navigation.myDRep');
+  it.each([
+    ['navigation.becomeDRep', false],
+    ['navigation.myDRep', true],
+  ] as const)('shows %s only outside the My governance tab', async (label, registered) => {
+    if (registered) walletStore.transactions = [registration] as never;
+    const { wrapper, router } = await mountNavigation();
+    expect(wrapper.find('a[href="/governance/register"]').exists()).toBe(false);
     expect(wrapper.findAll('nav a')).toHaveLength(3);
     expect(labelOf(wrapper, '/governance/me')).toContain('navigation.governanceMe');
+    for (const path of ['/governance/dreps', '/governance/dreps/drep1example', '/governance/actions', '/governance/actions/abc/0']) {
+      await router.push(path);
+      expect(labelOf(wrapper, '/governance/register')).toBe(label);
+    }
+    await router.push('/governance/me');
+    expect(wrapper.find('a[href="/governance/register"]').exists()).toBe(false);
   });
 
   it('reads "My DRep" from what a governance page learned, and never asks the directory itself', async () => {
     const lookup = vi.spyOn(blockchainApi, 'getDRepById').mockResolvedValue({ registered: true, drep_id: OWN_ID } as never);
-    const { wrapper } = await mountNavigation();
+    const { wrapper } = await mountNavigation('/governance/dreps');
     await nextTick();
     expect(lookup).not.toHaveBeenCalled();
     expect(labelOf(wrapper, '/governance/register')).toBe('navigation.becomeDRep');
@@ -125,7 +129,7 @@ describe('Governance registration', () => {
   it('stays behind the voting gate, registered or not', async () => {
     vi.spyOn(featureFlagsStore, 'isGovernanceVotingEnabled').mockReturnValue(false);
     walletStore.transactions = [registration] as never;
-    const { wrapper } = await mountNavigation();
+    const { wrapper } = await mountNavigation('/governance/actions');
     expect(wrapper.find('a[href="/governance/register"]').exists()).toBe(false);
     expect(wrapper.findAll('nav a')).toHaveLength(3);
   });

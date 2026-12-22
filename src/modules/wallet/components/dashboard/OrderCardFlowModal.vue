@@ -92,6 +92,7 @@
           <CardSignSection
             ref="signSection"
             :label="t('card.confirmPayment')"
+            :slide-label="t('slideConfirm.pay')"
             :prepare="prepareFeeTx"
             @busy="signBusy = $event"
             @submitted="onSubmitted"

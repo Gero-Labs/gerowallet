@@ -26,6 +26,7 @@ vi.mock('@/shared/composables/useCurrencyConverter', () => ({
 }));
 
 import BitcoinTransactionDetails from './BitcoinTransactionDetails.vue';
+import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 
 const received = {
@@ -60,6 +61,7 @@ const mountDetails = (transactionInfo: unknown) =>
 describe('Bitcoin transaction details', () => {
   afterEach(() => {
     walletStore.transactions = [];
+    networkStore.tip = null;
   });
 
   it('shows the amount in BTC with all eight decimals, and its sats', () => {
@@ -84,6 +86,23 @@ describe('Bitcoin transaction details', () => {
       await nextTick();
 
       expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('counts from the live tip, not from the count stored with the transaction', async () => {
+    const wrapper = mountDetails({ ...received, confirmations: 0 });
+    try {
+      // No tip yet: confirmed, never "0 confirmations"
+      expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+      networkStore.tip = { chain: 'BITCOIN', height: 900_002, hash: '', time: 0 };
+      await nextTick();
+      expect(wrapper.find('.tx-status').text()).toContain('bitcoin.confirmationsCount#3');
+      networkStore.tip = { chain: 'BITCOIN', height: 900_016, hash: '', time: 0 };
+      await nextTick();
+      expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+      expect(wrapper.text()).toContain('17');
     } finally {
       wrapper.unmount();
     }

@@ -321,6 +321,20 @@
         {{ $t('common.continue') }}
         <v-icon size="small" end>mdi-arrow-right</v-icon>
       </GButton>
+      <!-- Signed here (a spending password, or a PassKey already tapped above): slide, or
+           Enter on the control, to send. A hardware wallet keeps its button: the device confirms. -->
+      <GSlideConfirm
+        v-else-if="!isHardwareWallet"
+        class="btc-send__slide"
+        :label="t('slideConfirm.send')"
+        :state="sendState"
+        :pending-label="t('slideConfirm.sending')"
+        :success-label="t('slideConfirm.sent')"
+        :error-label="t('slideConfirm.tryAgain')"
+        :disabled="!isStepValid"
+        data-test="btc-send-submit"
+        @confirm="confirmSend()"
+      />
       <GButton v-else tier="primary" :disabled="!isStepValid" :loading="loading" @click="confirmSend()">
         <v-icon size="small" start>mdi-send</v-icon>
         {{ $t('send.send') }}
@@ -355,11 +369,12 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
 import { formatBtc, formatSats } from '@/shared/utils/format';
-import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, outputExtraVbytes } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
@@ -387,10 +402,11 @@ const emit = defineEmits<{
   (e: 'success', txId: string): void;
 }>();
 
-/** The fee step with the fallback-rates warning is the tallest (708px in English, German and
- *  Spanish): every step takes its height, so the dialog keeps one size and Back / Continue / Send
- *  stay put. */
-const BTC_SEND_HEIGHT = stepDialogHeight(724);
+/** The review with a send error under the slide control is the tallest state: 727px in English,
+ *  German and Spanish, measured in the browser on 2026-12-10 (the fee step with the
+ *  fallback-rates warning needs 686). Every step takes its height, so the dialog keeps one size
+ *  and Back / Continue / the slide control stay put. */
+const BTC_SEND_HEIGHT = stepDialogHeight(732);
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
@@ -425,6 +441,12 @@ const feeTiers = computed(() => [
 // Transaction state
 const loading = ref(false);
 const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+/** The send itself is in flight (`loading` also covers the PassKey step). */
+const sending = ref(false);
+/** How the last send ended, until the dialog closes. */
+const sendOutcome = ref<'success' | 'error' | null>(null);
+/** The slide control's state: only the send's, never the PassKey step's. */
+const sendState = computed<GSlideConfirmState>(() => (sending.value ? 'pending' : sendOutcome.value ?? 'idle'));
 
 // Validation errors
 const addressError = ref('');
@@ -500,11 +522,11 @@ function estimateInputCount(): number {
 }
 
 // Fee for a specific tier
-function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow'): number {
+function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow', inputCount = estimateInputCount()): number {
   if (!feeRates.value) return 0;
-  const inputCount = estimateInputCount();
   // Whole sats, rounded up as the worker rounds the fee it pays
-  return Math.ceil(calculateTxSize(inputCount, 2) * feeRates.value[tier]);
+  const extra = outputExtraVbytes(recipientAddress.value.trim()) + outputExtraVbytes(loggedWallet.value?.baseAddress ?? '');
+  return Math.ceil(calculateTxSize(inputCount, 2, extra) * feeRates.value[tier]);
 }
 
 // Estimated fee for selected tier
@@ -775,7 +797,9 @@ function setMaxAmount() {
   forgetLinkAmount();
   // Without the rates the fee reads 0 and Max would fill in the whole balance
   if (!feeRates.value) return;
-  const maxAmount = Number(availableBalance.value - BigInt(estimatedFeeSats.value));
+  // Max spends every coin, whatever amount was typed before
+  const fee = estimatedFeeSatsFor(selectedFeePriority.value, Math.max(1, bitcoinUtxos.value.length));
+  const maxAmount = Number(availableBalance.value - BigInt(fee));
   if (maxAmount > 0) {
     amountBtc.value = (maxAmount / 100000000).toFixed(8);
     validateAmount();
@@ -824,6 +848,8 @@ async function confirmSend() {
   if (!isStepValid.value || loading.value || !feeRates.value) return;
   if (isHardwareWallet.value) return sendWithHardware();
   loading.value = true;
+  sending.value = true;
+  sendOutcome.value = null;
   const payjoin = payjoinEndpoint.value;
   txStatus.value = { type: 'info', message: t(payjoin ? 'send.payjoin.asking' : 'send.buildingTransaction') };
   try {
@@ -852,13 +878,16 @@ async function confirmSend() {
       : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
         : 'send.transactionSent';
     txStatus.value = { type: 'success', message: t(sentKey, { txId: response.data.txId }) };
+    sendOutcome.value = 'success';
     emit('success', response.data.txId);
     setTimeout(() => closeDialog(), 2000);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+    sendOutcome.value = 'error';
   } finally {
     loading.value = false;
+    sending.value = false;
   }
 }
 
@@ -1003,6 +1032,7 @@ function closeDialog() {
   selectedFeePriority.value = 'medium';
   feeRates.value = null;
   txStatus.value = { type: 'info', message: '' };
+  sendOutcome.value = null;
   addressError.value = '';
   amountError.value = '';
 }
@@ -1016,7 +1046,8 @@ watch(() => props.modelValue, (val) => {
   updateFeeEstimate();
 }, { immediate: true });
 // An amount typed before the rates arrived was checked against a fee of 0
-watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
+// The recipient's address type is part of the fee too
+watch([feeRates, recipientAddress], () => { if (amountBtc.value) validateAmount(); });
 </script>
 
 <style scoped lang="scss">
@@ -1401,10 +1432,20 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 
 /* ── Navigation ─────────────────────────────────────────── */
 /* The card's foot on every step: a v-card-actions after the content area. */
+/* One row height on every step (the slide control's 48px, padding outside it), so Back
+   never moves between steps or when the slide control replaces Continue. */
 .btc-send__nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  box-sizing: content-box;
+  min-height: 48px;
+}
+/* One width whether Back shows or hides while sending: it never grows into Back's place.
+   The row (380px inside the sm dialog) still holds Back beside it in German. */
+.btc-send__slide {
+  flex: 0 1 256px;
+  min-width: 0;
 }
 </style>

@@ -1,6 +1,19 @@
 <template>
   <div class="my-governance">
-    <ErrorState v-if="error" :message="error" retryable @retry="loadDRep()" />
+    <template v-if="error">
+      <ErrorState :message="error" retryable @retry="loadDRep()" />
+      <!-- A failed lookup of the delegated DRep also hides this wallet's registration card. -->
+      <GButton
+        v-if="registrationAvailable && ownDRep.registeredHint.value === true"
+        tier="secondary"
+        compact
+        class="align-self-center"
+        data-test="manage-registration"
+        @click="goToRegister()"
+      >
+        {{ $t('governance.manageRegistration') }}
+      </GButton>
+    </template>
 
     <template v-else-if="loading">
       <v-skeleton-loader type="image" class="my-governance__skeleton" />
@@ -11,7 +24,11 @@
          that reads ALONGSIDE that on the right. The watchdog, the legend and the
          DRep pitch are all commentary on the hero, so none of them earns a
          full-width row of its own. -->
-    <div v-else class="my-governance__grid">
+    <div
+      v-else
+      class="my-governance__grid"
+      :class="{ 'my-governance__grid--self': ownStake === 'own' && status.recordAvailable && ownDRep.registeredHint.value && showChange }"
+    >
       <div class="my-governance__main">
         <!-- ── The state hero ───────────────────────────────────────────── -->
         <div class="my-governance__hero glass-panel" :class="`my-governance__hero--${status.tone}`">
@@ -52,7 +69,7 @@
                    a slow or dead image never moves the chip. -->
               <DRepAvatar :image-url="drepImageSource" :name="drepName" :size="28" />
               <span class="my-governance__drep-ident">
-                <span class="t-body-sm my-governance__drep-name">{{ drepName }}</span>
+                <span class="t-body-sm my-governance__drep-name" :title="drepName">{{ drepName }}</span>
                 <span v-if="!keywordNameKey" class="t-caption g-mono my-governance__drep-id">{{ truncate(status.drepId) }}</span>
               </span>
             </div>
@@ -72,53 +89,61 @@
             </div>
           </div>
 
-          <p v-if="status.recordAvailable" class="t-body my-governance__hero-summary">
-            {{ $t('governance.representedSummary', { amount: votingPowerDisplay, votes: formatInt(health.voteCount) }) }}
-          </p>
+          <!-- Separate this wallet's stake from the total power recorded for its DRep. -->
+          <dl v-if="status.recordAvailable" class="my-governance__health">
+            <div class="my-governance__tile" data-test="delegated-stake">
+              <dt class="t-label">{{ $t('governance.yourDelegatedStake') }}</dt>
+              <dd class="t-heading g-num">{{ votingPowerDisplay }}</dd>
+            </div>
+            <div class="my-governance__tile" data-test="drep-power">
+              <dt class="t-label">{{ $t('governance.drepVotingPower') }}</dt>
+              <dd class="t-heading g-num" :aria-describedby="drepPowerPending ? 'drep-power-note' : undefined">{{ drepPowerDisplay }}</dd>
+            </div>
+            <div class="my-governance__tile" data-test="drep-delegators">
+              <dt class="t-label">{{ $t('governance.delegators') }}</dt>
+              <dd class="t-heading g-num">{{ drepDelegatorsDisplay }}</dd>
+            </div>
+            <div class="my-governance__tile">
+              <dt class="t-label">{{ $t('governance.votes') }}</dt>
+              <dd class="t-heading g-num">{{ formatInt(health.voteCount) }}</dd>
+            </div>
+            <div class="my-governance__tile">
+              <dt class="t-label">{{ $t('governance.lastVote') }}</dt>
+              <dd class="t-heading g-num">{{ lastVoteDisplay }}</dd>
+            </div>
+            <div class="my-governance__tile">
+              <dt class="t-label">{{ $t('governance.rationaleRecent', { n: health.recentWindow }) }}</dt>
+              <dd class="t-heading g-num">
+                {{ rationaleRecentDisplay }}
+                <span v-if="rationaleLongRunDisplay" class="t-caption">{{ rationaleLongRunDisplay }}</span>
+              </dd>
+            </div>
+          </dl>
 
-          <!-- Health strip: every number below comes from the DRep's own record -->
-          <div v-if="status.recordAvailable" class="my-governance__health">
-            <div class="my-governance__tile">
-              <span class="t-label">{{ $t('governance.rationaleRecent', { n: health.recentWindow }) }}</span>
-              <span class="t-heading g-num">{{ rationaleRecentDisplay }}</span>
-              <span class="t-caption">{{ rationaleLongRunDisplay }}</span>
+          <div v-if="heroCta || hasStatusNotes" class="my-governance__hero-actions">
+            <div v-if="hasStatusNotes" class="my-governance__notes">
+              <p v-if="drepPowerPending" id="drep-power-note" class="t-body-sm">
+                <v-icon size="16" color="var(--g-accent)" aria-hidden="true">mdi-information-outline</v-icon>
+                {{ $t('governance.powerFromNextEpoch') }}
+              </p>
+              <p v-if="activitySummary" class="t-body-sm" data-test="drep-activity">
+                <v-icon size="16" aria-hidden="true">mdi-clock-outline</v-icon>
+                <span>{{ activitySummary }}</span>
+              </p>
             </div>
-            <div class="my-governance__tile">
-              <span class="t-label">{{ $t('governance.lastVote') }}</span>
-              <span class="t-heading g-num">{{ lastVoteDisplay }}</span>
-              <!-- No caption at all when the countdown is unknown: see
-                   activityDisplay. A tile may show less; it may not imply more. -->
-              <span v-if="activityDisplay" class="t-caption">{{ activityDisplay }}</span>
-            </div>
-            <div class="my-governance__tile">
-              <span class="t-label">{{ $t('governance.votes') }}</span>
-              <span class="t-heading g-num">{{ formatInt(health.voteCount) }}</span>
-              <span v-if="expiresDisplay" class="t-caption">{{ expiresDisplay }}</span>
-            </div>
-          </div>
-
-          <div v-if="heroCta" class="my-governance__hero-actions">
-            <GButton :tier="heroCtaTier" @click="heroCta.run()">{{ $t(heroCta.labelKey) }}</GButton>
+            <GButton v-if="heroCta" :tier="heroCtaTier" @click="heroCta.run()">{{ $t(heroCta.labelKey) }}</GButton>
           </div>
         </div>
 
-        <!-- ── Managing the position the hero just described ───────────────
-             Directly under the hero, and paired. The page used to read
-             state + CTA -> history -> more actions, which put the controls for
-             changing a delegation below six rows of what the DRep did. State,
-             then what you can do about it, then the evidence. Two cards side by
-             side rather than two full-width slabs: they are one control group.
-             Placed BEFORE the registeredNoDRep block on purpose — the record
-             below is that block's `v-else`, and anything inserted between them
-             would steal it. Both are hidden in that state anyway. -->
-        <div v-if="(canChangeDelegation && !delegationPending) || showsSupport" class="my-governance__manage">
+        <!-- Keep the available actions together above the voting record. -->
+        <div v-if="showChange || showsSupport" class="my-governance__manage">
         <!-- ── Already delegated: the ways to change it ──────────────────── -->
         <!-- There is no "undelegate" in CIP-1694. Once a stake key carries a
              vote delegation the only certificate that removes it is one that
              REPLACES it, so stepping back from a DRep means choosing Abstain.
              Offering a button labelled "undelegate" would promise a state the
              ledger does not have; these are the three that exist. -->
-        <section v-if="canChangeDelegation && !delegationPending" class="my-governance__change glass-panel">
+        <section v-if="showChange" class="my-governance__change glass-panel">
           <div class="my-governance__manage-head">
             <span class="my-governance__manage-icon">
               <v-icon size="18" color="var(--g-accent)">mdi-account-switch-outline</v-icon>
@@ -228,6 +253,20 @@
              asks the user to do the thing they just did — the exact complaint
              this fixes. The hero's qualifier above carries the state instead. -->
         <template v-if="status.status === 'registeredNoDRep' && !delegationPending">
+          <!-- One DRep Gero suggests: its own, and the card says so. A row of its own ABOVE the
+               three choices, never inside one: inside the first card it made that card twice as
+               tall as its neighbours, and their buttons stretched to fill the difference. Here the
+               three choices keep the same size and standing, and this stays what it is, a
+               suggestion that can be closed. -->
+          <RecommendedDRepCard
+            v-if="recommended"
+            dismissible
+            :record="recommended"
+            :building="building === recommended.drep_id"
+            @delegate="delegateToRecommended"
+            @open="openDRepProfile"
+            @hide="hideRecommended()"
+          />
           <div class="my-governance__choices">
             <div class="my-governance__choice my-governance__choice--featured glass-panel">
               <div class="my-governance__choice-top">
@@ -238,7 +277,15 @@
               </div>
               <span class="t-heading">{{ $t('governance.delegateToADRep') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.delegateChoiceDesc') }}</p>
-              <GButton tier="primary" class="my-governance__choice-cta" @click="goToDReps()">
+              <!-- With Gero's suggestion on screen (the row above the three choices) this drops
+                   to the same tier as that row's Delegate, so neither is the page's "obvious"
+                   answer. Without it the card is as it was. -->
+              <GButton
+                :tier="recommended ? 'secondary' : 'primary'"
+                class="my-governance__choice-cta"
+                data-test="my-governance-browse-dreps"
+                @click="goToDReps()"
+              >
                 {{ $t('governance.browseDReps') }}
               </GButton>
             </div>
@@ -287,7 +334,9 @@
                choices, which have no record to show and never will. -->
           <EmptyState
             v-if="!recentVotes.length"
+            class="my-governance__empty"
             icon="mdi-vote-outline"
+            :icon-size="22"
             :message="$t('governance.noVotesYet')"
           />
 
@@ -330,14 +379,16 @@
       <aside class="my-governance__side">
         <!-- alerts-panel: wired by delegation-alerts. Renders nothing at all
              when there is no DRep to watch, so it is safe here unconditionally. -->
-        <DelegationAlertsPanel />
+        <DelegationAlertsPanel class="my-governance__alerts" />
 
         <!-- This wallet's own DRep, once it is registered: what it is, where its own stake goes,
              and the way to its profile and its retirement. It takes the place of the invitation
              below, which used to stay up for a registered DRep whose stake follows someone else. -->
         <OwnDRepCard
+          class="my-governance__registration"
           v-if="ownDRep.registeredHint.value === true"
           :stake="ownStake"
+          :show-stats="ownStake !== 'own' || !status.recordAvailable"
           :stake-follows="drepName"
           :manageable="registrationAvailable"
           @update="goToRegister(true)"
@@ -449,6 +500,7 @@ import { useGovernanceStatus } from '@/shared/composables/useGovernanceStatus';
 import { usePendingVoteDelegation } from '@/shared/composables/usePendingVoteDelegation';
 import { governanceStore } from '@/stores/governanceStore';
 import type { DelegatedDRepRecord, DRepVoteRecord } from '@/shared/composables/useDelegationHealth';
+import type { DRepRecord } from '@/shared/utils/drepStats';
 import { useWithdrawal } from '@/shared/composables/useWithdrawal';
 import DelegationAlertsPanel from '@/modules/governance/components/alerts/DelegationAlertsPanel.vue';
 import DRepAvatar from '@/modules/governance/components/dreps/DRepAvatar.vue';
@@ -456,6 +508,7 @@ import OwnDRepCard from '@/modules/governance/components/OwnDRepCard.vue';
 import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { formatInt } from '@/shared/utils/format';
+import { toLovelace } from '@/shared/utils/lovelace';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import { debugLog } from '@/utils/debug';
@@ -465,6 +518,8 @@ import AsOf from '@/modules/governance/components/actions/AsOf.vue';
 import WithdrawGateDialog from '@/modules/governance/dialogs/WithdrawGateDialog.vue';
 import DRepDelegateDialog from '@/modules/governance/dialogs/DRepDelegateDialog.vue';
 import { useDRepDelegation } from '@/modules/governance/composables/useDRepDelegation';
+import { delegateTargetOf, useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
 import RationaleDialog from '@/modules/governance/dialogs/RationaleDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import EmptyState from '@/shared/components/feedback/EmptyState.vue';
@@ -521,13 +576,36 @@ const votingPowerDisplay = computed(() =>
 
 const notAvailable = computed(() => String(t('common.notAvailable')));
 
+/** The DRep's own figures. One its record does not carry is n/a, never zero. */
+const drepDelegators = computed(() => {
+  const rows = record.value?.delegators;
+  return Array.isArray(rows) ? rows.length : null;
+});
+const drepDelegatorsDisplay = computed(() =>
+  drepDelegators.value === null ? notAvailable.value : formatInt(drepDelegators.value),
+);
+const drepPowerDisplay = computed(() => {
+  const amount = record.value?.amount;
+  return amount === null || amount === undefined || amount === ''
+    ? notAvailable.value
+    : toCurrency(toLovelace(amount).toString(), false, 0, currencySymbol.value, '', true);
+});
+/**
+ * Voting power is a snapshot taken at the epoch boundary, so a DRep whose delegators are all new
+ * has none yet. Said in words, because a bare zero beside "your stake is delegated" contradicts it.
+ */
+const drepPowerPending = computed(() => {
+  const amount = record.value?.amount;
+  return !!amount && toLovelace(amount) === 0n && (drepDelegators.value ?? 0) > 0;
+});
+
 const rationaleRecentDisplay = computed(() =>
   health.value.rationaleRecent === null ? notAvailable.value : `${health.value.rationaleRecent}%`,
 );
 
 const rationaleLongRunDisplay = computed(() =>
   health.value.rationaleLongRun === null
-    ? String(t('governance.noVotesYet'))
+    ? ''
     : String(t('governance.rationaleLongRun', { pct: health.value.rationaleLongRun })),
 );
 
@@ -543,32 +621,21 @@ const lastVoteDisplay = computed(() =>
     : new Date(health.value.lastVoteAt * 1000).toLocaleDateString(),
 );
 
-/**
- * The countdown caption, or NOTHING.
- *
- * `epochsLeft` is null in exactly two cases: the expiry was never known, or
- * `health.expiryStale` made the trust hierarchy throw it away. Rendering
- * "stays active for 0 more epochs" would be the false claim that hierarchy
- * exists to prevent — but so is answering the question with "n/a". The tile
- * above it already carries a real date; captioning that date "n/a" reads as if
- * the DATE were unknown, which is the opposite of true. An absent caption is
- * the honest render: the tile shows the fact it has and claims nothing else.
- */
+// Unknown or stale expiry data must not imply that a DRep has zero epochs left.
 const activityDisplay = computed(() =>
   health.value.epochsLeft === null
     ? ''
     : String(t('governance.activeForEpochs', { n: health.value.epochsLeft })),
 );
 
-// Same rule for the expiry: a provably stale one (health.expiryStale) is not
-// shown at all, because printing "Expires epoch 629" at epoch 651 beside an
-// active DRep is misinformation. Nor is it papered over with a filler line —
-// "On-chain data" under a vote count says nothing the label did not already.
 const expiresDisplay = computed(() =>
   record.value?.expires_epoch_no && !health.value.expiryStale
     ? String(t('governance.expiresEpochLabel', { n: record.value.expires_epoch_no }))
     : '',
 );
+
+const activitySummary = computed(() => [activityDisplay.value, expiresDisplay.value].filter(Boolean).join(' · '));
+const hasStatusNotes = computed(() => status.value.recordAvailable && (drepPowerPending.value || !!activitySummary.value));
 
 /**
  * The two predefined choices are positions, not representatives: there is no
@@ -849,7 +916,7 @@ const isNoConfidence = computed(() => walletStore.account?.drep_id === 'drep_alw
  * that case is the `registeredNoDRep` block above, which is a different
  * conversation (it is blocking withdrawals) and already offers all three.
  */
-const canChangeDelegation = computed(() => !!walletStore.account?.drep_id);
+const showChange = computed(() => !!walletStore.account?.drep_id && !delegationPending.value);
 
 function goToDReps(choice?: string): void {
   router.push({ name: 'governanceDReps', query: choice ? { choice } : undefined });
@@ -911,6 +978,21 @@ const ownStake = computed<'own' | 'other' | 'none'>(() => {
 
 function delegateToOwnDRep(drep: { id: string; name: string; hex: string; has_script: boolean }): void {
   void delegateToDRep(drep);
+}
+
+/**
+ * Gero's own DRep, suggested to a wallet that has none yet (utils/recommendedDRep.ts), in a row
+ * above the three choices. Hiding it here hides it on every screen, and the other way round.
+ */
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
+
+function delegateToRecommended(record: DRepRecord): void {
+  void delegateToDRep(delegateTargetOf(record));
+}
+
+function openDRepProfile(drepId: string): void {
+  if (!drepId) return;
+  void router.push({ name: 'governanceDRep', params: { drepId } });
 }
 
 /**
@@ -988,6 +1070,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 
 <style scoped lang="scss">
 .my-governance {
+  container: governance / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--g-s-4);
@@ -1010,6 +1093,39 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   flex-direction: column;
   gap: var(--g-s-4);
   min-width: 0;
+}
+
+/* A self-representing wallet has two small panels beside its status. Share their
+   lower edge with the status panel, then line the legend up with the controls. */
+@container governance (min-width: 1020px) {
+  @supports (grid-template-rows: subgrid) {
+    .my-governance__grid--self:has(.delegation-alerts__strip):not(:has(details[open])) {
+      > .my-governance__main,
+      > .my-governance__side {
+        display: grid;
+        grid-row: span 4;
+        grid-template-rows: subgrid;
+        grid-template-columns: minmax(0, 1fr);
+        align-self: stretch;
+      }
+      .my-governance__hero,
+      .my-governance__legend {
+        grid-row: span 2;
+      }
+      /* The legend is a closed disclosure: it keeps its own height at the top of its rows.
+         Opened, it turns this layout off like any other open disclosure (the :not() above). */
+      .my-governance__legend {
+        align-self: start;
+      }
+      .my-governance__alerts > :deep(.delegation-alerts__strip) {
+        flex: 1;
+        justify-content: space-between;
+      }
+      .my-governance__registration {
+        justify-content: space-between;
+      }
+    }
+  }
 }
 
 /* ---- Hero ---- */
@@ -1044,24 +1160,47 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   flex-wrap: wrap;
 }
 .my-governance__hero-headline {
+  flex: 1 1 340px;
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
   min-width: 0;
 }
 .my-governance__hero-title {
+  text-wrap: balance;
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
 }
-.my-governance__hero-copy,
-.my-governance__hero-summary {
+.my-governance__hero-copy {
   margin: 0;
+  text-wrap: pretty;
   max-width: 62ch;
 }
 .my-governance__hero-actions {
+  margin-top: auto;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+.my-governance__notes {
+  display: grid;
+  gap: var(--g-s-1);
+}
+.my-governance__notes p {
+  display: flex;
+  align-items: baseline;
   gap: var(--g-s-2);
+  margin: 0;
+}
+.my-governance__notes span {
+  text-wrap: pretty;
+}
+.my-governance__notes .v-icon {
+  align-self: flex-start;
+  margin-top: 2px;
 }
 .my-governance__dot {
   width: 10px;
@@ -1109,6 +1248,8 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 
 .my-governance__locked {
   @include g-glass-tier(false);
+  flex-wrap: wrap;
+  max-width: 100%;
   display: flex;
   max-width: 100%;
   flex-wrap: wrap;
@@ -1116,7 +1257,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-error-line);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__locked-icon {
   width: 40px;
@@ -1140,26 +1281,86 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   font-weight: 550;
 }
 
-/* ---- Health strip ---- */
+/* One table of related figures. Equal tracks keep the values aligned when a label wraps. */
 .my-governance__health {
+  @include g-glass-tier(false);
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--g-s-3);
+  margin: 0;
+  border: 1px solid var(--g-hairline-1);
+  border-radius: var(--g-r-in);
 }
 .my-governance__tile {
-  @include g-glass-tier(false);
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: var(--g-s-1);
   padding: var(--g-s-3) var(--g-s-4);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  overflow-wrap: anywhere;
+}
+.my-governance__tile dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--g-s-1) var(--g-s-2);
+  margin: 0;
+  line-height: 1.25;
+}
+@container governance (width > 600px) {
+  .my-governance__tile:nth-child(n + 4) {
+    border-top: 1px solid var(--g-hairline-2);
+  }
+  .my-governance__tile:not(:nth-child(3n + 1)) {
+    border-inline-start: 1px solid var(--g-hairline-2);
+  }
+}
+@container governance (max-width: 600px) {
+  .my-governance__hero-actions .v-btn {
+    flex: 1 1 auto;
+  }
+  .my-governance__tile {
+    padding: var(--g-s-3);
+  }
+  .my-governance__tile dd {
+    font-size: 16px;
+  }
+}
+@container governance (340px < width <= 600px) {
+  .my-governance__health {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .my-governance__tile:nth-child(n + 3) {
+    border-top: 1px solid var(--g-hairline-2);
+  }
+  .my-governance__tile:nth-child(even) {
+    border-inline-start: 1px solid var(--g-hairline-2);
+  }
+}
+@container governance (max-width: 340px) {
+  .my-governance__health {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .my-governance__tile {
+    flex-direction: row;
+    align-items: center;
+    padding-block: var(--g-s-2);
+    gap: var(--g-s-3);
+  }
+  .my-governance__tile + .my-governance__tile {
+    border-top: 1px solid var(--g-hairline-2);
+  }
+  .my-governance__tile dd {
+    justify-content: flex-end;
+    text-align: end;
+    flex: none;
+    max-width: 50%;
+  }
 }
 
 /* ---- The three unlock choices ---- */
 .my-governance__choices {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--g-s-4);
 }
 .my-governance__choice {
@@ -1167,6 +1368,22 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   flex-direction: column;
   gap: var(--g-s-3);
   padding: var(--g-s-4);
+}
+@container governance (min-width: 744px) {
+  .my-governance__choices {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  @supports (grid-template-rows: subgrid) {
+    .my-governance__choice {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 4;
+    }
+    .my-governance__choice .my-governance__choice-cta {
+      align-self: stretch;
+      margin-top: 0;
+    }
+  }
 }
 .my-governance__choice--featured {
   border-color: var(--g-accent);
@@ -1195,16 +1412,17 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   border: 1px solid var(--g-success-line);
   border-radius: var(--g-r-chip);
   padding: 0 var(--g-s-2);
-  white-space: nowrap;
+  text-align: center;
 }
 .my-governance__choice-copy {
   margin: 0;
 }
-/* Vuetify's block buttons grow along the flex axis, which is vertical here.
-   Give the spare space to the margin so each button keeps its normal height. */
+/* Pinned to the bottom of its card at its own height: the spare space goes to the margin, and
+   the button never grows along the column, as a Vuetify `block` button would. */
 .my-governance__choice-cta {
   width: 100%;
   margin-top: auto;
+  flex: 0 0 auto;
 }
 
 /* The in-flight qualifier. Sits inside the hero rather than above it: it is a
@@ -1218,7 +1436,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   padding: var(--g-s-3);
   margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .my-governance__pending-text {
   display: flex;
@@ -1230,30 +1448,26 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   color: var(--g-text-1);
 }
 
-/* The two management cards, side by side and the SAME HEIGHT — `stretch`, not
-   `start`. The change card carries three buttons and the support card one, so
-   left to themselves they end at different depths and the pair reads as two
-   unrelated panels that happen to be adjacent.
-   The change card gets the wider track because three buttons have to fit across
-   it; `auto-fit` still gives a lone card the full width, which matters because a
-   wallet delegated to a keyword has no support card at all. */
+/* Size the pair to the space inside the main column. A single panel uses all of it. */
 .my-governance__manage {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--g-s-4);
-  align-items: stretch;
 }
-@media (min-width: 1100px) {
-  .my-governance__manage {
-    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  }
+.my-governance__change {
+  flex: 1.75 1 480px;
+  container: delegation / inline-size;
 }
-/* Both cards are columns whose action block is pushed to the bottom, so the two
-   button rows sit on the same line however much text is above them. */
+.my-governance__support {
+  flex: 1 1 280px;
+}
 .my-governance__manage > .glass-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  padding: var(--g-s-4);
   gap: var(--g-s-3);
+  overflow-wrap: anywhere;
 }
 .my-governance__change-row,
 .my-governance__support-row {
@@ -1284,12 +1498,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   min-width: 0;
   flex: 1;
 }
-.my-governance__support {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-3);
-  padding: var(--g-s-4);
-}
 .my-governance__support-state {
   display: flex;
   align-items: flex-start;
@@ -1319,7 +1527,8 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
    past the border instead of wrapping inside it. `min-width: 0` on both is what
    actually lets the track govern the button; the rest is the wrap itself.
    Two classes, because Vuetify's own rule is (0,1,0) and a single class ties. */
-.my-governance__change-row .v-btn.g-btn {
+.my-governance__choice .v-btn.g-btn,
+.my-governance__manage .v-btn.g-btn {
   height: auto;
   min-height: 36px;
   min-width: 0;
@@ -1331,41 +1540,29 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
    template, and a scoped rule never reaches it — the parent's data-v attribute
    only lands on the child's ROOT. That is why the earlier wrap did nothing and
    the label kept spilling past the border, icon and all. */
+.my-governance__choice :deep(.v-btn__content),
 .my-governance__choice-cta :deep(.v-btn__content),
-.my-governance__change-row :deep(.v-btn__content) {
+.my-governance__manage :deep(.v-btn__content) {
   flex: 1 1 auto;
   min-width: 0;
   white-space: normal;
+  text-wrap: balance;
   line-height: 1.25;
   text-align: center;
 }
-/* Vuetify pulls a `left` icon 4px outside the content box. Harmless at its
-   default 16px padding; here it is the difference between the icon sitting
-   inside the button and hanging off it. */
-.my-governance__change-row :deep(.v-icon--left) {
-  margin-left: 0;
-  margin-right: var(--g-s-2);
+.my-governance__manage :deep(.v-icon--start) {
+  margin-inline: 0 var(--g-s-2);
 }
 .my-governance__manage-state {
   margin: 0;
 }
 
-.my-governance__change {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-3);
-  padding: var(--g-s-4);
-}
-/* A grid of equal columns rather than a wrapping row: the three used to break
-   2 + 1 and leave a ragged edge. Equal tracks also state the thing the copy
-   states — these are three alternatives of equal standing. Below the breakpoint
-   the card is too narrow for three, so they become one column. */
 .my-governance__change-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--g-s-2);
 }
-@media (max-width: 1099px) {
+@container delegation (max-width: 440px) {
   .my-governance__change-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1386,8 +1583,17 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-3);
   padding: var(--g-s-4);
 }
+.my-governance__record .my-governance__empty {
+  flex: 1;
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: var(--g-s-2) 0;
+  gap: var(--g-s-2);
+  text-align: start;
+}
 .my-governance__record-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
@@ -1501,6 +1707,10 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   font-weight: 550;
 }
 .my-governance__legend-foot {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--g-s-1);
   margin: 0;
   margin-top: var(--g-s-3);
   padding-top: var(--g-s-3);
@@ -1508,16 +1718,18 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   color: var(--g-text-3);
 }
 
-/* The side panel sits around 400px and the popup narrower still. Below the
-   two-column breakpoint everything stacks, and the side column follows the main
-   one rather than being squeezed beside it. */
-@media (max-width: 960px) {
-  .my-governance__grid,
-  .my-governance__health {
+/* Measure the page itself, so expanding the wallet navigation also triggers reflow. */
+@container governance (max-width: 1019px) {
+  .my-governance__grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 720px) {
+@container governance (max-width: 720px) {
+  .my-governance__drep-name,
+  .my-governance__row-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .my-governance__row-type {
     width: auto;
   }

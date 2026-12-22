@@ -68,6 +68,7 @@ vi.mock('@/shared/components/GButton/GButton.vue', () => ({
 // @ts-ignore — tsconfig ships no `*.vue` shim; vite resolves this fine.
 import BitcoinSendDialog from './BitcoinSendDialog.vue';
 import { Messaging } from '@/chrome/messaging';
+import { walletStore } from '@/stores/walletStore';
 import { getBitcoinFeeEstimatorFor } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
 
@@ -111,6 +112,22 @@ async function settle() {
 }
 
 const button = (label: string) => wrapper.findAll('button').find((b) => b.text().includes(label))!;
+/** The final send of a software wallet: the slide control, confirmed with Enter. */
+const slide = () => wrapper.get('[role="slider"]');
+async function slideToSend() {
+  await slide().trigger('keydown', { key: 'Enter' });
+}
+
+/** Opens the dialog and walks to the review step with the live rates. */
+async function openReview() {
+  getFeeEstimates.mockResolvedValue(LIVE);
+  mountDialog();
+  await openWithRecipient();
+  await button('common.continue').trigger('click');
+  await settle();
+  await button('common.continue').trigger('click');
+  await settle();
+}
 
 /** Opens the dialog and fills a valid recipient and amount, on step 1. */
 async function openWithRecipient() {
@@ -150,7 +167,7 @@ describe('BitcoinSendDialog fee rates (issue 1440)', () => {
     await button('common.continue').trigger('click');
     await wrapper.find('input[type="password"]').setValue('pw');
     send.mockResolvedValue({ data: { success: true, txId: 'ab'.repeat(32) } });
-    await button('send.send').trigger('click');
+    await slideToSend();
     await settle();
 
     expect(send).toHaveBeenCalledWith({
@@ -190,6 +207,72 @@ describe('BitcoinSendDialog fee rates (issue 1440)', () => {
   });
 });
 
+// The final send of a password (or PassKey) wallet is a slide to confirm; Enter on it is the
+// keyboard equivalent. It sends through the same handler, and never twice.
+describe('BitcoinSendDialog slide to send', () => {
+  it('is held until the password is typed', async () => {
+    await openReview();
+    expect(slide().attributes('data-test')).toBe('btc-send-submit');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.send');
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    await slideToSend();
+    await settle();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('pending while the send is out, sent after, and never a second send', async () => {
+    await openReview();
+    await wrapper.find('input[type="password"]').setValue('pw');
+    const reply = deferred<{ data: { success: boolean; txId: string } }>();
+    send.mockReturnValue(reply.promise);
+    await slideToSend();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(slide().attributes('aria-busy')).toBe('true');
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sending');
+    await slideToSend();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    reply.resolve({ data: { success: true, txId: 'ab'.repeat(32) } });
+    await settle();
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sent');
+    expect(slide().attributes('aria-disabled')).toBe('true');
+    await slideToSend();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(wrapper.emitted('success')).toEqual([['ab'.repeat(32)]]);
+  });
+
+  it('after a failed send it offers to slide again, which sends again', async () => {
+    await openReview();
+    await wrapper.find('input[type="password"]').setValue('pw');
+    send.mockResolvedValueOnce({ data: { success: false, error: 'refused' } });
+    await slideToSend();
+    await settle();
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.tryAgain');
+    expect(slide().attributes('aria-disabled')).toBeUndefined();
+    expect(wrapper.text()).toContain('send.transactionError');
+
+    send.mockResolvedValueOnce({ data: { success: true, txId: 'cd'.repeat(32) } });
+    await slideToSend();
+    await settle();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(slide().attributes('aria-label')).toBe('slideConfirm.sent');
+  });
+
+  it('a hardware wallet keeps its Send button: the device confirms', async () => {
+    const wallet = walletStore.loggedWallet as { type: string };
+    wallet.type = 'Ledger';
+    try {
+      await openReview();
+      expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+      expect(button('send.send').exists()).toBe(true);
+    } finally {
+      wallet.type = 'Normal';
+    }
+  });
+});
+
 // Issue 1447: Max before the rates arrived filled in the whole balance (a fee of 0),
 // step 1 let it through and step 2 then refused it as over the balance.
 describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
@@ -217,6 +300,41 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     await button('common.continue').trigger('click');
     await settle();
     expect(button('common.continue').attributes('disabled')).toBeUndefined();
+  });
+
+  it('leaves room for the fee of every coin at the first click', async () => {
+    const before = walletStore.utxos;
+    walletStore.utxos = ['aa', 'bb', 'cc'].map((id) => ({ txHash: id.repeat(32), outputIndex: 0, value: 1_000_000n, confirmed: true })) as never;
+    try {
+      getFeeEstimates.mockResolvedValue(LIVE);
+      mountDialog();
+      await wrapper.setProps({ modelValue: true });
+      await vi.waitFor(() => expect(button('common.max').attributes('disabled')).toBeUndefined());
+      await button('common.max').trigger('click');
+      await settle();
+      expect(amountInput().element.value).toBe(((3_000_000 - Math.ceil(calculateTxSize(3, 2) * 17)) / 1e8).toFixed(8));
+      expect(wrapper.text()).not.toContain('send.insufficientBalance');
+    } finally {
+      walletStore.utxos = before;
+    }
+  });
+
+  it('counts a Taproot recipient as the larger output it is', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog();
+    await wrapper.setProps({ modelValue: true });
+    await vi.waitFor(() => expect(button('common.max').attributes('disabled')).toBeUndefined());
+    await button('common.max').trigger('click');
+    await settle();
+    expect(amountInput().element.value).toBe(MAX_AT_17);
+    // Entered after Max: its fee no longer fits
+    await wrapper.find('input.g-mono').setValue('bc1precipient');
+    await settle();
+    expect(wrapper.text()).toContain('send.insufficientBalance');
+    await button('common.max').trigger('click');
+    await settle();
+    expect(amountInput().element.value).toBe(((1_000_000 - Math.ceil(calculateTxSize(1, 2, 12) * 17)) / 1e8).toFixed(8));
+    expect(wrapper.text()).not.toContain('send.insufficientBalance');
   });
 
   it('checks an amount typed before the rates again once they arrive', async () => {
@@ -496,7 +614,7 @@ describe('BitcoinSendDialog Payjoin (BIP-78/77)', () => {
     const review = wrapper.find('[data-test="payjoin-row"]').exists();
     await wrapper.find('input[type="password"]').setValue('pw');
     send.mockResolvedValue({ data: { success: true, txId: 'ab'.repeat(32), payjoin: 'used' } });
-    await button('send.send').trigger('click');
+    await slideToSend();
     await settle();
     return review;
   }

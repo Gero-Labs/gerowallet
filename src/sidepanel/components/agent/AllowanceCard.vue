@@ -577,7 +577,7 @@ export default defineComponent({
   @include g-glass-tier(false);
   margin-top: 10px;
   padding: 8px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-2);
 }
 

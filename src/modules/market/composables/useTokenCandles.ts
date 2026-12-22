@@ -23,6 +23,14 @@ export const FOUR_HOUR_RESOLUTION = '4H';
  */
 export const FOUR_HOUR_LOOKBACK_SECONDS = 120 * 86400;
 
+/** Candles in another currency, at one rate for all of them. Volume is left as it is. */
+export function scaleCandles(candles: CandlestickDataPoint[], rate: number): CandlestickDataPoint[] {
+  if (rate === 1) return candles;
+  return candles.map(candle => ({
+    ...candle, open: candle.open * rate, high: candle.high * rate, low: candle.low * rate, close: candle.close * rate,
+  }));
+}
+
 /**
  * 4-hour candles for a token (or 'lovelace' for ADA), in the same shape and with the same
  * currency rule as getTokenCandles: a token's candles are ADA-denominated unless USD/EUR is asked.

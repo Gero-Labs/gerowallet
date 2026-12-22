@@ -13,8 +13,9 @@ import snackbar from '@/plugins/snackbar';
 import networks from '@/utils/networks';
 import { WalletType } from '@/models/types';
 import { isStakeKeyRegistered, StakeAccountError } from '@/shared/utils/stakeRegistration';
-import { delegationCertificates, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
+import { delegationCertificates, POOL_DELEGATION_CERTIFICATES, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
 import { refreshStakeAccount, assertStakeWalletUnchanged } from '@/shared/composables/refreshStakeAccount';
+import type { DelegateTarget } from '@/modules/governance/composables/useDRepDelegation';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 
 interface DelegationPool {
@@ -32,17 +33,13 @@ export function useDelegation() {
   const { epochParams, tip } = toRefs(networkStore);
 
   const selectedPool = ref<DelegationPool | null>(null);
+  /** The DRep the same transaction delegates the vote to, when the user asked for both. */
+  const selectedVote = ref<DelegateTarget | null>(null);
   const txData = ref<Cardano.Tx | null>(null);
   const isDelegateDialogOpen = ref(false);
 
-  // Stake-pool delegation certificates (excludes DRep-only VoteDelegation /
-  // VoteRegistrationDelegation — those don't delegate stake to a pool).
-  const POOL_DELEGATION_CERTS: Cardano.CertificateType[] = [
-    Cardano.CertificateType.StakeDelegation,
-    Cardano.CertificateType.StakeRegistrationDelegation,
-    Cardano.CertificateType.StakeVoteRegistrationDelegation,
-    Cardano.CertificateType.StakeVoteDelegation,
-  ];
+  /** Counts the builds started. Only the newest may publish: see `delegate`. */
+  let latest = 0;
 
   /**
    * True while a stake-pool delegation transaction is submitted but not yet
@@ -55,7 +52,7 @@ export function useDelegation() {
       (tx) =>
         tx.pending &&
         isCardanoTx(tx) &&
-        (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTS.includes(c.__typename)),
+        (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTIFICATES.has(c.__typename)),
     ),
   );
 
@@ -83,11 +80,23 @@ export function useDelegation() {
   };
 
   /**
-   * Build and prepare delegation transaction for any pool
+   * Build and prepare delegation transaction for any pool. The last choice wins: a build that a
+   * newer one replaced publishes nothing, and the pool and vote the dialog names are set only
+   * together with the transaction made for them.
    * @param pool - The stake pool to delegate to
+   * @param vote - Also delegate the vote to this DRep, in the same transaction. Only for a user
+   *   who chose both (RecommendedBothNudge.vue)
    */
-  const delegate = async (pool: DelegationPool) => {
-    selectedPool.value = pool;
+  const delegate = async (pool: DelegationPool, vote?: DelegateTarget) => {
+    const turn = ++latest;
+    const publish = (wallet: Parameters<typeof assertStakeWalletUnchanged>[0], tx: Cardano.Tx) => {
+      if (turn !== latest) return;
+      assertStakeWalletUnchanged(wallet, t);
+      selectedPool.value = pool;
+      selectedVote.value = vote ?? null;
+      txData.value = tx;
+      isDelegateDialogOpen.value = true;
+    };
 
     try {
       // Check if we have epoch parameters
@@ -105,15 +114,38 @@ export function useDelegation() {
       // and Ledger get separate certs: Ledger's Cardano app 7 refuses the combined ones (#1431).
       const isTrezorWallet = loggedWallet.value?.type === WalletType.Trezor;
       const separate = signsSeparateStakeCertificates(loggedWallet.value?.type);
-      // Staking with a pool and delegating the vote are separate actions: a delegation carries
-      // the pool only, with the stake key registration when the key is new. The vote delegate is
-      // set in Governance (`useDRepDelegation`); until it is, rewards build up but cannot be
-      // withdrawn, and the withdraw gate offers one then.
-      const poolId = Cardano.PoolId(selectedPool.value.pool_id_bech32);
+      // Staking with a pool and delegating the vote are separate actions: unless the caller passes
+      // the `vote` the user chose with it, a delegation carries the pool only, with the stake key
+      // registration when the key is new. The vote delegate is set in Governance
+      // (`useDRepDelegation`); until it is, rewards build up but cannot be withdrawn, and the
+      // withdraw gate offers one then.
+      const poolId = Cardano.PoolId(pool.pool_id_bech32);
+
+      if (vote && !vote.hex) throw new Error(t('governance.failedToInitiateDelegation'));
+
+      // Pool and vote together: Nexus's vote-delegation route takes the pool too, and has the
+      // separate-certificate encoding, so a Ledger can register a new key through it as well.
+      if (vote && featureFlagsStore.isNexusVoteDelegationEnabled() && !isTrezorWallet) {
+        const { tx_cbor } = await nexusTxApi.buildVoteDelegationTx(
+          {
+            stakeAddress: wallet.stakeAddress,
+            drepId: vote.id,
+            poolId,
+            changeAddress: keys.value.payment[0].address,
+            utxos: walletUtxosToNexusInputs(utxos.value as Cardano.Utxo[], walletStore.collateral),
+            includeStakeRegistration: !isRegistered,
+            ...(separate && { certificateEncoding: 'separate' as const }),
+          },
+          wallet.network
+        );
+        if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
+        publish(wallet, Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore());
+        return;
+      }
 
       // Nexus migration: build the delegation server-side for software + Ledger. Its pool-only
       // route has no separate-certificate encoding, so a Ledger registering a new key builds below.
-      if (featureFlagsStore.isNexusDelegateEnabled() && !isTrezorWallet && !(separate && !isRegistered)) {
+      if (!vote && featureFlagsStore.isNexusDelegateEnabled() && !isTrezorWallet && !(separate && !isRegistered)) {
         const nexusReq = {
           stakeAddress: loggedWallet.value.stakeAddress,
           changeAddress: keys.value.payment[0].address,
@@ -123,10 +155,8 @@ export function useDelegation() {
           { ...nexusReq, poolId, includeStakeRegistration: !isRegistered },
           loggedWallet.value.network
         );
-        assertStakeWalletUnchanged(wallet, t);
         if (!tx_cbor) throw new Error(t(StakeAccountError.EmptyTransaction));
-        txData.value = Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore();
-        isDelegateDialogOpen.value = true;
+        publish(wallet, Serialization.Transaction.fromCbor(HexBlob(tx_cbor)).toCore());
         return;
       }
 
@@ -142,6 +172,9 @@ export function useDelegation() {
         stakeCredential,
         registrationDeposit: isRegistered ? undefined : stakeKeyDepositLovelace,
         poolId,
+        dRep: vote?.hex
+          ? (vote.has_script ? Serialization.DRep.newScriptHash(vote.hex) : Serialization.DRep.newKeyHash(vote.hex)).toCore()
+          : undefined,
         separate,
       });
       const implicitCoin = isRegistered ? 0n : stakeKeyDepositLovelace; // Deposit required
@@ -158,10 +191,9 @@ export function useDelegation() {
           keys: keys.value,
         }
       });
-      assertStakeWalletUnchanged(wallet, t);
-      txData.value = built;
-      isDelegateDialogOpen.value = true;
+      publish(wallet, built);
     } catch (error: unknown) {
+      if (turn !== latest) return;
       console.error('Error building delegation transaction:', error);
       const message = getErrorMessage(error, t('errors.unknownError'));
       if (message.includes('UTxO Balance Insufficient')) {
@@ -179,11 +211,13 @@ export function useDelegation() {
     isDelegateDialogOpen.value = false;
     txData.value = null;
     selectedPool.value = null;
+    selectedVote.value = null;
   };
 
   return {
     // State
     selectedPool,
+    selectedVote,
     txData,
     isDelegateDialogOpen,
     isDelegationPending,

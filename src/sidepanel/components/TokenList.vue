@@ -1,7 +1,7 @@
 <template>
   <!-- Midnight: NIGHT + DUST rows from midnightStore (mirrors the dashboard's
        Midnight holdings) — the Cardano rows below make no sense on this chain. -->
-  <div v-if="isMidnight" class="token-list">
+  <div v-if="isMidnight" class="token-list glass-panel">
     <div class="token-item ada-row">
       <div class="token-left">
         <v-avatar size="36" class="token-avatar ada-avatar">
@@ -42,7 +42,7 @@
       </div>
       <div class="token-right">
         <div v-if="row.valueFormatted" class="token-value text-body-2">
-          {{ hideBalances ? '$•••' : row.valueFormatted }}
+          {{ hideBalances ? `${getCurrencySymbol()}•••` : row.valueFormatted }}
         </div>
         <div v-else class="token-value text-body-2 grey--text">--</div>
         <div
@@ -56,7 +56,7 @@
     </div>
   </div>
 
-  <div v-else class="token-list">
+  <div v-else class="token-list glass-panel">
     <!-- ADA pinned at top (hidden on a truly empty wallet) -->
     <div v-if="!isEmpty" class="token-item ada-row" @click="handleSelect(adaToken)">
       <div class="token-left">
@@ -85,10 +85,13 @@
         </div>
       </div>
       <div class="token-right">
-        <div class="token-value text-body-2" v-if="adaFiatValue">
-          {{ hideBalances ? '$•••' : formattedAdaFiat }}
-        </div>
-        <div class="token-value text-body-2 grey--text" v-else>--</div>
+        <!-- In plain ADA the value is the amount on the left. -->
+        <template v-if="!showsPlainAda()">
+          <div class="token-value text-body-2" v-if="adaFiatValue">
+            {{ hideBalances ? `${getCurrencySymbol()}•••` : formatValue(adaFiatValue) }}
+          </div>
+          <div class="token-value text-body-2 grey--text" v-else>--</div>
+        </template>
         <div
           v-if="adaPriceChange !== null"
           class="token-change text-caption"
@@ -161,7 +164,7 @@
         </div>
         <div class="token-right">
           <div class="token-value text-body-2" v-if="getTokenPrice(token)">
-            {{ hideBalances ? '$•••' : formatFiatValue(token) }}
+            {{ hideBalances ? `${getCurrencySymbol()}•••` : formatValue(getTokenFiatValue(token)) }}
           </div>
           <div class="token-value text-body-2 grey--text" v-else>--</div>
           <div
@@ -209,12 +212,16 @@ import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
-import { formatTokenQuantity, formatUsd } from '@/shared/utils/format';
+import { formatMoney, formatTokenQuantity } from '@/shared/utils/format';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, withStakedLovelace } from '../composables/listedTokens';
 import { stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
 import DappStakedChip from '@/shared/components/DappStakedChip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
+
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 
 const { t } = useTranslation();
 /** The issuer is winding this token down (issue 1780): the row carries the badge. */
@@ -294,7 +301,7 @@ const midnightTokenRows = computed<MidnightTokenRow[]>(() => {
       color,
       ticker: meta.symbol,
       balanceFormatted: `${formatMidnightUnits(amount, divisor, 2)} ${meta.symbol}`,
-      valueFormatted: priceUsd > 0 ? formatUsd(units * priceUsd) : '',
+      valueFormatted: priceUsd > 0 ? formatMoney(convertFiat(units * priceUsd), getCurrencySymbol()) : '',
       change24h: priceUsd > 0 && market?.change24h != null ? market.change24h : null,
       image: market?.img || undefined,
     };
@@ -365,15 +372,6 @@ const formattedAdaBalance = computed(() => {
 });
 
 const adaFiatValue = computed(() => adaBalanceAda.value * adaPrice.value);
-
-const formattedAdaFiat = computed(() => {
-  const val = adaFiatValue.value;
-  if (val < 0.01) return '<$0.01';
-  return '$' + val.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-});
 
 const adaPriceChange = computed<number | null>(() => {
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
@@ -447,13 +445,9 @@ function formatTokenAmount(token: TokenLike): string {
   return formatTokenQuantity(wholeUnits(token, rowTotalQuantity(token)), tokenRowDecimals(token) ?? 0);
 }
 
-function formatFiatValue(token: TokenLike): string {
-  const value = getTokenFiatValue(token);
-  if (value < 0.01) return '<$0.01';
-  return '$' + value.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+/** A USD value in the display currency; under its smallest unit "<$0.01". */
+function formatValue(usd: number): string {
+  return formatMoney(convertFiat(usd), getCurrencySymbol(), { floor: true });
 }
 
 function handleSelect(token: TokenLike) {
@@ -475,9 +469,11 @@ function onImgError(event: Event) {
   line-height: 1.4;
 }
 
+/* The list is one glass card, the rows plain inside it: one blurred surface, not one per row. */
 .token-list {
   display: flex;
   flex-direction: column;
+  padding: var(--g-s-1) 0;
 }
 
 .token-item {
@@ -487,7 +483,7 @@ function onImgError(event: Event) {
   padding: 10px 16px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   margin: 2px 8px;
   border: 1px solid transparent;
 }
