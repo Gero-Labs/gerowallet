@@ -20,10 +20,12 @@ One token layer, four surfaces, scarce chain accent, motion as feedback, enforce
 
 ### Primitives
 - `GButton` (four tiers) and the `.geroButton` gradient CTA. `BaseDialog` is THE modal primitive (`size` prop, tokenized surface, esc-to-close, house transition). Formatting: import from `src/shared/utils/format.ts` — do NOT fork `formatPrice`/`formatSignedChange`/etc. (the audit counts forks). Deltas use `formatSignedChange()` (glyph carries direction) + `delta-up`/`delta-down`, never a colored chip.
+- Use the shared pill shape for `GButton` and `.geroButton`. Secondary buttons use the glass pill. Use `GSegmented` for a small set of mutually exclusive options and `GSlideConfirm` for supported local send confirmations. Device confirmations keep their own button.
 
-### Glass (surfaces)
-- **Glass is the baseline.** Every surface — page cards, nested cards/rows/tiles, dialog internals — is a see-through material; a solid token (`--g-raised/--g-surface/--g-overlay`) on a surface needs a UX justification in a comment (readability/accessibility). Justified solids: menus/tooltips (`glass-popover`), controls (inputs, chips, pills, avatars, tracks, code blocks), `<table>` rows (the card carries the material), QR boxes.
-- Materials live in `src/shared/styles/liquid-glass.css` (classes) and are mirrored as mixins in `src/shared/styles/_glass.scss` (auto-injected into every SFC `<style lang="scss">`): `glass-panel` = default in-page card; `glass-tier` = a card nested inside another glass surface (`g-glass-tier-hover` / `-active` for states); `glass-overlay` = dialogs/sheets; `glass-chrome` = app frame; `glass-liquid` = cards directly on imagery. Change a class and its mixin together. The legacy `liquid-glass` / `-subtle` / `-compact` names alias the PANEL material.
+### Cards, tables and glass controls
+- Keep cards and tables flat and opaque in both themes. Use `glass-panel` for cards and table containers (`--g-surface`) and `glass-tier` for nested cards and tiles (`--g-raised`). The legacy `liquid-glass`, `-subtle` and `-compact` classes alias the flat panel. Keep table rows flat. Nested corners inherit `--g-r-in`.
+- Use `glass-overlay` for dialogs, `glass-chrome` for the frame, `glass-popover` for menus and `glass-liquid` for floating toasts. The moving lens uses SVG filters from `GlassLensDefs`. Resting controls use `glass-pill`. Preserve the reduced motion, reduced transparency and contrast fallbacks.
+- Keep the classes in `src/shared/styles/liquid-glass.css` and mixins in `src/shared/styles/_glass.scss` in sync. Use `g-glass-tier-hover` and `g-glass-tier-active` for interactive nested cards.
 - Never write `backdrop-filter` in a component — use the class or `@include g-glass-<material>(<important?>)`; the `backdropFilters` ratchet counts raw occurrences.
 
 ### Gates (run before every commit; wired into the pre-commit hook)

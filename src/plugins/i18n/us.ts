@@ -10756,4 +10756,20 @@ export default {
   'earn.drops.error.unsupported': 'This wallet cannot claim rewards on this network.',
   'earn.drops.error.signFailed': 'The claim was not signed. Try again.',
   'earn.drops.error.failed': 'The claim could not be prepared. Try again.',
+
+  // Labels a button shows for the state of its own action (GButton `state`).
+  'actionState.saving': 'Saving…',
+  'actionState.saved': 'Saved',
+  'actionState.notSavedTryAgain': 'Not saved. Try again',
+
+  // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
+  'slideConfirm.keyboardHint': 'Press Enter to confirm',
+  'slideConfirm.progress': '{percent}%',
+  'slideConfirm.signAndSend': 'Slide to sign and send',
+  'slideConfirm.send': 'Slide to send',
+  'slideConfirm.tryAgain': 'Slide to try again',
+  'slideConfirm.sending': 'Sending…',
+  'slideConfirm.sent': 'Sent',
+  'slideConfirm.topUp': 'Slide to top up',
+  'slideConfirm.pay': 'Slide to pay',
 }

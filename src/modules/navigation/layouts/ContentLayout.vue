@@ -32,7 +32,7 @@
                   </v-col>
                 </v-row>
                 <div class="d-flex flex-column justify-start no-gutters px-4 bg-transparent">
-                  <v-toolbar ref="navBarRef" flat color="transparent" style="max-height: 55px">
+                  <v-toolbar ref="navBarRef" flat color="transparent" class="wallet-toolbar" :class="{ 'wallet-toolbar--actions': !emptyStateShowing }">
                     <v-app-bar-nav-icon v-if="$vuetify.display.mobile" @click.stop="drawer = !drawer" />
 
                     <!-- Global Search Field -->
@@ -1015,6 +1015,27 @@ html {
   background-color: transparent !important;
 }
 
+.wallet-toolbar {
+  max-height: 55px;
+}
+
+/* In a narrow wallet window even icon-only actions overlap the status
+   controls. Keep the action dialogs mounted and give the buttons a row. */
+@media (max-width: 720px) {
+  .wallet-toolbar--actions {
+    max-height: none;
+    padding-bottom: 48px;
+  }
+
+  .wallet-toolbar--actions :deep(.v-toolbar__content) {
+    overflow: visible;
+  }
+
+  .wallet-toolbar--actions :deep(.quick-actions-container) {
+    top: calc(100% + 22px);
+  }
+}
+
 div.v-toolbar__content {
   padding-right: 8px !important;
   padding-left: 8px !important;
@@ -1206,30 +1227,6 @@ div.v-toolbar__content {
   min-height: var(--g-s-5);
 }
 
-.liquid-glass-card,
-.v-card.liquid-glass-card {
-  left: 0;
-  margin-top: 10px;
-  background-color: var(--g-glass-card-fill) !important;
-  background-image: none !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid var(--g-hairline-2) !important;
-  border-radius: 12px !important;
-  transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
-  cursor: pointer !important;
-  overflow: hidden !important;
-}
-
-.liquid-glass-card:hover,
-.v-card.liquid-glass-card:hover {
-  background-color: var(--g-glass-card-fill) !important;
-  backdrop-filter: blur(15px) !important;
-  -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid var(--g-tint-20) !important;
-  transform: translateY(-2px) !important;
-  box-shadow: var(--g-shadow-lift) !important;
-}
 .notifications-card {
   @include g-glass-overlay(true);
   border: 1px solid var(--g-hairline-3) !important;

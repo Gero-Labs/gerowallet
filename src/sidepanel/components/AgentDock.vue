@@ -1156,7 +1156,7 @@ export default defineComponent({
   flex-shrink: 0;
   margin: 0 12px 10px;
   padding: 8px 10px;
-  border-radius: var(--g-r-chip);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-2);
   color: var(--g-text-2);
   font-size: 12px;

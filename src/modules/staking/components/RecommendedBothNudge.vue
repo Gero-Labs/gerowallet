@@ -152,7 +152,6 @@ function go(name: string): void {
   gap: var(--g-s-2);
   min-width: 0;
   padding: var(--g-s-3);
-  border-radius: var(--g-r-control);
 }
 
 .both-nudge__title {

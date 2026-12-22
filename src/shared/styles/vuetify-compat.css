@@ -213,6 +213,53 @@
   :is(.v-application, .v-overlay-container) .v-list-item__content > .g-list-icon:has(+ .g-list-content) {
     margin-inline-end: 32px;
   }
+
+  /* ---- Liquid glass controls (2026-12-11) ----
+     Fields, buttons and sliders carry the glass of the trading terminal canvas; tables
+     stay flat (nothing here reaches a table's rows or cells). Inside this layer, so a
+     component's own styles and Vuetify's utility classes (rounded-0, elevation-0, bg-*)
+     still win. No backdrop blur: over a card it would show nothing for its cost. */
+
+  /* Fields: a top-lit translucent body with a bright top edge. 12px corners on their own;
+     inside a card, a dialog or a menu the container's concentric radius (--g-r-in). */
+  :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-outlined, .v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled) {
+    border-radius: var(--g-r-in);
+    background: var(--g-field-glass);
+    box-shadow: var(--g-field-highlight);
+  }
+  :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-outlined, .v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled) > .v-field__overlay {
+    opacity: 0;
+  }
+  /* Outlined keeps its notched border (the floating label sits in the notch), in the rim
+     colour at rest and the field's own colour (primary, error) once focused or in error.
+     Only the border pieces take the rim: the label in the notch keeps its own colour. */
+  :is(.v-application, .v-overlay-container) .v-field--variant-outlined:not(.v-field--focused):not(.v-field--error) > .v-field__outline > .v-field__outline__start,
+  :is(.v-application, .v-overlay-container) .v-field--variant-outlined:not(.v-field--focused):not(.v-field--error) > .v-field__outline > .v-field__outline__end,
+  :is(.v-application, .v-overlay-container) .v-field--variant-outlined:not(.v-field--focused):not(.v-field--error) > .v-field__outline > .v-field__outline__notch::before,
+  :is(.v-application, .v-overlay-container) .v-field--variant-outlined:not(.v-field--focused):not(.v-field--error) > .v-field__outline > .v-field__outline__notch::after {
+    border-color: var(--g-field-rim);
+    opacity: 1;
+  }
+  /* Filled and solo: no underline; the rim is drawn inside, and turns to the field's colour
+     while focused or in error. */
+  :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled) {
+    box-shadow: var(--g-field-highlight), inset 0 0 0 1px var(--g-field-rim);
+  }
+  :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled):is(.v-field--focused, .v-field--error) {
+    box-shadow: var(--g-field-highlight), inset 0 0 0 1.5px currentColor;
+  }
+  :is(.v-application, .v-overlay-container) .v-field--variant-filled > .v-field__outline::before,
+  :is(.v-application, .v-overlay-container) .v-field--variant-filled > .v-field__outline::after {
+    border-color: transparent;
+  }
+
+  /* Buttons: see baseline.css (its unlayered radius rule would outrank anything here). */
+
+  /* Sliders: a rounded track. The thumb's glass pill is in baseline.css: Vuetify puts its
+     elevation-1 utility class on the thumb, which beats anything in this layer. */
+  :is(.v-application, .v-overlay-container) :is(.v-slider-track__background, .v-slider-track__fill) {
+    border-radius: var(--g-r-pill);
+  }
 }
 
 /* VListItem now owns a grid shell and a content cell. Legacy content/action

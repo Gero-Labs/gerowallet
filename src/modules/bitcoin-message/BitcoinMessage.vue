@@ -6,10 +6,16 @@
       <p class="t-body btm-page__subtitle">{{ $t('bitcoinMessage.subtitle') }}</p>
     </div>
 
-    <v-btn-toggle v-model="mode" mandatory divided density="comfortable" class="btm-tabs" data-test="mode">
-      <v-btn value="sign" data-test="mode-sign">{{ $t('bitcoinMessage.tabSign') }}</v-btn>
-      <v-btn value="verify" data-test="mode-verify">{{ $t('bitcoinMessage.tabVerify') }}</v-btn>
-    </v-btn-toggle>
+    <GSegmented
+      v-model="mode"
+      :ariaLabel="t('bitcoinMessage.title')"
+      :options="[
+        { value: 'sign', label: t('bitcoinMessage.tabSign'), dataTest: 'mode-sign' },
+        { value: 'verify', label: t('bitcoinMessage.tabVerify'), dataTest: 'mode-verify' },
+      ]"
+      class="btm-tabs"
+      data-test="mode"
+    />
 
     <!-- Sign -->
     <section v-if="mode === 'sign'" class="glass-panel btm-panel" aria-labelledby="btm-sign-title">
@@ -153,6 +159,7 @@
 </template>
 
 <script setup lang="ts">
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GButton from '@/shared/components/GButton/GButton.vue';

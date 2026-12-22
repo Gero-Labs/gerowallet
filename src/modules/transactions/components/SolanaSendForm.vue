@@ -234,6 +234,19 @@
           {{ $t('common.continue') }}
           <v-icon size="small" end>mdi-arrow-right</v-icon>
         </GButton>
+        <!-- Signed here (a spending password, or a PassKey already tapped above): slide, or Enter
+             on the control, to send. A hardware wallet keeps its button: the device confirms. -->
+        <GSlideConfirm
+          v-else-if="!isHardware"
+          class="sol-send__slide"
+          :label="t('slideConfirm.send')"
+          :state="sendState"
+          :pending-label="t('slideConfirm.sending')"
+          :error-label="t('slideConfirm.tryAgain')"
+          :disabled="!canSign"
+          data-test="sol-send"
+          @confirm="confirmSend()"
+        />
         <GButton v-else tier="primary" :disabled="!canSign" :loading="loading" data-test="sol-send" @click="confirmSend()">
           <v-icon size="small" start>mdi-send</v-icon>
           {{ $t('send.send') }}
@@ -279,6 +292,7 @@ import { walletStore } from '@/stores/walletStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import networks from '@/utils/networks';
 import { formatSol, formatUnits, parseRawAmount, parseSol, parseUnits } from '@/chains/solana/solanaAmount';
 import { estimateTokenTransferFee } from '@/chains/solana/solanaTokenTransfer';
@@ -338,6 +352,15 @@ watch(sentSignature, (signature) => {
   if (!signature) return;
   trackFunnel({ type: 'first_send_done' });
   trackUsage({ type: 'feature_done', subject: 'send' });
+});
+/** The send itself is in flight (`loading` also covers the PassKey ceremony). */
+const sending = ref(false);
+/** The last send failed: sliding again sends again. */
+const sendFailed = ref(false);
+/** The slide control's state: only the send's, never the PassKey step's. Once sent, the sent view replaces it. */
+const sendState = computed<GSlideConfirmState>(() => {
+  if (sending.value) return 'pending';
+  return sendFailed.value ? 'error' : 'idle';
 });
 
 const stepLabels = computed(() => [t('send.recipient'), t('send.confirm')]);
@@ -501,6 +524,7 @@ function backToDetails(): void {
   step.value = 1;
   tokenQuote.value = null;
   sendError.value = '';
+  sendFailed.value = false;
 }
 
 // Another asset, recipient, amount or fee level is another plan.
@@ -589,6 +613,8 @@ async function sendFromDevice(data: Record<string, unknown>): Promise<SendRespon
 async function confirmSend(): Promise<void> {
   if (!canSign.value) return;
   loading.value = true;
+  sending.value = true;
+  sendFailed.value = false;
   sendError.value = '';
   try {
     // A token send carries the reviewed cost and amount received as limits the worker holds it to.
@@ -616,15 +642,18 @@ async function confirmSend(): Promise<void> {
       sentSignature.value = response.data.result.signature;
     } else {
       sendError.value = errorText(response.data?.error ?? '');
+      sendFailed.value = true;
       // A PassKey answer is single-use in spirit: ask again after a failure.
       prfBytes.value = null;
     }
   } catch (error) {
     debugLog('Solana send failed', error);
     sendError.value = errorText('');
+    sendFailed.value = true;
   } finally {
     password.value = '';
     loading.value = false;
+    sending.value = false;
   }
 }
 
@@ -645,6 +674,7 @@ function reset(): void {
   prfBytes.value?.fill(0);
   prfBytes.value = null;
   sendError.value = '';
+  sendFailed.value = false;
   sentSignature.value = '';
   quote.value = null;
 }
@@ -930,10 +960,42 @@ onBeforeUnmount(reset);
   font-size: 13px;
 }
 
+/* One height on both steps, the slide control's 48px: the review's row is no taller than the
+   first step's, and a hardware wallet's Send button sits centred in the same row. */
 .sol-send__nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  min-height: 48px;
+}
+
+/* One width whether Back shows or hides while sending: never more than the row less Back's
+   place (Back reads "Zurück" at about 97px, plus the 12px gap), so it never grows into it.
+   The sm dialog's 380px row gives it the full 256px, where the German and Spanish retry
+   instructions fit beside the knob. */
+.sol-send__slide {
+  flex: 0 1 256px;
+  min-width: 0;
+  max-width: calc(100% - 112px);
+}
+
+/* A narrow side panel leaves the slide too short for its German and Spanish instructions beside
+   Back (about 97px + 12px), which would cut them short. Below 360px the action takes the whole
+   width and Back goes under it; when Back hides while sending, only the space under the slide
+   empties, so the slide does not move. */
+.sol-send {
+  container: sol-send / inline-size;
+}
+@container sol-send (max-width: 359px) {
+  .sol-send__nav {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: var(--g-s-2);
+  }
+  .sol-send__slide {
+    flex: none;
+    max-width: none;
+  }
 }
 </style>

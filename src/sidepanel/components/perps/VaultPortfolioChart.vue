@@ -211,7 +211,7 @@ function formatTvl(n: number): string {
   position: relative;
   height: 100px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   overflow: hidden;
 }
 

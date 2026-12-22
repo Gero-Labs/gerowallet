@@ -10650,4 +10650,20 @@ export default {
   'earn.drops.error.unsupported': 'Diese Wallet kann in diesem Netzwerk keine Belohnungen anfordern.',
   'earn.drops.error.signFailed': 'Die Anforderung wurde nicht signiert. Versuchen Sie es erneut.',
   'earn.drops.error.failed': 'Die Anforderung konnte nicht vorbereitet werden. Versuchen Sie es erneut.',
+
+  // Labels a button shows for the state of its own action (GButton `state`).
+  'actionState.saving': 'Wird gespeichert…',
+  'actionState.saved': 'Gespeichert',
+  'actionState.notSavedTryAgain': 'Nicht gespeichert. Erneut versuchen',
+
+  // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
+  'slideConfirm.keyboardHint': 'Drücken Sie die Eingabetaste, um zu bestätigen',
+  'slideConfirm.progress': '{percent} %',
+  'slideConfirm.signAndSend': 'Zum Signieren & Senden schieben',
+  'slideConfirm.send': 'Zum Senden schieben',
+  'slideConfirm.tryAgain': 'Zum Wiederholen schieben',
+  'slideConfirm.sending': 'Wird gesendet…',
+  'slideConfirm.sent': 'Gesendet',
+  'slideConfirm.topUp': 'Zum Aufladen schieben',
+  'slideConfirm.pay': 'Zum Bezahlen schieben',
 }
