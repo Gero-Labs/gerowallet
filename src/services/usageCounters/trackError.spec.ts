@@ -5,6 +5,9 @@ vi.mock('@/plugins/i18n', () => ({ default: h.i18n }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: { get loggedWallet() { return h.wallet; } } }));
 vi.mock('@/db/gero-db', () => ({ getConfiguration: vi.fn(async () => undefined) }));
 vi.mock('@/shared/utils/featureFlagMirror', () => ({ readFeatureFlagMirror: vi.fn(async () => ({})) }));
+// The browser and system family come from the browser itself (usageEnvironment.spec.ts covers the reading).
+// happy-dom's user agent names the machine the suite runs on, so these specs name a fixed one instead.
+vi.mock('./usageEnvironment', () => ({ usageBrowser: () => 'chrome', usageSystem: () => 'windows' }));
 
 type Mod = typeof import('./trackError');
 const BACKEND = 'https://backend.test';
@@ -39,7 +42,7 @@ describe('trackError', () => {
     await advance(2000);
     expect(sent()).toEqual([{
       type: 'error', subject: 'send_submit_failed', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US',
-      browser: 'other', os: 'other',
+      browser: 'chrome', os: 'windows',
     }]);
     expect(Object.keys(sent()[0]).sort()).toEqual(['browser', 'chain', 'locale', 'network', 'os', 'subject', 'surface', 'type', 'version']);
   });

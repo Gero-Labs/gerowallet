@@ -752,9 +752,10 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
 });
 
 // Anonymous usage counters: how each screen was reached, then the Help Center's open, which carries it.
-// Being sent to the unlock screen and back is not how a screen was reached.
-installUsageSource(router, { passThrough: ['/welcome'] });
-countHelpVisits(router);
+// Being sent to the unlock screen and back is not how a screen was reached, and not a new visit to Help.
+const UNLOCK_SCREEN = ['/welcome'];
+installUsageSource(router, { passThrough: UNLOCK_SCREEN });
+countHelpVisits(router, { passThrough: UNLOCK_SCREEN });
 
 // Handle navigation errors globally (suppresses redirect errors in console)
 router.onError((error) => {

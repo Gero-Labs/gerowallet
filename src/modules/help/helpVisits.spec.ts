@@ -11,7 +11,7 @@ const paths = ['/', '/welcome', '/staking', '/help', '/help/search', '/help/upda
 async function opened(start: string): Promise<Router> {
   const router = createRouter({ history: createMemoryHistory(), routes: paths.map((path) => ({ path, component: page })) });
   router.beforeEach((to) => (to.path === '/blog' ? '/help/updates?source=blog' : true));
-  countHelpVisits(router);
+  countHelpVisits(router, { passThrough: ['/welcome'] });
   await router.push(start);
   return router;
 }
@@ -49,6 +49,27 @@ describe('countHelpVisits', () => {
     const router = await opened('/help');
     await router.push('/staking');
     await router.push('/help/search');
+    expect(opens()).toBe(2);
+  });
+
+  it('counts one visit across an unlock: Help, the unlock screen, and back to the same page', async () => {
+    const router = await opened('/help/articles/backup');
+    await router.push({ path: '/welcome', query: { redirect: '/help/articles/backup' } });
+    await router.push('/help/articles/backup');
+    expect(opens()).toBe(1);
+    // Locked and unlocked again while still on Help: still that visit.
+    await router.push('/welcome');
+    await router.push('/help/search');
+    expect(opens()).toBe(1);
+  });
+
+  it('counts a visit that starts on the unlock screen, and a new one after another screen came between', async () => {
+    const router = await opened('/welcome');
+    await router.push('/help');
+    expect(opens()).toBe(1);
+    await router.push('/welcome');
+    await router.push('/staking');
+    await router.push('/help');
     expect(opens()).toBe(2);
   });
 
