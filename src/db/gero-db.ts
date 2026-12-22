@@ -7,6 +7,7 @@ import { bech32, bech32m } from 'bech32';
 import { clearDbCache, getDb as getWalletDb } from '@/db/wallet-db';
 import { deleteStoreCacheScope } from '@/utils/storeCache';
 import { removeSilentPaymentData } from '@/chains/bitcoin/silentPaymentStorage';
+import { removeBitcoinSendRecords } from '@/chains/bitcoin/sendRecordStorage';
 import { removeAgentWalletRecords } from '@/chrome/agentBridge/walletRecords';
 import { withoutViewingKey } from '@/chains/midnight/midnightRecordScrub';
 import { previewMoveOf, RETIRED_STAGENET } from '@/chains/midnight/midnightPreviewMove';
@@ -1064,9 +1065,10 @@ export async function deleteWallet(walletId: number|string) {
  * the encrypted Strike API key (`strike_keys_{id}` in chrome.storage.local), the
  * wallet's cached display state (transactions, UTxOs, tokens) in the
  * `gero-store-cache` IndexedDB, a Bitcoin wallet's silent payment scan key
- * and found outputs in the private store, and the assistant's pairings, logs,
- * lock note and checkout records if the worker missed the deletion message.
- * Cleanup is best effort because the wallet record has already been deleted.
+ * and found outputs and its send records in the private store, and the
+ * assistant's pairings, logs, lock note and checkout records if the worker
+ * missed the deletion message. Best effort: a failure here never blocks the
+ * deletion that has already happened.
  */
 async function deleteWalletLeftovers(walletId: number): Promise<void> {
   if (!Number.isFinite(walletId)) return;
@@ -1075,6 +1077,7 @@ async function deleteWalletLeftovers(walletId: number): Promise<void> {
   }
   await deleteStoreCacheScope(String(walletId)).catch(() => undefined);
   await removeSilentPaymentData(walletId).catch(() => undefined);
+  await removeBitcoinSendRecords(walletId).catch(() => undefined);
   await removeAgentWalletRecords(walletId).catch(() => undefined);
 }
 

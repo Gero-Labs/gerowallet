@@ -234,6 +234,35 @@ export class BitcoinApi extends Api {
   }
 
   /**
+   * Whether a transaction is confirmed, and whether anything already spends one of its outputs.
+   * Null when no provider knows it (it was dropped, or never reached them). Every provider is
+   * asked until one knows it: testnet3 and testnet4 are separate chains, and mempools differ.
+   * Throws when none knows it and one of them could not answer.
+   */
+  async getSpendState(txid: string): Promise<{ confirmed: boolean; spent: boolean } | null> {
+    const providers = this.network === 'MAINNET'
+      ? ESPLORA_PROVIDERS.MAINNET
+      : ESPLORA_PROVIDERS.TESTNET;
+
+    // OX Agent: [javascript-path-traversal-prevention] the id is encoded as one path segment
+    const path = `/tx/${encodeURIComponent(txid)}`;
+    let failure: unknown;
+    for (const baseURL of providers) {
+      try {
+        const api = axios.create({ baseURL, timeout: 15000 });
+        const { data: tx } = await api.get<BitcoinTransaction>(path);
+        const { data: outspends } = await api.get<Array<{ spent?: boolean }>>(`${path}/outspends`);
+        if (typeof tx?.status?.confirmed !== 'boolean' || !Array.isArray(outspends)) throw new Error('Unreadable transaction status');
+        return { confirmed: tx.status.confirmed, spent: outspends.some((o) => o?.spent === true) };
+      } catch (err: unknown) {
+        if (!(axios.isAxiosError(err) && err.response?.status === 404)) failure = err;
+      }
+    }
+    if (failure) throw failure;
+    return null;
+  }
+
+  /**
    * Get transaction history for an address.
    *
    * Same fall-through logic as getUtxos — testnet3 and testnet4 are

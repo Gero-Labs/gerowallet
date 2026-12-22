@@ -166,6 +166,7 @@ import {
   silentPaymentAddressOfState,
   subscribeFieldOf,
 } from '@/chains/bitcoin/silentPaymentStore';
+import { forgetConfirmedSends } from '@/chains/bitcoin/sendRecords';
 import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsReceiveOffered } from '@/chains/bitcoin/silentPaymentFlag';
 import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
 import { getBitcoinNetwork } from '@/chains/bitcoin/bitcoinPsbtBuilder';
@@ -2510,6 +2511,7 @@ export class WalletBg {
 
       // Update wallet store with transactions
       WalletStore.setTransactions(transactions);
+      forgetConfirmedSends(this.id, transactions);
 
       debugLog(`✅ Bitcoin transaction sync complete: ${transactions.length} transactions`);
     } catch (error) {
