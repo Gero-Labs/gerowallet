@@ -181,6 +181,25 @@ function tileCaptions(w: VueWrapper) {
 }
 
 describe('MyGovernance', () => {
+  it('puts routine voting details behind the wallet tooltip and starts with the glossary closed', async () => {
+    represented();
+    getDRepById.mockResolvedValue({ registered: true, votes: [] });
+    wrapper = mountPage();
+    await settle();
+
+    const hero = wrapper.get('.my-governance__hero');
+    expect(hero.find('.my-governance__hero-copy').exists()).toBe(false);
+    expect(hero.getComponent({ name: 'InfoTooltip' }).props()).toMatchObject({
+      label: 'governance.status.represented.title',
+      text: 'governance.status.represented.description',
+      openOnTap: true,
+    });
+    const glossary = wrapper.get('details.my-governance__legend');
+    expect(glossary.attributes('open')).toBeUndefined();
+    expect(glossary.get('summary').text()).toContain('governance.statusHelpTitle');
+    expect(glossary.findAll('a')).toHaveLength(2);
+  });
+
   it('offers the three unlock choices, and only them, when rewards are locked', async () => {
     registeredNoDRep();
     wrapper = mountPage();
@@ -188,11 +207,16 @@ describe('MyGovernance', () => {
 
     const html = wrapper.html();
     expect(html).toContain('governance.status.registeredNoDRep.title');
+    expect(wrapper.get('.my-governance__hero-copy').text()).toContain('governance.status.registeredNoDRep.description');
     expect(html).toContain('governance.delegateToADRep');
     expect(html).toContain('governance.alwaysAbstain');
     expect(html).toContain('governance.alwaysNoConfidence');
     // Every one of them unlocks, and the page says so on each.
     expect(html.split('governance.unlocksWithdrawals').length - 1).toBe(3);
+    // Vuetify's block prop makes a button consume a column's spare height.
+    const choices = wrapper.get('.my-governance__choices').findAllComponents({ name: 'GButton' });
+    expect(choices).toHaveLength(3);
+    for (const button of choices) expect(button.props('block')).toBe(false);
     // The delegated-state surfaces stay away.
     expect(html).not.toContain('governance.howYourStakeWasCast');
   });

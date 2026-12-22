@@ -2,16 +2,16 @@
   <div class="drep-directory">
     <!-- Header -->
     <div class="drep-directory__header">
-      <div class="drep-directory__intro">
-        <span class="t-label">{{ $t('governance.breadcrumbDReps') }}</span>
+      <div class="d-flex align-center ga-2">
         <h1 class="t-title">{{ $t('governance.drepDirectoryTitle') }}</h1>
-        <p class="t-body drep-directory__subtitle">
-          {{
-            totalItems === null
-              ? $t('governance.drepDirectorySubtitleShort')
-              : $t('governance.drepDirectorySubtitle', { n: formatInt(totalItems) })
-          }}
-        </p>
+        <InfoTooltip
+          open-on-tap
+          location="top"
+          :label="$t('governance.drepDirectoryTitle')"
+          :text="totalItems === null
+            ? $t('governance.drepDirectorySubtitleShort')
+            : $t('governance.drepDirectorySubtitle', { n: formatInt(totalItems) })"
+        />
       </div>
       <v-text-field
         v-model="search"
@@ -311,6 +311,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import '@/shared/styles/compact-pagination.css';
 import { computed, onMounted, onUnmounted, ref, watch, getCurrentInstance } from 'vue';
 import { useRouter } from 'vue-router';
@@ -990,20 +991,10 @@ onUnmounted(() => {
 }
 .drep-directory__header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: var(--g-s-4);
   flex-wrap: wrap;
-}
-.drep-directory__intro {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-  min-width: 0;
-}
-.drep-directory__subtitle {
-  margin: 0;
-  max-width: 62ch;
 }
 .drep-directory__search {
   width: 300px;
