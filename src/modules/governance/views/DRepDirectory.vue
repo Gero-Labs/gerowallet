@@ -3,7 +3,6 @@
     <!-- Header -->
     <div class="drep-directory__header">
       <div class="drep-directory__intro">
-        <span class="t-label">{{ $t('governance.breadcrumbDReps') }}</span>
         <h1 class="t-title">{{ $t('governance.drepDirectoryTitle') }}</h1>
         <p class="t-body drep-directory__subtitle">
           {{

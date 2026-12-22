@@ -266,6 +266,7 @@
                   <SettingsDialog :isOpen="currentDialog === dialogs.SETTINGS" :initial-tab="settingsInitialTab" @close="closeDialog(); settingsInitialTab = undefined" />
                   <v-sheet class="transparent pt-2">
                     <slot name="help-content">
+                      <GovernanceNavigation v-if="isGovernanceRoute(currentPage.path)" :path="currentPage.path" />
                       <RouteContent @open-backup-dialog="handleOpenBackupDialog" />
                     </slot>
                   </v-sheet>
@@ -329,6 +330,8 @@
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import RouteContent from '../RouteContent.vue';
+import GovernanceNavigation from '../components/GovernanceNavigation.vue';
+import { isGovernanceRoute } from '../components/governanceNav';
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
@@ -387,6 +390,13 @@ const { t } = useTranslation();
 const isBeta = ref<boolean>(import.meta.env['VITE_IS_BETA'] === 'true');
 const vmProxy = getCurrentInstance()!.proxy;
 const currentPage = computed(() => vmProxy.$route);
+// The sheet survives route changes. A link from deep in a list must reveal the
+// governance navigation again, while query-only changes keep the list position.
+const scrollContainer = ref<{ $el: HTMLElement } | null>(null);
+watch(() => currentPage.value.path, path => {
+  if (isGovernanceRoute(path) && scrollContainer.value) scrollContainer.value.$el.scrollTop = 0;
+}, { flush: 'post' });
+
 const { isSyncing, connected, connecting } = toRefs(loadingState);
 const { loggedWallet, account, config, bitcoinBalance } = toRefs(walletStore);
 const { config: geroConfig } = toRefs(geroStore);

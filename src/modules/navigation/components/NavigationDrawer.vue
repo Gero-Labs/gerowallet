@@ -55,18 +55,18 @@
               :disabled="item.soon || item.loading || item.underMaintenance"
               :active-class="themeDark ? 'activePageDark' : 'activePage'"
               link
-              :class="['menuItem', { 'nexus-item': item.special }]"
+              :class="['menuItem', { 'nexus-item': item.special, 'governance-link': item.link === GOVERNANCE_HOME }]"
               prepend-gap="11"
               :tabindex="item.soon || item.loading || item.underMaintenance ? -1 : 0"
-              :aria-current="(section.tools ? activeTool : path) === item.link ? 'page' : undefined"
-              :active="section.tools ? activeTool === item.link : undefined"
+              :aria-current="activePage === item.link ? 'page' : undefined"
+              :active="section.tools || item.link === GOVERNANCE_HOME ? activePage === item.link : undefined"
               @mouseenter="prefetchItem(item)"
               @focusin="prefetchItem(item)"
               @pointerdown="prefetchItem(item)"
             >
               <template #prepend>
                 <v-avatar rounded="0" size="18" :style="item.soon || item.loading || item.underMaintenance ? { filter: 'opacity(0.5)' } : {}">
-                  <v-badge :model-value="!!item.notificationDot" dot color="error" overlap bordered>
+                  <v-badge :model-value="!!item.notificationDot || !!item.alertDot" dot :color="item.alertDot ? 'warning' : 'error'" overlap bordered>
                     <v-icon v-if="item.icon?.startsWith('mdi-')" size="18" color="var(--g-accent)">{{ item.icon }}</v-icon>
                     <!-- Non-special SVG marks tint to the chain accent via a mask (a
                          color filter can't resolve an arbitrary themeable hex). -->
@@ -294,8 +294,7 @@ import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { debugLog } from '@/utils/debug';
 import { hasNewFeaturesInPath } from '@/shared/composables/useFeatureNotifications';
-import { GOVERNANCE_ITEMS, governanceTitleKey } from '@/modules/navigation/components/governanceNav';
-import { useOwnDRep } from '@/modules/governance/composables/useOwnDRep';
+import { GOVERNANCE_HOME, isGovernanceRoute } from './governanceNav';
 import { prefetchPage } from '@/modules/navigation/lazyPage';
 import { accountGroup, canAddAccounts, conflictingWalletNames, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
@@ -314,7 +313,7 @@ interface NavigationItem {
   loading?: boolean;
   /** Brand spotlight item (Nexus): colored icon, animated gradient border. */
   special?: boolean;
-  /** Amber delegation-health dot. Rides My governance. */
+  /** Amber delegation-health dot on Governance. */
   alertDot?: boolean;
 }
 
@@ -412,20 +411,9 @@ const navLogo = computed(() => {
   }
 });
 
-/**
- * Delegation-health alerts waiting on the user. Drives the amber dot on My
- * governance and its mirror on the Governance parent row.
- */
 const governanceAlertCount = computed(() => governanceAlertsStore.alertCount());
-/** This wallet's own DRep, for the label of the registration row. */
-const ownDRep = useOwnDRep();
 
-/**
- * The Governance section's gate. Textually identical to the router's own
- * `governance` guard: network support AND the master feature flag. Every row in
- * the section reads this, so the drawer and the router cannot disagree about
- * whether governance exists for this wallet.
- */
+// Match the router's governance guard for the current wallet.
 const governanceEnabled = computed(
   () =>
     networks.resolveGovernanceSupport(loggedWallet.value?.chain, loggedWallet.value?.network) &&
@@ -447,10 +435,7 @@ const items = computed((): NavigationItemUnion[] => {
   const isCashbackEnabled = networks.resolveCashbackSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
   const isReferralEnabled = false;
 
-  return [
-    { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
-    { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
-    { header: t('navigation.financialHub'), enabled: true },
+  const financialItems: NavigationLinkItem[] = [
     // Midnight and Solana histories live in their own stores (walletStore.transactions is Cardano/Bitcoin).
     { title: t('navigation.transactions'), icon: 'mdi-swap-horizontal', link: '/transactions', enabled: networks.resolveTransactionHistorySupport(loggedWallet.value?.chain, loggedWallet.value?.network) && historyCount.value > 0, notificationDot: hasNewFeaturesInPath(['transactions']) },
     // Midnight P2P swap: a Midnight wallet on a swap network only (midnightSwapConfig.ts), as the route guard.
@@ -511,41 +496,23 @@ const items = computed((): NavigationItemUnion[] => {
     { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
     { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
     { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
-    // ── Governance ───────────────────────────────────────────────────────
-    // A section of its own rather than one expandable row. `governanceEnabled`
-    // mirrors the router's `governance` guard exactly (network support AND the
-    // master feature flag) — keep the two textually identical. Every row
-    // inherits that gate; only registration adds a narrower one, because it
-    // posts a deposit and a certificate on chain and the router gates that
-    // route the same way. A row the router would redirect away from is worse
-    // than no row at all.
-    { header: t('navigation.governance'), enabled: governanceEnabled.value },
-    ...GOVERNANCE_ITEMS.filter(
-      item => item.flag !== 'voting' || featureFlagsStore.isGovernanceVotingEnabled(),
-    ).map(item => ({
-      // "My DRep" for a registered wallet. Read from the wallet's own history and what the
-      // governance pages last learned: this row never asks the directory itself.
-      title: t(governanceTitleKey(item, ownDRep.registeredHint.value === true)),
-      icon: item.icon,
-      link: item.link,
+  ];
+
+  return [
+    { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
+    { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
+    { header: t('navigation.financialHub'), enabled: financialItems.some(item => item.enabled) },
+    ...financialItems,
+    {
+      title: t('navigation.governance'),
+      icon: assts.governance,
+      link: GOVERNANCE_HOME,
       enabled: governanceEnabled.value,
-      // The delegation-health dot rides My governance, the page that explains it.
-      alertDot: item.link === '/governance/me' && governanceAlertCount.value > 0,
-      notificationDot:
-        item.link === '/governance/me' && hasNewFeaturesInPath(['navigation', 'governance']),
-    })),
-  ].filter(i => i).map((item, i, all) => {
-    // Auto-hide section headers with no enabled children: a header stays
-    // enabled only if at least one non-header item before the next header is
-    // enabled. Keeps chains with sparse feature sets (e.g. Midnight) from
-    // rendering an orphaned "Financial hub" heading.
-    if (!('header' in item) || !item.header || !item.enabled) return item;
-    for (let j = i + 1; j < all.length && !('header' in all[j]); j++) {
-      if (all[j].enabled) return item;
-    }
-    return { ...item, enabled: false };
-  })
-})
+      alertDot: governanceAlertCount.value > 0,
+      notificationDot: hasNewFeaturesInPath(['navigation', 'governance']),
+    },
+  ];
+});
 
 const toolItems = computed((): NavigationLinkItem[] => {
   const helpEnabled = featureFlagsStore.isHelpCenterEnabled();
@@ -573,6 +540,7 @@ const path = computed(() => router.currentRoute.value.path);
 const activeTool = computed(() => toolItems.value.find(item =>
   item.enabled && (path.value === item.link || path.value.startsWith(item.link + '/')),
 )?.link);
+const activePage = computed(() => isGovernanceRoute(path.value) ? GOVERNANCE_HOME : activeTool.value ?? path.value);
 
 // A deep link opens the group for that visit without overwriting the user's preference.
 const toolsPreference = useLocalStorage('gero.navigation.toolsOpen', false, { writeDefaults: false });
@@ -936,6 +904,7 @@ onUnmounted(() => {
 }
 
 .drawer-list .menuItem .g-list-content { padding: 4px 0; }
+.drawer-list .governance-link { margin-top: var(--g-s-2); }
 .tools-toggle {
   display: flex;
   align-items: center;
@@ -986,16 +955,6 @@ onUnmounted(() => {
 
 .menuItem :deep(.v-badge) {
   overflow: visible !important;
-}
-
-/* Delegation-health dot. Amber, quiet, and never animated. */
-.nav-dot {
-  display: inline-block;
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--g-r-pill);
-  background: var(--g-warning);
 }
 
 /* ── Nexus spotlight item ─────────────────────────────────────────────

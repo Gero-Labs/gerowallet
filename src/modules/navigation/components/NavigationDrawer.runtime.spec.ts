@@ -99,6 +99,20 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     expect(router.currentRoute.value.path).toBe('/nexus');
   });
 
+  it('highlights the Governance entry on a direct action link and clears it on exit', async () => {
+    vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
+    const { wrapper, router } = await mountNativeDrawer('/governance/actions/abc/0');
+    const entry = wrapper.get('a[href="/governance/me"]');
+    expect(entry.classes()).toContain('activePageDark');
+    await entry.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/governance/me');
+    await router.push('/');
+    await flushPromises();
+    expect(entry.classes()).not.toContain('activePageDark');
+    expect(entry.attributes('aria-current')).toBeUndefined();
+  });
+
   it('remembers explicit expansion and restores the collapsed state after Escape', async () => {
     const { wrapper } = await mountNativeDrawer();
     const trigger = wrapper.get('.tools-toggle');

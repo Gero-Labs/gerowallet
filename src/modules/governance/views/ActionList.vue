@@ -5,10 +5,7 @@
         <h1 class="t-title">{{ $t('governance.actionsTitle') }}</h1>
         <p class="action-list__subtitle t-caption">{{ $t('governance.actionsSubtitle') }}</p>
       </div>
-      <div class="action-list__header-side">
-        <GButton tier="tertiary" compact @click="goToDReps()">{{ $t('governance.dReps') }}</GButton>
-        <AsOf :timestamp="state.fetchedAt" />
-      </div>
+      <AsOf :timestamp="state.fetchedAt" />
     </div>
 
     <!-- Stat strip. Every figure describes the LOADED page, never the chain as a
@@ -332,10 +329,6 @@ function statusLabel(status: string): string {
   return translated === key ? status : translated;
 }
 
-function goToDReps(): void {
-  router.push({ name: 'governanceDReps' });
-}
-
 /**
  * Resolves once the DRep-registration lookup has settled, so the votes join
  * always runs against a known identity rather than racing it.
@@ -393,11 +386,6 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--g-s-3);
-}
-.action-list__header-side {
-  display: flex;
-  align-items: baseline;
   gap: var(--g-s-3);
 }
 .action-list__subtitle {

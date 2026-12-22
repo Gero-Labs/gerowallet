@@ -1,27 +1,6 @@
 <template>
   <div class="my-governance">
-    <!-- Header -->
-    <div class="my-governance__header">
-      <div class="my-governance__headline">
-        <span class="t-label">{{ $t('navigation.governance') }}</span>
-        <h1 class="t-display">{{ $t('navigation.governanceMe') }}</h1>
-        <p class="t-body my-governance__subtitle">{{ $t(subtitleKey) }}</p>
-      </div>
-      <!-- The two ways off this page. `AsOf` used to sit here too, stamping the
-           header with a freshness the header does not carry — the stamp belongs
-           on the voting record, which is the thing that was fetched, and it is
-           still there. -->
-      <div class="my-governance__header-side">
-        <GButton tier="secondary" compact @click="goToDReps()">
-          <v-icon start size="16" color="var(--g-accent)">mdi-account-group-outline</v-icon>
-          {{ $t('governance.browseDReps') }}
-        </GButton>
-        <GButton tier="secondary" compact @click="goToActions()">
-          <v-icon start size="16" color="var(--g-accent)">mdi-gavel</v-icon>
-          {{ $t('governance.actionsTitle') }}
-        </GButton>
-      </div>
-    </div>
+    <p class="t-body my-governance__subtitle">{{ $t(subtitleKey) }}</p>
 
     <ErrorState v-if="error" :message="error" retryable @retry="loadDRep()" />
 
@@ -896,10 +875,6 @@ function goToDReps(choice?: string): void {
   router.push({ name: 'governanceDReps', query: choice ? { choice } : undefined });
 }
 
-function goToActions(): void {
-  router.push({ name: 'governanceActions' });
-}
-
 /**
  * Whether the registration route can actually be reached.
  *
@@ -1038,29 +1013,8 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-4);
   padding: var(--g-s-4);
 }
-.my-governance__header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--g-s-4);
-  flex-wrap: wrap;
-}
-.my-governance__headline {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-}
-.my-governance__headline h1 {
-  margin: 0;
-}
 .my-governance__subtitle {
   margin: 0;
-}
-.my-governance__header-side {
-  display: flex;
-  align-items: center;
-  gap: var(--g-s-2);
-  flex-wrap: wrap;
 }
 .my-governance__skeleton {
   border-radius: var(--g-r-card);
