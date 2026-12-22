@@ -13,7 +13,7 @@
       <!-- Each thing to copy carries its own control: one button at the bottom did not say what it had copied. -->
       <div class="agent-access-code g-mono">
         <span class="agent-access-copy-text">{{ code }}</span>
-        <CopyButton small class="agent-access-copy" :value="code" :label="t('settings.agentAccess.copyCode')" data-test="agent-copy" />
+        <CopyButton small class="agent-access-copy" :value="code" :label="t('settings.agentAccess.copyCode')" data-test="agent-copy-code" />
       </div>
       <p class="t-caption agent-access-warning mt-2 mb-0">{{ t('settings.agentAccess.pairWarning') }}</p>
 
@@ -40,7 +40,7 @@
             {{ t('settings.agentAccess.pairStepRun') }}
             <div class="agent-access-command g-mono">
               <span class="agent-access-copy-text">{{ pairCommand }}</span>
-              <CopyButton small class="agent-access-copy" :value="pairCommand" :label="t('midnight.proofServerRestart.copyCommand')" data-test="agent-copy" />
+              <CopyButton small class="agent-access-copy" :value="pairCommand" :label="t('midnight.proofServerRestart.copyCommand')" data-test="agent-copy-pair" />
             </div>
           </li>
           <li>
@@ -51,7 +51,7 @@
             }}
             <div class="agent-access-command g-mono">
               <span class="agent-access-copy-text">{{ addCommand }}</span>
-              <CopyButton small class="agent-access-copy" :value="addCommand" :label="t('midnight.proofServerRestart.copyCommand')" data-test="agent-copy" />
+              <CopyButton small class="agent-access-copy" :value="addCommand" :label="t('midnight.proofServerRestart.copyCommand')" data-test="agent-copy-add" />
             </div>
           </li>
         </template>
