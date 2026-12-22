@@ -382,8 +382,11 @@ describe('ActionList stat strip', () => {
 
     const titles = wrapper.findAll('.action-row__title').map(row => row.text());
     expect(titles).toEqual(['Soonest', 'Later', 'Decided']);
-    // The ordering is only ever this PAGE's ordering, and the note says so.
-    expect(wrapper.html()).toContain('governance.actionsOrderNote');
+    expect(wrapper.getComponent({ name: 'InfoTooltip' }).props()).toMatchObject({
+      label: 'governance.actionsTitle',
+      text: 'governance.actionsOrderNote',
+      openOnTap: true,
+    });
   });
 
   it('quiets the concluded rows and leaves the live ones at full weight', async () => {
