@@ -98,6 +98,7 @@ describe('My governance: this wallet’s own DRep', () => {
     expect(card().exists()).toBe(true);
     expect(card().text()).toContain('governance.drepRegisteredTitle');
     expect(card().get('[data-test="own-drep-name"]').text()).toBe('Gero');
+    expect(card().get('[data-test="own-drep-delegators"]').text()).toContain('1');
     expect(promo().exists()).toBe(false);
     expect(wrapper.html()).not.toContain('governance.representYourself');
     // And it says where the wallet's own stake goes.
@@ -182,6 +183,10 @@ describe('My governance: this wallet’s own DRep', () => {
     wrapper = mountPage();
     await settle();
     expect(card().exists()).toBe(true);
+    expect(wrapper.get('[data-test="drep-delegators"]').text()).toContain('1');
+    expect(card().find('[data-test="own-drep-delegators"]').exists()).toBe(false);
+    expect(card().find('[data-test="own-drep-power"]').exists()).toBe(false);
+    expect(wrapper.get('.my-governance__manage').element.children).toHaveLength(1);
     expect(card().find('[data-test="own-drep-delegate"]').exists()).toBe(false);
     expect(card().find('[data-test="own-drep-stake"]').exists()).toBe(false);
   });
