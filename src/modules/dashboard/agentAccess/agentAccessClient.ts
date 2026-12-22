@@ -43,8 +43,8 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
   return {
     assets: (walletId: number) => call<MarketAsset[]>('AGENT_RESEARCH', { walletId, action: 'assets' }),
     compare: (walletId: number, pair: Comparison) => call<MarketReport>('AGENT_RESEARCH', { walletId, action: 'compare', pair }),
-    checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge',
-      fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string } = {}) =>
+    checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge' | 'limit',
+      fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string; limit?: string | null } = {}) =>
       call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
     status: () => call<AgentAccessStatus>('AGENT_STATUS'),
     setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),

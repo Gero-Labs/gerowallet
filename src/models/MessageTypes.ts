@@ -13,6 +13,12 @@ export enum MessageTypes {
   BITCOIN_PREPARE_SEND = 'BITCOIN_PREPARE_SEND',
   /** Step 2: broadcast the device-signed PSBT, only the one step 1 built. */
   BITCOIN_SUBMIT_SEND = 'BITCOIN_SUBMIT_SEND',
+  /** Whether a pending send can be sped up, and its fees at given rates (chrome/bitcoinSpeedUp.ts). */
+  BITCOIN_SPEED_UP_QUOTE = 'BITCOIN_SPEED_UP_QUOTE',
+  /** Software wallet: build, sign and broadcast the replacement. */
+  BITCOIN_SPEED_UP = 'BITCOIN_SPEED_UP',
+  /** Hardware wallet: build the replacement; BITCOIN_SUBMIT_SEND broadcasts it once signed. */
+  BITCOIN_PREPARE_SPEED_UP = 'BITCOIN_PREPARE_SPEED_UP',
   SYNC_BITCOIN = 'SYNC_BITCOIN',
   /** Fee per level for a SOL transfer (chrome/solanaSend.ts). */
   SOLANA_SEND_QUOTE = 'SOLANA_SEND_QUOTE',
@@ -112,6 +118,7 @@ export enum MessageTypes {
   BITCOIN_SIGN_MESSAGE = 'BITCOIN_SIGN_MESSAGE',
   BITCOIN_SP_STATUS = 'BITCOIN_SP_STATUS',
   BITCOIN_SP_ENABLE = 'BITCOIN_SP_ENABLE',
+  BITCOIN_SP_DISABLE = 'BITCOIN_SP_DISABLE',
   // Pool Operator (SPO)
   SIGN_TX_WITH_POOL_KEYS = 'SIGN_TX_WITH_POOL_KEYS',
   SPO_NODE_FETCH = 'SPO_NODE_FETCH',

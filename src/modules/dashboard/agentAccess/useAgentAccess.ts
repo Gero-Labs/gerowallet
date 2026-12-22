@@ -10,6 +10,14 @@ import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient } from './agentAccessClient';
 
+/**
+ * Network names as one phrase a sentence can carry, in the page's language: "Mainnet and Preprod"
+ * (`conjunction`) or "Mainnet or Preprod" (`disjunction`).
+ */
+export function networkNames(networks: readonly string[], type: 'conjunction' | 'disjunction', locale: string): string {
+  return new Intl.ListFormat(locale, { style: 'long', type }).format(networks);
+}
+
 // A switch changed in the open Settings dialog must also refresh the page underneath.
 const settingsChanged = ref(0);
 
@@ -31,7 +39,11 @@ export function useAgentAccess(dashboard = false) {
   let revision = 0;
   let disposed = false;
 
-  const networkList = computed(() => (status.value?.networks ?? []).join(', '));
+  const locale = () => getLocaleCode(i18n.locale);
+  /** "Mainnet and Preprod": the networks the connector serves. */
+  const networkList = computed(() => networkNames(status.value?.networks ?? [], 'conjunction', locale()));
+  /** "Mainnet or Preprod": the wallet to open instead. */
+  const networkChoice = computed(() => networkNames(status.value?.networks ?? [], 'disjunction', locale()));
 
   /** The connector answers only with Gero's flag and the person's switch both on. */
   const runs = computed(() => flag.value && status.value?.flag === true && status.value.enabled === true);
@@ -59,7 +71,7 @@ export function useAgentAccess(dashboard = false) {
         return t('settings.agentAccess.switchedOff');
       case 'CHAIN_NOT_SUPPORTED':
       case 'NETWORK_NOT_ALLOWED':
-        return t('settings.agentAccess.cannotPairHere', { networks: networkList.value });
+        return t('settings.agentAccess.cannotPairHere', { networks: networkChoice.value });
       default:
         return t('common.somethingWentWrong');
     }
@@ -228,6 +240,7 @@ export function useAgentAccess(dashboard = false) {
     errorText,
     offText,
     networkList,
+    networkChoice,
     canGrant,
     walletLine,
     linkText,

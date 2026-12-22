@@ -41,6 +41,7 @@ import {
   type BtcUtxo,
   type BtcAccount,
 } from '@/chains/bitcoin/bitcoinWireSync';
+import { forgetConfirmedSends } from '@/chains/bitcoin/sendRecords';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { getStakeRegistrationState, StakeAccountError } from '@/shared/utils/stakeRegistration';
 import { StakeAccountExpectations } from '@/services/stakeAccountExpectations';
@@ -420,6 +421,7 @@ export class SyncService {
         { mempoolComplete: payload['catch_up_total'] == null },
       );
       WalletStore.setTransactions(merged);
+      forgetConfirmedSends(this.walletBg.id, merged);
     }
 
     // 2) UTxOs — full current set per contract; replace + recompute bitcoinBalance

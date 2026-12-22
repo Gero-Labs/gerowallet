@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BIP21_REFUSAL_KEYS, isBip21Link, parseBip21, type Bip21Result } from './bip21';
 import us from '@/plugins/i18n/us';
+import { encodeSilentPaymentAddress } from '@/chains/bitcoin/silentPayments';
 
 // BIP-173 / BIP-86 test vectors and a well-known legacy address.
 const MAIN = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
@@ -133,5 +134,41 @@ describe('BIP21_REFUSAL_KEYS', () => {
   it('names an English message for every refusal', () => {
     const strings = us as Record<string, string>;
     for (const key of Object.values(BIP21_REFUSAL_KEYS)) expect(strings[key], key).toBeTruthy();
+  });
+});
+
+describe('silent payment addresses in a link (BIP-352, sp=)', () => {
+  // The curve's generator as both keys: a valid address nobody should pay
+  const G = Uint8Array.from('0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'.match(/../g)!, (h) => parseInt(h, 16));
+  const SP = encodeSilentPaymentAddress(G, G, 'Mainnet');
+  const TSP = encodeSilentPaymentAddress(G, G, 'Testnet');
+  const can = { silentPayments: true };
+
+  it('pays it when the wallet can, and the on-chain address when it cannot', () => {
+    const link = `bitcoin:${MAIN}?sp=${SP}&amount=0.0015`;
+    expect(payment(parseBip21(link, true, can))).toMatchObject({ address: SP, amountBtc: '0.0015', ignored: [] });
+    expect(payment(parseBip21(link, true)).address).toBe(MAIN);
+  });
+
+  it('reads one given alone, as a parameter or as the address, in capitals too', () => {
+    expect(payment(parseBip21(`bitcoin:?sp=${SP}`, true)).address).toBe(SP);
+    expect(payment(parseBip21(`BITCOIN:?SP=${SP.toUpperCase()}`, true, can)).address).toBe(SP);
+    expect(payment(parseBip21(`bitcoin:${SP}`, true, can)).address).toBe(SP);
+    expect(payment(parseBip21(`bitcoin:?tsp=${TSP}`, false, can)).address).toBe(TSP);
+    expect(payment(parseBip21(`bitcoin:?sp=${TSP}`, false, can)).address).toBe(TSP);
+  });
+
+  it('refuses one alone that is broken or of the other network', () => {
+    expect(refusal(parseBip21(`bitcoin:?sp=${SP.slice(0, -1)}`, true, can))).toBe('address');
+    expect(refusal(parseBip21(`bitcoin:?sp=${TSP}`, true, can))).toBe('wrongNetwork');
+  });
+
+  it('keeps the on-chain address when the silent one cannot be read, or the link offers Payjoin', () => {
+    expect(payment(parseBip21(`bitcoin:${MAIN}?sp=${TSP}`, true, can)).address).toBe(MAIN);
+    expect(payment(parseBip21(`bitcoin:${MAIN}?sp=${SP}&pj=https://example.com/pj`, true, can)).address).toBe(MAIN);
+  });
+
+  it('still refuses a link whose on-chain address is of the other network', () => {
+    expect(refusal(parseBip21(`bitcoin:${TEST}?sp=${SP}`, true, can))).toBe('wrongNetwork');
   });
 });

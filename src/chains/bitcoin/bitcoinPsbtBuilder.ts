@@ -131,7 +131,7 @@ export function isTaprootScript(script: Uint8Array): boolean {
  * bip32Derivation, or for a Taproot input its internal key and tapBip32Derivation
  * (BIP371), since bitcoinjs-lib refuses bip32Derivation on a Taproot input
  */
-function utxoToPsbtInput(
+export function utxoToPsbtInput(
   utxo: IUnifiedUtxo,
   network: bitcoin.Network,
   sequence: number,

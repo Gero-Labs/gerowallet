@@ -15,7 +15,7 @@ import {
   totalListedLockedLovelace,
   walletStore,
 } from '@/stores/walletStore';
-import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
+import { getPrivate, getPrivateEntries, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { createAssistantLock } from './assistantLock';
@@ -26,10 +26,12 @@ import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { createResearch } from './research';
+import { walletBindingOf } from './walletBinding';
 
 const SWITCH_KEY = 'agentAccess:enabled';
 
 const kv: AgentKv = {
+  transaction: withPrivateTransaction,
   get: getPrivate,
   set: setPrivate,
   remove: removePrivate,
@@ -103,8 +105,16 @@ function confirmingLovelace(): bigint {
 
 function loggedWallet(): AgentLoggedWallet | null {
   if (!sessionOpen) return null;
-  const record = walletStore.loggedWallet as Partial<Record<'id' | 'name' | 'chain' | 'network', unknown>> | null;
+  const record = walletStore.loggedWallet as Partial<Record<'id' | 'name' | 'chain' | 'network' | 'publicKey', unknown>> | null;
   if (!record || typeof record.id !== 'number') return null;
+  // A pairing names a wallet by its identity, not by its id alone. A record with no account key
+  // has none, and the connector then knows no wallet.
+  const key = walletBindingOf({
+    chain: typeof record.chain === 'string' ? record.chain : '',
+    network: typeof record.network === 'string' ? record.network : '',
+    publicKey: typeof record.publicKey === 'string' ? record.publicKey : undefined,
+  });
+  if (!key) return null;
   let accountIndex = 0;
   try {
     accountIndex = resolveAccountIndex(record as Parameters<typeof resolveAccountIndex>[0]);
@@ -113,6 +123,7 @@ function loggedWallet(): AgentLoggedWallet | null {
   }
   return {
     id: record.id,
+    key,
     name: typeof record.name === 'string' ? record.name : '',
     chain: typeof record.chain === 'string' ? record.chain : '',
     network: typeof record.network === 'string' ? record.network : '',
@@ -261,7 +272,12 @@ const settings = createAgentSettings({
   },
   unlockedWallet: () => {
     const wallet = loggedWallet();
-    return wallet && !wallet.isLocked ? { id: wallet.id, unserved: unservedReason(wallet) } : null;
+    return wallet && !wallet.isLocked ? { id: wallet.id, key: wallet.key, unserved: unservedReason(wallet) } : null;
+  },
+  forgetWallet: async (walletId) => {
+    await research.forget(walletId);
+    // A lock an assistant asked for on this wallet is no lock on the one that takes its id.
+    if (await assistantLock.holds(walletId)) await assistantLock.forget();
   },
   linkStates: links.states,
   refresh: async () => {

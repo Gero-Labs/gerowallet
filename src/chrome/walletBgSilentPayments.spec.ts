@@ -24,7 +24,7 @@ import { SecretPurpose } from '@/shared/utils/crypto';
 import { sealTextSecret } from '@/shared/utils/secretWriters';
 import { sealableSeedText } from '@/shared/utils/seedSecret';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
-import { applySilentPaymentOutputs } from '@/chains/bitcoin/silentPaymentStore';
+import { applySilentPaymentOutputs, readSilentPaymentState } from '@/chains/bitcoin/silentPaymentStore';
 import { taprootScriptOf } from '@/chains/bitcoin/silentPaymentPsbt';
 import { bytesToHex, deriveSilentPaymentKeys, silentPaymentAddressOf, silentPaymentSpendKey } from '@/chains/bitcoin/silentPayments';
 import { writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
@@ -86,6 +86,19 @@ describe.each([['', 'without a passphrase'], ['TREZOR', 'with a BIP-39 passphras
     expect((await bg.bitcoinSilentPaymentStatus()).enabled).toBe(false);
   });
 
+  it('turned off, forgets the scan key and asks for no scan, also with the flag off', async () => {
+    const bg = await bitcoinWallet(passphrase);
+    await bg.enableBitcoinSilentPayments(PASSWORD);
+    expect((await bg.silentPaymentSubscribeExtras()).silentPayments).not.toBeNull();
+    await writeFeatureFlagMirror({ isBtcSilentPaymentsEnabled: false });
+    await bg.disableBitcoinSilentPayments();
+    await bg.disableBitcoinSilentPayments(); // a retry is harmless
+    await writeFeatureFlagMirror({ isBtcSilentPaymentsEnabled: true });
+    expect(await readSilentPaymentState(bg.id)).toBeNull();
+    expect((await bg.silentPaymentSubscribeExtras()).silentPayments).toBeNull();
+    expect((await bg.bitcoinSilentPaymentStatus()).enabled).toBe(false);
+  });
+
   it('signs a found coin, in a plain send and as the sender of a Payjoin', async () => {
     const bg = await bitcoinWallet(passphrase);
     await bg.enableBitcoinSilentPayments(PASSWORD);
@@ -100,6 +113,9 @@ describe.each([['', 'without a passphrase'], ['TREZOR', 'with a BIP-39 passphras
       scanned_to: { height: TIP },
     });
     expect(applied.added).toHaveLength(1);
+    // Turning receiving off strands no coin: the signing below still works
+    await bg.disableBitcoinSilentPayments();
+    expect((await bg.silentPaymentSubscribeExtras()).extraAddresses).toHaveLength(1);
     const psbt = () => new bitcoin.Psbt({ network })
       .addInput({ hash: NodeBuffer.alloc(32, 1), index: 0, witnessUtxo: { script, value: 10_000 } })
       .addOutput({ script, value: 9_000 });

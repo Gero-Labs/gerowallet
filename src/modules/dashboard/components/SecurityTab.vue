@@ -33,6 +33,7 @@
         v-if="loggedWallet?.chain === Blockchain.BITCOIN && showsPublicKey && !walletStore.isLocked"
         :wallet="loggedWallet"
         :contacts="walletStore.contacts"
+        @added="onContactsImported"
       />
       <v-list-item class="px-2 py-1" v-if="canBackup && !managedBy" @click="backupWalletDialog = true">
         <v-avatar class="my-0">
@@ -553,6 +554,12 @@ const lockSettingsReloadTrigger = ref<number>(0);
 const OwnershipProofSettingsRow = OWNERSHIP_ENABLED
   ? defineAsyncComponent(() => import('./OwnershipProofSettingsRow.vue')) : undefined;
 const { loggedWallet, config } = toRefs(walletStore);
+
+/** Contacts a label file added to the wallet's database: shown at once if that wallet is still open. */
+function onContactsImported(walletId: number, contacts: { name: string; address: string }[]) {
+  if (loggedWallet.value?.id !== walletId) return;
+  walletStore.contacts = { ...walletStore.contacts, ...Object.fromEntries(contacts.map(contact => [contact.address, contact])) };
+}
 
 // Security config from wallet database
 const unlockMethod = ref<string | null>(null);

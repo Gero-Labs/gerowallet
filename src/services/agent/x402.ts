@@ -6,9 +6,23 @@ import { backupPathSlotAt } from '@/shared/gerovault/recoveryPackage';
 
 // First buyer profile: one direct ADA payment on Preprod. No scripts, native tokens,
 // arbitrary merchant transactions, partial signatures or submission through Gero.
+// The price has no cap of its own: the most one purchase may cost is the owner's own setting
+// (`purchaseLimit`, kept by the worker), and none when they set none.
 const NETWORK = 'cardano:preprod';
-const MAX_PAYMENT = 10_000_000n;
+// Not a spending limit: no payment built here (one input, two outputs) costs more to send.
 const MAX_FEE = 500_000n;
+/** A price or a limit in lovelace: a whole number above zero, at most 17 digits (the supply has 17). */
+const LOVELACE = /^[1-9]\d{0,16}$/;
+
+/**
+ * The owner's purchase limit as a page sends it and the worker keeps it: a lovelace figure, or
+ * null for none. Anything else is refused, never read as "no limit".
+ */
+export function purchaseLimit(value: unknown): bigint | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !LOVELACE.test(value)) throw Error('LIMIT');
+  return BigInt(value);
+}
 
 export interface Offer {
   url: string;
@@ -40,6 +54,8 @@ export interface Receipt {
 }
 
 export interface Checkout {
+  /** The most one purchase may cost (lovelace, before the fee), as the owner set it. Null: no limit. */
+  limit: string | null;
   offer: Offer | null;
   draft: (PaymentDraft & { reviewId: string }) | null;
   receipt: Receipt | null;
@@ -81,8 +97,8 @@ export function parseChallenge(raw: string | null, url: string, now: number): Ch
   if (choices.length !== 1) throw Error('REQUIREMENTS');
   const accepted: Record<string, unknown> = choices[0];
   const { amount, payTo, extra, maxTimeoutSeconds } = accepted;
-  if (typeof payTo !== 'string' || !keyAddress(payTo) || typeof amount !== 'string' || !/^[1-9]\d{0,7}$/.test(amount)
-    || BigInt(amount) > MAX_PAYMENT || !Number.isSafeInteger(maxTimeoutSeconds) || Number(maxTimeoutSeconds) < 30
+  if (typeof payTo !== 'string' || !keyAddress(payTo) || typeof amount !== 'string' || !LOVELACE.test(amount)
+    || !Number.isSafeInteger(maxTimeoutSeconds) || Number(maxTimeoutSeconds) < 30
     || (extra != null && (!object(extra) || (extra['assetTransferMethod'] !== undefined && extra['assetTransferMethod'] !== 'default')
       // The Cardano facilitator explicitly advertises self-funded fees. The
       // wallet builds and charges its own fee, so accept only absent or false.
@@ -112,15 +128,16 @@ type Params = Pick<Cardano.ProtocolParameters, 'coinsPerUtxoByte' | 'minFeeCoeff
 
 // Pick a single owned key input with only ADA and send its change back to the same key.
 // No server-supplied CBOR or input selection. Always show the exact fee and leave valid change.
+// `limit` is the owner's own: a price above it builds nothing. Null means they set none.
 export function preparePayment(
-  offer: Offer, utxos: Cardano.Utxo[], owned: Set<string>, params: Params, now: number,
+  offer: Offer, utxos: Cardano.Utxo[], owned: Set<string>, params: Params, now: number, limit: bigint | null = null,
 ): PaymentDraft | null {
   const until = backupPathSlotAt('preprod', offer.expiresAt - 5000);
   if (!until || offer.expiresAt <= now + 10000 || !params || !keyAddress(offer.payTo) || owned.has(offer.payTo)) return null;
   const coins = BigInt(offer.amount);
   const recipient = { address: Cardano.PaymentAddress(offer.payTo), value: { coins } };
   const perByte = BigInt(params.coinsPerUtxoByte);
-  if (coins > MAX_PAYMENT || perByte <= 0n || coins < minAdaRequired(recipient, perByte)) return null;
+  if ((limit !== null && coins > limit) || perByte <= 0n || coins < minAdaRequired(recipient, perByte)) return null;
   for (const [input, source] of utxos) {
     if (!owned.has(source.address) || source.value.assets?.size || source.datum || source.datumHash || source.scriptReference
       || !keyAddress(source.address) || source.value.coins <= coins) continue;

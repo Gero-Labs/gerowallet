@@ -1,7 +1,7 @@
 <template>
   <div class="agent-access-scopes">
     <v-checkbox
-      v-for="scope in (research ? AGENT_SCOPE_KEYS : originalScopes)"
+      v-for="scope in scopes"
       :key="scope"
       :model-value="pairing.scopes[scope]"
       :label="t(`settings.agentAccess.scope.${scope}`)"
@@ -15,13 +15,25 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { AGENT_SCOPE_KEYS, type AgentScopes, type PairingView } from '@/chrome/agentBridge/pairings';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
-defineProps<{ pairing: PairingView; busy: boolean; canGrant: boolean; research?: boolean }>();
+const props = defineProps<{
+  pairing: PairingView;
+  busy: boolean;
+  canGrant: boolean;
+  research?: boolean;
+  /** The open wallet is on the network where x402 checkout exists. */
+  payments?: boolean;
+}>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
 const originalScopes = AGENT_SCOPE_KEYS.filter(key => key !== 'trading' && key !== 'x402');
+// Off the checkout's network the x402 permission would read nothing, so it is not offered there.
+// One that is already on stays listed: it can always be taken away.
+const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScopes)
+  .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402));
 </script>
 
 <style scoped>

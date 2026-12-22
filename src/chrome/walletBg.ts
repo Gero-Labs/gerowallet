@@ -158,6 +158,7 @@ import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
 import { deriveSilentPaymentKeys, publicKeyOf, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
 import {
+  disableSilentPayments,
   enableSilentPayments,
   foundSilentPaymentAddresses,
   foundSilentPaymentTweaks,
@@ -166,6 +167,7 @@ import {
   silentPaymentAddressOfState,
   subscribeFieldOf,
 } from '@/chains/bitcoin/silentPaymentStore';
+import { forgetConfirmedSends } from '@/chains/bitcoin/sendRecords';
 import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsReceiveOffered } from '@/chains/bitcoin/silentPaymentFlag';
 import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
 import { getBitcoinNetwork } from '@/chains/bitcoin/bitcoinPsbtBuilder';
@@ -2510,6 +2512,7 @@ export class WalletBg {
 
       // Update wallet store with transactions
       WalletStore.setTransactions(transactions);
+      forgetConfirmedSends(this.id, transactions);
 
       debugLog(`✅ Bitcoin transaction sync complete: ${transactions.length} transactions`);
     } catch (error) {
@@ -2951,6 +2954,12 @@ export class WalletBg {
       keys.scan.fill(0);
       keys.spend.fill(0);
     }
+  }
+
+  /** Turns receiving off: the scan key is deleted, the coins already found stay spendable. */
+  async disableBitcoinSilentPayments(): Promise<void> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    await disableSilentPayments(this.id);
   }
 
   /** The silent payment receiving state a page may see: never a key. */
