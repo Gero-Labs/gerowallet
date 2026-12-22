@@ -153,7 +153,7 @@
       </template>
 
       <template v-else>
-        <div class="positions__list">
+        <div class="positions__list table-frost">
           <VoteRow
             v-for="row in visibleRows"
             :key="row.key"
@@ -575,6 +575,7 @@ onMounted(async () => {
   border-color: var(--g-accent);
 }
 .positions__list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);

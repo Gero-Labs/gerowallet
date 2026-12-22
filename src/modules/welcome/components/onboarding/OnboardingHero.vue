@@ -76,7 +76,7 @@ withDefaults(defineProps<{ variant?: 'first-run' | 'storefront'; showEternlPrevi
 defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 </script>
 <style scoped>
-/* The hero sits directly on the chain imagery: the solid panel,
+/* The hero sits directly on the chain imagery with the shared frosted panel,
    rounded as a sheet like the onboarding card it swaps with. The feature
    tiles nest inside it on glass-tier. Type comes from the ramp classes in
    the markup; these rules only lay out.

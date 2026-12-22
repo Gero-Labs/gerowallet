@@ -30,7 +30,7 @@ const DARK_LITERALS: Record<string, string> = {
   '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
   '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
   '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
-  '--g-table-frost': 'rgba(0, 0, 0, 0.4)',
+  '--g-panel-frost': 'rgba(0, 0, 0, 0.4)',
   '--g-surface': '#0C0E12',
   '--g-raised': '#12151B',
   '--g-glass-liquid-sheen':
@@ -119,7 +119,7 @@ describe('glass and base-style theme tokens', () => {
   it('class and mixin of each material read the same tokens', () => {
     // [mixin, tokens, has a class form] — the tier states exist as mixins only.
     const pairs: Array<[string, string[], boolean]> = [
-      ['g-glass-panel', ['--g-surface'], true],
+      ['g-glass-panel', ['--g-panel-fill', '--g-panel-filter'], true],
       ['g-glass-tier', ['--g-raised'], true],
       ['g-glass-tier-hover', ['--g-overlay'], false],
       ['g-glass-tier-active', ['--g-accent', '--g-raised'], false],
@@ -148,45 +148,55 @@ describe('card surfaces and concentric corners', () => {
     return text.slice(at, text.indexOf('}', at));
   };
   const mixin = (name: string): string => {
-    const at = glassScss.indexOf(`@mixin ${name}(`);
+    const at = glassScss.search(new RegExp(`@mixin ${name}(?=[(\\s])`));
     expect(at, name).toBeGreaterThan(-1);
     return glassScss.slice(at, glassScss.indexOf('\n}', at));
   };
 
-  it.each([
-    ['.glass-panel', 'g-glass-panel', '--g-surface'],
-    ['.glass-tier', 'g-glass-tier', '--g-raised'],
-  ])('keeps %s and its Vuetify and SCSS variants flat', (selector, name, token) => {
-    for (const variant of [selector, '.v-card' + selector]) {
-      const start = glassCss.indexOf(variant);
-      expect(start).toBeGreaterThan(-1);
-      const body = glassCss.slice(start, glassCss.indexOf('}', start));
-      expect(body).toContain(`background: var(${token})`);
+  it('gives primary cards and tables the same frost in both themes', () => {
+    expect(valueIn(lightBlock, '--g-panel-frost')).toBe('rgba(255, 255, 255, 0.6)');
+    const root = rule(glassCss, ':root');
+    expect(root).toContain('--g-panel-fill: var(--g-panel-frost)');
+    expect(root).toContain('--g-panel-filter: blur(20px) saturate(1.8)');
+    const panels = ['.glass-panel', '.liquid-glass', '.liquid-glass-subtle', '.liquid-glass-compact'];
+    for (const prefix of ['', '.v-card']) {
+      const body = rule(glassCss, panels.map(name => prefix + name).join(',\n'));
+      expect(body).toContain('background: var(--g-panel-fill)');
       expect(body).toContain('box-shadow: none');
+    }
+    expect(rule(glassCss, '.table-frost,\n.v-card.table-frost')).toContain('background: var(--g-panel-fill)');
+    const frost = rule(glassCss, [...panels, '.table-frost'].join(',\n'));
+    for (const body of [frost, mixin('g-glass-panel')]) {
+      expect(body).toContain('backdrop-filter: var(--g-panel-filter)');
+      expect(body).toContain('-webkit-backdrop-filter: var(--g-panel-filter)');
+      expect(body).not.toMatch(/gradient\(|box-shadow/);
+    }
+  });
+
+  it('keeps tiers flat and stops nested cards and dialogs from stacking blurs', () => {
+    for (const body of [rule(glassCss, '.glass-tier'), rule(glassCss, '.v-card.glass-tier'), mixin('g-glass-tier')]) {
+      expect(body).toContain('background: var(--g-raised)');
       expect(body).not.toMatch(/backdrop-filter|gradient\(/);
     }
-    expect(mixin(name)).toContain(`background: var(${token})`);
-    expect(mixin(name)).toContain('@include g-card-edge($important)');
-    expect(mixin('g-card-edge')).toContain('box-shadow: none');
-    expect(mixin(name) + mixin('g-card-edge')).not.toMatch(/backdrop-filter|gradient\(/);
+    const nested = rule(glassCss.slice(glassCss.indexOf(':where(.glass-panel')), ') > *');
+    for (const body of [nested, mixin('g-flat-panels')]) {
+      expect(body).toContain('--g-panel-fill: var(--g-surface)');
+      expect(body).toContain('--g-panel-filter: none');
+    }
+    expect(mixin('g-glass-panel')).toMatch(/> \*\s*\{\s*@include g-flat-panels/);
+    expect(mixin('g-glass-tier')).toContain('@include g-flat-panels');
+    expect(mixin('g-glass-overlay')).toContain('@include g-flat-panels');
   });
 
-  it('frosts the table container once without adding a glossy rim or shadow', () => {
-    expect(valueIn(lightBlock, '--g-table-frost')).toBe('rgba(255, 255, 255, 0.6)');
-    const frost = rule(glassCss, '.table-frost,\n.v-card.table-frost');
-    expect(frost).toContain('background: var(--g-table-frost)');
-    expect(frost).toContain('backdrop-filter: blur(20px) saturate(1.8)');
-    expect(frost).not.toMatch(/gradient\(|box-shadow|border:/);
-  });
-
-  it('keeps tables opaque when blur is unavailable or users request less transparency or more contrast', () => {
-    const unsupported = glassCss.slice(glassCss.indexOf('@supports not'));
-    expect(rule(unsupported, '.table-frost, .v-card.table-frost')).toContain('background: var(--g-surface)');
-    const preference = unsupported.slice(unsupported.indexOf('@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)'));
-    const fallback = preference.slice(0, preference.indexOf('}'));
-    expect(fallback).toContain('.table-frost, .v-card.table-frost');
-    expect(fallback).toContain('background: var(--g-overlay)');
-    expect(fallback).toContain('backdrop-filter: none');
+  it.each([
+    ['@supports not', '--g-surface'],
+    ['@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)', '--g-overlay'],
+  ])('disables frost for cards and tables under %s', (condition, token) => {
+    const at = glassCss.lastIndexOf(condition);
+    expect(at).toBeGreaterThan(-1);
+    const fallback = rule(glassCss.slice(at), ':root');
+    expect(fallback).toContain(`--g-panel-fill: var(${token})`);
+    expect(fallback).toContain('--g-panel-filter: none');
   });
 
   it('has a floor and a card-sized default', () => {

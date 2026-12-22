@@ -69,7 +69,7 @@
 
     <EmptyState v-else-if="!state.actions.length" :message="$t('governance.noGovernanceProposals')" />
 
-    <div v-else class="action-list__rows">
+    <div v-else class="action-list__rows table-frost">
       <div v-for="action in orderedActions" :key="action.govActionId" class="action-list__row">
         <label v-if="selected.has(action.govActionId) || (selectable && isOpen(action.status)) || (canAnswer && mayAnswerAction(action, currentEpoch))" class="action-list__select">
           <input
@@ -429,6 +429,7 @@ onMounted(() => {
   min-width: 48px;
 }
 .action-list__rows {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);

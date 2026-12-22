@@ -155,12 +155,11 @@ const volume24h = computed(() => {
 <style scoped lang="scss">
 /* ── Container ────────────────────────────────────────── */
 .price-ticker {
-  @include g-glass-tier(false);
+  @include g-glass-panel;
   display: flex;
   align-items: center;
   gap: 0;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--g-hairline-1);
   overflow-x: auto;
   scrollbar-width: none;
   -ms-overflow-style: none;

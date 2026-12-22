@@ -1,6 +1,5 @@
-/* Page cards stay solid. Tables opt into a single frosted container
-   with .table-frost. Headers and rows share the same backdrop.
-   The legacy liquid-glass aliases still use the base panel.
+/* Page cards and tables share one frosted backdrop per outer panel.
+   The legacy liquid-glass aliases use the same material.
 
    Vuetify and App.vue set .v-card backgrounds, borders and radii. The
    .v-card variants below take precedence over those defaults. */
@@ -78,12 +77,27 @@
   box-shadow: var(--g-glass-popover-light), var(--g-shadow-menu) !important;
 }
 
-/* Material 4. Flat cards and page sections. */
+/* Material 4. Inherited values let a card rendered by a child component
+   adapt to its surroundings. The SCSS panel mixin consumes these too. */
+:root {
+  --g-panel-fill: var(--g-panel-frost);
+  --g-panel-filter: blur(20px) saturate(1.8);
+}
+
+/* Reset below a surface, including teleported dialog and menu content.
+   Applying the reset to children leaves the outer panel's own blur intact. */
+:where(.glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact,
+       .table-frost, .glass-tier, .glass-overlay, .liquid-glass-dialog,
+       .glass-popover, .v-overlay__content) > * {
+  --g-panel-fill: var(--g-surface);
+  --g-panel-filter: none;
+}
+
 .glass-panel,
 .liquid-glass,
 .liquid-glass-subtle,
 .liquid-glass-compact {
-  background: var(--g-surface);
+  background: var(--g-panel-fill);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
   box-shadow: none;
@@ -93,19 +107,25 @@
 .v-card.liquid-glass,
 .v-card.liquid-glass-subtle,
 .v-card.liquid-glass-compact {
-  background: var(--g-surface) !important;
+  background: var(--g-panel-fill) !important;
   border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow: none;
 }
 
-/* Table containers keep the original soft frost without a sheen or shadow.
-   The modifier overrides the panel fill, including Vuetify's card background. */
+/* A table can supply its own edges and radius. */
 .table-frost,
 .v-card.table-frost {
-  background: var(--g-table-frost) !important;
-  backdrop-filter: blur(20px) saturate(1.8);
-  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  background: var(--g-panel-fill) !important;
+}
+
+.glass-panel,
+.liquid-glass,
+.liquid-glass-subtle,
+.liquid-glass-compact,
+.table-frost {
+  backdrop-filter: var(--g-panel-filter);
+  -webkit-backdrop-filter: var(--g-panel-filter);
 }
 
 /* Material 5. Floating notifications. */
@@ -217,14 +237,21 @@
   .glass-overlay, .liquid-glass-dialog,
   .v-card.liquid-glass-dialog { background: var(--g-glass-solid) !important; }
   .glass-popover, .v-card.glass-popover { background: var(--g-glass-solid) !important; }
-  .table-frost, .v-card.table-frost { background: var(--g-surface) !important; }
+  :root {
+    --g-panel-fill: var(--g-surface);
+    --g-panel-filter: none;
+  }
   .glass-liquid { background: var(--g-raised); }
   .v-card.glass-liquid { background: var(--g-raised) !important; }
 }
 
 /* Both preferences need opaque surfaces without blur. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .table-frost, .v-card.table-frost,
+  :root {
+    --g-panel-fill: var(--g-overlay);
+    --g-panel-filter: none;
+  }
+
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-liquid,
@@ -239,7 +266,7 @@
   }
 }
 
-/* Increased contrast also strengthens the edges of solid cards. */
+/* Increased contrast also strengthens card edges. */
 @media (prefers-contrast: more) {
   .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-tier,
   .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier,
