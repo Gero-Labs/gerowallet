@@ -380,14 +380,44 @@
             <div v-show="step === 4" class="step-body">
               <!-- ── Normal wallet (password) ── -->
               <template v-if="isNormalWallet && !isPrfWallet">
+                <!-- What the slide sends, read from the built transaction as the review is: the
+                     review folds away when this step opens, and the sheet scrolls this step to
+                     its top, so it is repeated here, above the password and the slide. -->
+                <div class="review-card review-card--compact mb-3" data-testid="send-confirm-summary">
+                  <div class="review-row">
+                    <span class="detail-label">{{ $t('miniGero.to') }}</span>
+                    <span class="detail-value">
+                      {{ handleName || truncateAddr(paymentAddress) }}
+                      <span v-if="handleName" class="d-block grey--text text-caption">{{ truncateAddr(paymentAddress) }}</span>
+                    </span>
+                  </div>
+                  <div class="review-row">
+                    <span class="detail-label">ADA</span>
+                    <span class="detail-value white--text font-weight-bold">{{ baseUnitsToDecimalString(sentOutput?.value.coins ?? 0n, 6) }} ₳</span>
+                  </div>
+                  <div v-for="token in reviewTokens" :key="'c-' + token.unit" class="review-row">
+                    <span class="detail-label">{{ token.ticker || token.name }}</span>
+                    <span class="detail-value white--text">{{ token.quantity }}</span>
+                  </div>
+                  <div v-for="nft in selectedNfts" :key="'cn-' + nft.unit" class="review-row">
+                    <span class="detail-label">{{ nft.name || 'NFT' }}</span>
+                    <span class="detail-value white--text">×{{ nft.toSendQuantity || 1 }}</span>
+                  </div>
+                  <div class="review-row">
+                    <span class="detail-label">{{ $t('miniGero.fee') }}</span>
+                    <span class="detail-value fee-text">{{ txFeeDisplay }}</span>
+                  </div>
+                </div>
                 <PublicMessage :lines="builtMessage" context="draft" class="mb-3" />
                 <div class="text-caption grey--text mb-2">{{ $t('miniGero.spendingPassword') }}</div>
+                <!-- The error is said once, under the slide ("Sign error display"): shown here too,
+                     it would grow the field and move the slide as it turns to "try again". -->
                 <v-text-field
                   v-model="spendingPassword"
                   :type="showPassword ? 'text' : 'password'"
                   variant="outlined"
                   density="compact"
-                  hide-details="auto"
+                  hide-details
                   :error-messages="passwordError"
                   class="mini-input"
                   :placeholder="$t('miniGero.enterPassword')"
@@ -395,17 +425,18 @@
                   @click:append-inner="showPassword = !showPassword"
                   @keydown.enter="signAndSubmit"
                 />
-                <v-btn
-                  block
-                  :color="primaryColor"
-                  class="black--text font-weight-bold mt-4"
+                <!-- The final tap: slide, or Enter on the control. It calls the button's own
+                     handler, which signs and submits. -->
+                <GSlideConfirm
+                  class="mt-4"
+                  :label="$t('slideConfirm.signAndSend')"
+                  :state="slideState"
+                  :pending-label="$t('slideConfirm.sending')"
+                  :error-label="$t('slideConfirm.tryAgain')"
                   :disabled="!spendingPassword || submitting || requiresRemoteForSend"
-                  :loading="submitting"
-                  @click="signAndSubmit"
-                >
-                  <v-icon start size="small">mdi-send</v-icon>
-                  {{ $t('miniGero.confirmSend') }}
-                </v-btn>
+                  data-test="send-sheet-submit"
+                  @confirm="confirmBySlide()"
+                />
                 <div v-if="requiresRemoteForSend" class="text-caption grey--text text-center mt-2">
                   {{ $t('crossDevice.settings.policyRequireHint') }}
                 </div>
@@ -585,6 +616,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import KeystoneSignSheet from '../KeystoneSignSheet.vue';
 import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
@@ -721,6 +753,14 @@ const txCbor = ref('');
 const txWitnesses = ref('');
 const isBT = ref(false);
 const privateKeyBytes = ref<Uint8Array | null>(null);
+/** The slide's last send failed with its reason on screen and nothing sent: it offers to try again. */
+const slideFailed = ref(false);
+/** Held while the send is in flight; error after a failed slide, whose next slide retries. Never
+ *  success: the success screen takes the steps' place, the slide with them, so it is never live again. */
+const slideState = computed<GSlideConfirmState>(() => {
+  if (submitting.value) return 'pending';
+  return slideFailed.value && passwordError.value ? 'error' : 'idle';
+});
 
 // Keystone
 const keystoneType = ref('');
@@ -1343,6 +1383,17 @@ async function signAndSubmit() {
   });
 }
 
+/** The slide's confirm: the button's own handler, then whether the send failed in a way to retry. */
+async function confirmBySlide() {
+  slideFailed.value = false;
+  await signAndSubmit();
+  slideFailed.value = !txSuccess.value && !!passwordError.value;
+}
+// Another attempt (the password field's Enter, Sign on another device) or another step: a failure
+// of the slide's no longer applies.
+watch(submitting, (on) => { if (on) slideFailed.value = false; });
+watch(step, () => { slideFailed.value = false; });
+
 async function signOnAnotherDevice() {
   if (!canSignOnAnotherDevice.value) return;
   await withSigning(async attempt => {
@@ -1602,6 +1653,7 @@ function resetAll() {
   passwordError.value = '';
   showPassword.value = false;
   submitting.value = false;
+  slideFailed.value = false;
   txSuccess.value = false;
   txId.value = '';
   txCbor.value = '';
@@ -1700,7 +1752,7 @@ function teardownNftObserver() {
 .tx-id-box {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 12px;
   cursor: pointer;
   display: flex;
@@ -1711,7 +1763,7 @@ function teardownNftObserver() {
 .stepper-step {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   overflow: hidden;
   transition: border-color var(--g-dur-base), background var(--g-dur-base);
 }
@@ -1823,7 +1875,7 @@ function teardownNftObserver() {
   align-items: center;
   background: var(--g-success-fill);
   border: 1px solid var(--g-success-line);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 .handle-info {
@@ -1838,7 +1890,7 @@ function teardownNftObserver() {
   overflow-y: auto;
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .contact-row {
   display: flex;
@@ -1860,7 +1912,7 @@ function teardownNftObserver() {
 .asset-input-section {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px;
 }
 .asset-input-section.ada-primary {
@@ -1904,7 +1956,7 @@ function teardownNftObserver() {
 .token-picker {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px;
 }
 .token-picker-list {
@@ -1916,7 +1968,7 @@ function teardownNftObserver() {
   align-items: center;
   padding: 8px 6px;
   cursor: pointer;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   transition: background var(--g-dur-fast);
 }
 .token-picker-item:hover {
@@ -1944,7 +1996,7 @@ function teardownNftObserver() {
   padding: 8px 10px;
   background: var(--g-hairline-1);
   border: 2px solid transparent;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   cursor: pointer;
   transition: background var(--g-dur-fast), border-color var(--g-dur-fast);
 }
@@ -2012,7 +2064,7 @@ function teardownNftObserver() {
 .review-card {
   background: var(--g-hairline-1);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
 }
 .review-row {
@@ -2036,6 +2088,14 @@ function teardownNftObserver() {
 }
 .fee-text {
   color: var(--g-error);
+}
+/* The confirm step's copy of the review: the same rows, closer together, so the password field and
+   the slide stay in view under it on a short panel. */
+.review-card--compact {
+  padding: var(--g-s-1) var(--g-s-3);
+}
+.review-card--compact .review-row {
+  padding: var(--g-s-1) 0;
 }
 
 /* ── Step actions ── */

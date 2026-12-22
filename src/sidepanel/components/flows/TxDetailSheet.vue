@@ -292,7 +292,7 @@ function openExplorer() {
 .tx-details-list {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 16px;
 }
 
@@ -335,7 +335,7 @@ function openExplorer() {
   @include g-glass-tier(false);
   margin-top: 16px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 16px;
 }
 
@@ -370,7 +370,7 @@ function openExplorer() {
   margin-top: var(--g-s-2);
   padding: var(--g-s-2);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .mn-fee-callout__body {

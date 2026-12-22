@@ -536,7 +536,7 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
   margin-top: 4px;
   margin-bottom: 8px;

@@ -171,7 +171,6 @@ function toggleActivity(id: string) {
 .agent-access-card {
   width: 100%;
   padding: var(--g-s-3);
-  border-radius: var(--g-r-card);
 }
 
 .agent-access-pairing-head {

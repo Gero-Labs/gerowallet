@@ -186,7 +186,7 @@ const voteLabel = computed(() => {
   text-align: left;
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   cursor: pointer;
   transition: border-color var(--g-dur-fast) var(--g-ease), background var(--g-dur-fast) var(--g-ease);
 }

@@ -681,7 +681,7 @@ function chipsFor(entry: DRepMatchEntry): CriterionChip[] {
   gap: var(--g-s-2);
   padding: var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 @media (min-width: 901px) {
   /* `min-height: 0` lets a grid child shrink below its content; without it both
@@ -744,7 +744,7 @@ function chipsFor(entry: DRepMatchEntry): CriterionChip[] {
   margin-top: var(--g-s-2);
   padding: var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .match__fact-track {
   display: block;

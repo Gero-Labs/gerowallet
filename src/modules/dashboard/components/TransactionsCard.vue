@@ -1132,7 +1132,7 @@ a.tx-list__title:hover {
   justify-content: center;
   width: 32px;
   height: 32px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   color: var(--g-text-2);
   cursor: pointer;
   transition: background-color var(--g-dur-fast) var(--g-ease), color var(--g-dur-fast) var(--g-ease);
@@ -1242,7 +1242,7 @@ a.tx-list__title:hover {
 .tx-row {
   display: flex;
   align-items: center;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   transition: background-color var(--g-dur-fast) var(--g-ease), box-shadow var(--g-dur-fast) var(--g-ease);
 }
 

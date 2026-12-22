@@ -262,7 +262,7 @@ const loanRows = computed(() => {
   justify-content: space-between;
   gap: var(--g-s-3);
 }
-.fl-card__head { margin-bottom: var(--g-s-3); }
+.fl-card__head { flex-wrap: wrap; margin-bottom: var(--g-s-3); }
 .fl-muted { color: var(--g-text-2); }
 .fl-strong { color: var(--g-text-1); margin-right: var(--g-s-2); }
 .fl-card,
@@ -303,26 +303,24 @@ const loanRows = computed(() => {
   border-color: var(--g-warning-line);
   background: var(--g-warning-fill);
 }
-/* A control, so a solid fill (no glass), as History's view switch. */
+/* The set of markets can span several lines. Each choice keeps its own pill. */
 .fl-filter {
-  display: inline-flex;
-  gap: 2px;
-  padding: var(--g-s-1);
-  border-radius: var(--g-r-control);
-  border: 1px solid var(--g-hairline-2);
-  background: var(--g-raised);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-1);
 }
 .fl-filter__option {
   padding: var(--g-s-1) var(--g-s-3);
-  border: 0;
-  border-radius: var(--g-r-chip);
-  background: transparent;
+  border: 1px solid var(--g-hairline-2);
+  border-radius: var(--g-r-pill);
+  background: var(--g-seg-track);
   color: var(--g-text-2);
   cursor: pointer;
 }
 .fl-filter__option--on {
-  background: color-mix(in srgb, var(--g-accent) 14%, transparent);
-  color: var(--g-accent);
+  @include g-glass-pill;
+  border-color: var(--g-accent);
+  color: var(--g-text-1);
 }
 .fl-table-wrap { overflow-x: auto; }
 .fl-table {

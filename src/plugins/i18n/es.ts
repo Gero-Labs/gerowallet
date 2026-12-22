@@ -10509,4 +10509,20 @@ export default {
   'earn.drops.error.unsupported': 'Esta billetera no puede cobrar recompensas en esta red.',
   'earn.drops.error.signFailed': 'El cobro no se firmó. Inténtalo de nuevo.',
   'earn.drops.error.failed': 'No se pudo preparar el cobro. Inténtalo de nuevo.',
+
+  // Labels a button shows for the state of its own action (GButton `state`).
+  'actionState.saving': 'Guardando…',
+  'actionState.saved': 'Guardado',
+  'actionState.notSavedTryAgain': 'No se guardó. Inténtalo de nuevo',
+
+  // Slide to confirm the final step of a send (GSlideConfirm). The labels are its instruction and name.
+  'slideConfirm.keyboardHint': 'Presiona Enter para confirmar',
+  'slideConfirm.progress': '{percent} %',
+  'slideConfirm.signAndSend': 'Desliza para firmar y enviar',
+  'slideConfirm.send': 'Desliza para enviar',
+  'slideConfirm.tryAgain': 'Desliza para reintentar',
+  'slideConfirm.sending': 'Enviando…',
+  'slideConfirm.sent': 'Enviado',
+  'slideConfirm.topUp': 'Desliza para recargar',
+  'slideConfirm.pay': 'Desliza para pagar',
 }

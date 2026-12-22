@@ -4557,7 +4557,7 @@ function approveWcSession() {
   @include g-glass-tier(false);
   padding: var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .permission-row {

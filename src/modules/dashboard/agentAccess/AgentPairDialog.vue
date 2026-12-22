@@ -120,11 +120,12 @@ async function copyCode(): Promise<void> {
   padding: var(--g-s-1) var(--g-s-3);
   border-radius: var(--g-r-pill);
   border: 1px solid var(--g-hairline-2);
-  background: var(--g-raised); // solid: a control
+  background: var(--g-seg-track);
   color: var(--g-text-2);
   cursor: pointer;
 
   &[aria-pressed='true'] {
+    @include g-glass-pill;
     border-color: var(--g-accent);
     color: var(--g-text-1);
   }

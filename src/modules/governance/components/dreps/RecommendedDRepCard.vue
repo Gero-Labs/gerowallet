@@ -127,7 +127,6 @@ const name = computed(() => drepDisplayName(props.record) ?? id.value);
   align-items: stretch;
   gap: var(--g-s-3);
   padding: var(--g-s-3);
-  border-radius: var(--g-r-control);
 }
 
 .recommended-drep__who {

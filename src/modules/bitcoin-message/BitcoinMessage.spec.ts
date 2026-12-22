@@ -101,19 +101,6 @@ function mountPage(wallet: Record<string, unknown>) {
         }),
         'v-text-field': modelStub('input'),
         'v-textarea': modelStub('textarea'),
-        'v-btn-toggle': {
-          props: ['modelValue'],
-          emits: ['update:modelValue'],
-          setup(_p: unknown, { slots, emit }: { slots: Vue.Slots; emit: (e: string, v: string) => void }) {
-            return () => Vue.h('div', { onClick: (e: Event) => emit('update:modelValue', (e.target as HTMLElement).dataset['value'] ?? '') }, slots['default']?.());
-          },
-        },
-        'v-btn': Vue.defineComponent({
-          props: { value: { type: String, default: '' } },
-          setup(props, { slots }) {
-            return () => Vue.h('button', { 'data-value': props.value }, slots['default']?.());
-          },
-        }),
       },
     },
   });
@@ -222,7 +209,8 @@ describe('Verify', () => {
     const node = deriveBitcoinRootKey(PHRASE).derive(`m/84'/1'/0'/0/0`);
     const sig = signBitcoinMessage('proof', { privateKey: node.privateKey!, publicKey: node.publicKey! }, 'segwit');
     mountPage(softwareWallet({ type: 'Ledger' }));
-    await wrapper.find('[data-value="verify"]').trigger('click');
+    await wrapper.get('[data-test="mode-sign"]').trigger('keydown', { key: 'ArrowRight' });
+    expect(wrapper.get('[data-test="mode-verify"]').attributes('aria-checked')).toBe('true');
     await wrapper.find('[data-test="verify-address"]').setValue(ADDRESSES[0].address);
     await wrapper.find('[data-test="verify-message"]').setValue('proof');
     await wrapper.find('[data-test="verify-signature"]').setValue(sig);

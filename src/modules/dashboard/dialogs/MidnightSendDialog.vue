@@ -438,7 +438,7 @@
         </p>
         <MidnightDustFeeRecovery v-if="errorMessage && recoverDustFee && !sending" />
 
-        <div>
+        <div class="midnight-send-nav">
           <v-btn
             variant="text"
             @click="prevStep"
@@ -462,17 +462,20 @@
           >{{ t('common.continue') }}
             <v-icon size="small" class="ml-1">mdi-arrow-right</v-icon>
           </GButton>
-          <!-- Step 2: password wallets submit here (TransactionAuthSection only
-               renders the field for them); PRF wallets submit via the PassKey
+          <!-- Step 2: password wallets slide to submit here (TransactionAuthSection
+               only renders the field for them); PRF wallets submit via the PassKey
                button rendered inside TransactionAuthSection above. -->
-          <GButton
+          <GSlideConfirm
             v-else-if="currentStep === 2 && !isPrfWallet"
-            tier="primary"
-            :disabled="sending || checkingLocalProver || !!sendBlock"
-            :loading="sending || checkingLocalProver"
+            class="midnight-send-slide"
+            :label="t('slideConfirm.signAndSend')"
+            :state="sendSlideState"
+            :pending-label="t('slideConfirm.sending')"
+            :error-label="t('slideConfirm.tryAgain')"
+            :disabled="!!sendBlock"
             data-test="midnight-send-submit"
-            @click="submitWithPassword()"
-          >{{ sendCtaText }}</GButton>
+            @confirm="submitWithPassword()"
+          />
         </div>
       </v-card-actions>
     </BaseDialog>
@@ -499,6 +502,7 @@ import { trackUsage } from '@/services/usageCounters/trackUsage';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import GNote from '@/shared/components/GNote.vue';
 import MidnightDustFeeRecovery from '@/shared/components/MidnightDustFeeRecovery.vue';
 import ProofServerLedger9Notice from '@/modules/midnight/ProofServerLedger9Notice.vue';
@@ -567,10 +571,14 @@ interface Props {
 const props = defineProps<Props>();
 const emit = defineEmits(['close']);
 
-/** The review with the DUST fee note, the password field and an error under it is the tallest
- *  state (731px in German): every step takes its height, so the dialog keeps one size and
- *  Back / Sign and send stay put when a note or an error appears. */
-const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(748);
+/** The review with the DUST fee note, the password field and an error under it, measured in the
+ *  browser with the 48px slide control on 2026-12-10: 731px in English, 769 in Spanish and 803 in
+ *  German (the stepper's labels and the error wrap to more lines). Every step takes the German
+ *  height, so the dialog keeps one size and Back / the slide control stay put when a note or an
+ *  error appears. Rarer states still scroll inside the content area: a DUST shortfall with the
+ *  fee recovery (865 in German), the local prover fallback note (824), and step 1 of a wallet
+ *  with little or no DUST, where the fee-station offer and the fee-wallet picker show (up to 997). */
+const MIDNIGHT_SEND_HEIGHT = stepDialogHeight(808);
 
 const { t } = useTranslation();
 const { loggedWallet } = toRefs(walletStore);
@@ -889,6 +897,14 @@ watch(writesPaused, (paused) => {
 /** The last send failed with LEDGER_MISMATCH: the CTA reads "Try again" and sends from a new build. */
 const ledgerMismatch = ref(false);
 const sendCtaText = computed(() => (ledgerMismatch.value ? t('common.tryAgain') : t('midnight.signAndSend')));
+/**
+ * The password path's slide control: pending while the local prover is checked (the send itself
+ * hides the row), error after LEDGER_MISMATCH, where sliding again sends from a new build.
+ */
+const sendSlideState = computed<GSlideConfirmState>(() => {
+  if (sending.value || checkingLocalProver.value) return 'pending';
+  return ledgerMismatch.value ? 'error' : 'idle';
+});
 /**
  * The last send was refused for a state the user can't fix here: the network's
  * sends are paused for an upgrade, or this build can't sign for the network's
@@ -1780,6 +1796,22 @@ function shortToken(colour: string): string {
   text-align: center;
   justify-content: center;
 }
+/* Back and the step's CTA, centred as one row. The slide control keeps one width in every
+   state, so nothing beside it moves. */
+/* The slide control's height on every step, so the row (Back, Continue, the slide) sits at the
+   same place on step 1 and step 2; measured 8px apart without it. */
+.midnight-send-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+}
+/* As wide as the password field above: the German instruction (223px) fits beside the knob. */
+.midnight-send-slide {
+  flex: 0 1 295px;
+  min-width: 0;
+}
 
 .stepper-container {
   background-color: transparent;
@@ -1904,7 +1936,7 @@ function shortToken(colour: string): string {
   @include g-glass-tier(false);
   display: flex;
   align-items: center;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 6px 10px;
   gap: 6px;
 }
@@ -2023,7 +2055,7 @@ function shortToken(colour: string): string {
   line-height: 1.4;
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 
@@ -2184,7 +2216,7 @@ function shortToken(colour: string): string {
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .sponsor-review .grow {

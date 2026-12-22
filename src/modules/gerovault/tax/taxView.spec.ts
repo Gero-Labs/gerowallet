@@ -80,8 +80,13 @@ describe('taxVaults', () => {
 describe('HistoryViewSwitch', () => {
   it('marks the view shown and asks for the other', async () => {
     const wrapper = mount(HistoryViewSwitch, { props: { modelValue: 'ledger' }, global: { config: { globalProperties: mockGlobalProperties({ $t: (k: string) => k }) } } });
-    expect(wrapper.get('[data-test="history-view-ledger"]').attributes('aria-pressed')).toBe('true');
-    expect(wrapper.get('[data-test="history-view-tax"]').attributes('aria-pressed')).toBe('false');
+    // A radio group (GSegmented): the shown view is the checked radio.
+    const group = wrapper.get('[data-test="history-view-switch"]');
+    expect(group.attributes('role')).toBe('radiogroup');
+    expect(group.attributes('aria-label')).toBe('tax.view.label');
+    expect(wrapper.get('[data-test="history-view-ledger"]').attributes('aria-checked')).toBe('true');
+    expect(wrapper.get('[data-test="history-view-tax"]').attributes('aria-checked')).toBe('false');
+    expect(wrapper.get('[data-test="history-view-tax"]').text()).toBe('tax.view.tax');
     await wrapper.get('[data-test="history-view-tax"]').trigger('click');
     expect(wrapper.emitted('update:modelValue')).toEqual([['tax']]);
   });

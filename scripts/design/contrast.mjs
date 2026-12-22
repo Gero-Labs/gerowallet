@@ -140,6 +140,22 @@ for (const theme of ['dark', 'light']) {
 }
 checks.push(['onGrad on grad1', T.onGrad, T.grad1, 4.5]);
 checks.push(['onGrad on grad2', T.onGrad, T.grad2, 4.5]);
+// The light block's first frame (before useChainAccent runs) must be what
+// accentFor(cardano, 'light') writes: the CTA on the chain's own pair, the darker stops on
+// the UI parts only. A drift showed a darker CTA with dark text (4.9:1) on the first frame.
+{
+  const lightOnGrad = /^\s*--g-on-grad:/m.test(BLOCKS.light) ? tok('g-on-grad', 'light') : T.onGrad;
+  const ff = { grad1: tok('g-grad-1', 'light'), grad2: tok('g-grad-2', 'light'), ui1: tok('g-grad-ui-1', 'light'), ui2: tok('g-grad-ui-2', 'light') };
+  checks.push(['[light] onGrad on first-frame grad1', lightOnGrad, ff.grad1, 4.5]);
+  checks.push(['[light] onGrad on first-frame grad2', lightOnGrad, ff.grad2, 4.5]);
+  const want = { grad1: cardano.gradient1, grad2: cardano.gradient2, ui1: cardano.light.uiGradient1, ui2: cardano.light.uiGradient2 };
+  for (const k of Object.keys(want)) {
+    if (ff[k].toLowerCase() !== want[k].toLowerCase()) {
+      console.error(`FATAL: light first-frame ${k} is ${ff[k]} in tokens.css but accentFor(cardano, 'light') writes ${want[k]}`);
+      process.exit(2);
+    }
+  }
+}
 for (const s of ['canvas', 'surface', 'raised', 'overlay']) {
   for (const [name, hex] of Object.entries(CHAIN)) {
     if (name.endsWith('Accent')) checks.push([`${name} on ${s}`, hex, T[s], 3.0]);

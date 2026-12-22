@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   AreaSeries,
@@ -29,6 +30,9 @@ const { t } = useTranslation();
 const locale = computed(() => getLocaleCode(i18n.locale));
 const props = defineProps<{ log: LogItem[]; apps: Assistant[]; now: number; hidden: boolean }>();
 const emit = defineEmits<{ inspect: [filters: Filters] }>();
+const periodOptions = computed(() => periods.map(value => ({
+  value, label: value, ariaLabel: t('agentWallet.period.' + value),
+})));
 const period = defineModel<Period>('period', { required: true });
 const app = defineModel<string>('app', { required: true });
 const byTool = ref(false);
@@ -197,18 +201,12 @@ onBeforeUnmount(() => chart?.remove());
     </section>
     <section class="glass-panel portfolio-chart-panel" :aria-label="t('agentWallet.calls')">
       <div class="chart-controls-bar">
-        <div class="timeframe-pills" role="group" :aria-label="t('agentWallet.period')">
-          <button
-            v-for="r in periods"
-            :key="r"
-            class="timeframe-pill"
-            :class="{ active: r === period }"
-            :aria-pressed="r === period"
-            @click="period = r"
-          >
-            {{ r }}
-          </button>
-        </div>
+        <GSegmented
+          v-model="period"
+          :ariaLabel="t('agentWallet.period')"
+          :options="periodOptions"
+          size="sm"
+        />
         <v-spacer />
         <v-menu>
           <template #activator="{ props: trigger }">
@@ -306,39 +304,6 @@ onBeforeUnmount(() => chart?.remove());
   z-index: 10;
   flex-shrink: 0;
 }
-.timeframe-pills {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  background: var(--g-tint-06);
-  border-radius: 8px;
-  padding: 2px;
-}
-.timeframe-pill {
-  border: none;
-  background: transparent;
-  color: var(--g-text-a50);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 4px 10px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition:
-    color var(--g-dur-base) ease,
-    background-color var(--g-dur-base) ease;
-  line-height: 1.2;
-
-  white-space: nowrap;
-}
-.timeframe-pill:hover {
-  color: var(--g-text-a80);
-  background: var(--g-tint-06);
-}
-.timeframe-pill.active {
-  color: var(--g-text-0);
-  background: var(--g-tint-12);
-}
 .chart-area {
   flex: 1;
   position: relative;
@@ -420,9 +385,6 @@ onBeforeUnmount(() => chart?.remove());
   .tool-row {
     grid-template-columns: 142px 1fr 26px;
     gap: var(--g-s-1);
-  }
-  .usage .timeframe-pill {
-    padding: 6px 8px;
   }
 }
 </style>

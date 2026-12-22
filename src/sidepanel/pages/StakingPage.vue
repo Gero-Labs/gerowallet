@@ -1,31 +1,16 @@
 <template>
   <div class="mini-page staking-page">
-    <!-- Segment Toggle -->
+    <!-- Pool list or governance -->
     <div class="segment-toggle-wrapper">
-      <v-btn-toggle
+      <GSegmented
         v-model="activeTab"
-        mandatory
-        class="segment-toggle"
-        density="compact"
-        rounded
-      >
-        <v-btn
-          size="small"
-          :class="{ 'segment-active': activeTab === 0 }"
-          class="segment-btn text-none"
-        >
-          <v-icon size="small" class="mr-1">mdi-server-network</v-icon>
-          {{ $t('miniGero.stakepool') }}
-        </v-btn>
-        <v-btn
-          size="small"
-          :class="{ 'segment-active': activeTab === 1 }"
-          class="segment-btn text-none"
-        >
-          <v-icon size="small" class="mr-1">mdi-vote</v-icon>
-          {{ $t('miniGero.governance') }}
-        </v-btn>
-      </v-btn-toggle>
+        block
+        :ariaLabel="$t('staking.title')"
+        :options="[
+          { value: 0, label: $t('miniGero.stakepool'), icon: 'mdi-server-network' },
+          { value: 1, label: $t('miniGero.governance'), icon: 'mdi-vote' },
+        ]"
+      />
     </div>
 
     <!-- Status Card (always visible) -->
@@ -94,6 +79,7 @@ import StakingStatusCard from '../components/staking/StakingStatusCard.vue';
 import PoolListView from '../components/staking/PoolListView.vue';
 import GovernanceView from '../components/staking/GovernanceView.vue';
 import BottomSheet from '../components/BottomSheet.vue';
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { useChainContext } from '../composables/useChainContext';
 
 const activeTab = ref(0);
@@ -193,28 +179,6 @@ watch(
   display: flex;
   justify-content: center;
   margin-bottom: 12px;
-}
-
-.segment-toggle {
-  background: var(--g-raised) !important;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control) !important;
-  width: 100%;
-}
-
-.segment-btn {
-  flex: 1 !important;
-  background: transparent !important;
-  color: var(--g-text-3) !important;
-  border: none !important;
-  font-size: 13px !important;
-  letter-spacing: 0 !important;
-  height: 36px !important;
-}
-
-.segment-active {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--g-grad-1) 15%, transparent), color-mix(in srgb, var(--g-grad-2) 10%, transparent)) !important;
-  color: var(--g-accent) !important;
 }
 
 /* Claim confirmation */
