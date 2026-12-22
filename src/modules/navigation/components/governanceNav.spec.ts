@@ -1,16 +1,7 @@
-// The Governance section of the drawer.
-//
-// This started as a submenu, and the submenu is the bug it was written for:
-// standing on /governance/dreps with the group collapsed, Actions was not gated
-// — it was simply not in the DOM, and nothing inside the group could bring it
-// back. The pages are their own SECTION now, so every one of them is always a
-// row. What is still worth pinning is what survived that change: every link
-// points at a route the router really declares (the DRep directory was lost to
-// a merge once), and registration has no row, since My governance leads there.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { GOVERNANCE_ITEMS, GOVERNANCE_PREFIX, isGovernanceRoute } from './governanceNav';
+import { activeGovernanceTab, GOVERNANCE_PREFIX, GOVERNANCE_REGISTER, GOVERNANCE_TABS, isGovernanceRoute } from './governanceNav';
 
 /**
  * Every governance path the router declares, read as text. Importing router.ts
@@ -33,42 +24,28 @@ const LIVE_PATHS = [
   '/governance/register',
 ];
 
-describe('governance nav section', () => {
-  it('carries My governance, DReps and Actions', () => {
-    const links = GOVERNANCE_ITEMS.map(item => item.link);
-    expect(links).toEqual([
-      '/governance/me',
-      '/governance/dreps',
-      '/governance/actions',
+describe('governance navigation', () => {
+  it('shows three destinations with registration available separately', () => {
+    expect(GOVERNANCE_TABS.map(tab => tab.link)).toEqual([
+      '/governance/me', '/governance/dreps', '/governance/actions',
     ]);
+    expect(GOVERNANCE_REGISTER).toBe('/governance/register');
   });
 
-  it('points every row at a route the router actually declares', () => {
+  it('points every link at a declared route', () => {
     const declared = routerGovernancePaths();
-    expect(declared.length).toBeGreaterThan(0);
-    for (const item of GOVERNANCE_ITEMS) {
-      expect(declared, item.link).toContain(item.link);
+    for (const link of [...GOVERNANCE_TABS.map(tab => tab.link), GOVERNANCE_REGISTER]) {
+      expect(declared).toContain(link);
     }
   });
 
-  it('gives every row an icon', () => {
-    // A section of peers, so no row may render as a blank square beside the rest.
-    for (const item of GOVERNANCE_ITEMS) {
-      expect(item.icon, item.link).toBeTruthy();
-    }
-  });
-
-  it('has no registration row: My governance is where a wallet becomes a DRep', () => {
-    expect(GOVERNANCE_ITEMS.map(item => item.link)).not.toContain('/governance/register');
-    // The page itself stays: My governance and global search lead to it.
-    expect(routerGovernancePaths()).toContain('/governance/register');
-  });
-
-  it('has no duplicate links or labels', () => {
-    const links = GOVERNANCE_ITEMS.map(item => item.link);
-    const titles = GOVERNANCE_ITEMS.map(item => item.titleKey);
-    expect(new Set(links).size).toBe(links.length);
-    expect(new Set(titles).size).toBe(titles.length);
+  it.each([
+    ['/governance', '/governance/me'],
+    ['/governance/register', '/governance/me'],
+    ['/governance/dreps/drep1test', '/governance/dreps'],
+    ['/governance/actions/abc/0', '/governance/actions'],
+  ])('selects the parent of %s', (path, parent) => {
+    expect(activeGovernanceTab(path)).toBe(parent);
   });
 });
 
@@ -81,6 +58,8 @@ describe('isGovernanceRoute', () => {
 
   it('does not treat a lookalike path as governance', () => {
     expect(isGovernanceRoute('/gov')).toBe(false);
+    expect(isGovernanceRoute('/governance-extra')).toBe(false);
+    expect(isGovernanceRoute('/vaults/test/governance')).toBe(false);
     expect(isGovernanceRoute('/dao/governance')).toBe(false);
     expect(isGovernanceRoute('/dao')).toBe(false);
     expect(isGovernanceRoute(null)).toBe(false);

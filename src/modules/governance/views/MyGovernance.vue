@@ -1,28 +1,5 @@
 <template>
   <div class="my-governance">
-    <!-- Header -->
-    <div class="my-governance__header">
-      <div class="my-governance__headline">
-        <span class="t-label">{{ $t('navigation.governance') }}</span>
-        <h1 class="t-display">{{ $t('navigation.governanceMe') }}</h1>
-        <p class="t-body my-governance__subtitle">{{ $t(subtitleKey) }}</p>
-      </div>
-      <!-- The two ways off this page. `AsOf` used to sit here too, stamping the
-           header with a freshness the header does not carry — the stamp belongs
-           on the voting record, which is the thing that was fetched, and it is
-           still there. -->
-      <div class="my-governance__header-side">
-        <GButton tier="secondary" compact @click="goToDReps()">
-          <v-icon start size="16" color="var(--g-accent)">mdi-account-group-outline</v-icon>
-          {{ $t('governance.browseDReps') }}
-        </GButton>
-        <GButton tier="secondary" compact @click="goToActions()">
-          <v-icon start size="16" color="var(--g-accent)">mdi-gavel</v-icon>
-          {{ $t('governance.actionsTitle') }}
-        </GButton>
-      </div>
-    </div>
-
     <ErrorState v-if="error" :message="error" retryable @retry="loadDRep()" />
 
     <template v-else-if="loading">
@@ -62,8 +39,15 @@
               <div class="my-governance__hero-title">
                 <span class="my-governance__dot" :class="`my-governance__dot--${status.tone}`"></span>
                 <span class="t-title">{{ $t(status.titleKey) }}</span>
+                <InfoTooltip
+                  v-if="!statusNeedsAttention"
+                  open-on-tap
+                  location="top"
+                  :label="$t(status.titleKey)"
+                  :text="$t(status.descriptionKey)"
+                />
               </div>
-              <p class="t-body my-governance__hero-copy">{{ $t(status.descriptionKey) }}</p>
+              <p v-if="statusNeedsAttention" class="t-body my-governance__hero-copy">{{ $t(status.descriptionKey) }}</p>
             </div>
 
             <!-- Who holds the vote, or what is being held back -->
@@ -152,24 +136,11 @@
               <v-icon size="18" color="var(--g-accent)">mdi-account-switch-outline</v-icon>
             </span>
             <span class="t-label my-governance__manage-title">{{ $t('governance.changeDelegationTitle') }}</span>
-            <!-- The mechanics live behind this rather than on the card. A real
-                 button, not an icon with a hover handler: it must be reachable
-                 by keyboard and carry the baseline focus ring. -->
-            <v-tooltip location="bottom"  max-width="320" content-class="glass-popover">
-              <template #activator="{ props: activatorProps }">
-                <button
-                  type="button"
-                  class="my-governance__manage-info"
-                  v-bind="activatorProps"
-                  :aria-label="String($t('common.learnMore'))"
-
-                >
-                  <v-icon size="16">mdi-information-outline</v-icon>
-                </button>
-              </template>
-              <span class="t-body-sm">{{ $t('governance.changeDelegationHint') }}</span>
-              <span class="t-body-sm">{{ $t('governance.changeDelegationNote') }}</span>
-            </v-tooltip>
+            <InfoTooltip
+              open-on-tap
+              :label="$t('governance.changeDelegationTitle')"
+              :text="[$t('governance.changeDelegationHint'), $t('governance.changeDelegationNote')].join(' ')"
+            />
           </div>
 
           <!-- The card's own state line, matching the support card's. Without it
@@ -223,21 +194,11 @@
               </v-icon>
             </span>
             <span class="t-label my-governance__manage-title">{{ $t('governance.supportTitle') }}</span>
-            <v-tooltip location="bottom"  max-width="320" content-class="glass-popover">
-              <template #activator="{ props: activatorProps }">
-                <button
-                  type="button"
-                  class="my-governance__manage-info"
-                  v-bind="activatorProps"
-                  :aria-label="String($t('common.learnMore'))"
-
-                >
-                  <v-icon size="16">mdi-information-outline</v-icon>
-                </button>
-              </template>
-              <span class="t-body-sm">{{ $t('governance.supportHint') }}</span>
-              <span class="t-body-sm">{{ $t('governance.supportTxNote') }}</span>
-            </v-tooltip>
+            <InfoTooltip
+              open-on-tap
+              :label="$t('governance.supportTitle')"
+              :text="[$t('governance.supportHint'), $t('governance.supportTxNote')].join(' ')"
+            />
           </div>
 
           <div class="my-governance__support-state">
@@ -303,13 +264,11 @@
               </div>
               <span class="t-heading">{{ $t('governance.delegateToADRep') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.delegateChoiceDesc') }}</p>
-              <p class="t-caption my-governance__choice-note">{{ $t('governance.delegateChoiceNote') }}</p>
               <!-- With Gero's suggestion on screen (the row above the three choices) this drops
                    to the same tier as that row's Delegate, so neither is the page's "obvious"
                    answer. Without it the card is as it was. -->
               <GButton
                 :tier="recommended ? 'secondary' : 'primary'"
-                block
                 class="my-governance__choice-cta"
                 data-test="my-governance-browse-dreps"
                 @click="goToDReps()"
@@ -327,8 +286,7 @@
               </div>
               <span class="t-heading">{{ $t('governance.alwaysAbstain') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.abstainChoiceDesc') }}</p>
-              <p class="t-caption my-governance__choice-note">{{ $t('governance.abstainChoiceNote') }}</p>
-              <GButton tier="secondary" block class="my-governance__choice-cta" @click="delegateToPredefined('abstain')">
+              <GButton tier="secondary" class="my-governance__choice-cta" @click="delegateToPredefined('abstain')">
                 {{ $t('governance.chooseAbstain') }}
               </GButton>
             </div>
@@ -342,23 +300,20 @@
               </div>
               <span class="t-heading">{{ $t('governance.alwaysNoConfidence') }}</span>
               <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.noConfidenceChoiceDesc') }}</p>
-              <p class="t-caption my-governance__choice-note">{{ $t('governance.noConfidenceChoiceNote') }}</p>
-              <GButton tier="secondary" block class="my-governance__choice-cta" @click="delegateToPredefined('noConfidence')">
+              <GButton tier="secondary" class="my-governance__choice-cta" @click="delegateToPredefined('noConfidence')">
                 {{ $t('governance.chooseNoConfidence') }}
               </GButton>
             </div>
-          </div>
-
-          <div class="my-governance__honesty">
-            <v-icon size="16" color="var(--g-accent)">mdi-information-outline</v-icon>
-            <p class="t-body-sm my-governance__honesty-text">{{ $t('governance.threeChoicesHonesty') }}</p>
           </div>
         </template>
 
         <!-- ── Delegated: what the stake actually did ──────────────────── -->
         <div v-else class="my-governance__record glass-panel">
           <div class="my-governance__record-head">
-            <span class="t-label">{{ $t('governance.howYourStakeWasCast') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.howYourStakeWasCast') }}</span>
+              <InfoTooltip open-on-tap :label="$t('governance.howYourStakeWasCast')" :text="$t('governance.onlyCastVotesCount')" />
+            </div>
             <AsOf :timestamp="fetchedAt" />
           </div>
 
@@ -404,8 +359,6 @@
               <span class="t-caption my-governance__row-when">{{ vote.when }}</span>
             </div>
           </div>
-
-          <p class="t-caption my-governance__record-note">{{ $t('governance.onlyCastVotesCount') }}</p>
         </div>
 
       </div>
@@ -430,9 +383,41 @@
           @delegate="delegateToOwnDRep"
         />
 
-        <!-- What each state means: the legend the status hero is read against -->
-        <div class="my-governance__legend glass-panel">
-          <span class="t-label">{{ $t('governance.statusHelpTitle') }}</span>
+        <!-- Become a DRep. Hidden when the wallet already is one. -->
+        <!-- Registration rides the voting sub-flag, because it posts a deposit
+             and a certificate on chain. Offering the card without it produced a
+             button that bounced off the router's own gate straight back to the
+             dashboard: every OTHER way in (nav drawer, global search, the vote
+             CTAs) already checked the flag, and only this one did not. -->
+        <div
+          v-if="status.status !== 'selfDRep' && registrationAvailable && invitesRegistration"
+          class="my-governance__promo glass-panel"
+        >
+          <div class="d-flex align-center ga-2">
+            <span class="my-governance__choice-icon">
+              <v-icon size="20" color="var(--g-accent)">mdi-shield-check-outline</v-icon>
+            </span>
+            <span class="t-heading">{{ $t('governance.representYourself') }}</span>
+            <InfoTooltip
+              open-on-tap
+              location="top"
+              :label="$t('governance.representYourself')"
+              :text="$t('governance.representYourselfDesc')"
+            />
+          </div>
+          <!-- Always secondary: this card renders in the delegated states,
+               where the alerts panel above owns the screen's one gradient. -->
+          <GButton tier="secondary" class="my-governance__choice-cta" @click="goToRegister()">
+            {{ $t('navigation.becomeDRep') }}
+          </GButton>
+        </div>
+
+        <!-- Keep the glossary and its external links together for keyboard and touch users. -->
+        <details class="my-governance__legend glass-panel">
+          <summary class="t-body-sm">
+            {{ $t('governance.statusHelpTitle') }}
+            <v-icon size="16" aria-hidden="true">mdi-chevron-down</v-icon>
+          </summary>
           <div v-for="entry in legend" :key="entry.key" class="my-governance__legend-row">
             <span class="my-governance__dot my-governance__dot--small" :class="`my-governance__dot--${entry.tone}`"></span>
             <span class="my-governance__legend-body">
@@ -446,34 +431,7 @@
             <span class="my-governance__sep">·</span>
             <a class="my-governance__link" :href="CIP_1694_URL" target="_blank" rel="noopener noreferrer">{{ $t('governance.cip1694') }}</a>
           </p>
-        </div>
-
-        <!-- Become a DRep. Hidden when the wallet already is one. -->
-        <!-- Registration rides the voting sub-flag, because it posts a deposit
-             and a certificate on chain. Offering the card without it produced a
-             button that bounced off the router's own gate straight back to the
-             dashboard: every OTHER way in (nav drawer, global search, the vote
-             CTAs) already checked the flag, and only this one did not. -->
-        <div
-          v-if="status.status !== 'selfDRep' && registrationAvailable && invitesRegistration"
-          class="my-governance__promo glass-panel"
-        >
-          <span class="my-governance__choice-icon">
-            <v-icon size="20" color="var(--g-accent)">mdi-shield-check-outline</v-icon>
-          </span>
-          <span class="t-heading">{{ $t('governance.representYourself') }}</span>
-          <p class="t-body-sm my-governance__choice-copy">{{ $t('governance.representYourselfDesc') }}</p>
-          <ul class="my-governance__bullets">
-            <li class="t-caption">{{ $t('governance.keysNeverLeaveWallet') }}</li>
-            <li class="t-caption">{{ $t('governance.publicProfileSigned') }}</li>
-            <li class="t-caption">{{ $t('governance.retireAnyTime') }}</li>
-          </ul>
-          <!-- Always secondary: this card renders in the delegated states,
-               where the alerts panel above owns the screen's one gradient. -->
-          <GButton tier="secondary" block class="my-governance__choice-cta" @click="goToRegister()">
-            {{ $t('navigation.becomeDRep') }}
-          </GButton>
-        </div>
+        </details>
       </aside>
     </div>
 
@@ -511,6 +469,7 @@
  * DRep with no votes has no rationale rate, and printing 0% would accuse them
  * of withholding rationales nobody asked for.
  */
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
@@ -583,10 +542,9 @@ const status = useGovernanceStatus(() => ({
 
 const health = computed(() => status.value.health);
 
-const subtitleKey = computed(() =>
-  status.value.withdrawalsBlocked
-    ? 'governance.myGovernanceSubtitleLocked'
-    : 'governance.myGovernanceSubtitle',
+// Keep blocked withdrawals and at-risk delegations visible without opening help.
+const statusNeedsAttention = computed(() =>
+  status.value.withdrawalsBlocked || status.value.tone === 'critical' || status.value.tone === 'warning',
 );
 
 const currencySymbol = computed(() =>
@@ -951,10 +909,6 @@ function goToDReps(choice?: string): void {
   router.push({ name: 'governanceDReps', query: choice ? { choice } : undefined });
 }
 
-function goToActions(): void {
-  router.push({ name: 'governanceActions' });
-}
-
 /**
  * Whether the registration route can actually be reached.
  *
@@ -1109,30 +1063,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   gap: var(--g-s-4);
   padding: var(--g-s-4);
 }
-.my-governance__header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--g-s-4);
-  flex-wrap: wrap;
-}
-.my-governance__headline {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-}
-.my-governance__headline h1 {
-  margin: 0;
-}
-.my-governance__subtitle {
-  margin: 0;
-}
-.my-governance__header-side {
-  display: flex;
-  align-items: center;
-  gap: var(--g-s-2);
-  flex-wrap: wrap;
-}
 .my-governance__skeleton {
   border-radius: var(--g-r-card);
 }
@@ -1169,8 +1099,9 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
       .my-governance__legend {
         grid-row: span 2;
       }
-      /* A long vote history can continue below the legend. */
-      &:has(.my-governance__rows) .my-governance__legend {
+      /* The legend is a closed disclosure: it keeps its own height at the top of its rows.
+         Opened, it turns this layout off like any other open disclosure (the :not() above). */
+      .my-governance__legend {
         align-self: start;
       }
       .my-governance__alerts > :deep(.delegation-alerts__strip) {
@@ -1307,6 +1238,8 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   flex-wrap: wrap;
   max-width: 100%;
   display: flex;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
@@ -1326,6 +1259,8 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 .my-governance__locked-body {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: var(--g-s-1);
 }
 .my-governance__locked-note {
@@ -1367,8 +1302,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   }
 }
 @container governance (max-width: 600px) {
-  .my-governance__header-side,
-  .my-governance__header-side .v-btn,
   .my-governance__hero-actions .v-btn {
     flex: 1 1 auto;
   }
@@ -1431,7 +1364,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
     .my-governance__choice {
       display: grid;
       grid-template-rows: subgrid;
-      grid-row: span 5;
+      grid-row: span 4;
     }
     .my-governance__choice .my-governance__choice-cta {
       align-self: stretch;
@@ -1446,6 +1379,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--g-s-2);
 }
 .my-governance__choice-icon {
@@ -1467,21 +1401,17 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   padding: 0 var(--g-s-2);
   text-align: center;
 }
-.my-governance__choice-copy,
-.my-governance__choice-note {
+.my-governance__choice-copy {
   margin: 0;
 }
-/* Pinned to the bottom of its card at its own height. `block` makes a Vuetify button
-   `flex: 1 0 auto`, which in this column means "grow to fill the card": in a card shorter than
-   its neighbours the button became a slab as tall as the difference. */
+/* Pinned to the bottom of its card at its own height: the spare space goes to the margin, and
+   the button never grows along the column, as a Vuetify `block` button would. */
 .my-governance__choice-cta {
+  width: 100%;
   margin-top: auto;
   flex: 0 0 auto;
 }
 
-/* ---- Honesty strip ---- */
-/* Solid on purpose: glass means "this floats above content", and a one-line
-   footnote under three cards is the most static thing on the page. */
 /* The in-flight qualifier. Sits inside the hero rather than above it: it is a
    caveat on the state below, not a state of its own, and a full-width banner
    would read as the more important of the two. */
@@ -1555,31 +1485,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   min-width: 0;
   flex: 1;
 }
-/* The explanation lives behind this. A real button so it is tabbable and takes
-   the baseline focus ring; no outline is cleared anywhere here. */
-.my-governance__manage-info {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex: none;
-  padding: 0;
-  border: none;
-  background: none;
-  border-radius: var(--g-r-pill);
-  color: var(--g-text-3);
-  cursor: help;
-}
-.my-governance__manage-info:hover {
-  color: var(--g-text-2);
-}
-/* Two paragraphs of prose need to sit apart inside the popover. */
-.glass-popover .t-body-sm + .t-body-sm {
-  display: block;
-  margin-top: var(--g-s-2);
-}
-
 .my-governance__support-state {
   display: flex;
   align-items: flex-start;
@@ -1623,6 +1528,7 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
    only lands on the child's ROOT. That is why the earlier wrap did nothing and
    the label kept spilling past the border, icon and all. */
 .my-governance__choice :deep(.v-btn__content),
+.my-governance__choice-cta :deep(.v-btn__content),
 .my-governance__manage :deep(.v-btn__content) {
   flex: 1 1 auto;
   min-width: 0;
@@ -1649,18 +1555,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   }
 }
 
-.my-governance__honesty {
-  @include g-glass-tier(false);
-  display: flex;
-  align-items: center;
-  gap: var(--g-s-3);
-  padding: var(--g-s-3) var(--g-s-4);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
-}
-.my-governance__honesty-text {
-  margin: 0;
-}
 .my-governance__link {
   color: var(--g-accent);
 }
@@ -1670,7 +1564,6 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
 
 /* ---- Record + side column ---- */
 .my-governance__record,
-.my-governance__legend,
 .my-governance__promo {
   display: flex;
   flex-direction: column;
@@ -1773,11 +1666,20 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   color: var(--g-text-2);
   background: var(--g-raised);
 }
-.my-governance__record-note {
-  margin: 0;
-  margin-top: auto;
+.my-governance__legend {
+  padding: var(--g-s-4);
+}
+.my-governance__legend summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.my-governance__legend[open] summary .v-icon {
+  transform: rotate(180deg);
 }
 .my-governance__legend-row {
+  margin-top: var(--g-s-3);
   display: flex;
   align-items: flex-start;
   gap: var(--g-s-2);
@@ -1797,17 +1699,10 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   flex-wrap: wrap;
   gap: var(--g-s-1);
   margin: 0;
-  margin-top: auto;
+  margin-top: var(--g-s-3);
   padding-top: var(--g-s-3);
   border-top: 1px solid var(--g-hairline-1);
   color: var(--g-text-3);
-}
-.my-governance__bullets {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-2);
-  margin: 0;
-  padding-left: var(--g-s-4);
 }
 
 /* Measure the page itself, so expanding the wallet navigation also triggers reflow. */
