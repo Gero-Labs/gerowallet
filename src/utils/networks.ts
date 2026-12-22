@@ -1,3 +1,4 @@
+import { MUSASHI_ENABLED } from './musashi';
 import { Blockchain, Network, Provider } from '@/models/types';
 import { SLOTS_PER_EPOCH } from '@/shared/utils/transaction';
 import {
@@ -391,6 +392,55 @@ export default {
         networkMagic: 2
       }
     },
+    ...(MUSASHI_ENABLED ? [
+      {
+        icon: cardanoBlueLogo,
+        iconColor: 'blue',
+        title: 'Cardano Musashi',
+        blockchain: Blockchain.CARDANO,
+        network: Network.MUSASHI,
+        supportedHardware: false,
+        networkId: 0,
+        currencySymbol: 't₳',
+        currencyTicker: 'tADA',
+        currencyName: 'Cardano',
+        currencyDescription: 'Cardano Native Token',
+        currencyImage: cardanoSvg,
+        protocolParams: {
+          min_fee_a: 44,
+          min_fee_b: 155381,
+          max_tx_size: 16384,
+          min_utxo_value: "0",
+          key_deposit: "2000000",
+          pool_deposit: "500000000",
+          max_val_size: 5000,
+          price_mem: 0.0577,
+          price_step: 0.0000721,
+          coins_per_utxo_size: "4310"
+        },
+        geroPool: '',
+        defaultProvider: Provider.NEXUS,
+        cashbackSupport: false,
+        stakingSupport: false,
+        governanceSupport: false,
+        daoSupport: false,
+        transactionSupport: false,
+        swapSupport: false,
+        buySupport: false,
+        perpetualsSupport: false,
+        geroCardSupport: false,
+        goMiningSupport: false,
+        babylonSupport: false,
+        ordinalsSupport: false,
+        thorchainSupport: false,
+        mempoolSupport: false,
+        lightningSupport: false,
+        networkParams: {
+          networkMagic: 164,
+          slotTiming: { slotLengthMs: 1_000, slotsPerEpoch: 21_600 },
+        }
+      },
+    ] : []),
     // Bitcoin visibility is gated by the isBitcoinEnabled feature flag (gero-sync),
     // enforced in NetworkSelector.isFamilySelectable — NOT by removing the entries.
     // With the flag OFF the Bitcoin family renders as a disabled "Soon" tile and no
@@ -830,12 +880,12 @@ export default {
     return this.resolveNetwork(chain, network)?.transactionSupport
   },
   /**
-   * Whether the Transactions page has a history view for this chain: every chain with
-   * transactionSupport, and Solana, whose history page needs no Cardano-shaped send path
-   * (its transactionSupport stays off for those).
+   * History is also available for Solana and the developer-only Musashi watch wallet.
+   * Neither needs the generic send path.
    */
   resolveTransactionHistorySupport(chain: string, network: string): boolean {
     return this.resolveTransactionsSupport(chain, network)
+      || (chain === Blockchain.CARDANO && network === Network.MUSASHI && MUSASHI_ENABLED)
       || (chain === Blockchain.SOLANA && !!this.resolveNetwork(chain, network));
   },
   resolveSwapSupport(chain: string, network: string): boolean {

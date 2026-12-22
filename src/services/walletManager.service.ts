@@ -830,6 +830,10 @@ export class WalletManager {
           debugLog('Rollback received:', data);
           const rollbackToSlot = data['rollbackToSlot'];
           if (typeof rollbackToSlot === 'number') {
+            if (walletBg.network === Network.MUSASHI) {
+              await this.tipMutex.runExclusive(() => walletBg.syncService.handleRollback(rollbackToSlot));
+              return;
+            }
             await walletBg.syncService.handleRollback(rollbackToSlot);
           }
         },

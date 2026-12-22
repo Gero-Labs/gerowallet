@@ -29,7 +29,7 @@
         </v-tooltip>
       </div>
 
-      <div class="action-button-wrapper">
+      <div v-if="!isMusashi" class="action-button-wrapper">
         <v-tooltip location="bottom"  :disabled="!compact" content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
             <v-btn
@@ -180,7 +180,7 @@
       @update:model-value="val => !val && closeDialog()"
     />
     <SendDialog
-      v-else
+      v-else-if="!isMusashi"
       :isOpen="quickActionState.activeDialog === dialogs.SEND"
       :initial-address="quickActionState.sendAddress ?? undefined"
       @close="closeDialog"
@@ -189,7 +189,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { toRefs, computed } from 'vue';
+import { toRefs, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
 import { cssUrl } from '@/shared/utils/cssUrl';
@@ -205,7 +205,7 @@ import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { priceStore } from '@/stores/priceStore';
-import { Blockchain } from '@/models/types';
+import { Blockchain, Network } from '@/models/types';
 import { useQuickActionDialogs } from '@/shared/composables/useQuickActionDialogs';
 
 defineProps<{
@@ -214,6 +214,7 @@ defineProps<{
 }>();
 
 const { loggedWallet } = toRefs(walletStore);
+const isMusashi = computed(() => loggedWallet.value?.network === Network.MUSASHI);
 
 const { state: quickActionState, openDialog, closeDialog } = useQuickActionDialogs();
 
@@ -224,6 +225,11 @@ const dialogs = {
   BUY: 'BUY',
   PERPETUALS: 'PERPETUALS',
 } as const;
+
+// The dialog state is shared with shortcuts and survives wallet changes.
+watch([isMusashi, () => quickActionState.activeDialog], ([watchOnly, active]) => {
+  if (watchOnly && active === dialogs.SEND) closeDialog();
+}, { immediate: true });
 
 const isBitcoin = computed(() => loggedWallet.value?.chain === Blockchain.BITCOIN);
 const isSolana = computed(() => loggedWallet.value?.chain === Blockchain.SOLANA);

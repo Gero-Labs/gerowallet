@@ -54,6 +54,7 @@ export interface ProofStore {
 export interface UtxoProofGateDeps {
   /** Where proofs come from, asked each time so the wallet's latest records are used. */
   sources: () => TxCborSource[];
+  readOutput?: typeof import('@/shared/utils/provenInputs').provenOutput;
   store: ProofStore;
   /** Where the time each confirming output was first reported is kept. Absent: memory only. */
   seenStore?: ProofStore;
@@ -250,7 +251,7 @@ export class UtxoProofGate {
     await this.ready();
     let result;
     try {
-      result = await proveOutputs(open.map((utxo) => outputRef(utxo[0])), sources);
+      result = await proveOutputs(open.map((utxo) => outputRef(utxo[0])), sources, this.deps.readOutput);
     } catch (e) {
       debugLog('UTxO proofs: a proof round failed', e);
       return false;

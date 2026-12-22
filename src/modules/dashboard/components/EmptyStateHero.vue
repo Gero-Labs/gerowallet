@@ -3,7 +3,7 @@
 
     <!-- Backup: an emphasized ledger annotation. Mono, amber, unmissable. -->
     <BackupReminderStrip
-      v-if="shouldBackup"
+      v-if="shouldBackup && !isMusashi"
       class="es-backup-slot es-reveal"
       style="--es-d: 0ms"
       @backup="$emit('backup-wallet')"
@@ -13,10 +13,10 @@
     <section class="es-reveal" style="--es-d: 60ms">
       <h1 class="t-display">{{ $t('dashboard.emptyWelcomeTitle') }}</h1>
       <p class="es-welcome-sub t-body-lg">
-        {{ $t('dashboard.emptyWelcomeSub', { ticker: currencyTicker }) }}
+        {{ isMusashi ? $t('dashboard.musashiWatch') : $t('dashboard.emptyWelcomeSub', { ticker: currencyTicker }) }}
       </p>
       <div class="es-ctas">
-        <v-btn v-if="buySupported" size="large" class="geroButton es-cta" @click="$emit('buy-crypto')">
+        <v-btn v-if="buySupported && !isMusashi" size="large" class="geroButton es-cta" @click="$emit('buy-crypto')">
           {{ $t('emptyState.buyCurrency', { currency: currencyTicker }) }}
         </v-btn>
         <v-btn size="large" variant="outlined" class="es-cta es-cta--ghost" @click="$emit('show-receive')">
@@ -26,7 +26,7 @@
     </section>
 
     <!-- ═══ The index: numbered funding paths, hairline rules, no cards ═══ -->
-    <section class="es-reveal" style="--es-d: 160ms">
+    <section v-if="!isMusashi" class="es-reveal" style="--es-d: 160ms">
       <p class="es-eyebrow g-mono">{{ $t('dashboard.fundWaysTitle') }}</p>
       <div class="es-index">
         <button
@@ -60,7 +60,7 @@
     </section>
 
     <!-- ═══ Footnote: what the funds unlock ═══ -->
-    <section v-if="perks.length" class="es-footnote es-reveal" style="--es-d: 260ms">
+    <section v-if="!isMusashi && perks.length" class="es-footnote es-reveal" style="--es-d: 260ms">
       <p class="es-eyebrow g-mono es-footnote__label">{{ $t('dashboard.onceFundedTitle') }}</p>
       <template :key="perk.key" v-for="(perk, idx) in perks">
         <button  type="button" class="es-footnote__link" @click="perk.go()">
@@ -77,11 +77,12 @@
 <script setup lang="ts">
 import { toRefs, ref, getCurrentInstance, computed } from 'vue';
 import { walletStore } from '@/stores/walletStore';
-import { Blockchain } from '@/models/types';
+import { Blockchain, Network } from '@/models/types';
 import networks from '@/utils/networks';
 import BackupReminderStrip from '@/shared/components/BackupReminderStrip.vue';
 
 const { loggedWallet } = toRefs(walletStore);
+const isMusashi = computed(() => loggedWallet.value?.network === Network.MUSASHI);
 const instance = getCurrentInstance();
 const proxy = instance?.proxy;
 const router = proxy?.$router;

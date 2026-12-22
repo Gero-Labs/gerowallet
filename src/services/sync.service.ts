@@ -1,10 +1,11 @@
+import { readHistoryTx } from '@/utils/musashiHistory';
 import Dexie, { IndexableType, Table } from 'dexie';
 import { Api } from '@/api/api';
 import { Tip, Blockchain, Provider, Network } from '@/models/types';
 import LoadingState from '@/stores/loading';
 import NetworkStore from '@/stores/networkStore';
 import { chunkArray } from 'array-chunk-by-size';
-import { Serialization, Cardano } from '@cardano-sdk/core';
+import { Cardano } from '@cardano-sdk/core';
 import { AxiosResponse } from 'axios';
 import { parseHttpError } from '@/shared/utils/parser';
 import { WalletBg } from '@/chrome/walletBg';
@@ -1031,7 +1032,7 @@ export class SyncService {
               return txCborsResult.data.map((txCbor: any) => {
                 let txDeserialized: Cardano.Tx | {} = {};
                 if (txCbor.cbor) {
-                  txDeserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(txCbor.cbor));
+                  txDeserialized = readHistoryTx(txCbor.cbor, txCbor.tx_hash, this.walletBg.network === Network.MUSASHI);
                 }
                 const tx = txMap.get(txCbor.tx_hash);
                 return {
@@ -1101,7 +1102,7 @@ export class SyncService {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw cbor row from the API
         .map((row: any) => {
           try {
-            const txDeserialized = Serialization.TxCBOR.deserialize(Serialization.TxCBOR(row.cbor));
+            const txDeserialized = readHistoryTx(row.cbor, row.tx_hash, this.walletBg.network === Network.MUSASHI);
             // Same record shape syncAccountTransactions builds
             return {
               tx_hash: row.tx_hash,

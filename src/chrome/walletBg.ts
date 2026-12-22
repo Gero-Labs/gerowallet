@@ -48,7 +48,10 @@ import {
   Tip,
   WalletType,
   WalletTypePurpose,
+  Network,
 } from '@/models/types';
+import { provenOutput } from '@/shared/utils/provenInputs';
+import { musashiWatchOutput } from '@/utils/musashiHistory';
 import { mergeTxRecord } from '@/chrome/txRecordMerge';
 import {
   addrToSignWith,
@@ -470,7 +473,10 @@ export class WalletBg {
    *   report zero locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
   async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
-    if (!utxos || utxos.length === 0) {
+    // A complete Musashi watch snapshot after rollback can remove the last output.
+    // Publish and persist that empty set through the same path as a funded snapshot.
+    const musashiSnapshot = persist && partitionKnown && this.network === Network.MUSASHI && this.type === WalletType.Watch;
+    if (!utxos || (utxos.length === 0 && !musashiSnapshot)) {
       // An empty set still says the programmable half is empty, and that has to land
       // before the early return: otherwise a phantom locked balance — and the refusal
       // index derived from it — outlives the holdings it came from and keeps being
@@ -752,6 +758,9 @@ export class WalletBg {
 
   /** Overridable in tests; the real gate proves from the wallet's records, then gero-backend. */
   utxoProofGate: UtxoProofGate = new UtxoProofGate({
+    readOutput: (cbor, hash, index) => this.network === Network.MUSASHI && this.type === WalletType.Watch
+      ? musashiWatchOutput(cbor, hash, index)
+      : provenOutput(cbor, hash, index),
     sources: () => [...this.ownRecordSources(), backendSource(this.network)],
     store: {
       load: async () => (await getPrivate<string[]>(this.utxoProofKey())) ?? [],
@@ -1578,7 +1587,7 @@ export class WalletBg {
       if (!isCurrent()) throw new Error('Resync superseded');
     };
     assertCurrent();
-    const rows = convertTransactionsForStorage(transactions, WalletStore.state.utxos as Cardano.Utxo[]);
+    const rows = convertTransactionsForStorage(transactions, WalletStore.state.utxos as Cardano.Utxo[], this.network === Network.MUSASHI);
     const ids = new Set<string>();
     for (const row of rows) {
       if (!row.id || !/^[0-9a-f]{64}$/i.test(row.id) || ids.has(row.id) ||
@@ -1747,7 +1756,7 @@ export class WalletBg {
         const txsTable = db.table('transactions');
         if (txsTable) {
           // Use centralized conversion logic from converter.ts
-          const convertedTxs = convertTransactionsForStorage(txs, WalletStore.state.utxos as Cardano.Utxo[]);
+          const convertedTxs = convertTransactionsForStorage(txs, WalletStore.state.utxos as Cardano.Utxo[], this.network === Network.MUSASHI);
 
           // Get existing transactions by their IDs
           const txIds = convertedTxs.map(tx => tx.id);

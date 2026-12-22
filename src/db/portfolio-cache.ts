@@ -1,5 +1,6 @@
 import marketApi from '@/api/market-api';
 import type { WalletSnapshot } from '@/api/market-api';
+import { Network } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 
@@ -58,7 +59,7 @@ export class PortfolioCacheService {
    * Fetch portfolio data from Market API for a given timeframe and adaOnly mode
    */
   async loadForTimeframe(address: string, timeframe: string, adaOnly: boolean = false): Promise<PortfolioResult> {
-    if (!address) {
+    if (!address || walletStore.loggedWallet?.network === Network.MUSASHI) {
       return { adaData: [], usdData: [], eurData: [] };
     }
 
