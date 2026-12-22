@@ -349,6 +349,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
+import snackbar from '@/plugins/snackbar';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -851,9 +852,7 @@ async function confirmSend() {
     const sentKey = response.data.payjoin === 'used' ? 'send.payjoin.sent'
       : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
         : 'send.transactionSent';
-    txStatus.value = { type: 'success', message: t(sentKey, { txId: response.data.txId }) };
-    emit('success', response.data.txId);
-    setTimeout(() => closeDialog(), 2000);
+    finishSent(t(sentKey, { txId: response.data.txId }), response.data.txId);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
@@ -942,6 +941,13 @@ async function sendWithHardware() {
   }
 }
 
+/** Sent: the dialog closes and the dashboard snackbar says so, where it can still be read. */
+function finishSent(message: string, txId: string) {
+  emit('success', txId);
+  closeDialog();
+  snackbar.fireSuccess(message);
+}
+
 async function submitSigned(signedPsbtHex: string) {
   try {
     // The device may only add signatures; the worker checks the same again.
@@ -956,10 +962,8 @@ async function submitSigned(signedPsbtHex: string) {
     trackFunnel({ type: 'first_send_done' });
     trackUsage({ type: 'feature_done', subject: 'send' });
     trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
-    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
-    emit('success', response.data.txId);
     loading.value = false;
-    setTimeout(() => closeDialog(), 2000);
+    finishSent(t('send.transactionSent', { txId: response.data.txId }), response.data.txId);
   } catch (error) {
     failSend(error);
   }
