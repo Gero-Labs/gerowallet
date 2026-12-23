@@ -15,6 +15,10 @@
 import { parseCrossDeviceMessage, type CrossDeviceMessage, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
 import { signMessage, verifyMessage } from './envelope';
 import { createRequest, applyResponse, type MachineState } from './signRequestMachine';
+import {
+  relayRefusalOf, settledRegistration, REGISTRATION_WAIT_MS,
+  type RelayRefusal, type RelayRegistrationSource,
+} from './relayRegistration';
 
 export interface Transport {
   send(msg: CrossDeviceMessage): void;
@@ -52,11 +56,25 @@ export interface CrossDeviceDeps {
   // Wake tuning (defaults below). Injected mainly so tests can run the poll fast.
   wakePollMs?: number;
   wakeWindowMs?: number;
+  // What the relay said about THIS session's own registration (relayRegistration.ts).
+  // A relay in mode `enforce` drops SIGN_REQUEST and PAIR_ACK from a session it did
+  // not register and answers nothing, so such a frame is not sent: the request fails
+  // at once with `needs_proof` or `not_registered`. Absent, or `unknown` (a relay
+  // that does not report it), sends exactly as before.
+  registration?: RelayRegistrationSource;
+  /** How long a frame waits for a registration ack that is in flight. */
+  registrationWaitMs?: number;
 }
 
 export interface SignDecision {
   decision: 'approved' | 'rejected';
   witnessSetCbor?: string;
+  /**
+   * Why it was rejected. From this device, before anything was sent: `needs_proof`
+   * and `not_registered` (the relay does not count this session, see
+   * `CrossDeviceDeps.registration`), `sign_failed`, `disposed`. After sending:
+   * `expired`, `wake_timeout`, `wake_exhausted`, or the other device's own reason.
+   */
   reason?: string;
 }
 
@@ -104,6 +122,14 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   const isResponderTrusted = deps.isResponderTrusted ?? (() => true);
   const wakePollMs = deps.wakePollMs ?? WAKE_POLL_MS;
   const wakeWindowMs = deps.wakeWindowMs ?? WAKE_WINDOW_MS;
+  const registration = deps.registration;
+  const registrationWaitMs = deps.registrationWaitMs ?? REGISTRATION_WAIT_MS;
+
+  /** Why a relay frame must not be sent now (after a short wait for an ack in flight), or null. */
+  async function relayRefusal(): Promise<RelayRefusal | null> {
+    if (!registration) return null;
+    return relayRefusalOf(await settledRegistration(registration, registrationWaitMs));
+  }
 
   let machine: MachineState = { byId: {}, seen: [] };
   // Pending requester promises awaiting their SIGN_RESPONSE, keyed by the CURRENT
@@ -282,6 +308,15 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       // pending entry under it. Used for the initial send and each re-issue on wake.
       async function issue(): Promise<void> {
         if (done) return;
+        // Checked for every issue, the re-issue after a wake too: this device's own
+        // session can have been reset (a re-SUBSCRIBE) while it waited for the phone.
+        const refusal = await relayRefusal();
+        if (done) return;
+        if (refusal) {
+          log(`SIGN_REQUEST not sent: this session is not registered with the relay (${refusal})`);
+          finish({ decision: 'rejected', reason: refusal });
+          return;
+        }
         const reqId = newId();
         const nonce = newId();
         const expiresAt = Math.floor(now() / 1000) + Math.ceil(ttlMs / 1000);
@@ -367,6 +402,13 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   }
 
   async function sendPairAck(to: string, nonce: string): Promise<void> {
+    // The ack is cosmetic (the pin is already stored), so an unregistered session
+    // just skips it: the relay would drop it anyway.
+    const refusal = await relayRefusal();
+    if (refusal) {
+      log(`PAIR_ACK not sent: this session is not registered with the relay (${refusal})`);
+      return;
+    }
     // from = THIS device's deviceId (== the deviceId in the QR the phone scanned);
     // the phone verifies the sig against the pubKey it pinned from that QR.
     const ack = await signMessage<PairAck>(

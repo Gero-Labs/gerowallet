@@ -234,10 +234,10 @@
             <v-progress-circular indeterminate color="var(--g-accent)" />
           </div>
 
-          <!-- no cached proof: prompt to re-enable -->
+          <!-- no code: no valid proof (prompt to re-enable), or the relay has not registered this browser yet -->
           <div v-else-if="qrState === 'error'">
             <v-icon color="error" size="40">mdi-alert-circle-outline</v-icon>
-            <p class="rs-hint mt-3">{{ $t('crossDevice.pair.noProof') }}</p>
+            <p class="rs-hint mt-3" data-test="pair-qr-error">{{ qrRefusal === 'not_registered' ? $t('crossDevice.requestNotRegistered') : $t('crossDevice.pair.noProof') }}</p>
           </div>
 
           <!-- waiting: show the QR + a live "waiting for your phone" state -->
@@ -331,6 +331,7 @@ import { pairingFingerprint, type SigningPolicy } from '@/services/crossDevice/c
 import { PROOF_SERVER_DOCKER_COMMAND as dockerRunCommand } from '@/chains/midnight/midnightConfig';
 import CommandBlock from '@/shared/components/CommandBlock.vue';
 import { encodePairingQr, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
+import type { RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
@@ -540,6 +541,9 @@ async function onUntrust(deviceId: string) {
 type QrState = 'loading' | 'waiting' | 'paired' | 'expired' | 'error';
 const qrDialogOpen = ref(false);
 const qrState = ref<QrState>('loading');
+// Why no code is shown, when the worker gave a reason: the relay does not count this
+// browser's session, so a phone that scanned a code could not reach it.
+const qrRefusal = ref<RelayRefusal | null>(null);
 const qrPayload = ref<PairingQrPayload | null>(null);
 const pairedResult = ref<PairedResult | null>(null);
 const qrContainer = ref<HTMLElement | null>(null);
@@ -596,11 +600,13 @@ async function tickQr() {
 
 async function openPairingQr() {
   qrState.value = 'loading';
+  qrRefusal.value = null;
   pairedResult.value = null;
   qrDialogOpen.value = true;
   let payload: PairingQrPayload | null = null;
+  let refusal: RelayRefusal | null = null;
   try {
-    payload = await remoteSigningStore.getPairingQr();
+    ({ payload, refusal } = await remoteSigningStore.getPairingQr());
   } catch {
     payload = null;
   }
@@ -608,7 +614,9 @@ async function openPairingQr() {
   // resurrect state or start an orphaned poll that closePairingQr() already tore down.
   if (!qrDialogOpen.value) return;
   if (!payload) {
-    // No cached wallet-control proof (or no stake): can't render a QR.
+    // No cached wallet-control proof (or no stake), or the relay does not count this
+    // browser's session: can't render a QR that would work.
+    qrRefusal.value = refusal;
     qrState.value = 'error';
     return;
   }
@@ -628,6 +636,7 @@ function closePairingQr() {
   pairedResult.value = null;
   qrCode = null;
   qrState.value = 'loading';
+  qrRefusal.value = null;
 }
 
 // While the dialog is open, poll the live device list. The background device

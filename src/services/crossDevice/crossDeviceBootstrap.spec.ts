@@ -160,3 +160,84 @@ describe('DEVICE_REGISTER_ACK handling (contract §5.5, F4)', () => {
     b.dispose();
   });
 });
+
+// A relay in mode `enforce` drops relay frames from a session it did not register and
+// answers nothing. The bridge tracks what the relay said about THIS session and the
+// signing service refuses to send into that silence.
+describe('relay registration: what the bridge knows, and what the signing service does with it', () => {
+  const ack = (extra: Record<string, unknown>) => ({ type: 'DEVICE_REGISTER_ACK', deviceId: DEVICE_ID, ...extra });
+  const signRequests = () => sent.filter((m) => (m as { type?: string }).type === 'SIGN_REQUEST');
+  const VERIFIED = ack({ proofStatus: 'verified', sessionStatus: 'verified', registered: true });
+
+  it('a relay in mode off: unsigned frame, legacy ack, and the request goes out exactly as before', async () => {
+    const b = bridge({ challenge: null });
+    b.register();
+    b.onCrossDeviceMessage(ack({}));
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [sibling] });
+    expect(b.registration.status()).toBe('unknown');
+    const result = await b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 40 });
+    expect(signRequests()).toHaveLength(1);
+    expect(result.reason).toBe('expired'); // nobody answers here; the frame did go out
+    b.dispose();
+  });
+
+  it('a signed frame is pending until the relay answers, then registered', async () => {
+    const b = bridge({ challenge: CHALLENGE });
+    b.register();
+    expect(b.registration.status()).toBe('pending');
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [], restricted: true }); // sent on SUBSCRIBE, before the ack
+    expect(b.registration.status()).toBe('pending');
+    b.onCrossDeviceMessage(VERIFIED);
+    expect(b.registration.status()).toBe('registered');
+    const result = await b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 40 });
+    expect(signRequests()).toHaveLength(1);
+    expect(result.reason).toBe('expired');
+    b.dispose();
+  });
+
+  it('the relay refused the wallet proof: the request fails at once with needs_proof and nothing is sent', async () => {
+    const rejected = vi.fn();
+    const b = bridge({ challenge: CHALLENGE, onRegisterRejected: rejected });
+    b.register();
+    b.onCrossDeviceMessage(ack({ proofStatus: 'absent', sessionStatus: 'verified', registered: false }));
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [], restricted: true });
+    expect(rejected).toHaveBeenCalledTimes(1); // the re-confirm prompt is still raised
+    expect(b.registration.status()).toBe('needs_proof');
+    const result = await b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 60_000 });
+    expect(result).toEqual({ decision: 'rejected', reason: 'needs_proof' });
+    expect(signRequests()).toHaveLength(0);
+    b.dispose();
+  });
+
+  it('log mode names a missing proof but registers the device: the prompt shows and requests still go out', async () => {
+    const rejected = vi.fn();
+    const b = bridge({ challenge: CHALLENGE, onRegisterRejected: rejected });
+    b.register();
+    b.onCrossDeviceMessage(ack({ proofStatus: 'absent', sessionStatus: 'verified', registered: true }));
+    expect(rejected).toHaveBeenCalledTimes(1);
+    expect(b.registration.status()).toBe('registered');
+    await b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 40 });
+    expect(signRequests()).toHaveLength(1);
+    b.dispose();
+  });
+
+  it('restricted with no registration out (the relay enforces, this session never registered): not_registered', async () => {
+    const b = bridge({ challenge: null });
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [], restricted: true });
+    expect(b.registration.status()).toBe('refused');
+    const result = await b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 60_000 });
+    expect(result).toEqual({ decision: 'rejected', reason: 'not_registered' });
+    expect(signRequests()).toHaveLength(0);
+    b.dispose();
+  });
+
+  it('a new socket forgets what the previous one was told', () => {
+    const b = bridge({ challenge: CHALLENGE });
+    b.register();
+    b.onCrossDeviceMessage(ack({ proofStatus: 'verified', sessionStatus: 'invalid', registered: false }));
+    expect(b.registration.status()).toBe('refused');
+    b.onSocketOpen();
+    expect(b.registration.status()).toBe('unknown');
+    b.dispose();
+  });
+});

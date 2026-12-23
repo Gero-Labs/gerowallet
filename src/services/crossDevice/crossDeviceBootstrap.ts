@@ -25,6 +25,7 @@ import {
 } from './protocol';
 import { emptyRegistry, applyDevicesSnapshot, pubKeyOf, checkProverEcho, type DeviceRegistryState } from './deviceRegistry';
 import { classifyRegisterAck, signDeviceRegisterSession } from './sessionBinding';
+import { createRelayRegistration, type RelayRegistrationSource } from './relayRegistration';
 
 /**
  * XDP serving wiring (R3/R6). Absent => this desktop never serves proofs: no
@@ -63,6 +64,14 @@ export interface CrossDeviceHandles {
    * no challenge arrived (§5.5). The bridge keeps no challenge state of its own.
    */
   register(): void;
+  /**
+   * What the relay said about THIS session's own registration (relayRegistration.ts):
+   * the signing service holds SIGN_REQUEST / PAIR_ACK back while it is refused, and
+   * the settings handlers read it to say why pairing cannot work right now.
+   */
+  registration: RelayRegistrationSource;
+  /** A new socket (connect and every reconnect): the previous socket's answer no longer holds. */
+  onSocketOpen(): void;
   dispose(): void;
 }
 
@@ -174,8 +183,11 @@ export function bootstrapCrossDeviceSigning(opts: {
   let proverEchoReported = false;
   // §5.5: "log once per session" latches for the ack outcomes that are client bugs.
   const ackLogged = new Set<string>();
+  // The relay's answers about this session's own registration (§5.5 ack, §5.6 restricted).
+  const registration = createRelayRegistration();
   const unsubRegistry = transport.onMessage((raw) => {
     if (isDeviceRegisterAck(raw)) {
+      registration.onAck(raw);
       // Explicit-value rule (F4): a legacy relay answers {type, deviceId} only and
       // that classifies as 'none'. Never test `!== 'verified'` here.
       const action = classifyRegisterAck(raw);
@@ -194,6 +206,7 @@ export function bootstrapCrossDeviceSigning(opts: {
       return;
     }
     if (isDevicesSnapshot(raw)) {
+      registration.onDevices(raw.restricted === true);
       if (raw.restricted === true) {
         // §5.6 (enforce mode): THIS session is not registered yet, e.g. right after
         // any SUBSCRIBE until the frame signed with the new challenge is accepted.
@@ -238,6 +251,7 @@ export function bootstrapCrossDeviceSigning(opts: {
     isResponderTrusted: opts.isResponderTrusted,
     onPairConfirm: opts.onPairConfirm,
     log: (m) => debugLog('🔗 xdev-wake:', m),
+    registration,
   });
 
   // NOTE: DEVICE_REGISTER is NOT sent here. At bootstrap time the socket is not yet
@@ -269,6 +283,9 @@ export function bootstrapCrossDeviceSigning(opts: {
         prover,
         session,
       });
+      // A signed frame gets an explicit ack (§5.5): relay frames wait for it. The
+      // legacy unsigned frame is answered without `registered`, so nothing is pending.
+      if (session) registration.onRegisterSent();
       debugLog('📇 DEVICE_REGISTER sent:', deviceId, 'proof=' + (proof ? 'yes' : 'no'),
         'prover=' + (prover?.hasProver ? prover.proverLedgerVersion : 'no'),
         'session=' + (session ? session.challenge.slice(0, 8) : 'unsigned(legacy)'));
@@ -308,6 +325,8 @@ export function bootstrapCrossDeviceSigning(opts: {
     onCrossDeviceMessage: feedCrossDeviceMessage,
     getDevices: () => Object.values(registry.byId),
     register,
+    registration,
+    onSocketOpen: () => registration.reset(),
     dispose: () => {
       unsubRegistry();
       signing.dispose();

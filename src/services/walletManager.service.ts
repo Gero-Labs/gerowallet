@@ -43,6 +43,7 @@ import { mintPairingNonce, consumePairingNonce, peekPairingNonce } from '@/servi
 import { buildPairingQrPayload, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
 import { isDeviceChallenge, type DeviceRegisterProof, type PairConfirm } from '@/services/crossDevice/protocol';
 import { createRegistrationSession, type RegistrationSession } from '@/services/crossDevice/registrationSession';
+import { relayRefusalOf, settledRegistration, REGISTRATION_WAIT_MS, type RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import { computeNeedsProof, isProofEligibleStakeAddress, wireNetworkOf, type XdevWallet } from '@/services/crossDevice/sessionBinding';
 import {
   defaultRemoteSigningSettings,
@@ -821,7 +822,12 @@ export class WalletManager {
         // gone. Sends nothing itself. The relay's DEVICE_CHALLENGE triggers the one
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
-        onSocketOpen: () => this.xdevSession.onSocketOpen(),
+        // The bridge outlives the socket: what the relay said about the previous
+        // socket's registration (accepted, refused) is gone with that socket.
+        onSocketOpen: () => {
+          this.crossDevice?.onSocketOpen();
+          this.xdevSession.onSocketOpen();
+        },
         onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
             if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
@@ -1707,6 +1713,19 @@ export class WalletManager {
    */
   getDefaultCrossDeviceTarget(): string | null {
     return soleSignerDeviceId(this.remoteSigning);
+  }
+
+  /**
+   * Why the relay would not carry this browser's cross-device frames right now, or
+   * null. A relay that enforces registrations drops frames from and to a session it
+   * did not register and answers nothing (relayRegistration.ts), so pairing is not
+   * offered into that silence. Waits briefly for a registration ack that is in
+   * flight. Null with the bridge off, and against a relay that does not report it.
+   */
+  async getRelayRefusal(): Promise<RelayRefusal | null> {
+    const registration = this.crossDevice?.registration;
+    if (!registration) return null;
+    return relayRefusalOf(await settledRegistration(registration, REGISTRATION_WAIT_MS));
   }
 
   // ---- QR pairing (scan-to-pair) -------------------------------------------
