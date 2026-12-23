@@ -26,7 +26,7 @@ const open = {
   reviewId: 'r1', createdAt: NOW, expiresAt: NOW + 600_000, state: 'awaiting', validUntilAt: NOW + 900_000,
 };
 const listed = (changes: Record<string, unknown> = {}) => ({
-  flag: true, supported: true, proposals: [open], limits: { perPayment: null, perDay: null, recipients: [] },
+  flag: true, supported: true, password: true, proposals: [open], limits: { perPayment: null, perDay: null, recipients: [] },
   limitsUnreadable: false, phone: { available: true, required: false, unknown: false }, ...changes,
 });
 
@@ -119,6 +119,17 @@ it('offers no password approval, and says why, when the wallet\'s signing settin
   // Not the text of a policy the owner set: nobody knows what they set.
   expect(page.text()).not.toContain('crossDevice.settings.policyRequireHint');
   expect(button('miniGero.reject')).toBeDefined();
+});
+
+it('offers a PassKey wallet only the phone, and says how to get one when none is paired', async () => {
+  await show(listed({ password: false }));
+  expect(button('miniGero.approve')).toBeUndefined();
+  expect(button('agentWallet.proposals.approvePhone')).toBeDefined();
+  expect(page.text()).not.toContain('agentWallet.proposals.needsPhone');
+  page.unmount();
+  await show(listed({ password: false, proposals: [], phone: { available: false, required: false, unknown: false } }));
+  expect(page.text()).toContain('agentWallet.proposals.needsPhone');
+  expect(page.text()).not.toContain('agentWallet.proposals.unsupported');
 });
 
 it('says what the phone did', async () => {
