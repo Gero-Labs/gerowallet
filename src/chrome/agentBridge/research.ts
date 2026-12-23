@@ -42,9 +42,13 @@ function checkoutNetwork(): PaymentNetwork | null {
   const wallet = walletStore.loggedWallet;
   const name = wallet ? networks.resolveX402Network(wallet.chain, wallet.network) : undefined;
   if (!wallet || !name) return null;
+  // An entry with a name but no whole network id is a registry gone wrong: no address could match
+  // it, so checkout is refused by name here and not as "no supported offer" later.
+  const id: unknown = networks.resolveNetworkId(wallet.chain, wallet.network);
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 0) return null;
   return {
     name,
-    id: networks.resolveNetworkId(wallet.chain, wallet.network),
+    id,
     // Counted from the tip the wallet holds, as every validity bound in the wallet is.
     slotAt: (atMs) => {
       const tip = networkStore.tip;

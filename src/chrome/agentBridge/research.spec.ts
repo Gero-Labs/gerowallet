@@ -195,6 +195,22 @@ describe('owner-only x402 checkout', () => {
     expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' }, content: 'pass' });
   });
 
+  // From the review of this change: with no numeric id no address could ever match, and every
+  // offer would read as "no supported offer". Refused by name instead, before any service is asked.
+  it.each([undefined, null, Number.NaN, '0', 1.5, -1])('refuses checkout outright when the registry holds no whole network id (%s)', async (id) => {
+    const resolve = vi.spyOn(networks, 'resolveNetworkId').mockReturnValue(id as never);
+    try {
+      const service = createResearch(guard);
+      for (const action of ['inspect', 'checkout', 'cancel']) {
+        await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
+      }
+      expect(await service.read(walletId, 'get_x402_status', {})).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
   it('counts the validity from the synced tip once: the reviewed payment stays the same when the tip moves on', async () => {
     const { service, pay } = await review();
     // A new block arrives before the approval, with a time that is not a whole number of slots on.
