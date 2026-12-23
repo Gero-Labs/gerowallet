@@ -6682,6 +6682,7 @@ export default {
   'agentWallet.proposals.unsupported': 'Dieses Wallet kann Zahlungsanfragen noch nicht freigeben. Das geht mit einem Wallet, das du mit einem Ausgabepasswort öffnest.',
   'agentWallet.proposals.signFailed': 'Die Zahlung konnte nicht signiert werden. Es wurde nichts gesendet.',
   'agentWallet.proposals.closed': 'Diese Anfrage ist nicht mehr offen.',
+  'agentWallet.proposals.policyUnknown': 'Gero konnte die Signatureinstellungen dieses Wallets nicht lesen. Deshalb kannst du gerade nicht mit deinem Ausgabepasswort freigeben. Versuch es gleich noch einmal.',
   'agentWallet.proposals.limits': 'Deine Limits',
   'agentWallet.proposals.limitsHelp': 'Gero hat kein eingebautes Limit. Eine Anfrage über einem von dir gesetzten Limit wird abgelehnt, bevor du sie siehst, und die KI-App erfährt deine Limits nicht.',
   'agentWallet.proposals.perPayment': 'Höchstens pro Zahlung',

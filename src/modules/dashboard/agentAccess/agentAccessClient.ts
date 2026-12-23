@@ -21,7 +21,8 @@ export interface ProposalsState {
   /** The owner's limits. Null with `limitsUnreadable`: a stored entry that cannot be read. */
   limits: ProposalLimits | null;
   limitsUnreadable: boolean;
-  phone: { available: boolean; required: boolean };
+  /** `required`: the spending password is not offered. `unknown`: because the wallet's signing settings could not be read. */
+  phone: { available: boolean; required: boolean; unknown: boolean };
 }
 
 export interface AgentAccessStatus {

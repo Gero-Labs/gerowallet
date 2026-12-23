@@ -8,17 +8,25 @@ const stores = vi.hoisted(() => ({
   wallet: {} as Record<string, unknown>,
   network: {} as Record<string, unknown>,
   loading: {} as Record<string, unknown>,
+  /** What the history checkpoint says, by wallet id. */
+  checkpoint: new Map<number, number>(),
   build: vi.fn(),
+  /** Stands for the read of the wallet's stored signing settings. */
+  readSettings: vi.fn(),
 }));
+vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ readRemoteSigningSettings: stores.readSettings }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: stores.network }));
 vi.mock('@/stores/loading', () => ({ loadingState: stores.loading }));
+vi.mock('@/services/historyCheckpoint', () => ({
+  historyCheckpoint: { through: (walletId: unknown) => (typeof walletId === 'number' ? stores.checkpoint.get(walletId) ?? null : null) },
+}));
 vi.mock('@/api/nexus-tx-api', async (original) => ({
   ...(await original<typeof import('@/api/nexus-tx-api')>()),
   nexusTxApi: { buildTransferTx: stores.build },
 }));
 
-import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
+import { proposalStoreDeps, proposalWalletFacts, readTrustedDeviceRule } from './proposalWiring';
 
 const address = (byte: string, header = '60') => Cardano.Address.fromBytes(HexBlob(header + byte.repeat(28))).toBech32();
 const OWN = address('02');
@@ -34,6 +42,7 @@ beforeEach(() => {
   for (const key of Object.keys(stores.wallet)) delete stores.wallet[key];
   for (const key of Object.keys(stores.network)) delete stores.network[key];
   Object.assign(stores.loading, { syncPending: false, loadingTxs: false });
+  stores.checkpoint.clear();
   Object.assign(stores.wallet, {
     loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, baseAddress: OWN },
     isSyncing: false,
@@ -47,6 +56,34 @@ beforeEach(() => {
     epochParams: { coinsPerUtxoByte: 4310 },
   });
   stores.build.mockReset();
+  stores.readSettings.mockReset();
+});
+
+describe('whether only a trusted device may approve', () => {
+  const settings = (enabled: boolean, policy: 'ask' | 'require_remote') => ({ enabled, policy, trustedDevices: {}, serveProofs: false });
+  const NOTHING = settings(false, 'ask');
+
+  it('says so at once when the worker already holds that rule', async () => {
+    expect(await readTrustedDeviceRule(7, settings(true, 'require_remote'))).toBe('required');
+    expect(stores.readSettings).not.toHaveBeenCalled();
+  });
+
+  it('asks the wallet\'s stored settings before it says that nothing is required', async () => {
+    // What the worker holds may be the defaults of a load that has not run, or that failed.
+    stores.readSettings.mockResolvedValueOnce(settings(true, 'require_remote'));
+    expect(await readTrustedDeviceRule(7, NOTHING)).toBe('required');
+    expect(stores.readSettings).toHaveBeenCalledWith(7);
+    stores.readSettings.mockResolvedValueOnce(settings(true, 'ask'));
+    expect(await readTrustedDeviceRule(7, NOTHING)).toBe('not_required');
+    // Never set: the first-use default, read successfully.
+    stores.readSettings.mockResolvedValueOnce(NOTHING);
+    expect(await readTrustedDeviceRule(7, NOTHING)).toBe('not_required');
+  });
+
+  it('does not know when the stored settings cannot be read', async () => {
+    stores.readSettings.mockRejectedValueOnce(new Error('config unavailable'));
+    expect(await readTrustedDeviceRule(7, NOTHING)).toBe('unknown');
+  });
 });
 
 describe('what proposals read from the wallet', () => {
@@ -125,20 +162,25 @@ describe('what proposals read from the wallet', () => {
     expect(proposalStoreDeps().feeRule()).toBeNull();
   });
 
-  it('knows the wallet\'s history through the block its sync last applied, and no further', () => {
+  it('takes how far the history is complete from the open wallet\'s checkpoint, never from the tip', () => {
     const { historyThrough } = proposalStoreDeps();
-    expect(historyThrough()).toBe(1000);
-    // A tip of a chain that counts no slots, or none at all, says nothing.
-    stores.network['tip'] = { chain: 'BITCOIN', height: 900_000 };
+    // The tip is at slot 1000, and the sync moves it past a block it could not store.
     expect(historyThrough()).toBeNull();
-    stores.network['tip'] = null;
+    stores.checkpoint.set(7, 900);
+    expect(historyThrough()).toBe(900);
+    // Another wallet's checkpoint says nothing about this one, and no wallet has none.
+    stores.checkpoint.clear();
+    stores.checkpoint.set(8, 900);
+    expect(historyThrough()).toBeNull();
+    stores.checkpoint.set(7, 900);
+    stores.wallet['loggedWallet'] = null;
     expect(historyThrough()).toBeNull();
   });
 
   it('says nothing about the history while the wallet is still catching up to the chain', () => {
     const { historyThrough } = proposalStoreDeps();
-    // The answer to a SUBSCRIBE is not in yet: a newer block can be applied, and move the tip,
-    // ahead of the transactions of the gap before it.
+    stores.checkpoint.set(7, 1000);
+    // The answer to a SUBSCRIBE is not in the store yet.
     stores.loading['syncPending'] = true;
     expect(historyThrough()).toBeNull();
     stores.loading['syncPending'] = false;

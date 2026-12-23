@@ -6181,6 +6181,7 @@ export default {
   'agentWallet.proposals.unsupported': 'This wallet cannot approve payment requests yet. They work with a wallet you open with a spending password.',
   'agentWallet.proposals.signFailed': 'The payment could not be signed. Nothing was sent.',
   'agentWallet.proposals.closed': 'This request is no longer open.',
+  'agentWallet.proposals.policyUnknown': 'Gero could not read this wallet\'s signing settings, so your spending password cannot approve right now. Try again in a moment.',
   'agentWallet.proposals.limits': 'Your limits',
   'agentWallet.proposals.limitsHelp': 'Gero has no built-in limit. A request above a limit you set is refused before you see it, and the AI app is not told your limits.',
   'agentWallet.proposals.perPayment': 'Most per payment',

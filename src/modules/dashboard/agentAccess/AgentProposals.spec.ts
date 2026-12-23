@@ -27,7 +27,7 @@ const open = {
 };
 const listed = (changes: Record<string, unknown> = {}) => ({
   flag: true, supported: true, proposals: [open], limits: { perPayment: null, perDay: null, recipients: [] },
-  limitsUnreadable: false, phone: { available: true, required: false }, ...changes,
+  limitsUnreadable: false, phone: { available: true, required: false, unknown: false }, ...changes,
 });
 
 let page: ReturnType<typeof mount>;
@@ -103,13 +103,22 @@ it('asks the phone or rejects with one press each', async () => {
 });
 
 it('offers the phone only when it can be asked, and only the phone when the owner\'s policy says so', async () => {
-  await show(listed({ phone: { available: false, required: false } }));
+  await show(listed({ phone: { available: false, required: false, unknown: false } }));
   expect(button('agentWallet.proposals.approvePhone')).toBeUndefined();
   page.unmount();
-  await show(listed({ phone: { available: true, required: true } }));
+  await show(listed({ phone: { available: true, required: true, unknown: false } }));
   expect(button('miniGero.approve')).toBeUndefined();
   expect(button('agentWallet.proposals.approvePhone')).toBeDefined();
   expect(page.text()).toContain('crossDevice.settings.policyRequireHint');
+});
+
+it('offers no password approval, and says why, when the wallet\'s signing settings could not be read', async () => {
+  await show(listed({ phone: { available: false, required: true, unknown: true } }));
+  expect(button('miniGero.approve')).toBeUndefined();
+  expect(page.text()).toContain('agentWallet.proposals.policyUnknown');
+  // Not the text of a policy the owner set: nobody knows what they set.
+  expect(page.text()).not.toContain('crossDevice.settings.policyRequireHint');
+  expect(button('miniGero.reject')).toBeDefined();
 });
 
 it('says what the phone did', async () => {

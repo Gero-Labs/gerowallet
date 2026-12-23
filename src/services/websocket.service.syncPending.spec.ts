@@ -37,6 +37,7 @@ vi.stubGlobal('WebSocket', FakeSocket);
 // these tests read. Its arm/release bookkeeping is part of what is under test.
 import LoadingState, { loadingState } from '@/stores/loading';
 import webSocketService from './websocket.service';
+import { historyCheckpoint } from './historyCheckpoint';
 
 const BLOCK = { hash: 'b1', height: 100, slot: 1, epoch: 1, epoch_slot: 1, time: 1 };
 /**
@@ -139,6 +140,29 @@ describe('syncPending: "the list is last session\'s until gero-sync answers"', (
     expect(armedAt).toBeGreaterThan(0);
     expect(droppedAt).toBeGreaterThan(0);
     expect(armedAt).toBeLessThan(droppedAt);
+  });
+
+  it('tells the history checkpoint of every Cardano SUBSCRIBE, and of each frame as it comes in', async () => {
+    const subscribed = vi.spyOn(historyCheckpoint, 'subscribed');
+    const received = vi.spyOn(historyCheckpoint, 'received');
+    const { ws, onSync } = open();
+    expect(subscribed).toHaveBeenCalledTimes(1);
+    ws.deliver(ANSWER);
+    await settle();
+    // The very object the sync is handed: the checkpoint finds the frame's SUBSCRIBE by it.
+    expect(received).toHaveBeenCalledTimes(1);
+    expect(received.mock.calls[0][0]).toBe(vi.mocked(onSync).mock.calls[0][0]);
+    webSocketService.resubscribe(99);
+    expect(subscribed).toHaveBeenCalledTimes(2);
+
+    // Another chain's socket says nothing about a Cardano wallet's history.
+    subscribed.mockClear();
+    received.mockClear();
+    const bitcoin = open(undefined, 'BITCOIN');
+    bitcoin.ws.deliver({ type: 'SYNC', block: BLOCK, addresses: ['bc1test'], utxos: [] });
+    await settle();
+    expect(subscribed).not.toHaveBeenCalled();
+    expect(received).not.toHaveBeenCalled();
   });
 
   it('clears on the SUBSCRIBE\'s SYNC_CHECK_OK: a wallet already at the tip is told so', async () => {

@@ -121,7 +121,8 @@ import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { AGENT_PROPOSAL_PHONE_TTL_MS } from '@/chrome/agentBridge/config';
-import { hasPairedSigner, requiresRemoteForSend } from '@/services/crossDevice/crossDeviceTrust';
+import { readTrustedDeviceRule } from '@/chrome/agentBridge/proposalWiring';
+import { hasPairedSigner } from '@/services/crossDevice/crossDeviceTrust';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
 import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
@@ -3451,7 +3452,8 @@ startAgentBridge({
     },
     phone: {
       available: () => !!walletManager.getCrossDeviceSigning() && hasPairedSigner(walletManager.getRemoteSigningSettings()),
-      required: () => requiresRemoteForSend(walletManager.getRemoteSigningSettings()),
+      // Three answers, not two: settings that could not be read are no leave to sign here.
+      rule: walletId => readTrustedDeviceRule(walletId, walletManager.getRemoteSigningSettings()),
       // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
       // phone decodes and shows the transaction itself, and answers with a witness set or a no.
       request: async (unsignedCbor) => {

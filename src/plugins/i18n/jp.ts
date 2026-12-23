@@ -6007,6 +6007,7 @@ export default {
   "agentWallet.proposals.unsupported": "このウォレットでは、まだ支払いリクエストを承認できません。送信パスワードで開くウォレットでご利用いただけます。",
   "agentWallet.proposals.signFailed": "支払いに署名できませんでした。何も送信されていません。",
   "agentWallet.proposals.closed": "このリクエストはすでに終了しています。",
+  "agentWallet.proposals.policyUnknown": "Geroがこのウォレットの署名設定を読み込めなかったため、現在は送信パスワードで承認できません。しばらくしてからもう一度お試しください。",
   "agentWallet.proposals.limits": "上限の設定",
   "agentWallet.proposals.limitsHelp": "Geroにあらかじめ決められた上限はありません。設定した上限を超えるリクエストは表示される前に拒否され、AIアプリに上限が知らされることはありません。",
   "agentWallet.proposals.perPayment": "1回の支払いの上限",

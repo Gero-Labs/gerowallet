@@ -35,7 +35,8 @@
         <GNote v-if="item.phone" :tone="item.phone === 'waiting' ? 'info' : 'warning'" role="status">
           {{ t(phoneText[item.phone]) }}
         </GNote>
-        <p v-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
+        <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
+        <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
         <div class="d-flex justify-end flex-wrap ga-2">
           <GButton tier="destructive" :disabled="busy" @click="act('reject', item)">{{ t('miniGero.reject') }}</GButton>
           <GButton
@@ -202,6 +203,7 @@ const failures: Record<string, string> = {
   EXPIRED: 'agentWallet.proposals.closed',
   SIGN_FAILED: 'agentWallet.proposals.signFailed',
   PHONE_REQUIRED: 'crossDevice.settings.policyRequireHint',
+  POLICY_UNKNOWN: 'agentWallet.proposals.policyUnknown',
   WALLET_NOT_SUPPORTED: 'agentWallet.proposals.unsupported',
 };
 

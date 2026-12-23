@@ -15,6 +15,7 @@ import {
 } from '@/api/nexus-tx-api';
 import { WalletType } from '@/models/types';
 import { withoutPendingSpends } from '@/shared/utils/pendingSpends';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 import { slotAfter } from '@/shared/utils/transaction';
 import { loadingState } from '@/stores/loading';
 import { networkStore } from '@/stores/networkStore';
@@ -22,8 +23,26 @@ import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
 import { AGENT_PROPOSAL_VALIDITY_MS } from './config';
 import { assetMapOf } from '@/shared/utils/txIntentGuard';
-import type { ProposalDeps } from './proposals';
+import { readRemoteSigningSettings } from '@/services/crossDevice/crossDeviceSettings';
+import { requiresRemoteForSend, type RemoteSigningSettings } from '@/services/crossDevice/crossDeviceTrust';
+import type { ProposalDeps, TrustedDeviceRule } from './proposals';
 import type { OwnInput } from './proposalVerify';
+
+/**
+ * Whether the open wallet's policy leaves only a trusted device to approve a payment, read so
+ * that "nothing is required" is only ever a fact. `held` is what the worker holds in memory:
+ * the defaults until the settings were loaded at login, and the defaults again when that load
+ * failed. So it can only say `required`; anything else is asked of the wallet's own stored row,
+ * and a row that cannot be read is `unknown`.
+ */
+export async function readTrustedDeviceRule(walletId: number, held: RemoteSigningSettings): Promise<TrustedDeviceRule> {
+  if (requiresRemoteForSend(held)) return 'required';
+  try {
+    return requiresRemoteForSend(await readRemoteSigningSettings(walletId)) ? 'required' : 'not_required';
+  } catch {
+    return 'unknown';
+  }
+}
 
 type StoreDeps = Pick<ProposalDeps, 'funds' | 'minLovelace' | 'validUntil' | 'feeRule' | 'build' | 'confirmed' | 'historyThrough'>;
 
@@ -124,18 +143,16 @@ export function proposalStoreDeps(): StoreDeps {
       return (walletStore.transactions ?? []).some(tx => tx?.tx_hash === txId && !tx.pending && Number(tx.block_height) > 0);
     },
 
-    // The tip the worker holds is the block this wallet's sync last applied, with its
-    // transactions (`sync.service.ts` `setSync`), or its stored checkpoint after a login: the
-    // history is complete through it, and says nothing about any later slot. Not while the
-    // answer to a SUBSCRIBE is still out (`syncPending`): gero-sync sends newer blocks and the
-    // batches of a reconnect gap ahead of it, each applied as it comes, so the tip can be ahead
-    // of the gap's transactions. Nor while stored rows are still on their way into the list
-    // `confirmed` reads (`loadingTxs`). Left open: an answer that never comes is given up on
-    // after five minutes (`SYNC_PENDING_MAX_MS`), and the flag then drops without it.
+    // Not the tip the wallet holds: the sync moves that past a block whose transactions it
+    // could not write, and gero-sync sends newer blocks ahead of a reconnect gap. The history
+    // checkpoint (`@/services/historyCheckpoint`) says through which slot every block was
+    // stored since an answered SUBSCRIBE, with no hole on record, and nothing otherwise: after
+    // a failed write, an unanswered or timed out SUBSCRIBE, or a worker start that has not
+    // caught up yet. And nothing while stored rows are still on their way into the list
+    // `confirmed` reads (`syncPending`, `loadingTxs`).
     historyThrough() {
       if (loadingState.syncPending || loadingState.loadingTxs) return null;
-      const slot = (networkStore.tip as { slot?: unknown } | null)?.slot;
-      return typeof slot === 'number' && Number.isFinite(slot) ? slot : null;
+      return historyCheckpoint.through(walletStore.loggedWallet?.id);
     },
   };
 }

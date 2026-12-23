@@ -1,5 +1,34 @@
-import { describe, it, expect } from 'vitest';
-import { sanitizeTrusted } from './crossDeviceSettings';
+import { describe, it, expect, vi } from 'vitest';
+
+const db = vi.hoisted(() => ({ getDb: vi.fn() }));
+vi.mock('@/db/wallet-db', () => ({ getDb: db.getDb }));
+
+import { loadRemoteSigningSettings, readRemoteSigningSettings, sanitizeTrusted } from './crossDeviceSettings';
+
+/** A wallet database whose config table holds this row under the settings' key. */
+const holding = (value: unknown) => ({ table: () => ({ where: () => ({ first: async () => (value === undefined ? undefined : { value }) }) }) });
+
+describe('reading the settings so that "nothing is set" is a fact', () => {
+  it('answers the first-use default for a wallet that never set any, and the stored rule otherwise', async () => {
+    db.getDb.mockResolvedValueOnce(holding(undefined));
+    expect(await readRemoteSigningSettings(7)).toEqual({ enabled: false, policy: 'ask', trustedDevices: {}, serveProofs: false });
+    db.getDb.mockResolvedValueOnce(holding({ enabled: true, policy: 'require_remote' }));
+    expect(await readRemoteSigningSettings(7)).toMatchObject({ enabled: true, policy: 'require_remote' });
+  });
+
+  it('throws when the settings cannot be read, where the tolerant load answers the defaults', async () => {
+    db.getDb.mockRejectedValue(new Error('config unavailable'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(readRemoteSigningSettings(7)).rejects.toThrow('config unavailable');
+      // Right for showing the settings, and no ground for deciding that nothing is required.
+      expect(await loadRemoteSigningSettings(7)).toEqual({ enabled: false, policy: 'ask', trustedDevices: {}, serveProofs: false });
+    } finally {
+      warn.mockRestore();
+      db.getDb.mockReset();
+    }
+  });
+});
 
 // sanitizeTrusted runs on EVERY load of a wallet's remote-signing settings. It must
 // round-trip the whole TrustedDevice, not just the pin — dropping `verified` silently

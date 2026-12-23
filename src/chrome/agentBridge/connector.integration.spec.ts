@@ -462,7 +462,7 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
 
 it('offers the payments tab and the two payment permissions only while proposals are on', async () => {
   // A phone can be asked: remote signing is on and a signing device is paired.
-  const phone = { available: () => true, required: () => false, request: async () => ({ decision: 'rejected' as const }) };
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: async () => ({ decision: 'rejected' as const }) };
   startAgentBridge({
     lock: fixture.lock, sessionChecked: Promise.resolve(true),
     proposals: { sign: async () => '', submit: async () => '', phone },
@@ -688,7 +688,7 @@ it('allows enabling in the open Settings row when the worker flag comes back on'
 }, 7000);
 
 it('honors a phone permission withdrawn during a build through the real settings handler', async () => {
-  const phone = { available: () => true, required: () => false, request: vi.fn(async () => ({ decision: 'rejected' as const })) };
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: vi.fn(async () => ({ decision: 'rejected' as const })) };
   startAgentBridge({
     lock: fixture.lock, sessionChecked: Promise.resolve(true),
     proposals: { sign: async () => '', submit: async () => '', phone },

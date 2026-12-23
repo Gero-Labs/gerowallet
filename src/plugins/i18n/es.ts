@@ -6115,6 +6115,7 @@ export default {
   'agentWallet.proposals.unsupported': 'Esta billetera aún no puede aprobar solicitudes de pago. Funcionan con una billetera que abres con una contraseña de gasto.',
   'agentWallet.proposals.signFailed': 'No se pudo firmar el pago. No se envió nada.',
   'agentWallet.proposals.closed': 'Esta solicitud ya no está abierta.',
+  'agentWallet.proposals.policyUnknown': 'Gero no pudo leer la configuración de firma de esta billetera, así que ahora no puedes aprobar con tu contraseña de gasto. Inténtalo de nuevo en un momento.',
   'agentWallet.proposals.limits': 'Tus límites',
   'agentWallet.proposals.limitsHelp': 'Gero no tiene ningún límite incorporado. Una solicitud por encima de un límite que tú fijes se rechaza antes de que la veas, y la app de IA no conoce tus límites.',
   'agentWallet.proposals.perPayment': 'Máximo por pago',

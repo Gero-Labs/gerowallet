@@ -46,20 +46,34 @@ export function sanitizeTrusted(raw: unknown): Record<string, TrustedDevice> {
   return out;
 }
 
-/** Load a wallet's remote-signing settings, tolerant of missing/partial rows. */
+/**
+ * Read a wallet's remote-signing settings as they are stored. A missing row is the first-use
+ * default; a partial one is filled in. THROWS when the row cannot be read: the defaults require
+ * nothing, so a caller that decides whether this computer may sign must tell "nothing is set"
+ * from "could not find out".
+ */
+export async function readRemoteSigningSettings(walletId: number): Promise<RemoteSigningSettings> {
+  const db = await getDb(walletId);
+  const row = await db.table('config').where({ key: CONFIG_KEY }).first();
+  const v = row?.value as Record<string, unknown> | undefined;
+  if (!v || typeof v !== 'object') return defaultRemoteSigningSettings();
+  return {
+    enabled: v['enabled'] === true,
+    policy: v['policy'] === 'require_remote' ? 'require_remote' : 'ask',
+    trustedDevices: sanitizeTrusted(v['trustedDevices']),
+    // Absent (pre-XDP row) => off. Serving must never turn itself on.
+    serveProofs: v['serveProofs'] === true,
+  };
+}
+
+/**
+ * Load a wallet's remote-signing settings, tolerant of missing/partial rows. A read that FAILS
+ * also answers the defaults here, which is right for showing settings and wrong for deciding
+ * that no trusted device is required: such a decision reads `readRemoteSigningSettings`.
+ */
 export async function loadRemoteSigningSettings(walletId: number): Promise<RemoteSigningSettings> {
   try {
-    const db = await getDb(walletId);
-    const row = await db.table('config').where({ key: CONFIG_KEY }).first();
-    const v = row?.value as Record<string, unknown> | undefined;
-    if (!v || typeof v !== 'object') return defaultRemoteSigningSettings();
-    return {
-      enabled: v['enabled'] === true,
-      policy: v['policy'] === 'require_remote' ? 'require_remote' : 'ask',
-      trustedDevices: sanitizeTrusted(v['trustedDevices']),
-      // Absent (pre-XDP row) => off. Serving must never turn itself on.
-      serveProofs: v['serveProofs'] === true,
-    };
+    return await readRemoteSigningSettings(walletId);
   } catch (e) {
     console.warn('loadRemoteSigningSettings failed, using defaults:', e);
     return defaultRemoteSigningSettings();

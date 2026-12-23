@@ -77,7 +77,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     confirmed: txId => state.confirmed.has(txId),
     historyThrough: () => state.through,
     notify,
-    phone: { available: () => true, required: () => false, request: phoneRequest, ...options.phone },
+    phone: { available: () => true, rule: async () => 'not_required', request: phoneRequest, ...options.phone },
   };
   const proposals = createProposals(deps);
   const propose = (args: unknown = { to: RECIPIENT, amount: '2000000' }, pairing = PAIRING) => proposals.propose(pairing, WALLET, args);
@@ -87,7 +87,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     return (answer.result as { proposalId: string }).proposalId;
   };
   const list = async () => (await proposals.owner({ walletId: WALLET.id, action: 'list' })) as {
-    proposals: Array<Record<string, unknown>>; limits: unknown; limitsUnreadable: boolean; phone: { available: boolean; required: boolean };
+    proposals: Array<Record<string, unknown>>; limits: unknown; limitsUnreadable: boolean; phone: { available: boolean; required: boolean; unknown: boolean };
   };
   const status = async (proposalId: string, pairing = PAIRING) => {
     const answer = await proposals.status(pairing, WALLET, { proposalId });
@@ -383,7 +383,7 @@ describe('the owner approves with the spending password', () => {
   });
 
   it('is held back while the owner\'s policy requires a trusted device', async () => {
-    const t = await setup({ phone: { required: () => true } });
+    const t = await setup({ phone: { rule: async () => 'required' } });
     const id = await t.proposed();
     expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('PHONE_REQUIRED');
     expect(t.sign).not.toHaveBeenCalled();
@@ -434,7 +434,7 @@ describe('the owner approves on the phone', () => {
   it('is not offered without remote signing and a paired signing device', async () => {
     const t = await setup({ phone: { available: () => false } });
     const id = await t.proposed();
-    expect((await t.list()).phone).toEqual({ available: false, required: false });
+    expect((await t.list()).phone).toEqual({ available: false, required: false, unknown: false });
     expect(await codeOf(owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) }))).toBe('PHONE_UNAVAILABLE');
   });
 
@@ -605,6 +605,56 @@ describe('whose proposals', () => {
 });
 
 describe('payment authorization and settlement across asynchronous operations', () => {
+  it('holds password approval if the signing policy could not be loaded', async () => {
+    vi.doMock('@/db/wallet-db', () => ({ getDb: vi.fn().mockRejectedValue(new Error('config unavailable')) }));
+    try {
+      const { loadRemoteSigningSettings } = await import('@/services/crossDevice/crossDeviceSettings');
+      const { readTrustedDeviceRule } = await import('./proposalWiring');
+      // What the worker holds after a load that failed: the defaults, which require nothing.
+      const held = await loadRemoteSigningSettings(WALLET.id);
+      // The worker's own reader (background.ts), over the same unreadable database.
+      const t = await setup({ phone: { rule: walletId => readTrustedDeviceRule(walletId, held) } });
+      const id = await t.proposed();
+      const result = await codeOf(approve(t, id));
+      expect.soft(result).toBe('POLICY_UNKNOWN');
+      expect.soft(t.sign).not.toHaveBeenCalled();
+      expect(t.submit).not.toHaveBeenCalled();
+      // The page is told that the password is not offered, and why.
+      expect((await t.list()).phone).toMatchObject({ required: true, unknown: true });
+      // The request stays open: the owner can approve once the settings can be read.
+      expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+    } finally {
+      vi.doUnmock('@/db/wallet-db');
+    }
+  });
+
+  it('uses no password approval when the signing policy stops being readable while it is signed', async () => {
+    let rule: 'not_required' | 'unknown' = 'not_required';
+    let fails = false;
+    const t = await setup({ phone: { rule: async () => {
+      if (fails) throw new Error('reader failed');
+      return rule;
+    } } });
+    const id = await t.proposed();
+    t.sign.mockImplementationOnce(async (bytes) => {
+      rule = 'unknown';
+      return t.witness(bytes);
+    });
+    expect(await codeOf(approve(t, id))).toBe('POLICY_UNKNOWN');
+    expect(t.submit).not.toHaveBeenCalled();
+    // A reader that throws has not found out either.
+    rule = 'not_required';
+    fails = true;
+    expect(await codeOf(approve(t, id))).toBe('POLICY_UNKNOWN');
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    // The phone's approval does not depend on the rule: it is the stricter way.
+    fails = false;
+    rule = 'unknown';
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
   const approve = async (t: Awaited<ReturnType<typeof setup>>, id: string) =>
     owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' });
   const capAtTwo = (t: Awaited<ReturnType<typeof setup>>) =>
@@ -676,7 +726,7 @@ describe('payment authorization and settlement across asynchronous operations', 
 
   it('uses no password approval once the owner\'s policy leaves only a trusted device', async () => {
     let required = false;
-    const t = await setup({ phone: { required: () => required } });
+    const t = await setup({ phone: { rule: async () => (required ? 'required' : 'not_required') } });
     const id = await t.proposed();
     t.sign.mockImplementationOnce(async (bytes) => {
       required = true;

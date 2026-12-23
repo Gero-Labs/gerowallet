@@ -2,6 +2,7 @@
  * Private records shared by the connector and the database deletion path. A PassKey restore
  * can reuse both the id and the account key, so deletion must also revoke the pairing itself.
  */
+import { historyMarkKey } from '@/services/historyCheckpoint';
 import { getPrivate, getPrivateEntries, removePrivate, withPrivateTransaction } from '@/utils/privateStore';
 import { ASSISTANT_LOCK_KEY } from './assistantLock';
 
@@ -55,5 +56,7 @@ export function removeAgentWalletRecords(walletId: number): Promise<void> {
     if (lock?.walletId === walletId) await removePrivate(ASSISTANT_LOCK_KEY);
     await removeCheckoutRecords(walletId);
     await removeProposalRecords(walletId);
+    // What is known of the deleted wallet's history is nothing about the next one with its id.
+    await removePrivate(historyMarkKey(walletId));
   });
 }

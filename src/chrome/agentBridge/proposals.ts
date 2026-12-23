@@ -59,6 +59,12 @@ export type ProposalState =
   | 'failed' // its validity ended without it being seen
   | 'uncertain'; // submitted, answer lost: the chain decides
 
+/**
+ * Whether the owner's policy leaves only a trusted device to approve a payment. `unknown`: it
+ * could not be read, which is no leave to sign on this computer.
+ */
+export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
+
 /** How a request to the phone went, for the page. */
 export type PhoneNote = 'waiting' | 'no_answer' | 'cannot_show';
 
@@ -161,8 +167,12 @@ export interface ProposalDeps {
   phone: {
     /** Remote signing is on for the wallet and a signing device is paired. */
     available: () => boolean;
-    /** The owner's policy leaves only a trusted device to approve. */
-    required: () => boolean;
+    /**
+     * The open wallet's rule, read reliably now. Only `not_required` lets the spending password
+     * approve. It may read the wallet's own database, so it is never awaited inside this
+     * module's store step.
+     */
+    rule: (walletId: number) => Promise<TrustedDeviceRule>;
     request: (unsignedCbor: string) => Promise<PhoneAnswer>;
   };
 }
@@ -350,6 +360,14 @@ export function createProposals(deps: ProposalDeps) {
     return day + lovelace > BigInt(limits.perDay);
   }
 
+  /** The trusted-device rule now. A reader that fails has not found out: `unknown`. */
+  const ruleOf = (walletId: number): Promise<TrustedDeviceRule> => deps.phone.rule(walletId).then(
+    rule => (rule === 'required' || rule === 'not_required' ? rule : 'unknown'),
+    () => 'unknown',
+  );
+  /** Why the spending password may not approve under a rule that is not `not_required`. */
+  const policyStop = (rule: TrustedDeviceRule): string => (rule === 'required' ? 'PHONE_REQUIRED' : 'POLICY_UNKNOWN');
+
   /** Ends a request found in the step that reads it: what it was allowed by is gone. */
   function over(record: ProposalRecord): void {
     record.state = 'rejected';
@@ -372,8 +390,9 @@ export function createProposals(deps: ProposalDeps) {
     // `submitting` with its submission under way, and does not call it uncertain.
     hold(record.id);
     try {
-      // Asked outside the store step (see `pairingNow`), immediately before it.
+      // Asked outside the store step (see `pairingNow`, `phone.rule`), immediately before it.
       const pairing = await deps.pairingNow(record.pairingId);
+      const rule = by === 'password' ? await ruleOf(wallet.id) : 'not_required';
       let signed = '';
       const stop = await update(wallet, async (records) => {
         const found = records.find(r => r.id === record.id);
@@ -382,7 +401,7 @@ export function createProposals(deps: ProposalDeps) {
         if (!open) return 'WRONG_WALLET';
         if (!(await deps.flagOn())) return 'NOT_AVAILABLE';
         if (!open.supported) return 'WALLET_NOT_SUPPORTED';
-        if (by === 'password' && deps.phone.required()) return 'PHONE_REQUIRED';
+        if (rule !== 'not_required') return policyStop(rule);
         // A pairing that may no longer propose, or limits that now refuse this payment (or cannot
         // be read): the request is over, and the approval is not used.
         let refused = !pairing;
@@ -629,7 +648,11 @@ export function createProposals(deps: ProposalDeps) {
     if (!wallet || data['walletId'] !== wallet.id) throw new AgentSettingsError('WRONG_WALLET');
     const flag = await deps.flagOn();
     const action = data['action'];
-    const phone = () => ({ available: deps.phone.available(), required: deps.phone.required() });
+    // `required`: the password is not offered. `unknown`: because the rule could not be read.
+    const phone = async () => {
+      const rule = await ruleOf(wallet.id);
+      return { available: deps.phone.available(), required: rule !== 'not_required', unknown: rule === 'unknown' };
+    };
 
     async function listed() {
       let limits: ProposalLimits | null = null;
@@ -639,7 +662,7 @@ export function createProposals(deps: ProposalDeps) {
       } catch {
         limitsUnreadable = true;
       }
-      return { flag, supported: wallet!.supported, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable, phone: phone() };
+      return { flag, supported: wallet!.supported, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable, phone: await phone() };
     }
     if (action === 'list') return listed();
 
@@ -696,7 +719,10 @@ export function createProposals(deps: ProposalDeps) {
       return listed();
     }
 
-    if (deps.phone.required()) throw new AgentSettingsError('PHONE_REQUIRED');
+    // Before the password is even asked of the signer: a rule that cannot be read holds it back
+    // like one that requires a trusted device.
+    const rule = await ruleOf(wallet.id);
+    if (rule !== 'not_required') throw new AgentSettingsError(policyStop(rule));
     const password = data['password'];
     if (typeof password !== 'string' || password.length === 0) throw new AgentSettingsError('BAD_REQUEST');
     if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');

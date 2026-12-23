@@ -24,6 +24,7 @@ import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PR
 import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 import { createProposals, type ProposalDeps } from './proposals';
 import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
 import { AgentSettingsError, createAgentSettings } from './settings';
@@ -266,7 +267,8 @@ const proposals = createProposals({
   submit: signed => proposalExternals ? proposalExternals.submit(signed) : notStarted(),
   phone: {
     available: () => proposalExternals?.phone.available() === true,
-    required: () => proposalExternals?.phone.required() === true,
+    // No reader (the bridge has not been started) is no leave to sign here.
+    rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
     request: unsignedCbor => proposalExternals ? proposalExternals.phone.request(unsignedCbor) : notStarted(),
   },
   notify: openProposal,
@@ -350,6 +352,8 @@ const settings = createAgentSettings({
   forgetWallet: async (walletId) => {
     await research.forget(walletId);
     await proposals.forgetWallet(walletId);
+    // A hole in the deleted wallet's history is none in the next wallet with its id.
+    await historyCheckpoint.forget(walletId).catch(() => undefined);
     // A lock an assistant asked for on this wallet is no lock on the one that takes its id.
     if (await assistantLock.holds(walletId)) await assistantLock.forget();
   },
