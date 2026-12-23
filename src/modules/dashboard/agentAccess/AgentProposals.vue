@@ -10,6 +10,8 @@
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
       <GNote v-if="!state.supported" tone="info">{{ t('agentWallet.proposals.unsupported') }}</GNote>
+      <!-- A PassKey wallet approves on the phone only: with none paired, say how to get there. -->
+      <GNote v-else-if="!state.password && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
       <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
@@ -46,7 +48,7 @@
           >
             <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t('agentWallet.proposals.approvePhone') }}
           </GButton>
-          <GButton v-if="state.supported && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
+          <GButton v-if="state.supported && state.password && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
             {{ t('miniGero.approve') }}
           </GButton>
         </div>

@@ -114,8 +114,13 @@ const NO_LIMITS: ProposalLimits = Object.freeze({ perPayment: null, perDay: null
 export interface ProposalWallet extends WalletRef {
   /** The network id of its network, from the wallet's network registry. */
   networkId: number;
-  /** A wallet this version can approve for: its key is opened with the spending password. */
+  /** A wallet a request can be approved for at all: a software wallet, which the owner's phone can hold too. */
   supported: boolean;
+  /**
+   * Whether the spending password opens its key, so this computer can approve. False for a
+   * PassKey wallet, which has none: only the owner's phone approves, and it signs with its own copy.
+   */
+  password: boolean;
   syncing: boolean;
 }
 
@@ -531,7 +536,9 @@ export function createProposals(deps: ProposalDeps) {
     if (lovelace === null || typeof args['to'] !== 'string') return fail('BAD_REQUEST');
     const wallet = openWallet(ref);
     if (!wallet) return fail('WALLET_NOT_ALLOWED');
-    if (!wallet.supported) return fail('WALLET_NOT_SUPPORTED');
+    // A wallet no spending password opens is approved for on the phone only: with no phone to
+    // ask, nothing could approve the request, so none is taken.
+    if (!wallet.supported || (!wallet.password && !deps.phone.available())) return fail('WALLET_NOT_SUPPORTED');
     const to = payableAddress(args['to'], wallet.networkId);
     if (!to) return fail('BAD_RECIPIENT');
 
@@ -662,7 +669,7 @@ export function createProposals(deps: ProposalDeps) {
       } catch {
         limitsUnreadable = true;
       }
-      return { flag, supported: wallet!.supported, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable, phone: await phone() };
+      return { flag, supported: wallet!.supported, password: wallet!.password, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable, phone: await phone() };
     }
     if (action === 'list') return listed();
 
@@ -719,6 +726,9 @@ export function createProposals(deps: ProposalDeps) {
       return listed();
     }
 
+    // No spending password opens this wallet's key (a PassKey wallet): whatever a page sends as
+    // one, the signer is not asked. Its requests are approved on the phone.
+    if (!wallet.password) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     // Before the password is even asked of the signer: a rule that cannot be read holds it back
     // like one that requires a trusted device.
     const rule = await ruleOf(wallet.id);
