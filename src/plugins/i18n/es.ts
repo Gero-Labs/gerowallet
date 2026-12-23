@@ -6134,7 +6134,7 @@ export default {
   'agentWallet.proposals.state.failed': 'No enviado',
   'agentWallet.proposals.state.uncertain': 'Revisa este pago',
   'agentWallet.proposals.uncertainHelp': 'Gero envió este pago pero no recibió una respuesta clara. No se envía de nuevo. Aparecerá como confirmado o no enviado cuando la red lo decida.',
-  'agentWallet.proposals.phoneScopeHelp': 'El envío directo al teléfono necesita la firma remota con un teléfono vinculado. Tu teléfono muestra la solicitud como si viniera de esta computadora: no dice que la pidió una app de IA y acorta la dirección. Sigues aprobando cada solicitud.',
+  'agentWallet.proposals.phoneScopeHelp': 'Solo una solicitud para una dirección de tu lista de destinatarios permitidos (pestaña Pagos) va directo a tu teléfono; cualquier otra se abre primero en Gero. Tu teléfono muestra la solicitud como si viniera de esta computadora: no dice que la pidió una app de IA y acorta la dirección. Sigues aprobando cada solicitud.',
   'agentWallet.services': 'Servicios x402',
   'agentWallet.compare': 'Comparar cotizaciones',
   'agentWallet.indicative': 'Precios públicos de la red principal de Cardano en Nexus. Las cotizaciones son solo para comparar y excluyen descuentos de la billetera.',

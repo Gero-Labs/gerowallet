@@ -68,6 +68,8 @@ describe('what proposals read from the wallet', () => {
     const funds = proposalStoreDeps().funds();
     expect([...funds!.ownAddresses].sort()).toEqual([OWN, CHANGE].sort());
     expect([...funds!.ownInputs.keys()].sort()).toEqual([`${'ab'.repeat(32)}#0`, `${'cd'.repeat(32)}#1`]);
+    // Each with where it sits and what it holds: the built transaction is balanced against these.
+    expect(funds!.ownInputs.get(`${'ab'.repeat(32)}#0`)).toMatchObject({ address: OWN, coins: 6_000_000n });
     expect(funds!.lovelace).toBe(10_000_000n);
     stores.wallet['keys'] = null;
     expect(proposalStoreDeps().funds()).toBeNull();

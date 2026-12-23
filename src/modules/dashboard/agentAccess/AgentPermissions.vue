@@ -30,6 +30,8 @@ const props = defineProps<{
   payments?: boolean;
   /** Proposals are on (their flag) for the open wallet: the two permissions may be offered. */
   proposals?: boolean;
+  /** A phone can be asked to approve for the open wallet (the worker checks again when it is given). */
+  phone?: boolean;
 }>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
@@ -37,11 +39,11 @@ const originalScopes = AGENT_SCOPE_KEYS.filter(key => !['trading', 'x402', 'prop
 // Off the checkout's network the x402 permission would read nothing, so it is not offered there.
 // One that is already on stays listed: it can always be taken away.
 // The same for proposals while their flag is off, and for the phone request, which does nothing
-// without the permission to propose: offered only beside it.
+// without the permission to propose and needs a phone to ask: offered only beside it, with one.
 const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScopes)
   .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402)
   .filter(scope => scope !== 'propose' || props.proposals || props.pairing.scopes.propose)
-  .filter(scope => scope !== 'phone' || (props.proposals && props.pairing.scopes.propose) || props.pairing.scopes.phone));
+  .filter(scope => scope !== 'phone' || (props.proposals && props.phone && props.pairing.scopes.propose) || props.pairing.scopes.phone));
 </script>
 
 <style scoped>

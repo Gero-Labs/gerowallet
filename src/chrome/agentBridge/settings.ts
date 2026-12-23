@@ -32,8 +32,14 @@ export interface AgentSettingsDeps {
   research?: (data: Record<string, unknown>) => Promise<unknown>;
   /** The owner's actions on proposals (`proposals.ts` `owner`). */
   proposals?: (data: Record<string, unknown>) => Promise<unknown>;
-  /** Ends what a removed pairing asked for and nobody answered yet. */
+  /** Ends what a pairing asked for and nobody answered yet: it was removed, or lost a payment permission. */
   cancelProposals?: (pairingId: string) => Promise<void>;
+  /** Ends every request still waiting: the connector was switched off. */
+  cancelAllProposals?: () => Promise<void>;
+  /** The proposals flag. The payment permissions are given only while it is on. */
+  proposalsFlagOn?: () => Promise<boolean>;
+  /** Whether a phone can be asked for the open wallet: remote signing on and a signing device paired. */
+  phoneAvailable?: () => boolean;
   /** Drops what else the connector keeps under a wallet id (payment records, the lock note). */
   forgetWallet?: (walletId: number) => Promise<void>;
 }
@@ -82,6 +88,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
         networks: [...AGENT_BRIDGE_NETWORKS],
         bridge: { min: MIN_BRIDGE_VERSION, recommended: RECOMMENDED_BRIDGE_VERSION },
+        // Whether the phone request can be offered for the open wallet (the worker checks again).
+        phoneApproval: !!wallet && deps.phoneAvailable?.() === true,
       };
     },
 
@@ -89,6 +97,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       if (typeof data.enabled !== 'boolean') throw new AgentSettingsError('BAD_REQUEST');
       if (data.enabled && !(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
       await deps.setSwitch(data.enabled);
+      // Switched off: what was waiting for the owner is over, and no later answer is used.
+      if (!data.enabled) await deps.cancelAllProposals?.();
       await deps.refresh();
       return { enabled: data.enabled };
     },
@@ -142,14 +152,29 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
      */
     async AGENT_SET_SCOPES(data) {
       const id = pairingIdOf(data);
+      const asked = (data.scopes && typeof data.scopes === 'object' ? data.scopes : {}) as Record<string, unknown>;
       const view = await deps.pairings.setScopes(id, data.scopes, async (pairing) => {
         if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
         if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
+        // The payment permissions have rules of their own, and the page hiding a tick is not one
+        // of them: given only while proposals are on, and the phone request only beside the
+        // permission to propose and where a phone can be asked. Only the private store is
+        // awaited here (the flag mirror is in it).
+        const gives = (scope: 'propose' | 'phone') => asked[scope] === true && !pairing.scopes[scope];
+        if ((gives('propose') || gives('phone')) && !(await deps.proposalsFlagOn?.())) throw new AgentSettingsError('NOT_AVAILABLE');
+        if (gives('phone')) {
+          const mayPropose = asked['propose'] === undefined ? pairing.scopes.propose : asked['propose'] === true;
+          if (!mayPropose) throw new AgentSettingsError('BAD_REQUEST');
+          if (deps.phoneAvailable?.() !== true) throw new AgentSettingsError('PHONE_UNAVAILABLE');
+        }
         // Read last, with nothing awaited between it and the write.
         const wallet = deps.unlockedWallet();
         if (!wallet || !namesWallet(pairing, wallet)) throw new AgentSettingsError('WRONG_WALLET');
       });
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
+      // A payment permission taken away ends what the pairing asked under it: a request already
+      // on the phone is not approved after the owner said the pairing may no longer ask.
+      if (asked['propose'] === false || asked['phone'] === false) await deps.cancelProposals?.(id);
       return { pairing: view };
     },
 

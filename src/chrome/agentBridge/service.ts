@@ -254,6 +254,8 @@ const proposals = createProposals({
     if (!wallet || wallet.isLocked || unservedReason(wallet) || !facts) return null;
     return { id: wallet.id, key: wallet.key, ...facts };
   },
+  // Asked again when an answer comes back: the connector on, the pairing still there and allowed.
+  pairingAllowed: async id => (await enabled()) && (await pairings.get(id))?.scopes.propose === true,
   ...proposalStoreDeps(),
   sign: (txCbor, password) => proposalExternals ? proposalExternals.sign(txCbor, password) : notStarted(),
   submit: signed => proposalExternals ? proposalExternals.submit(signed) : notStarted(),
@@ -264,6 +266,18 @@ const proposals = createProposals({
   },
   notify: openProposal,
 });
+
+// The wallet was locked, logged out or switched: every request still waiting for the owner is
+// over, and an approval that comes back for one (the phone's) is not used. An assistant can lock
+// the wallet itself, so a lock must not leave a request alive behind it. The worker's own start,
+// which fills the store from nothing, is not such a change.
+watch([
+  () => walletStore.loggedWallet?.id, () => walletStore.loggedWallet?.accountIndex,
+  () => walletStore.loggedWallet?.network, () => walletStore.isLocked,
+], ([id, account, network, locked], [oldId, oldAccount, oldNetwork]) => {
+  if (oldId === undefined) return;
+  if (locked === true || id !== oldId || account !== oldAccount || network !== oldNetwork) void proposals.cancelAll().catch(() => undefined);
+}, { flush: 'sync' });
 
 const bridge = createAgentBridge({
   research: research.read,
@@ -317,6 +331,9 @@ const settings = createAgentSettings({
   research: research.owner,
   proposals: proposals.owner,
   cancelProposals: proposals.cancelPairing,
+  cancelAllProposals: proposals.cancelAll,
+  proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
+  phoneAvailable: () => proposalExternals?.phone.available() === true,
   setSwitch: (on) => {
     if (!on) research.clear();
     return setPrivate(SWITCH_KEY, on);
@@ -333,7 +350,11 @@ const settings = createAgentSettings({
   },
   linkStates: links.states,
   refresh: async () => {
-    if (!(await enabled())) research.clear();
+    if (!(await enabled())) {
+      research.clear();
+      // The connector went off (its flag, or the switch): nothing waits for the owner any more.
+      await proposals.cancelAll();
+    }
     await links.refresh();
   },
   restart: links.restart,

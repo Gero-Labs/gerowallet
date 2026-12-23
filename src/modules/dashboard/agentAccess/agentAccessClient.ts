@@ -36,6 +36,8 @@ export interface AgentAccessStatus {
   networks: string[];
   /** The bridge versions the worker accepts (`min`) and asks people to install (`recommended`). */
   bridge: { min: string; recommended: string };
+  /** A phone can be asked to approve for the open wallet: remote signing is on and a signing device is paired. */
+  phoneApproval?: boolean;
 }
 
 export class AgentAccessError extends Error {

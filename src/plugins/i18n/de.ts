@@ -6701,7 +6701,7 @@ export default {
   'agentWallet.proposals.state.failed': 'Nicht gesendet',
   'agentWallet.proposals.state.uncertain': 'Diese Zahlung prüfen',
   'agentWallet.proposals.uncertainHelp': 'Gero hat diese Zahlung gesendet, aber keine eindeutige Antwort erhalten. Sie wird nicht erneut gesendet. Sobald das Netzwerk entschieden hat, steht hier bestätigt oder nicht gesendet.',
-  'agentWallet.proposals.phoneScopeHelp': 'Direkt ans Handy braucht Remote-Signierung mit einem gekoppelten Handy. Dein Handy zeigt die Anfrage so, als käme sie von diesem Computer: Es sagt nicht, dass eine KI-App angefragt hat, und es kürzt die Adresse. Du gibst weiterhin jede Anfrage einzeln frei.',
+  'agentWallet.proposals.phoneScopeHelp': 'Nur eine Anfrage für eine Adresse auf deiner Liste der erlaubten Empfänger (Tab Zahlungen) geht direkt ans Handy; jede andere öffnet sich zuerst in Gero. Dein Handy zeigt die Anfrage so, als käme sie von diesem Computer: Es sagt nicht, dass eine KI-App angefragt hat, und es kürzt die Adresse. Du gibst weiterhin jede Anfrage einzeln frei.',
   'agentWallet.services': 'x402-Dienste',
   'agentWallet.compare': 'Kurse vergleichen',
   'agentWallet.indicative': 'Öffentliche Cardano-Mainnet-Kurse von Nexus ohne Wallet-Rabatte. Die Kurse dienen nur dem Vergleich.',

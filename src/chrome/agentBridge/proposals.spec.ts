@@ -3,7 +3,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
-import { AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS } from './config';
+import { AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS } from './config';
 import { createProposals, type PhoneAnswer, type ProposalDeps } from './proposals';
 import { AgentSettingsError } from './settings';
 import { memoryKv, WALLET } from './testKit';
@@ -13,7 +13,9 @@ const unhex = (text: string) => Uint8Array.from(Buffer.from(text, 'hex'));
 const enterprise = (hash: string, header = '60') => Cardano.Address.fromBytes(HexBlob(header + hash)).toBech32();
 const RECIPIENT = enterprise('01'.repeat(28));
 const OTHER = enterprise('09'.repeat(28));
-const PAIRING = { id: '0a0b0c0d', phone: false };
+const PAIRING = { id: '0a0b0c0d', phone: false, balance: true };
+/** Another pairing of the same wallet, for a request that must not meet the first one's wait. */
+const other = (n: number, changes: Partial<typeof PAIRING> = {}) => ({ ...PAIRING, id: `0e0e0e${String(n).padStart(2, '0')}`, ...changes });
 const SLOT = 5000;
 const T0 = 1_800_000_000_000;
 
@@ -26,7 +28,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const funds = options.funds ?? 10_000_000n;
   const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0 };
   const kv = memoryKv();
-  const state = { now: T0, flag: true, wallet: { ...WALLET, networkId: 0, supported: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  const state = { now: T0, flag: true, allowed: true, wallet: { ...WALLET, networkId: 0, supported: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -62,7 +64,8 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     newId: () => `id-${++state.ids}`,
     flagOn: async () => state.flag,
     wallet: () => state.wallet,
-    funds: () => ({ ownAddresses: new Set([own]), ownInputs: new Map([[`${'ab'.repeat(32)}#0`, own]]), lovelace: funds }),
+    pairingAllowed: async () => state.allowed,
+    funds: () => ({ ownAddresses: new Set([own]), ownInputs: new Map([[`${'ab'.repeat(32)}#0`, { address: own, coins: funds }]]), lovelace: funds }),
     minLovelace: () => 1_000_000n,
     validUntil: () => SLOT,
     build,
@@ -156,7 +159,7 @@ describe('an assistant proposes a payment', () => {
     const first = await t.proposed();
     expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_PENDING' });
     // Another pairing of the same wallet is not held by it.
-    expect((await t.propose(undefined, { id: '0e0e0e0e', phone: false })).ok).toBe(true);
+    expect((await t.propose(undefined, other(1))).ok).toBe(true);
 
     await owner(t, { action: 'reject', proposalId: first });
     expect(await t.status(first)).toMatchObject({ status: 'rejected' });
@@ -175,7 +178,7 @@ describe('an assistant proposes a payment', () => {
   it('tells a pairing nothing about another pairing\'s proposal', async () => {
     const t = await setup();
     const id = await t.proposed();
-    expect(await t.status(id, { id: '0e0e0e0e', phone: false })).toBe('NO_PROPOSAL');
+    expect(await t.status(id, other(1))).toBe('NO_PROPOSAL');
     expect(await t.status('nope')).toBe('NO_PROPOSAL');
   });
 });
@@ -187,13 +190,14 @@ describe('the owner\'s limits', () => {
     await owner(t, { action: 'limits', limits: { perPayment: '3000000', perDay: '5000000', recipients: [RECIPIENT] } });
     expect((await t.list()).limits).toEqual({ perPayment: '3000000', perDay: '5000000', recipients: [RECIPIENT] });
 
-    expect(await t.propose({ to: RECIPIENT, amount: '3000001' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
-    expect(await t.propose({ to: OTHER, amount: '2000000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
-    const first = await t.proposed({ to: RECIPIENT, amount: '3000000' });
+    // Each from its own pairing: a refusal by the limits makes that pairing wait (below).
+    expect(await t.propose({ to: RECIPIENT, amount: '3000001' }, other(1))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect(await t.propose({ to: OTHER, amount: '2000000' }, other(2))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    const first = await t.proposed({ to: RECIPIENT, amount: '3000000' }, other(3));
     await owner(t, { action: 'approve', proposalId: first, reviewId: await t.reviewOf(first), password: 'correct' });
     // 3 + 2.5 is above the 5 a day.
-    expect(await t.propose({ to: RECIPIENT, amount: '2500000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
-    expect((await t.propose({ to: RECIPIENT, amount: '2000000' })).ok).toBe(true);
+    expect(await t.propose({ to: RECIPIENT, amount: '2500000' }, other(4))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect((await t.propose({ to: RECIPIENT, amount: '2000000' }, other(5))).ok).toBe(true);
     expect(t.build).toHaveBeenCalledTimes(2);
   });
 
@@ -215,10 +219,42 @@ describe('the owner\'s limits', () => {
     const [row] = t.kv.data.get(key) as Array<Record<string, unknown>>;
     t.kv.data.set(key, Array.from({ length: 35 }, (_, i) => ({ ...row, id: `old-${i}`, state: 'confirmed', createdAt: T0 - i * 60_000 })));
     await owner(t, { action: 'limits', limits: { perPayment: null, perDay: '36000000', recipients: [] } });
-    expect(await t.propose({ to: RECIPIENT, amount: '2000000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
-    expect((await t.propose({ to: RECIPIENT, amount: '1000000' })).ok).toBe(true);
+    expect(await t.propose({ to: RECIPIENT, amount: '2000000' }, other(1))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect((await t.propose({ to: RECIPIENT, amount: '1000000' }, other(2))).ok).toBe(true);
     // The day is full now, and stays full after the list was written again.
-    expect(await t.propose({ to: RECIPIENT, amount: '1000000' }, { id: '0e0e0e0e', phone: false })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect(await t.propose({ to: RECIPIENT, amount: '1000000' }, other(3))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+  });
+
+  it('makes a pairing wait after its limits refused it, so they cannot be searched for', async () => {
+    const t = await setup({ funds: 100_000_000n });
+    await owner(t, { action: 'limits', limits: { perPayment: '3000000', perDay: null, recipients: [] } });
+    expect(await t.propose({ to: RECIPIENT, amount: '9000000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    // A second guess, even one inside the limit, is not judged at all.
+    expect(await t.propose({ to: RECIPIENT, amount: '2000000' })).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    expect(t.build).not.toHaveBeenCalled();
+    t.state.now += AGENT_PROPOSAL_COOLDOWN_MS;
+    expect((await t.propose({ to: RECIPIENT, amount: '2000000' })).ok).toBe(true);
+
+    // The owner changing the limits ends the wait: that is their answer, not the assistant's guess.
+    const again = await setup({ funds: 100_000_000n });
+    await owner(again, { action: 'limits', limits: { perPayment: '3000000', perDay: null, recipients: [] } });
+    expect(await again.propose({ to: RECIPIENT, amount: '9000000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    await owner(again, { action: 'limits', limits: { perPayment: '10000000', perDay: null, recipients: [] } });
+    expect((await again.propose({ to: RECIPIENT, amount: '9000000' })).ok).toBe(true);
+  });
+
+  it('tells a pairing that may not read the balance nothing that bounds it', async () => {
+    const blind = { ...PAIRING, balance: false };
+    const t = await setup();
+    // More than the wallet holds: no "insufficient funds", and no second guess.
+    expect(await t.propose({ to: RECIPIENT, amount: '10000000' }, blind)).toEqual({ ok: false, code: 'BUILD_FAILED' });
+    expect(await t.propose({ to: RECIPIENT, amount: '2000000' }, blind)).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    expect(t.build).not.toHaveBeenCalled();
+    // The same when it is the builder that finds the funds short.
+    const built = await setup();
+    built.build.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'INSUFFICIENT_FUNDS' }));
+    expect(await built.propose(undefined, blind)).toEqual({ ok: false, code: 'BUILD_FAILED' });
+    expect(await built.propose(undefined, blind)).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
   });
 
   it('refuses a limit that is not one', async () => {
@@ -277,6 +313,28 @@ describe('the owner approves with the spending password', () => {
     expect(t.sign).toHaveBeenCalledTimes(1);
     expect(t.submit).toHaveBeenCalledTimes(1);
     expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('signs nothing for a pairing that lost the permission, and ends its request', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    const reviewId = await t.reviewOf(id);
+    t.state.allowed = false;
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId, password: 'correct' }))).toBe('EXPIRED');
+    expect(await codeOf(owner(t, { action: 'phone', proposalId: id, reviewId }))).toBe('EXPIRED');
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'rejected' });
+  });
+
+  it('makes a pairing wait a little after an approval too', async () => {
+    const t = await setup({ funds: 100_000_000n });
+    const id = await t.proposed();
+    await owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' });
+    // "It asked again" right after a yes is how a second payment slips through.
+    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    t.state.now += AGENT_PROPOSAL_APPROVED_WAIT_MS;
+    expect((await t.propose()).ok).toBe(true);
   });
 
   it('needs the review the owner was shown, a live proposal and the right password', async () => {
@@ -369,6 +427,7 @@ describe('the owner approves on the phone', () => {
 
   it('goes straight to the phone, with no window on the computer, for a pairing the owner allowed', async () => {
     const t = await setup();
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
     const id = await t.proposed(undefined, { ...PAIRING, phone: true });
     await t.flush();
     expect(t.notify).not.toHaveBeenCalled();
@@ -379,6 +438,7 @@ describe('the owner approves on the phone', () => {
   it('opens Gero\'s window after all when a request sent straight to the phone brought no usable answer', async () => {
     for (const reason of ['expired', 'unsupported_tx']) {
       const t = await setup();
+      await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
       t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason });
       const id = await t.proposed(undefined, { ...PAIRING, phone: true });
       await t.flush();
@@ -390,6 +450,7 @@ describe('the owner approves on the phone', () => {
 
   it('opens no window for a plain no from the phone, nor for a request the owner started in Gero', async () => {
     const t = await setup();
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
     t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected' });
     await t.proposed(undefined, { ...PAIRING, phone: true });
     await t.flush();
@@ -432,6 +493,63 @@ describe('the owner approves on the phone', () => {
     await t.flush();
     expect(await t.status(id)).toMatchObject({ status: 'submitted' });
     expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends straight to the phone only to an address the owner listed, and opens Gero for any other', async () => {
+    // No list: the assistant chose the address, and the phone shows it shortened, so Gero shows it first.
+    const none = await setup();
+    await none.proposed(undefined, { ...PAIRING, phone: true });
+    await none.flush();
+    expect(none.phoneRequest).not.toHaveBeenCalled();
+    expect(none.notify).toHaveBeenCalledTimes(1);
+    // A list without this address refuses the request altogether, as for any pairing.
+    const listed = await setup();
+    await owner(listed, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [OTHER] } });
+    expect(await listed.propose(undefined, { ...PAIRING, phone: true })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect(listed.phoneRequest).not.toHaveBeenCalled();
+  });
+
+  it('uses no approval that arrives after the wallet was locked, the connector switched off or the permission taken away', async () => {
+    const gone: Array<(t: Awaited<ReturnType<typeof setup>>) => void> = [
+      (t) => { t.state.wallet = null; },
+      (t) => { t.state.flag = false; },
+      (t) => { t.state.allowed = false; },
+    ];
+    for (const lose of gone) {
+      const t = await setup();
+      const id = await t.proposed();
+      let answerPhone!: () => void;
+      t.phoneRequest.mockImplementationOnce(async (txCbor: string) => {
+        await new Promise<void>((resolve) => { answerPhone = resolve; });
+        return { decision: 'approved', witnessSetCbor: await t.witness(txCbor) };
+      });
+      await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+      await t.flush();
+      lose(t);
+      answerPhone();
+      await t.flush();
+      expect(t.submit).not.toHaveBeenCalled();
+      // The request is over, not left open for a later answer.
+      const [row] = t.kv.data.get(`agentAccess:proposals:${WALLET.id}`) as Array<{ state: string }>;
+      expect(row.state).toBe('rejected');
+    }
+  });
+
+  it('ends every open request at once, so a phone answer that follows is not used', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    let answerPhone!: () => void;
+    t.phoneRequest.mockImplementationOnce(async (txCbor: string) => {
+      await new Promise<void>((resolve) => { answerPhone = resolve; });
+      return { decision: 'approved', witnessSetCbor: await t.witness(txCbor) };
+    });
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    await t.proposals.cancelAll();
+    expect((await t.list()).proposals[0]).toMatchObject({ id, state: 'rejected' });
+    answerPhone();
+    await t.flush();
+    expect(t.submit).not.toHaveBeenCalled();
   });
 
   it('falls back to Gero\'s window when the phone cannot be asked', async () => {

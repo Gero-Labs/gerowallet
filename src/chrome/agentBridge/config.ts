@@ -46,6 +46,11 @@ export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
  */
 export const AGENT_PROPOSAL_COOLDOWN_MS = 10 * 60_000;
 /**
+ * After the owner approved a pairing's proposal, that pairing may not propose again for this
+ * long: a second request right behind a yes ("it asked again") is how a payment gets approved twice.
+ */
+export const AGENT_PROPOSAL_APPROVED_WAIT_MS = 60_000;
+/**
  * How long after its building a proposed transaction stays valid on chain. Longer than the
  * proposal's own life, so an approval at the last moment can still be included, and short enough
  * that a transaction nobody approved, or whose submission was lost, ends by itself.

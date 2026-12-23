@@ -35,8 +35,12 @@ async function fixture() {
     to: recipient,
     lovelace: 2_000_000n,
     ownAddresses: new Set([own1, own2]),
-    ownInputs: new Map([[`${'ab'.repeat(32)}#0`, own1], [`${'cd'.repeat(32)}#1`, own2]]),
+    ownInputs: new Map([
+      [`${'ab'.repeat(32)}#0`, { address: own1, coins: 6_000_000n }],
+      [`${'cd'.repeat(32)}#1`, { address: own2, coins: 4_000_000n }],
+    ]),
     validUntilSlot: SLOT,
+    networkId: 0,
   };
   const body = (changes: Partial<Cardano.TxBody> = {}): Cardano.TxBody => ({
     inputs,
@@ -102,7 +106,7 @@ describe('a built payment is checked against what was asked', () => {
 
   it('refuses an input that is not one of the wallet\'s own', async () => {
     const { expectation, cbor } = await fixture();
-    expect(() => verifyProposedPayment(cbor(), { ...expectation, ownInputs: new Map([[`${'ab'.repeat(32)}#0`, [...expectation.ownAddresses][0]]]) })).toThrow();
+    expect(() => verifyProposedPayment(cbor(), { ...expectation, ownInputs: new Map([[`${'ab'.repeat(32)}#0`, { address: [...expectation.ownAddresses][0], coins: 10_000_000n }]]) })).toThrow();
   });
 
   it('refuses a validity end other than the one asked for, or none', async () => {
@@ -134,6 +138,53 @@ describe('a built payment is checked against what was asked', () => {
     ];
     for (const [what, bytes] of refused) expect(() => verifyProposedPayment(bytes, expectation), what).toThrow();
     expect(() => verifyProposedPayment('zz', expectation)).toThrow();
+  });
+
+  it('refuses a transaction whose inputs do not equal its outputs and fee', async () => {
+    const { expectation, cbor, own1 } = await fixture();
+    // One ADA of the wallet's inputs is in no output and not in the fee.
+    const short = cbor({ outputs: [
+      { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+      { address: Cardano.PaymentAddress(own1), value: { coins: 6_800_000n } },
+    ] });
+    expect(() => verifyProposedPayment(short, expectation)).toThrow(/balance/);
+    // The same bytes balance when the wallet's inputs hold one ADA less.
+    const inputs = new Map(expectation.ownInputs);
+    inputs.set(`${'ab'.repeat(32)}#0`, { address: own1, coins: 5_000_000n });
+    expect(verifyProposedPayment(short, { ...expectation, ownInputs: inputs }).fee).toBe(200_000n);
+  });
+
+  it('holds every token of the inputs to come back to the wallet', async () => {
+    const { expectation, cbor, own1 } = await fixture();
+    const token = Cardano.AssetId('bb'.repeat(28) + '01');
+    const inputs = new Map(expectation.ownInputs);
+    inputs.set(`${'ab'.repeat(32)}#0`, { address: own1, coins: 6_000_000n, assets: new Map([[token, 5n]]) });
+    const withTokens = { ...expectation, ownInputs: inputs };
+    // The plain fixture drops the five tokens.
+    expect(() => verifyProposedPayment(cbor(), withTokens)).toThrow(/balance/);
+    const kept = cbor({ outputs: [
+      { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+      { address: Cardano.PaymentAddress(own1), value: { coins: 7_800_000n, assets: new Map([[token, 5n]]) } },
+    ] });
+    expect(verifyProposedPayment(kept, withTokens).fee).toBe(200_000n);
+  });
+
+  it('refuses a body key a payment does not have, read from the bytes themselves', async () => {
+    const { expectation, cbor } = await fixture();
+    const tx = cbor();
+    const body = Serialization.Transaction.fromCbor(HexBlob(tx)).body().toCbor();
+    expect(tx.startsWith('84' + body)).toBe(true);
+    expect(body.startsWith('a4')).toBe(true);
+    // The same body with a fifth entry under key 25, which no era defines.
+    const padded = '84' + 'a5' + body.slice(2) + '181900' + tx.slice(2 + body.length);
+    expect(() => verifyProposedPayment(padded, expectation)).toThrow(/bodyKeys/);
+  });
+
+  it('refuses a transaction marked invalid, and a network id that is not the wallet\'s', async () => {
+    const { expectation, cbor } = await fixture();
+    expect(() => verifyProposedPayment(cbor({}, { isValid: false }), expectation)).toThrow();
+    expect(() => verifyProposedPayment(cbor({ networkId: Cardano.NetworkId.Mainnet }), expectation)).toThrow(/networkId/);
+    expect(verifyProposedPayment(cbor({ networkId: Cardano.NetworkId.Testnet }), expectation).fee).toBe(200_000n);
   });
 
   it('accepts a payment to one of the wallet\'s own addresses', async () => {

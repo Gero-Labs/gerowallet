@@ -20,7 +20,9 @@ import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
 import { AGENT_PROPOSAL_VALIDITY_MS } from './config';
+import { assetMapOf } from '@/shared/utils/txIntentGuard';
 import type { ProposalDeps } from './proposals';
+import type { OwnInput } from './proposalVerify';
 
 type StoreDeps = Pick<ProposalDeps, 'funds' | 'minLovelace' | 'validUntil' | 'build' | 'confirmed'>;
 
@@ -53,13 +55,17 @@ export function proposalStoreDeps(): StoreDeps {
       if (!keys) return null;
       const ownAddresses = new Set<string>([...(keys.payment ?? []), ...(keys.change ?? [])].map(key => String(key.address)));
       if (ownAddresses.size === 0) return null;
-      const ownInputs = new Map<string, string>();
+      const ownInputs = new Map<string, OwnInput>();
       let lovelace = 0n;
       for (const [input, output] of spendable()) {
         const address = String(output.address);
         if (!ownAddresses.has(address)) continue;
-        ownInputs.set(`${String(input.txId).toLowerCase()}#${input.index}`, address);
-        lovelace += BigInt(output.value.coins);
+        const coins = BigInt(output.value.coins);
+        // The value comes from the wallet's own synced set, never from what a builder returned.
+        ownInputs.set(`${String(input.txId).toLowerCase()}#${input.index}`, {
+          address, coins, assets: assetMapOf(output.value),
+        });
+        lovelace += coins;
       }
       return { ownAddresses, ownInputs, lovelace };
     },

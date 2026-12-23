@@ -67,7 +67,7 @@ describe('agent bridge', () => {
   let closeWindow: () => void;
   let openUnlock: Mock<(pairingId: string) => Promise<{ closed: Promise<void> }>>;
   let proposals: {
-    propose: Mock<(pairing: { id: string; phone: boolean }, wallet: { id: number; key: string }, args: unknown) => Promise<{ ok: true; result: unknown } | { ok: false; code: never }>>;
+    propose: Mock<(pairing: { id: string; phone: boolean; balance: boolean }, wallet: { id: number; key: string }, args: unknown) => Promise<{ ok: true; result: unknown } | { ok: false; code: never }>>;
     status: Mock<(pairing: { id: string }, wallet: { id: number; key: string }, args: unknown) => Promise<{ ok: true; result: unknown }>>;
     cancelPairing: Mock<(pairingId: string) => Promise<void>>;
   };
@@ -472,7 +472,11 @@ describe('agent bridge', () => {
     it('hands the request to the proposals with the pairing and the wallet it was checked for', async () => {
       await pairings.setScopes(pairingId, { propose: true }, freely);
       expect(await call('propose_send', ask)).toEqual({ ok: true, result: { proposalId: 'p1', status: 'awaiting_approval' } });
-      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: false }, { id: WALLET.id, key: WALLET.key }, ask);
+      // With whether this pairing may read the balance: one that may not is told nothing that bounds it.
+      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: false, balance: true }, { id: WALLET.id, key: WALLET.key }, ask);
+      await pairings.setScopes(pairingId, { balance: false }, freely);
+      await call('propose_send', ask);
+      expect(proposals.propose).toHaveBeenLastCalledWith({ id: pairingId, phone: false, balance: false }, expect.anything(), ask);
       expect(await call('get_proposal_status', { proposalId: 'p1' })).toMatchObject({ ok: true });
       expect(proposals.status).toHaveBeenCalledWith({ id: pairingId }, { id: WALLET.id, key: WALLET.key }, { proposalId: 'p1' });
     });
@@ -483,7 +487,7 @@ describe('agent bridge', () => {
       expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
       await pairings.setScopes(pairingId, { propose: true }, freely);
       await call('propose_send', ask);
-      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: true }, expect.anything(), ask);
+      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: true, balance: true }, expect.anything(), ask);
     });
 
     it('runs every gate of the connector first', async () => {

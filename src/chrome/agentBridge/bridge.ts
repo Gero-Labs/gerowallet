@@ -67,7 +67,7 @@ export interface AgentBridgeDeps {
    * `cancelPairing` ends what a pairing asked for when it turns out to have lost the right to ask.
    */
   proposals?: {
-    propose: (pairing: { id: string; phone: boolean }, wallet: WalletRef, args: unknown) => Promise<AgentResponseBody>;
+    propose: (pairing: { id: string; phone: boolean; balance: boolean }, wallet: WalletRef, args: unknown) => Promise<AgentResponseBody>;
     status: (pairing: { id: string }, wallet: WalletRef, args: unknown) => Promise<AgentResponseBody>;
     cancelPairing: (pairingId: string) => Promise<void>;
   };
@@ -260,7 +260,10 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (!deps.proposals) return fail('NOT_AVAILABLE');
       const ref = { id: wallet.id, key: wallet.key };
       if (method === 'get_proposal_status') return deps.proposals.status({ id: pairingId }, ref, args);
-      const response = await deps.proposals.propose({ id: pairingId, phone: pairing.scopes.phone === true }, ref, args);
+      // `balance`: a pairing that may not read the balance is told nothing that bounds it.
+      const response = await deps.proposals.propose(
+        { id: pairingId, phone: pairing.scopes.phone === true, balance: pairing.scopes.balance === true }, ref, args,
+      );
       // Building took a moment. A pairing removed, or stripped of the permission, in it has no
       // open request: whatever was stored for it is ended, and it is told why.
       const latest = await deps.pairings.get(pairingId);

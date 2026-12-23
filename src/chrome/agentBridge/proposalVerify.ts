@@ -4,7 +4,11 @@
  * An assistant passes a recipient and an amount. Nexus builds the transaction, as for Send, and
  * nothing it returns is trusted: `verifyProposedPayment` accepts exactly one payment of the coin
  * to that address from the wallet's own inputs, change back to the wallet, the validity end the
- * worker asked for, and nothing else. That is also the only shape both phone apps show for
+ * worker asked for, and nothing else. Three things are checked beyond the decoded fields: the
+ * body's and the witness set's own keys are read from the bytes (a decoder may skip a key it does
+ * not know, and a later era may add one that moves value), the wallet's common refusals apply
+ * (`txVerifyCommon.ts`), and the inputs must equal the outputs and the fee to the lovelace and the
+ * token, so nothing can leave by a way the screen does not show. That is also the only shape both phone apps show for
  * approval (their approver refuses a certificate, a withdrawal, a mint, collateral, a vote, a
  * datum or script on an output, and an input they do not hold).
  *
@@ -17,6 +21,7 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
+import { checkForbiddenFields } from '@/chrome/txVerifyCommon';
 import { MAX_BUILT_TX_FEE_LOVELACE, verifyTxIntent } from '@/shared/utils/txIntentGuard';
 
 /** A coin amount in its smallest unit: whole, above zero, at most 17 digits. */
@@ -59,16 +64,25 @@ function paymentKeyHash(address: string): string | null {
   }
 }
 
+/** One of the wallet's spendable outputs: where it sits and what it holds. */
+export interface OwnInput {
+  address: string;
+  coins: bigint;
+  assets?: ReadonlyMap<string, bigint>;
+}
+
 export interface PaymentExpectation {
   /** The recipient, as `payableAddress` returned it. */
   to: string;
   lovelace: bigint;
   /** The wallet's own key addresses: where change may go. */
   ownAddresses: ReadonlySet<string>;
-  /** The wallet's spendable outputs, `txId#index` to the address that holds each. */
-  ownInputs: ReadonlyMap<string, string>;
+  /** The wallet's spendable outputs by `txId#index`. */
+  ownInputs: ReadonlyMap<string, OwnInput>;
   /** The last slot the transaction may be valid in, as the worker asked. */
   validUntilSlot: number;
+  /** The network id of the wallet's network, from its registry. */
+  networkId: number;
 }
 
 export interface VerifiedPayment {
@@ -84,16 +98,67 @@ export class PaymentMismatchError extends Error {
   }
 }
 
-const refOf = (input: { txId: unknown; index: unknown }) => `${String(input.txId).toLowerCase()}#${Number(input.index)}`;
 const empty = (value: unknown): boolean => value === undefined || value === null
   || (Array.isArray(value) && value.length === 0)
   || (value instanceof Map && value.size === 0) || (value instanceof Set && value.size === 0);
+
+/** Inputs, outputs, fee, validity end, network id: every key a plain payment's body may have. */
+const PAYMENT_BODY_KEYS: ReadonlySet<bigint> = new Set([0n, 1n, 2n, 3n, 15n]);
+/** An unsigned transaction's witness set is empty, or holds an empty list of key signatures. */
+const UNSIGNED_WITNESS_KEYS: ReadonlySet<bigint> = new Set([0n]);
+
+const hexOf = (bytes: Uint8Array): string => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+
+/** The integer keys of a definite-length CBOR map, read from its own bytes; null for anything else. */
+function mapKeys(encoded: Uint8Array): bigint[] | null {
+  try {
+    const reader = new Serialization.CborReader(HexBlob(hexOf(encoded)));
+    const size = reader.readStartMap();
+    if (typeof size !== 'number') return null;
+    const keys: bigint[] = [];
+    for (let i = 0; i < size; i++) {
+      keys.push(BigInt(reader.readInt()));
+      reader.skipValue();
+    }
+    return keys;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The body's and the witness set's keys as the bytes hold them, before any decoder's reading of
+ * them: a transaction is `[body, witness set, valid, auxiliary data]`. Null when it is not that.
+ */
+function rawKeys(txCbor: string): { body: bigint[]; witness: bigint[] } | null {
+  try {
+    const reader = new Serialization.CborReader(HexBlob(txCbor));
+    if (reader.readStartArray() !== 4) return null;
+    const body = mapKeys(reader.readEncodedValue());
+    const witness = mapKeys(reader.readEncodedValue());
+    return body && witness ? { body, witness } : null;
+  } catch {
+    return null;
+  }
+}
+
+const refOf = (input: { txId: unknown; index: unknown }) => `${String(input.txId).toLowerCase()}#${Number(input.index)}`;
+
+/** Adds a value's tokens to a tally, by unit. */
+function tally(into: Map<string, bigint>, assets: ReadonlyMap<unknown, bigint> | undefined): void {
+  for (const [unit, quantity] of assets ?? []) into.set(String(unit), (into.get(String(unit)) ?? 0n) + BigInt(quantity));
+}
 
 /** Throws `PaymentMismatchError` unless the bytes are exactly the asked payment. */
 export function verifyProposedPayment(txCbor: string, expected: PaymentExpectation): VerifiedPayment {
   const fail = (reason: string): never => {
     throw new PaymentMismatchError(reason);
   };
+  // The keys first, from the bytes: whatever a decoder makes of a key it does not know.
+  const keys = rawKeys(txCbor);
+  if (!keys) return fail('unreadable');
+  if (keys.body.some(key => !PAYMENT_BODY_KEYS.has(key)) || new Set(keys.body).size !== keys.body.length) fail('bodyKeys');
+  if (keys.witness.some(key => !UNSIGNED_WITNESS_KEYS.has(key))) fail('witnessKeys');
   let transaction: Serialization.Transaction;
   let tx: Cardano.Tx;
   try {
@@ -103,6 +168,9 @@ export function verifyProposedPayment(txCbor: string, expected: PaymentExpectati
     return fail('unreadable');
   }
   const body = tx.body;
+  // What every wallet-side verifier refuses: an invalid flag, a parameter update, later eras' fields.
+  checkForbiddenFields(tx, (_rule, detail) => fail(detail), 'payment');
+  if (body.networkId !== undefined && Number(body.networkId) !== expected.networkId) fail('networkId');
 
   const violations = verifyTxIntent(tx, {
     outputs: [{ address: expected.to, lovelace: expected.lovelace, assets: new Map() }],
@@ -135,12 +203,31 @@ export function verifyProposedPayment(txCbor: string, expected: PaymentExpectati
   if (!empty(witness?.signatures) || !empty(witness?.scripts) || !empty(witness?.redeemers)
     || !empty(witness?.datums) || !empty(witness?.bootstrap)) fail('witness');
 
+  // What goes in must come out: the wallet's inputs equal the outputs and the fee, lovelace and
+  // tokens alike. Every input's value is the wallet's own knowledge, so nothing is left to trust.
   const signers = new Set<string>();
+  let coinsIn = 0n;
+  const tokensIn = new Map<string, bigint>();
+  const seen = new Set<string>();
   for (const input of body.inputs) {
-    const hash = paymentKeyHash(expected.ownInputs.get(refOf(input)) ?? '');
+    const ref = refOf(input);
+    const own = expected.ownInputs.get(ref);
+    if (!own || seen.has(ref)) return fail('unknownInput');
+    seen.add(ref);
+    const hash = paymentKeyHash(own.address);
     if (!hash) return fail('inputKey');
     signers.add(hash);
+    coinsIn += own.coins;
+    tally(tokensIn, own.assets);
   }
+  let coinsOut = fee;
+  const tokensOut = new Map<string, bigint>();
+  for (const output of body.outputs ?? []) {
+    coinsOut += BigInt(output.value.coins);
+    tally(tokensOut, output.value.assets);
+  }
+  const units = new Set([...tokensIn.keys(), ...tokensOut.keys()]);
+  if (coinsIn !== coinsOut || [...units].some(unit => (tokensIn.get(unit) ?? 0n) !== (tokensOut.get(unit) ?? 0n))) fail('balance');
   return { txId: String(transaction.getId()), fee, signers };
 }
 

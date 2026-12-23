@@ -16,21 +16,29 @@
  *   - No amount is built in. The limits are the owner's own, per wallet; an assistant is told that
  *     they refuse, never what they are. Only an ABSENT entry means no limit: one that cannot be
  *     read refuses everything until the owner saves it again.
- *   - One open proposal per pairing, and a wait after one was refused or left unanswered.
+ *   - One open proposal per pairing, and a wait after one was refused, left unanswered or
+ *     approved, and after the owner's limits refused one: an assistant can neither keep asking
+ *     nor search for a limit, and it learns nothing that bounds a balance it may not read.
+ *   - What was allowed when a request was made is asked again when its answer comes back: an
+ *     approval is used only while the wallet is open, the flags and the switch are on and the
+ *     pairing still may propose. Locking the wallet, switching the connector off or taking the
+ *     permission away ends the open requests.
  *   - A proposal is stored as leaving (`submitting`) before signed bytes go anywhere. A submission
  *     whose answer was lost is `uncertain` and is never sent again: only the chain settles it (seen
  *     in the wallet's history, or its validity over).
- *   - With the `phone` permission the request goes to the owner's paired phone as soon as it is
- *     built. The phone decodes and shows the transaction itself. It cannot say that an assistant
- *     asked: the setting's text tells the owner so.
+ *   - With the `phone` permission a request for an address on the owner's list of allowed
+ *     recipients goes to their paired phone as soon as it is built. The phone decodes and shows
+ *     the transaction itself, but it shortens the address and cannot say that an assistant asked,
+ *     so an address the assistant chose freely is shown in Gero first, in full. The setting's
+ *     text tells the owner so.
  */
 import {
-  AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
+  AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
   AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS,
 } from './config';
 import type { AgentKv, WalletRef } from './pairings';
 import type { AgentErrorCode, AgentResponseBody } from './protocol';
-import { assembleSigned, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
+import { assembleSigned, type OwnInput, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
 import { AgentSettingsError } from './settings';
 import { proposalLimitsKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords } from './walletRecords';
 
@@ -71,6 +79,8 @@ export interface ProposalRecord {
   state: ProposalState;
   phone?: PhoneNote;
   settledAt?: number;
+  /** When the owner approved it (it was stored as leaving). */
+  approvedAt?: number;
 }
 
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
@@ -110,8 +120,13 @@ export interface ProposalDeps {
   flagOn: () => Promise<boolean>;
   /** The logged wallet when it is unlocked and served by the connector, else null. */
   wallet: () => ProposalWallet | null;
-  /** What the wallet can spend now: its own addresses, its spendable outputs, their sum. */
-  funds: () => { ownAddresses: ReadonlySet<string>; ownInputs: ReadonlyMap<string, string>; lovelace: bigint } | null;
+  /**
+   * Whether this pairing may still propose: the connector is on (its flag and the owner's switch),
+   * the pairing exists and holds the permission. Asked again when an answer comes back.
+   */
+  pairingAllowed: (pairingId: string) => Promise<boolean>;
+  /** What the wallet can spend now: its own addresses, its spendable outputs with their values, their sum. */
+  funds: () => { ownAddresses: ReadonlySet<string>; ownInputs: ReadonlyMap<string, OwnInput>; lovelace: bigint } | null;
   /** The least an output to this address must hold, by the network's parameters; null if unknown. */
   minLovelace: (to: string) => bigint | null;
   /** The last slot a transaction built now should be valid in; null when the tip is unknown. */
@@ -208,6 +223,10 @@ export function createProposals(deps: ProposalDeps) {
     else busy.delete(id);
   };
   const onPhone = new Set<string>();
+  // When each pairing was last turned away by the owner's limits, or by funds it may not know of.
+  // In worker memory, like the unlock prompt's: a restart forgets it, which at worst gives one
+  // more guess. Cleared when the owner saves their limits: that is their answer, not a guess.
+  const turnedAway = new Map<string, number>();
 
   /** Moves records on by the clock and the chain. Returns whether any changed. */
   function settle(records: ProposalRecord[]): boolean {
@@ -298,6 +317,7 @@ export function createProposals(deps: ProposalDeps) {
         if (!record || record.state !== 'awaiting' || record.reviewId !== reviewId) return false;
         signed = assembleSigned(record.txCbor, signatures);
         record.state = 'submitting';
+        record.approvedAt = deps.now();
         delete record.phone;
         return true;
       });
@@ -316,6 +336,22 @@ export function createProposals(deps: ProposalDeps) {
     } finally {
       release(proposalId);
     }
+  }
+
+  /** The flag, the open wallet and the pairing's right to propose, as they are now. */
+  async function stillAllowed(wallet: WalletRef, pairingId: string): Promise<boolean> {
+    return (await deps.flagOn()) && !!openWallet(wallet) && (await deps.pairingAllowed(pairingId));
+  }
+
+  /** Ends one open proposal: what it was allowed by is gone. */
+  function end(wallet: WalletRef, proposalId: string): Promise<void> {
+    return update(wallet, (records) => {
+      const found = records.find(r => r.id === proposalId);
+      if (!found || found.state !== 'awaiting') return;
+      found.state = 'rejected';
+      found.settledAt = deps.now();
+      delete found.phone;
+    });
   }
 
   /**
@@ -353,6 +389,11 @@ export function createProposals(deps: ProposalDeps) {
         // No usable answer.
       }
       if (signatures) {
+        // The answer took a while. An approval is used only for what is still allowed now.
+        if (!(await stillAllowed(wallet, record.pairingId))) {
+          await end(wallet, proposalId);
+          return;
+        }
         try {
           await finish(wallet, proposalId, record.reviewId, signatures);
           return;
@@ -382,7 +423,7 @@ export function createProposals(deps: ProposalDeps) {
   const fail = (code: AgentErrorCode): AgentResponseBody => ({ ok: false, code });
 
   /** `propose_send`. The caller (`bridge.ts`) has run every gate of the connector. */
-  async function propose(pairing: { id: string; phone: boolean }, ref: WalletRef, args: unknown): Promise<AgentResponseBody> {
+  async function propose(pairing: { id: string; phone: boolean; balance: boolean }, ref: WalletRef, args: unknown): Promise<AgentResponseBody> {
     if (!(await deps.flagOn())) return fail('NOT_AVAILABLE');
     if (!exactKeys(args, ['to', 'amount'])) return fail('BAD_REQUEST');
     const lovelace = proposalAmount(args['amount']);
@@ -393,25 +434,39 @@ export function createProposals(deps: ProposalDeps) {
     const to = payableAddress(args['to'], wallet.networkId);
     if (!to) return fail('BAD_RECIPIENT');
 
+    // Whether the owner listed this address: only then may the request go straight to the phone.
+    let listed = false;
+    /** Turned away by something the assistant must not be able to search: it waits before the next try. */
+    const turnAway = (code: AgentErrorCode): AgentErrorCode => {
+      turnedAway.set(pairing.id, deps.now());
+      return code;
+    };
     const refusal = async (records: ProposalRecord[]): Promise<AgentErrorCode | null> => {
       const mine = records.filter(r => r.pairingId === pairing.id);
       if (mine.some(r => OPEN.includes(r.state))) return 'PROPOSAL_PENDING';
       const now = deps.now();
       if (mine.some(r => (r.state === 'rejected' || r.state === 'expired') && now - (r.settledAt ?? r.createdAt) < AGENT_PROPOSAL_COOLDOWN_MS)) return 'PROPOSAL_COOLDOWN';
+      if (mine.some(r => r.approvedAt !== undefined && now - r.approvedAt < AGENT_PROPOSAL_APPROVED_WAIT_MS)) return 'PROPOSAL_COOLDOWN';
+      const away = turnedAway.get(pairing.id);
+      if (away !== undefined && now - away < AGENT_PROPOSAL_COOLDOWN_MS) return 'PROPOSAL_COOLDOWN';
       let limits: ProposalLimits;
       try {
         limits = await limitsOf(wallet);
       } catch {
-        return 'OWNER_LIMIT';
+        return turnAway('OWNER_LIMIT');
       }
-      if (limits.perPayment !== null && lovelace > BigInt(limits.perPayment)) return 'OWNER_LIMIT';
-      if (limits.recipients.length > 0 && !limits.recipients.includes(to)) return 'OWNER_LIMIT';
+      if (limits.perPayment !== null && lovelace > BigInt(limits.perPayment)) return turnAway('OWNER_LIMIT');
+      if (limits.recipients.length > 0 && !limits.recipients.includes(to)) return turnAway('OWNER_LIMIT');
       if (limits.perDay !== null) {
         const day = records.filter(r => COUNTED.includes(r.state) && now - r.createdAt < DAY_MS).reduce((sum, r) => sum + BigInt(r.amount), 0n);
-        if (day + lovelace > BigInt(limits.perDay)) return 'OWNER_LIMIT';
+        if (day + lovelace > BigInt(limits.perDay)) return turnAway('OWNER_LIMIT');
       }
+      listed = limits.recipients.includes(to);
       return null;
     };
+    // A pairing that may not read the balance is not told that the funds fall short: it gets the
+    // answer of any failed build, and waits, so a row of amounts tells it nothing.
+    const short = (): AgentResponseBody => fail(pairing.balance ? 'INSUFFICIENT_FUNDS' : turnAway('BUILD_FAILED'));
     const early = await refusal(await load(wallet));
     if (early) return fail(early);
 
@@ -421,7 +476,7 @@ export function createProposals(deps: ProposalDeps) {
     const least = deps.minLovelace(to);
     if (least === null) return fail('BUILD_FAILED');
     if (lovelace < least) return fail('AMOUNT_TOO_SMALL');
-    if (lovelace >= funds.lovelace) return fail('INSUFFICIENT_FUNDS');
+    if (lovelace >= funds.lovelace) return short();
 
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -435,13 +490,15 @@ export function createProposals(deps: ProposalDeps) {
       ]);
     } catch (error) {
       abort.abort();
-      return fail((error as { code?: unknown } | null)?.code === 'INSUFFICIENT_FUNDS' ? 'INSUFFICIENT_FUNDS' : 'BUILD_FAILED');
+      return (error as { code?: unknown } | null)?.code === 'INSUFFICIENT_FUNDS' ? short() : fail('BUILD_FAILED');
     } finally {
       if (timer) clearTimeout(timer);
     }
     let verified: ReturnType<typeof verifyProposedPayment>;
     try {
-      verified = verifyProposedPayment(txCbor, { to, lovelace, ownAddresses: funds.ownAddresses, ownInputs: funds.ownInputs, validUntilSlot });
+      verified = verifyProposedPayment(txCbor, {
+        to, lovelace, ownAddresses: funds.ownAddresses, ownInputs: funds.ownInputs, validUntilSlot, networkId: wallet.networkId,
+      });
     } catch {
       return fail('BUILD_FAILED');
     }
@@ -463,7 +520,9 @@ export function createProposals(deps: ProposalDeps) {
     });
     if (late) return fail(late);
 
-    if (pairing.phone && deps.phone.available()) void askPhone(wallet, record.id, true).catch(() => undefined);
+    // Straight to the phone only for an address the owner listed. The phone shortens the address
+    // and cannot say an assistant asked, so one the assistant chose is shown in Gero first.
+    if (pairing.phone && listed && deps.phone.available()) void askPhone(wallet, record.id, true).catch(() => undefined);
     else deps.notify(record.id);
     return { ok: true, result: { proposalId: record.id, status: STATUS.awaiting, expiresInSeconds: AGENT_PROPOSAL_TTL_MS / 1000 } };
   }
@@ -512,6 +571,7 @@ export function createProposals(deps: ProposalDeps) {
       }
       if (limits.perPayment === null && limits.perDay === null && limits.recipients.length === 0) await deps.kv.remove(proposalLimitsKey(wallet.id));
       else await deps.kv.set(proposalLimitsKey(wallet.id), limits);
+      turnedAway.clear();
       return listed();
     }
 
@@ -535,6 +595,11 @@ export function createProposals(deps: ProposalDeps) {
     if (!wallet.supported) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     const record = (await load(wallet)).find(r => r.id === proposalId);
     if (!record || record.state !== 'awaiting' || record.reviewId !== data['reviewId']) throw new AgentSettingsError('EXPIRED');
+    // A request of a pairing that may no longer propose is over, whoever asks to approve it.
+    if (!(await deps.pairingAllowed(record.pairingId))) {
+      await end(wallet, proposalId);
+      throw new AgentSettingsError('EXPIRED');
+    }
 
     if (action === 'phone') {
       if (!deps.phone.available()) throw new AgentSettingsError('PHONE_UNAVAILABLE');
@@ -571,15 +636,15 @@ export function createProposals(deps: ProposalDeps) {
     await deps.kv.remove(proposalLimitsKey(walletId));
   }
 
-  /** A pairing was removed: what it asked for and nobody answered yet is over. */
-  async function cancelPairing(pairingId: string): Promise<void> {
+  /** Ends every proposal still waiting for the owner that `which` names, in every wallet's list. */
+  async function cancel(which: (record: ProposalRecord) => boolean): Promise<void> {
     await deps.kv.transaction(async () => {
       for (const [key, value] of await deps.kv.entries(PROPOSALS_PREFIX)) {
         if (!Array.isArray(value)) continue;
         const records = value.filter(isRecord);
         let changed = false;
         for (const record of records) {
-          if (record.pairingId !== pairingId || record.state !== 'awaiting') continue;
+          if (record.state !== 'awaiting' || !which(record)) continue;
           record.state = 'rejected';
           record.settledAt = deps.now();
           delete record.phone;
@@ -590,7 +655,16 @@ export function createProposals(deps: ProposalDeps) {
     });
   }
 
-  return { propose, status, owner, forgetWallet, cancelPairing };
+  /** A pairing was removed or lost the permission: what it asked for and nobody answered yet is over. */
+  const cancelPairing = (pairingId: string): Promise<void> => cancel(record => record.pairingId === pairingId);
+
+  /**
+   * The wallet was locked, switched or logged out, or the connector was switched off: every
+   * request still waiting is over, and an approval that comes back for one is not used.
+   */
+  const cancelAll = (): Promise<void> => cancel(() => true);
+
+  return { propose, status, owner, forgetWallet, cancelPairing, cancelAll };
 }
 
 export type Proposals = ReturnType<typeof createProposals>;

@@ -139,6 +139,7 @@
                   :research="status.flag"
                   :payments="onCheckoutNetwork"
                   :proposals="proposalsOffered"
+                  :phone="status.phoneApproval === true"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"

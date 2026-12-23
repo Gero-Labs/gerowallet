@@ -153,17 +153,24 @@ it('lets an assistant propose a payment only behind its own flag and permission,
     const { id, call } = await pair();
     const ask = { to: recipient, amount: '2000000' };
     expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
-    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
-    // The permission is not the flag: with the flag off nothing is built.
-    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'NOT_AVAILABLE' });
-    expect(build).not.toHaveBeenCalled();
+    // With the proposals flag off the worker gives the permission to nobody, whatever a page sends.
+    expect(await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
 
     // The flag arrives live in a page, which writes the worker's mirror.
     featureFlagsStore.loadFlags();
     featureFlagsStore.subscribeToFlagChanges();
-    fixture.onFlag.get('isAgentProposalsEnabled')!(true);
-    await vi.waitFor(async () => expect((await readFeatureFlagMirror())['isAgentProposalsEnabled']).toBe(true));
+    const flag = async (on: boolean) => {
+      fixture.onFlag.get('isAgentProposalsEnabled')!(on);
+      await vi.waitFor(async () => expect((await readFeatureFlagMirror())['isAgentProposalsEnabled']).toBe(on));
+    };
+    await flag(true);
     expect(featureFlagsStore.isAgentProposalsEnabled()).toBe(true);
+    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
+    // The permission is not the flag: turned off again, nothing is built.
+    await flag(false);
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'NOT_AVAILABLE' });
+    expect(build).not.toHaveBeenCalled();
+    await flag(true);
 
     const answer = await call('propose_send', ask);
     expect(answer).toMatchObject({ ok: true, result: { status: 'awaiting_approval' } });
@@ -180,7 +187,21 @@ it('lets an assistant propose a payment only behind its own flag and permission,
     expect((await settings('AGENT_PROPOSALS', { walletId: 7, action: 'reject', proposalId }))['success']).toBe(true);
     expect(await call('get_proposal_status', { proposalId })).toEqual({ ok: true, result: { proposalId, status: 'rejected' } });
     expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+
+    // Locking the wallet ends what still waits for the owner. An assistant can lock it itself,
+    // so a lock must leave no request behind that a later answer could still approve.
+    const second = await pair();
+    expect((await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true } }))['success']).toBe(true);
+    const waiting = await second.call('propose_send', ask);
+    expect(waiting).toMatchObject({ ok: true });
+    const stored = async () => (await getPrivate<Array<{ id: string; state: string }>>('agentAccess:proposals:7'))
+      ?.find(row => row.id === waiting.result.proposalId)?.state;
+    expect(await stored()).toBe('awaiting');
+    walletStore.isLocked = true;
+    await vi.waitFor(async () => expect(await stored()).toBe('rejected'));
+    walletStore.isLocked = false;
   } finally {
+    walletStore.isLocked = false;
     build.mockRestore();
     featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
     await removePrivate('agentAccess:proposals:7');
@@ -440,15 +461,22 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
 });
 
 it('offers the payments tab and the two payment permissions only while proposals are on', async () => {
+  // A phone can be asked: remote signing is on and a signing device is paired.
+  const phone = { available: () => true, required: () => false, request: async () => ({ decision: 'rejected' as const }) };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone },
+  });
   const { id } = await pair();
   featureFlagsStore.state.flags.isAgentProposalsEnabled = true;
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
     // The eight of before and "Propose payments". The phone request is offered beside it once it is on.
     await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(9));
     expect(row.find('[data-test="agent-payments"]').exists()).toBe(true);
     expect(row.text()).toContain('agentWallet.readOnly');
-    await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } });
+    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
     await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(10), { timeout: 8000 });
     // An app that may propose payments is no longer only reading.
     expect(row.text()).toContain('agentWallet.approvalNeeded');
@@ -456,6 +484,7 @@ it('offers the payments tab and the two payment permissions only while proposals
   } finally {
     row.unmount();
     featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
+    startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
   }
 }, 15000);
 

@@ -6200,7 +6200,7 @@ export default {
   'agentWallet.proposals.state.failed': 'Not sent',
   'agentWallet.proposals.state.uncertain': 'Check this payment',
   'agentWallet.proposals.uncertainHelp': 'Gero sent this payment but got no clear answer. It is not sent again. It will show as confirmed or not sent once the network decides.',
-  'agentWallet.proposals.phoneScopeHelp': 'Straight to my phone needs remote signing with a paired phone. Your phone shows the request as coming from this computer: it does not say that an AI app asked, and it shortens the address. You still approve each request.',
+  'agentWallet.proposals.phoneScopeHelp': 'Only a request for an address on your list of allowed recipients (Payments tab) goes straight to your phone; any other opens in Gero first. Your phone shows the request as coming from this computer: it does not say that an AI app asked, and it shortens the address. You still approve each request.',
   'agentWallet.services': 'x402 services',
   'agentWallet.compare': 'Compare quotes',
   'agentWallet.indicative': 'Public Cardano mainnet prices from Nexus. Quotes are for comparison only and exclude wallet discounts.',

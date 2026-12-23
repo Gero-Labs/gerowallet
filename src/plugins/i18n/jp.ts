@@ -6026,7 +6026,7 @@ export default {
   "agentWallet.proposals.state.failed": "未送信",
   "agentWallet.proposals.state.uncertain": "この支払いを確認してください",
   "agentWallet.proposals.uncertainHelp": "Geroはこの支払いを送信しましたが、明確な応答を受け取れませんでした。再送信は行いません。ネットワークで結果が確定すると、確認済みまたは未送信と表示されます。",
-  "agentWallet.proposals.phoneScopeHelp": "スマートフォンへの直接送信には、ペアリング済みのスマートフォンでのリモート署名が必要です。スマートフォンには、このコンピューターからのリクエストとして表示されます。AIアプリが依頼したことは表示されず、アドレスは省略して表示されます。リクエストは引き続き1件ずつ承認します。",
+  "agentWallet.proposals.phoneScopeHelp": "許可する送金先（「支払い」タブ）に登録したアドレス宛てのリクエストだけが、スマートフォンに直接送られます。それ以外のリクエストは、まずGeroで開きます。スマートフォンには、このコンピューターからのリクエストとして表示されます。AIアプリが依頼したことは表示されず、アドレスは省略して表示されます。リクエストは引き続き1件ずつ承認します。",
   "agentWallet.services": "x402サービス",
   "agentWallet.compare": "見積もりを比較",
   "agentWallet.indicative": "NexusのCardanoメインネットの公開価格です。比較用の参考価格で、ウォレット割引は含まれません。",
