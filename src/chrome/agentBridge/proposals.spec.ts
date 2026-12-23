@@ -266,6 +266,19 @@ describe('the owner approves with the spending password', () => {
     expect(await t.status(id)).toMatchObject({ status: 'submitted' });
   });
 
+  it('signs once when two approvals arrive at the same moment', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    const reviewId = await t.reviewOf(id);
+    const approve = () => codeOf(owner(t, { action: 'approve', proposalId: id, reviewId, password: 'correct' }));
+    // Two windows, or a double press: the second finds the first at work and is turned away
+    // before anything is signed for it.
+    expect((await Promise.all([approve(), approve()])).sort()).toEqual(['BUSY', 'ok']);
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
   it('needs the review the owner was shown, a live proposal and the right password', async () => {
     const t = await setup();
     const id = await t.proposed();
