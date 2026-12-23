@@ -120,6 +120,8 @@ import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
+import { AGENT_PROPOSAL_PHONE_TTL_MS } from '@/chrome/agentBridge/config';
+import { hasPairedSigner, requiresRemoteForSend } from '@/services/crossDevice/crossDeviceTrust';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
 import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
@@ -3427,7 +3429,45 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 // Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
-startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
+// Proposals (agentBridge/proposals.ts): an assistant may ask for one payment to be prepared; only
+// the owner's approval from a Gero page reaches the signer, the submitter or the paired phone.
+startAgentBridge({
+  lock: lockWalletForAssistant,
+  sessionChecked,
+  proposals: {
+    // The wallet's own signer, as SIGN_TX uses it: the transaction comes from its bytes and nothing
+    // else, and every guard of `WalletBg.signTx` applies. Never log the password.
+    sign: async (txCbor, password) => {
+      const walletBg = walletManager.getWallet();
+      const keys = WalletStore.state.keys;
+      if (!walletBg || !keys) throw new Error('Wallet instance not available');
+      const signed = await walletBg.signTx(transactionFromSignRequest({ txCbor }), password, (WalletStore.state.utxos ?? []) as Cardano.Utxo[], keys);
+      return signed.witnesses;
+    },
+    submit: async (signedCbor) => {
+      const walletBg = walletManager.getWallet();
+      if (!walletBg) throw new Error('Wallet instance not available');
+      return walletBg.submitTx(signedCbor, WalletStore.state.utxos ?? []);
+    },
+    phone: {
+      available: () => !!walletManager.getCrossDeviceSigning() && hasPairedSigner(walletManager.getRemoteSigningSettings()),
+      required: () => requiresRemoteForSend(walletManager.getRemoteSigningSettings()),
+      // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
+      // phone decodes and shows the transaction itself, and answers with a witness set or a no.
+      request: async (unsignedCbor) => {
+        const signing = walletManager.getCrossDeviceSigning();
+        if (!signing) return { decision: 'rejected', reason: 'unavailable' };
+        if (dappSignRefusal(unsignedCbor)) return { decision: 'rejected', reason: 'unsupported_tx' };
+        return signing.requestSignature({
+          unsignedCbor,
+          stakeAddress: walletManager.getWallet()?.stakeAddress,
+          ttlMs: AGENT_PROPOSAL_PHONE_TTL_MS,
+          to: walletManager.getDefaultCrossDeviceTarget() || undefined,
+        });
+      },
+    },
+  },
+});
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more

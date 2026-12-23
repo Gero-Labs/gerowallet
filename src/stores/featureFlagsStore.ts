@@ -138,6 +138,11 @@ export interface FeatureFlags {
   // allowed through the local Gero bridge (ws://127.0.0.1). Default OFF, ships dark. The worker reads it from the
   // private-store mirror and answers NOT_ENABLED while it is off; it never loosens a check.
   isAgentAccessEnabled: boolean;
+  // Proposals, phase 2 of the AI assistant connector: a paired assistant that the owner allowed may
+  // ask the wallet to prepare one payment, which the owner approves or not (agentBridge/proposals.ts).
+  // Its own flag beside isAgentAccessEnabled, and both must be on. Default OFF. The worker reads it
+  // from the private-store mirror: off, it builds nothing and approves nothing.
+  isAgentProposalsEnabled: boolean;
   // Midnight proofs in the browser on several processor threads: a multi-threaded build of the
   // same zkir prover (midnightZkirThreads.ts), used when the browser can run it and its files
   // match their pins, else the standard build. Also offers "In this browser" under Proof server →
@@ -286,6 +291,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isAgentAccessEnabled: false,
+    isAgentProposalsEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
@@ -436,6 +442,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isGeroProverEnabled = featureFlagService.getFlag('isGeroProverEnabled', false);
     // The AI assistant connector ships DARK (default false).
     featureFlagsState.flags.isAgentAccessEnabled = featureFlagService.getFlag('isAgentAccessEnabled', false);
+    // Proposals ship DARK (default false): only an exact true turns them on.
+    featureFlagsState.flags.isAgentProposalsEnabled = (featureFlagService.getFlag('isAgentProposalsEnabled', false) as unknown) === true;
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
     featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
@@ -608,6 +616,11 @@ export const featureFlagsStore = {
       featureFlagsState.flags['isAgentAccessEnabled'] = newValue === true;
       // The worker gates the connector on the mirror: without this write a live "off" stopped
       // the Settings row while the worker went on answering paired assistants.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isAgentProposalsEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentProposalsEnabled'] = newValue === true;
+      // The worker reads this flag from the mirror: a live "off" must reach it at once.
       persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
@@ -984,6 +997,11 @@ export const featureFlagsStore = {
     return featureFlagsState.flags.isAgentAccessEnabled;
   },
 
+  /** Offer payment proposals by a paired assistant. Ships DARK (default false), and needs the connector's own flag too. */
+  isAgentProposalsEnabled(): boolean {
+    return featureFlagsState.flags.isAgentProposalsEnabled === true;
+  },
+
   /**
    * Prove in the browser on several processor threads, and offer "In this
    * browser" as a way to prove on this computer. Ships DARK (default false);
@@ -1185,6 +1203,7 @@ export const featureFlagsStore = {
       isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
     isAgentAccessEnabled: false,
+    isAgentProposalsEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,

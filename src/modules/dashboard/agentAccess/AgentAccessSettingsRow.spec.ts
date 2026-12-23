@@ -25,7 +25,8 @@ vi.mock('./agentAccessClient', async (original) => ({
 vi.mock('@/stores/featureFlagsStore', () => {
   // The page's own copy of Gero's flag, as the flag service keeps it: reactive.
   env.flag = Vue.reactive({ on: true });
-  return { featureFlagsStore: { isAgentAccessEnabled: () => env.flag.on } };
+  // Proposals (phase 2) have their own flag; off here, so the page is the read-only one these tests describe.
+  return { featureFlagsStore: { isAgentAccessEnabled: () => env.flag.on, isAgentProposalsEnabled: () => false } };
 });
 vi.mock('@/stores/geroStore', () => ({ geroStore: Vue.reactive({ wallets: { 7: { id: 7, name: 'Daily' } } }) }));
 vi.mock('@/shared/utils/walletAccount', () => ({ walletDisplayName: (record: { name: string }) => record.name }));
@@ -56,7 +57,7 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   canPair: true,
   pairings: [{
     id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting',
-    scopes: { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false },
+    scopes: { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false },
   }],
   networks: ['Preprod'],
   bridge: { min: '0.2.0', recommended: '0.2.0' },

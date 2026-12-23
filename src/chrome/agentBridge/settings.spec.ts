@@ -21,7 +21,10 @@ function setup(state: State = {}) {
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);
   const forgetWallet = vi.fn(async (_walletId: number) => undefined);
+  const proposals = vi.fn(async (data: Record<string, unknown>) => ({ asked: data['action'] }));
+  const cancelProposals = vi.fn(async (_pairingId: string) => undefined);
   const settings = createAgentSettings({
+    proposals, cancelProposals,
     pairings, activity, bridge,
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
@@ -30,7 +33,7 @@ function setup(state: State = {}) {
     linkStates: () => ({}),
     refresh, restart, forgetWallet,
   });
-  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet };
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet, proposals, cancelProposals };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -206,6 +209,25 @@ describe('agent settings messages', () => {
     // after it, and would give the permission back.
     expect(await Promise.all([change(false), change(true)])).toEqual(['none', refusal]);
     expect((await pairings.list())[0].scopes.balance).toBe(false);
+  });
+
+  it('serves the owner\'s proposal actions only for the open wallet while the connector is on', async () => {
+    const ask = { walletId: 7, action: 'list' };
+    expect(await code(setup({ flag: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ walletId: null }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ walletId: 8 }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    const { settings, proposals } = setup();
+    expect(await settings.AGENT_PROPOSALS(ask)).toEqual({ asked: 'list' });
+    expect(proposals).toHaveBeenCalledWith(ask);
+  });
+
+  it('ends a removed pairing\'s open proposal', async () => {
+    const { settings, cancelProposals } = setup();
+    const started = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    await settings.AGENT_REMOVE_PAIRING({ id: started.pairing.id });
+    expect(cancelProposals).toHaveBeenCalledWith(started.pairing.id);
   });
 
   it('reads the gates again when a page says the flag mirror changed', async () => {

@@ -96,6 +96,17 @@ export type AgentErrorCode =
   | 'UNKNOWN_METHOD'
   | 'UNLOCK_PENDING'
   | 'UNLOCK_COOLDOWN'
+  // Proposals (phase 2). An assistant is told that the owner's settings refuse, never which one.
+  | 'NOT_AVAILABLE'
+  | 'WALLET_NOT_SUPPORTED'
+  | 'BAD_RECIPIENT'
+  | 'AMOUNT_TOO_SMALL'
+  | 'INSUFFICIENT_FUNDS'
+  | 'OWNER_LIMIT'
+  | 'PROPOSAL_PENDING'
+  | 'PROPOSAL_COOLDOWN'
+  | 'BUILD_FAILED'
+  | 'NO_PROPOSAL'
   | 'INTERNAL';
 
 /** Why a frame was dropped before it reached a handler. Each closes the connection. */

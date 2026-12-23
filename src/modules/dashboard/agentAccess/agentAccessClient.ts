@@ -9,6 +9,20 @@ import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
+import type { ProposalLimits, ProposalView } from '@/chrome/agentBridge/proposals';
+
+/** What the worker answers to every proposal action of the owner (`proposals.ts` `owner`). */
+export interface ProposalsState {
+  /** The proposals flag, as the worker reads it. */
+  flag: boolean;
+  /** Whether the open wallet can approve a proposal in this version. */
+  supported: boolean;
+  proposals: ProposalView[];
+  /** The owner's limits. Null with `limitsUnreadable`: a stored entry that cannot be read. */
+  limits: ProposalLimits | null;
+  limitsUnreadable: boolean;
+  phone: { available: boolean; required: boolean };
+}
 
 export interface AgentAccessStatus {
   flag: boolean;
@@ -46,6 +60,9 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge' | 'limit',
       fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string; limit?: string | null } = {}) =>
       call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
+    proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits',
+      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits } = {}) =>
+      call<ProposalsState>('AGENT_PROPOSALS', { walletId, action, ...fields }),
     status: () => call<AgentAccessStatus>('AGENT_STATUS'),
     setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),
     pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),

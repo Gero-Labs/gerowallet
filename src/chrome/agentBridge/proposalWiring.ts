@@ -1,0 +1,112 @@
+/**
+ * What proposals read from the wallet's own stores, and the build they ask of Nexus (worker only).
+ * Kept apart from `proposals.ts` so that module stays pure and testable.
+ *
+ * Nothing about a network is written here: the network id comes from the wallet's network
+ * registry (`@/utils/networks`), the validity end from the tip the wallet holds and the clock
+ * (`slotAfter`), the least an output may hold from the network's own parameters, and the build is
+ * asked for whatever network the open wallet is on.
+ */
+import { Cardano } from '@cardano-sdk/core';
+import { minAdaRequired } from '@cardano-sdk/tx-construction';
+import {
+  nexusTxApi, requiredAssetsFromOutputs, txOutToNexusOutput, walletUtxosToNexusInputs,
+  type BuildTxRequest,
+} from '@/api/nexus-tx-api';
+import { WalletType } from '@/models/types';
+import { withoutPendingSpends } from '@/shared/utils/pendingSpends';
+import { slotAfter } from '@/shared/utils/transaction';
+import { networkStore } from '@/stores/networkStore';
+import { walletStore } from '@/stores/walletStore';
+import networks from '@/utils/networks';
+import { AGENT_PROPOSAL_VALIDITY_MS } from './config';
+import type { ProposalDeps } from './proposals';
+
+type StoreDeps = Pick<ProposalDeps, 'funds' | 'minLovelace' | 'validUntil' | 'build' | 'confirmed'>;
+
+/** The wallet's outputs a payment may spend: none a pending transaction already spends. */
+function spendable(): Cardano.Utxo[] {
+  return withoutPendingSpends((walletStore.utxos ?? []) as Cardano.Utxo[], walletStore.transactions);
+}
+
+/** What proposals need to know about the open wallet beyond its identity; null with none open. */
+export function proposalWalletFacts(): { networkId: number; supported: boolean; syncing: boolean } | null {
+  const wallet = walletStore.loggedWallet;
+  if (!wallet) return null;
+  const networkId = networks.resolveNetworkId(wallet.chain, wallet.network);
+  if (typeof networkId !== 'number') return null;
+  return {
+    networkId,
+    // This version approves with the spending password or on the phone, which both need the
+    // key the password opens: not a hardware wallet, a PassKey wallet, a Google wallet or a
+    // watched one.
+    supported: wallet.type === WalletType.Normal && wallet.encryptionMethod !== 'prf' && wallet.encryptionMethod !== 'mpc'
+      && !wallet.prfEncryptedPrivateKey,
+    syncing: walletStore.isSyncing === true,
+  };
+}
+
+export function proposalStoreDeps(): StoreDeps {
+  return {
+    funds() {
+      const keys = walletStore.keys;
+      if (!keys) return null;
+      const ownAddresses = new Set<string>([...(keys.payment ?? []), ...(keys.change ?? [])].map(key => String(key.address)));
+      if (ownAddresses.size === 0) return null;
+      const ownInputs = new Map<string, string>();
+      let lovelace = 0n;
+      for (const [input, output] of spendable()) {
+        const address = String(output.address);
+        if (!ownAddresses.has(address)) continue;
+        ownInputs.set(`${String(input.txId).toLowerCase()}#${input.index}`, address);
+        lovelace += BigInt(output.value.coins);
+      }
+      return { ownAddresses, ownInputs, lovelace };
+    },
+
+    minLovelace(to) {
+      const perByte = networkStore.epochParams?.coinsPerUtxoByte;
+      if (perByte === undefined || perByte === null || BigInt(perByte) <= 0n) return null;
+      try {
+        return minAdaRequired({ address: Cardano.PaymentAddress(to), value: { coins: 0n } }, BigInt(perByte));
+      } catch {
+        return null;
+      }
+    },
+
+    validUntil() {
+      const tip = networkStore.tip as { slot?: unknown; time?: unknown } | null;
+      if (!tip || !Number.isFinite(Number(tip.slot))) return null;
+      return slotAfter(tip as Parameters<typeof slotAfter>[0], AGENT_PROPOSAL_VALIDITY_MS);
+    },
+
+    async build(to, lovelace, validUntilSlot, signal) {
+      const wallet = walletStore.loggedWallet;
+      if (!wallet?.baseAddress) throw new Error('No wallet to build for');
+      const outputs = [txOutToNexusOutput({ address: Cardano.PaymentAddress(to), value: { coins: lovelace } })];
+      // The same request Send makes (SendSheet.vue), with a validity end and no message.
+      const request: BuildTxRequest = {
+        outputs,
+        changeAddress: wallet.baseAddress,
+        ttl: validUntilSlot,
+        utxos: walletUtxosToNexusInputs(spendable(), walletStore.collateral, true, { requiredAssets: requiredAssetsFromOutputs(outputs) }),
+      };
+      let built: Awaited<ReturnType<typeof nexusTxApi.buildTransferTx>>;
+      try {
+        // The client refuses a result that differs from the request; `proposals.ts` checks again.
+        built = await nexusTxApi.buildTransferTx(request, wallet.network, { signal });
+      } catch (error) {
+        if (String((error as Error | null)?.message ?? error).includes('Insufficient input')) {
+          throw Object.assign(new Error('Insufficient funds'), { code: 'INSUFFICIENT_FUNDS' });
+        }
+        throw error;
+      }
+      if (!built?.tx_cbor) throw new Error('Nexus returned no transaction');
+      return built.tx_cbor;
+    },
+
+    confirmed(txId) {
+      return (walletStore.transactions ?? []).some(tx => tx?.tx_hash === txId && !tx.pending && Number(tx.block_height) > 0);
+    },
+  };
+}

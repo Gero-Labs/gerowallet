@@ -14,6 +14,9 @@ import { PAIRING_PREFIX, pairingKeysForWallet } from './walletRecords';
 /**
  * What a pairing may do. Each is a separate tick on the pairing screen. `unlock` lets the assistant
  * open Gero's own login window for the person to answer; it never sees what is typed there.
+ * `propose` lets it ask the wallet to prepare one payment, which the owner then approves or not
+ * (`proposals.ts`); `phone` sends that approval request to the owner's paired phone at once,
+ * instead of waiting for them to start it in Gero, and does nothing without `propose`.
  */
 export interface AgentScopes {
   balance: boolean;
@@ -24,11 +27,13 @@ export interface AgentScopes {
   unlock: boolean;
   trading: boolean;
   x402: boolean;
+  propose: boolean;
+  phone: boolean;
 }
 
-export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock', 'trading', 'x402'] as const;
+export const AGENT_SCOPE_KEYS = ['balance', 'tokens', 'history', 'address', 'staking', 'unlock', 'trading', 'x402', 'propose', 'phone'] as const;
 /** Scopes added after the first records were written: a record without one reads it as off. */
-const LATER_SCOPE_KEYS: readonly string[] = ['unlock', 'trading', 'x402'];
+const LATER_SCOPE_KEYS: readonly string[] = ['unlock', 'trading', 'x402', 'propose', 'phone'];
 export type AgentScope = (typeof AGENT_SCOPE_KEYS)[number];
 
 export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
@@ -40,6 +45,8 @@ export const DEFAULT_SCOPES: Readonly<AgentScopes> = Object.freeze({
   unlock: false,
   trading: false,
   x402: false,
+  propose: false,
+  phone: false,
 });
 
 export interface PairingRecord {

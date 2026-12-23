@@ -247,7 +247,8 @@ describe('the connector and the worker start', () => {
     const open = at('settleSessionChecked(autoLockChecked);');
     expect([stored, network, autoLock, login, open]).toEqual([stored, network, autoLock, login, open].sort((a, b) => a - b));
     expect(at('settleSessionChecked(false);')).toBeGreaterThan(open);
-    expect(source).toContain('startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });');
+    // Started with the worker's own lock and the session check (and what proposals need of the worker).
+    expect(source).toMatch(/startAgentBridge\(\{\s*lock: lockWalletForAssistant,\s*sessionChecked,/);
     // An assistant's lock names its wallet all the way down to the step that sets it.
     expect(source).toContain('await walletManager.lockIfLogged(walletId)');
     // Every settle is one of the three reviewed ones.

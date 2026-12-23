@@ -30,6 +30,10 @@ export interface AgentSettingsDeps {
   /** Closes one pairing's connection (or every one) and dials again. */
   restart: (pairingId?: string) => Promise<void>;
   research?: (data: Record<string, unknown>) => Promise<unknown>;
+  /** The owner's actions on proposals (`proposals.ts` `owner`). */
+  proposals?: (data: Record<string, unknown>) => Promise<unknown>;
+  /** Ends what a removed pairing asked for and nobody answered yet. */
+  cancelProposals?: (pairingId: string) => Promise<void>;
   /** Drops what else the connector keeps under a wallet id (payment records, the lock note). */
   forgetWallet?: (walletId: number) => Promise<void>;
 }
@@ -52,6 +56,7 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
   async function ended(ids: readonly string[]): Promise<void> {
     for (const id of ids) {
       deps.bridge.forget(id);
+      await deps.cancelProposals?.(id);
       // The removed pairing's connection ends now; its log goes once no frame can add to it.
       await deps.restart(id);
       await deps.activity.clear(id);
@@ -153,6 +158,18 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       const wallet = deps.unlockedWallet();
       if (!wallet || wallet.unserved || wallet.id !== (data as Record<string, unknown>)['walletId']) throw new AgentSettingsError('WRONG_WALLET');
       return deps.research(data);
+    },
+
+    /**
+     * The owner's answer to a proposal, and their limits. Only for the open, unlocked wallet the
+     * connector serves, while the connector is on: with it off nothing can be approved, and an
+     * open proposal ends by itself.
+     */
+    async AGENT_PROPOSALS(data) {
+      if (!deps.proposals || !(await deps.flagOn()) || !(await deps.switchOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      const wallet = deps.unlockedWallet();
+      if (!wallet || wallet.unserved || wallet.id !== (data as Record<string, unknown>)['walletId']) throw new AgentSettingsError('WRONG_WALLET');
+      return deps.proposals(data as Record<string, unknown>);
     },
 
     async AGENT_ACTIVITY(data) {

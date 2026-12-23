@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Cardano } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { Blockchain, Network, WalletType } from '@/models/types';
+import { AGENT_PROPOSAL_VALIDITY_MS } from './config';
+
+const stores = vi.hoisted(() => ({
+  wallet: {} as Record<string, unknown>,
+  network: {} as Record<string, unknown>,
+  build: vi.fn(),
+}));
+vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
+vi.mock('@/stores/networkStore', () => ({ networkStore: stores.network }));
+vi.mock('@/api/nexus-tx-api', async (original) => ({
+  ...(await original<typeof import('@/api/nexus-tx-api')>()),
+  nexusTxApi: { buildTransferTx: stores.build },
+}));
+
+import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
+
+const address = (byte: string, header = '60') => Cardano.Address.fromBytes(HexBlob(header + byte.repeat(28))).toBech32();
+const OWN = address('02');
+const CHANGE = address('03');
+const FOREIGN = address('04');
+const RECIPIENT = address('01');
+const utxo = (tx: string, index: number, at: string, coins: bigint): Cardano.Utxo => [
+  { txId: Cardano.TransactionId(tx.repeat(32)), index, address: Cardano.PaymentAddress(at) },
+  { address: Cardano.PaymentAddress(at), value: { coins } },
+];
+
+beforeEach(() => {
+  for (const key of Object.keys(stores.wallet)) delete stores.wallet[key];
+  for (const key of Object.keys(stores.network)) delete stores.network[key];
+  Object.assign(stores.wallet, {
+    loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, baseAddress: OWN },
+    isSyncing: false,
+    keys: { payment: [{ address: OWN }], change: [{ address: CHANGE }] },
+    utxos: [utxo('ab', 0, OWN, 6_000_000n), utxo('cd', 1, CHANGE, 4_000_000n), utxo('ef', 2, FOREIGN, 9_000_000n)],
+    transactions: [],
+    collateral: null,
+  });
+  Object.assign(stores.network, {
+    tip: { slot: 1000, time: 1_800_000_000_000 },
+    epochParams: { coinsPerUtxoByte: 4310 },
+  });
+  stores.build.mockReset();
+});
+
+describe('what proposals read from the wallet', () => {
+  it('takes the network id from the registry and supports only a wallet opened with the spending password', () => {
+    expect(proposalWalletFacts()).toEqual({ networkId: 0, supported: true, syncing: false });
+    (stores.wallet['loggedWallet'] as Record<string, unknown>)['network'] = Network.MAINNET;
+    expect(proposalWalletFacts()?.networkId).toBe(1);
+    (stores.wallet['loggedWallet'] as Record<string, unknown>)['type'] = WalletType.Ledger;
+    expect(proposalWalletFacts()?.supported).toBe(false);
+    Object.assign(stores.wallet['loggedWallet'] as object, { type: WalletType.Normal, encryptionMethod: 'prf' });
+    expect(proposalWalletFacts()?.supported).toBe(false);
+    // A Google wallet's key is not opened with a spending password either.
+    Object.assign(stores.wallet['loggedWallet'] as object, { encryptionMethod: 'mpc' });
+    expect(proposalWalletFacts()?.supported).toBe(false);
+    Object.assign(stores.wallet['loggedWallet'] as object, { encryptionMethod: 'password' });
+    expect(proposalWalletFacts()?.supported).toBe(true);
+    stores.wallet['loggedWallet'] = null;
+    expect(proposalWalletFacts()).toBeNull();
+  });
+
+  it('counts only outputs at the wallet\'s own key addresses', () => {
+    const funds = proposalStoreDeps().funds();
+    expect([...funds!.ownAddresses].sort()).toEqual([OWN, CHANGE].sort());
+    expect([...funds!.ownInputs.keys()].sort()).toEqual([`${'ab'.repeat(32)}#0`, `${'cd'.repeat(32)}#1`]);
+    expect(funds!.lovelace).toBe(10_000_000n);
+    stores.wallet['keys'] = null;
+    expect(proposalStoreDeps().funds()).toBeNull();
+  });
+
+  it('counts the validity end from the slot now, not from the tip the wallet last saw', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000 + 60_000);
+    expect(proposalStoreDeps().validUntil()).toBe(1000 + 60 + AGENT_PROPOSAL_VALIDITY_MS / 1000);
+    stores.network['tip'] = null;
+    expect(proposalStoreDeps().validUntil()).toBeNull();
+    now.mockRestore();
+  });
+
+  it('knows the least an output must hold from the network\'s parameters', () => {
+    expect(proposalStoreDeps().minLovelace(RECIPIENT)).toBeGreaterThan(800_000n);
+    stores.network['epochParams'] = null;
+    expect(proposalStoreDeps().minLovelace(RECIPIENT)).toBeNull();
+  });
+
+  it('asks Nexus as Send does: change to the wallet, the validity end, no message', async () => {
+    stores.build.mockResolvedValue({ tx_cbor: 'aa' });
+    const signal = new AbortController().signal;
+    expect(await proposalStoreDeps().build(RECIPIENT, 2_000_000n, 1960, signal)).toBe('aa');
+    const [request, network, options] = stores.build.mock.calls[0];
+    expect(request).toMatchObject({ changeAddress: OWN, ttl: 1960 });
+    expect(request.outputs).toHaveLength(1);
+    expect(request.outputs[0]).toMatchObject({ address: RECIPIENT });
+    expect(request).not.toHaveProperty('metadata');
+    expect(request.utxos).toHaveLength(3);
+    expect(network).toBe(Network.PREPROD);
+    expect(options).toEqual({ signal });
+  });
+
+  it('says so when the wallet cannot cover the payment, and fails for anything else', async () => {
+    stores.build.mockRejectedValueOnce(new Error('Insufficient input in transaction'));
+    await expect(proposalStoreDeps().build(RECIPIENT, 2_000_000n, 1960, new AbortController().signal)).rejects.toMatchObject({ code: 'INSUFFICIENT_FUNDS' });
+    stores.build.mockRejectedValueOnce(new Error('Service down'));
+    await expect(proposalStoreDeps().build(RECIPIENT, 2_000_000n, 1960, new AbortController().signal)).rejects.not.toHaveProperty('code');
+    stores.build.mockResolvedValueOnce({ tx_cbor: '' });
+    await expect(proposalStoreDeps().build(RECIPIENT, 2_000_000n, 1960, new AbortController().signal)).rejects.toThrow();
+  });
+
+  it('calls a transaction confirmed only when the wallet\'s history shows it in a block', () => {
+    stores.wallet['transactions'] = [
+      { tx_hash: 'in', pending: false, block_height: 10 },
+      { tx_hash: 'waiting', pending: true, block_height: 0 },
+    ];
+    const { confirmed } = proposalStoreDeps();
+    expect(confirmed('in')).toBe(true);
+    expect(confirmed('waiting')).toBe(false);
+    expect(confirmed('unknown')).toBe(false);
+  });
+});

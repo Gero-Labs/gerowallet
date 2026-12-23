@@ -5,7 +5,11 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import type { Cardano } from '@cardano-sdk/core';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { nexusTxApi } from '@/api/nexus-tx-api';
+import { networkStore } from '@/stores/networkStore';
+import { WalletType } from '@/models/types';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { AgentBridge } from '@/chrome/agentBridge/bridge';
@@ -115,6 +119,72 @@ afterEach(async () => {
   await removePrivate('agentAccess:enabled');
   await removePrivate('featureFlags');
   vi.unstubAllGlobals();
+});
+
+it('lets an assistant propose a payment only behind its own flag and permission, and leaves the answer to the owner', async () => {
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => ({
+    tx_hash: '',
+    tx_cbor: Serialization.Transaction.fromCore({
+      id: Cardano.TransactionId('0'.repeat(64)),
+      body: {
+        inputs: [{ txId: input.txId, index: 0 }],
+        outputs: [
+          { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+          { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+        ],
+        fee: 200_000n,
+        validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+      },
+      witness: { signatures: new Map() },
+    }).toCbor(),
+  }));
+  try {
+    const { id, call } = await pair();
+    const ask = { to: recipient, amount: '2000000' };
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
+    // The permission is not the flag: with the flag off nothing is built.
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'NOT_AVAILABLE' });
+    expect(build).not.toHaveBeenCalled();
+
+    // The flag arrives live in a page, which writes the worker's mirror.
+    featureFlagsStore.loadFlags();
+    featureFlagsStore.subscribeToFlagChanges();
+    fixture.onFlag.get('isAgentProposalsEnabled')!(true);
+    await vi.waitFor(async () => expect((await readFeatureFlagMirror())['isAgentProposalsEnabled']).toBe(true));
+    expect(featureFlagsStore.isAgentProposalsEnabled()).toBe(true);
+
+    const answer = await call('propose_send', ask);
+    expect(answer).toMatchObject({ ok: true, result: { status: 'awaiting_approval' } });
+    const proposalId = answer.result.proposalId as string;
+    expect(JSON.stringify(answer)).not.toContain(own);
+    // Gero's own window opens on the proposal; the assistant put no text in its address.
+    expect(fixture.popup.mock.calls.at(-1)?.[0]).toBe(`index.html#/agentic-wallet?proposal=${proposalId}`);
+
+    const listed = await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' });
+    const [shown] = (listed['result'] as { proposals: Array<Record<string, unknown>> }).proposals;
+    expect(shown).toMatchObject({ id: proposalId, pairingId: id, to: recipient, amount: '2000000', fee: '200000', state: 'awaiting' });
+    expect(JSON.stringify(listed)).not.toContain('txCbor');
+
+    expect((await settings('AGENT_PROPOSALS', { walletId: 7, action: 'reject', proposalId }))['success']).toBe(true);
+    expect(await call('get_proposal_status', { proposalId })).toEqual({ ok: true, result: { proposalId, status: 'rejected' } });
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+  } finally {
+    build.mockRestore();
+    featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
+    await removePrivate('agentAccess:proposals:7');
+  }
 });
 
 it('keeps the owner checkout private and hides both new tools until explicitly granted', async () => {
@@ -368,6 +438,26 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
     row.unmount();
   }
 });
+
+it('offers the payments tab and the two payment permissions only while proposals are on', async () => {
+  const { id } = await pair();
+  featureFlagsStore.state.flags.isAgentProposalsEnabled = true;
+  const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
+  try {
+    // The eight of before and "Propose payments". The phone request is offered beside it once it is on.
+    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(9));
+    expect(row.find('[data-test="agent-payments"]').exists()).toBe(true);
+    expect(row.text()).toContain('agentWallet.readOnly');
+    await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } });
+    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(10), { timeout: 8000 });
+    // An app that may propose payments is no longer only reading.
+    expect(row.text()).toContain('agentWallet.approvalNeeded');
+    expect(row.text()).toContain('agentWallet.proposals.phoneScopeHelp');
+  } finally {
+    row.unmount();
+    featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
+  }
+}, 15000);
 
 it('lets the open wallet\'s own card be widened', async () => {
   await pair();
