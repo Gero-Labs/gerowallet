@@ -1,8 +1,9 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 
+const actions = vi.hoisted(() => ({ state: {} as Record<string, unknown> }));
 const wallet = { network: 'Mainnet', chain: 'Cardano', stakeAddress: 'stake1test' };
 // `on` is backed by a Vue ref (made in the earnAvailability mock), so flipping it is seen as the real flag store's change.
 const drops = vi.hoisted(() => ({
@@ -17,21 +18,43 @@ vi.mock('@/stores/walletStore', () => ({
   default: { state: { get loggedWallet() { return wallet; } } },
 }));
 vi.mock('./earnAvailability', async () => {
-  const { ref } = await vi.importActual<typeof import('vue')>('vue');
-  drops.flag = ref(false);
+  const { ref: vueRef } = await vi.importActual<typeof import('vue')>('vue');
+  drops.flag = vueRef(false);
   return {
+    stakingAvailable: () => true,
+    cashbackAvailable: () => true,
     realFiAvailable: () => true,
     fluidLendingAvailable: () => false,
     dripDropzAvailable: () => false,
     geroDropsAvailable: () => drops.on,
-    earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && network === 'Mainnet',
+    earnNetworkOpen: () => true,
   };
 });
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
+vi.mock('@/stores/featureFlagsStore', () => ({ default: { isGovernanceEnabled: () => true } }));
+vi.mock('@/shared/composables/useTranslation', () => ({
+  useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => (values ? `${key}${JSON.stringify(values)}` : key) }),
+}));
+// The sources of the counts have their own spec; Gero Drops stays the real one.
+vi.mock('./useEarnActions', async () => {
+  const { useDropsClaimable } = await vi.importActual<typeof import('@/modules/drops/useDropsClaimable')>('@/modules/drops/useDropsClaimable');
+  return {
+    useEarnActions: () => {
+      const { status, rows } = useDropsClaimable();
+      return { dropsStatus: status, dropsRows: rows, ...actions.state };
+    },
+  };
+});
 
 import EarnHubSfc from './EarnHub.vue';
 
 const EarnHub = EarnHubSfc as unknown as Parameters<typeof mount>[0];
+
+const visit = { markSeen: vi.fn(), refreshIfOld: vi.fn() };
+function setActions(over: { staking?: unknown; realFiReady?: boolean; cashback?: unknown[] } = {}) {
+  actions.state = { staking: ref(over.staking ?? null), realFiReady: ref(over.realFiReady ?? false), cashback: ref(over.cashback ?? []), ...visit };
+}
+setActions();
 
 function mountHub() {
   return mount(EarnHub, {
@@ -56,6 +79,7 @@ describe('EarnHub', () => {
     vi.restoreAllMocks();
     drops.on = false;
     drops.getDropBalances.mockReset();
+    setActions();
   });
 
   it('shows a card with a logo and description for each product', () => {
@@ -66,6 +90,36 @@ describe('EarnHub', () => {
       expect(card.find('img').exists()).toBe(true);
       expect(card.text()).toContain(`earn.hub.${id}.body`);
     }
+  });
+
+  it('goes to the Staking and Cashback pages from their cards', async () => {
+    const hub = mountHub();
+    await hub.find('[data-test="earn-hub-open-staking"]').trigger('click');
+    await hub.find('[data-test="earn-hub-open-cashback"]').trigger('click');
+    expect(hub.emitted('navigate')).toEqual([['/staking'], ['/cashback']]);
+    expect(hub.find('[data-test^="earn-hub-notice-"]').exists()).toBe(false);
+    expect(visit.markSeen).toHaveBeenCalled();
+    expect(visit.refreshIfOld).toHaveBeenCalled();
+  });
+
+  it('shows what can be withdrawn and claimed on the cards', () => {
+    setActions({ staking: { kind: 'withdraw', lovelace: 12_400_000n }, cashback: [{ symbol: 'ADA', amount: 3.5 }], realFiReady: true });
+    const hub = mountHub();
+    expect(hub.find('[data-test="earn-hub-notice-staking"]').text()).toContain('"amount":"12.40"');
+    expect(hub.find('[data-test="earn-hub-open-staking"]').text()).toBe('staking.withdraw');
+    expect(hub.find('[data-test="earn-hub-notice-cashback"]').text()).toContain('"name":"ADA"');
+    expect(hub.find('[data-test="earn-hub-open-cashback"]').text()).toBe('earn.drops.claim');
+    expect(hub.find('[data-test="earn-hub-notice-realfi"]').text()).toBe('realfi.claim.title');
+  });
+
+  it('sends rewards that wait for a vote delegate to My governance', async () => {
+    setActions({ staking: { kind: 'locked', lovelace: 5_000_000n } });
+    const hub = mountHub();
+    expect(hub.find('[data-test="earn-hub-notice-staking"]').text()).toContain('earn.hub.staking.locked');
+    const button = hub.find('[data-test="earn-hub-open-staking"]');
+    expect(button.text()).toBe('staking.voteSet');
+    await button.trigger('click');
+    expect(hub.emitted('navigate')).toEqual([['/governance/me']]);
   });
 
   it('shows Gero Drops as coming soon on mainnet while it is off, with no button', () => {

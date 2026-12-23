@@ -197,12 +197,14 @@ describe('NavigationDrawer: the Governance section', () => {
     expect(wrapper.get('[to="/governance/me"]').attributes('aria-current')).toBeUndefined();
   });
 
-  it('keeps Cashback before Governance and Tools & Support without a subheading', () => {
+  it('keeps Earn before Governance and Tools & Support, and gives Staking and Cashback no row of their own', () => {
     wrapper = mountDrawer('/governance/me');
     expect(wrapper.get('.drawer-links').find('v-list-subheader').exists()).toBe(false);
     const links = rowLinks(wrapper);
-    expect(links).toContain('/cashback');
-    expect(links.indexOf('/cashback')).toBeLessThan(links.indexOf('/governance/me'));
+    expect(links).toContain('/realfi');
+    expect(links).not.toContain('/staking');
+    expect(links).not.toContain('/cashback');
+    expect(links.indexOf('/realfi')).toBeLessThan(links.indexOf('/governance/me'));
     expect(links.indexOf('/governance/me')).toBeLessThan(links.indexOf('/nexus'));
     expect(wrapper.get('.tools-list').find('[to^="/governance/"]').exists()).toBe(false);
     expect(wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('false');
