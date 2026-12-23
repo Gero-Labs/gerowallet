@@ -44,26 +44,30 @@
           <!-- Nothing staked and no activity. Rendering the hero here would show "$0.00"
                with no explanation, and at launch that is every user's first look. -->
           <section v-if="isEmpty && !pendingOrders.length" class="realfi-start">
-            <!-- The Gero Card hub's layout and scene kit: the promise on the left, the flow
-                 it describes on the right (USDCx into the vault, RealFi feeding the stake). -->
+            <!-- The flow, the promise and the yield side by side, then the steps: the whole
+                 way in fits one screen. -->
             <header class="realfi-start__hero">
-              <div class="realfi-start__intro">
-                <template v-if="hasUsdr">
-                  <h2 class="t-title realfi-start__title">{{ $t('realfi.start.readyTitle') }}</h2>
-                  <p class="t-body realfi-start__body">
-                    {{ $t('realfi.start.readyBody', { amount: usdrLabel }) }}
-                  </p>
-                </template>
-                <template v-else>
-                  <h2 class="t-title realfi-start__title">{{ $t('realfi.start.title') }}</h2>
-                  <p class="t-body realfi-start__body">{{ $t('realfi.start.body') }}</p>
-                </template>
-              </div>
               <IsoScene
                 name="earnHero"
                 animated
                 class="realfi-start__art"
                 :label="$t('realfi.start.artLabel')"
+              />
+              <div class="realfi-start__intro">
+                <h2 class="t-title realfi-start__title">
+                  {{ $t(hasUsdr ? 'realfi.start.readyTitle' : 'realfi.start.title') }}
+                </h2>
+                <p class="t-body realfi-start__body">
+                  {{ hasUsdr ? $t('realfi.start.readyBody', { amount: usdrLabel }) : $t('realfi.start.body') }}
+                </p>
+                <p v-if="!canTransact" class="t-caption realfi-start__note">{{ $t('realfi.start.note') }}</p>
+                <p v-if="apyLabel && !showYieldChart" class="t-caption realfi-start__note">{{ apyLabel }}</p>
+              </div>
+              <RealFiYieldChart
+                v-if="showYieldChart"
+                class="realfi-start__yield"
+                :history="apyHistory"
+                :avgPercent="apyAvg"
               />
             </header>
             <RealFiGettingStarted
@@ -77,23 +81,12 @@
               :usdcxLabel="usdcxLabel"
               :swapStatus="swapStatusForGuide"
               :canRetryAvailability="canRetryUsdrfAvailability"
-              @check-eligibility="openRealFiApp()"
               @get-usdrf="onGetUsdrf"
               @get-usdcx="openUsdcxSwap()"
               @open-realfi="openRealFiApp()"
               @retry-availability="refreshUsdrfAvailability()"
               @stake="onStake"
             />
-            <RealFiYieldChart
-              v-if="showYieldChart"
-              class="realfi-start__yield"
-              :history="apyHistory"
-              :avgPercent="apyAvg"
-            />
-            <p v-else-if="apyLabel" class="t-caption realfi-start__note">{{ apyLabel }}</p>
-            <p v-if="!canTransact" class="t-caption realfi-start__note">
-              {{ $t('realfi.start.note') }}
-            </p>
           </section>
 
           <template v-else-if="!isEmpty">
@@ -137,6 +130,34 @@
                 <p v-if="apyLabel && !showYieldChart" class="t-caption realfi-hero__apy">
                   {{ apyLabel }}
                 </p>
+                <!-- The numbers behind the headline, one per column. "Total with RealFi"
+                     is the one a user doing sums wants: the position excludes anything in
+                     cooldown, which is still theirs and still at RealFi. -->
+                <dl class="realfi-stats">
+                  <div class="realfi-stats__item">
+                    <dt class="t-caption">{{ $t('realfi.position.earned') }}</dt>
+                    <dd :class="['t-heading', 'g-num', deltaClass]">{{ earnedLabel }}</dd>
+                    <!-- Plain coloured text, never a chip: the design language reserves
+                         chips for status and gives deltas a glyph instead. -->
+                    <dd :class="['t-caption', 'g-num', deltaClass]">
+                      {{ $t('realfi.stats.toDate', { change: yieldLabel }) }}
+                    </dd>
+                  </div>
+                  <div class="realfi-stats__item">
+                    <dt class="t-caption">{{ $t('realfi.position.principal') }}</dt>
+                    <dd class="t-heading g-num">{{ principalLabel }}</dd>
+                  </div>
+                  <div v-if="cooling" class="realfi-stats__item">
+                    <dt class="t-caption">{{ $t('realfi.stats.cooldown') }}</dt>
+                    <dd class="t-heading g-num">{{ cooling.amount }}</dd>
+                    <dd v-if="cooling.next" class="t-caption g-num">{{ cooling.next }}</dd>
+                  </div>
+                  <div v-if="totalWithRealFi" class="realfi-stats__item">
+                    <dt class="t-caption">{{ $t('realfi.stats.total') }}</dt>
+                    <dd class="t-heading g-num">{{ totalWithRealFi }}</dd>
+                    <dd class="t-caption">{{ $t('realfi.stats.totalNote') }}</dd>
+                  </div>
+                </dl>
                 <p v-if="canTransact && !ordersLocked && canUnstake" class="t-caption realfi-hero__apy">
                   {{ $t('realfi.unstakeOnRealfiNote') }}
                 </p>
@@ -148,41 +169,15 @@
                 :avgPercent="apyAvg"
               />
             </div>
-
-            <!-- The numbers behind the headline, one per column. "Total with RealFi"
-                 is the one a user doing sums wants: the position excludes anything in
-                 cooldown, which is still theirs and still at RealFi. -->
-            <dl class="realfi-stats">
-              <div class="realfi-stats__item">
-                <dt class="t-caption">{{ $t('realfi.position.earned') }}</dt>
-                <dd :class="['t-heading', 'g-num', deltaClass]">{{ earnedLabel }}</dd>
-                <!-- Plain coloured text, never a chip: the design language reserves
-                     chips for status and gives deltas a glyph instead. -->
-                <dd :class="['t-caption', 'g-num', deltaClass]">
-                  {{ $t('realfi.stats.toDate', { change: yieldLabel }) }}
-                </dd>
-              </div>
-              <div class="realfi-stats__item">
-                <dt class="t-caption">{{ $t('realfi.position.principal') }}</dt>
-                <dd class="t-heading g-num">{{ principalLabel }}</dd>
-              </div>
-              <div v-if="cooling" class="realfi-stats__item">
-                <dt class="t-caption">{{ $t('realfi.stats.cooldown') }}</dt>
-                <dd class="t-heading g-num">{{ cooling.amount }}</dd>
-                <dd v-if="cooling.next" class="t-caption g-num">{{ cooling.next }}</dd>
-              </div>
-              <div v-if="totalWithRealFi" class="realfi-stats__item">
-                <dt class="t-caption">{{ $t('realfi.stats.total') }}</dt>
-                <dd class="t-heading g-num">{{ totalWithRealFi }}</dd>
-                <dd class="t-caption">{{ $t('realfi.stats.totalNote') }}</dd>
-              </div>
-            </dl>
           </section>
 
           <details v-if="isMainnet" class="realfi-guide-disclosure">
-            <summary class="t-body-sm">{{ $t('realfi.gettingStarted.showGuide') }}</summary>
+            <summary class="t-body-sm realfi-guide-disclosure__summary">
+              {{ $t('realfi.gettingStarted.showGuide') }}
+              <v-icon size="18" class="realfi-guide-disclosure__chevron" aria-hidden="true">mdi-chevron-down</v-icon>
+            </summary>
             <RealFiGettingStarted
-              class="mt-3"
+              class="realfi-guide-disclosure__guide"
               compact
               :mainnet="isMainnet"
               :hasUsdr="hasUsdr"
@@ -194,7 +189,6 @@
               :usdcxLabel="usdcxLabel"
               :swapStatus="swapStatusForGuide"
               :canRetryAvailability="canRetryUsdrfAvailability"
-              @check-eligibility="openRealFiApp()"
               @get-usdrf="onGetUsdrf"
               @get-usdcx="openUsdcxSwap()"
               @open-realfi="openRealFiApp()"
@@ -310,41 +304,50 @@
             <section class="realfi-card">
               <div class="realfi-card__head">
                 <span class="t-label">{{ $t('realfi.points.label') }}</span>
-                <p class="t-caption realfi-card__about">{{ $t('realfi.points.about') }}</p>
+                <InfoTooltip open-on-tap :label="$t('realfi.points.label')" :text="$t('realfi.points.about')" />
               </div>
-              <template v-if="hasPointsRecord">
-                <p class="realfi-stat g-num">
-                  {{ pointsLabel }}
-                  <span v-if="multiplierLabel" class="realfi-mult">{{ multiplierLabel }}</span>
-                </p>
-                <div v-if="potentialLabel" class="realfi-row">
-                  <span class="t-caption">{{ $t('realfi.points.pending') }}</span>
-                  <span class="t-body-sm realfi-strong g-num">{{ potentialLabel }}</span>
+              <dl v-if="hasPointsRecord" class="realfi-facts">
+                <div>
+                  <dt class="t-caption">{{ $t('common.balance') }}</dt>
+                  <dd class="t-heading g-num">
+                    {{ pointsLabel }}
+                    <span v-if="multiplierLabel" class="realfi-mult">{{ multiplierLabel }}</span>
+                  </dd>
                 </div>
-              </template>
-              <p v-else class="t-body realfi-muted">{{ $t('realfi.points.none') }}</p>
+                <div v-if="potentialLabel">
+                  <dt class="t-caption">{{ $t('realfi.points.pending') }}</dt>
+                  <dd class="t-heading g-num">{{ potentialLabel }}</dd>
+                </div>
+              </dl>
+              <p v-else class="t-body-sm realfi-muted">{{ $t('realfi.points.none') }}</p>
             </section>
 
             <!-- Referrals -->
             <section class="realfi-card">
-              <div :class="['realfi-card__head', { 'realfi-card__head--action': referrals.code }]">
+              <div class="realfi-card__head">
                 <span class="t-label">{{ $t('realfi.referrals.label') }}</span>
+                <InfoTooltip
+                  v-if="referrals.code"
+                  open-on-tap
+                  :label="$t('realfi.referrals.label')"
+                  :text="$t('realfi.referrals.linkHint')"
+                />
                 <!-- The link, not the bare code, is what to share: RealFi reads `ref`
                      from the address a friend first arrives on. -->
-                <GButton v-if="referrals.code" tier="secondary" compact @click="copyInviteLink()">
+                <GButton
+                  v-if="referrals.code"
+                  class="realfi-card__action"
+                  tier="secondary"
+                  compact
+                  @click="copyInviteLink()"
+                >
                   {{ inviteCopied ? $t('common.copied') : $t('realfi.referrals.copyLink') }}
                 </GButton>
-              </div>
-              <p v-if="!referrals.code" class="t-body realfi-muted realfi-card__intro">
-                {{ $t('realfi.referrals.none') }}
-              </p>
-              <div class="realfi-row">
-                <span class="t-caption">{{ $t('realfi.referrals.code') }}</span>
-                <span v-if="referrals.code" class="g-mono realfi-strong">{{ referrals.code }}</span>
                 <!-- Reading a code on RealFi CREATES one and joins their referral
                      programme, so it only ever happens on this tap. -->
                 <GButton
                   v-else
+                  class="realfi-card__action"
                   tier="secondary"
                   compact
                   :loading="isRequestingCode"
@@ -353,19 +356,23 @@
                   {{ $t('realfi.referrals.get') }}
                 </GButton>
               </div>
+              <p v-if="!referrals.code" class="t-body-sm realfi-muted">{{ $t('realfi.referrals.none') }}</p>
               <!-- The totals are genuine reads, loaded with the page. They never waited
                    on the code, and a user who has invited people should see it. -->
-              <div class="realfi-row">
-                <span class="t-caption">{{ $t('realfi.referrals.invited') }}</span>
-                <span class="t-body-sm realfi-strong g-num">{{ invitedLabel }}</span>
-              </div>
-              <div class="realfi-row">
-                <span class="t-caption">{{ $t('realfi.referrals.earned') }}</span>
-                <span class="t-body-sm realfi-strong g-num">{{ referralPointsLabel }}</span>
-              </div>
-              <p v-if="referrals.code" class="t-caption realfi-muted realfi-card__foot">
-                {{ $t('realfi.referrals.linkHint') }}
-              </p>
+              <dl class="realfi-facts">
+                <div v-if="referrals.code">
+                  <dt class="t-caption">{{ $t('realfi.referrals.code') }}</dt>
+                  <dd class="t-heading g-mono">{{ referrals.code }}</dd>
+                </div>
+                <div>
+                  <dt class="t-caption">{{ $t('realfi.referrals.invited') }}</dt>
+                  <dd class="t-heading g-num">{{ invitedLabel }}</dd>
+                </div>
+                <div>
+                  <dt class="t-caption">{{ $t('realfi.referrals.earned') }}</dt>
+                  <dd class="t-heading g-num">{{ referralPointsLabel }}</dd>
+                </div>
+              </dl>
             </section>
 
             <!-- Activity — once there is some, or an order is on its way; the start card
@@ -491,6 +498,7 @@
 import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import IsoScene from '@/shared/components/iso/IsoScene.vue';
 import { formatUsd, formatInt, formatSignedChange } from '@/shared/utils/format';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
@@ -1224,7 +1232,7 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 .realfi-page {
   max-width: var(--g-content-max);
   margin: 0 auto;
-  padding: var(--g-s-5) var(--g-s-4);
+  padding: var(--g-s-2) var(--g-s-4) var(--g-s-4);
 }
 
 .realfi-head {
@@ -1232,7 +1240,7 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
-  margin-bottom: var(--g-s-5);
+  margin-bottom: var(--g-s-3);
 }
 
 .realfi-lockup {
@@ -1265,21 +1273,23 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 
 .realfi-hero {
   @include g-glass-panel(false);
-  padding: var(--g-s-5);
-  margin-bottom: var(--g-s-4);
+  padding: var(--g-s-4);
+  margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-card);
+  container-type: inline-size;
 }
 
 .realfi-hero__top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
 }
 
 .realfi-hero__value {
-  margin: var(--g-s-3) 0 var(--g-s-2);
+  margin: var(--g-s-2) 0 var(--g-s-1);
 }
 
 .realfi-hero__body--split {
@@ -1291,10 +1301,10 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 
 .realfi-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--g-s-4);
-  padding-top: var(--g-s-4);
-  margin: var(--g-s-4) 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--g-s-3);
+  padding-top: var(--g-s-3);
+  margin: var(--g-s-3) 0 0;
   border-top: 1px solid var(--g-hairline-1);
 
   dd {
@@ -1318,19 +1328,19 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 }
 
 .realfi-hero__holding {
-  margin: 0 0 var(--g-s-2);
+  margin: 0;
   color: var(--g-text-2);
 }
 
 /* The top margin keeps the chart's heading clear of the action buttons above it:
    the figure beside it has its own (realfi-hero__value), the chart had none. */
 .realfi-hero__yield {
-  margin-top: var(--g-s-4);
+  margin-top: var(--g-s-3);
   padding-left: var(--g-s-5);
   border-left: 1px solid var(--g-hairline-1);
 }
 
-@media (max-width: 720px) {
+@container (max-width: 640px) {
   .realfi-hero__body--split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1342,17 +1352,47 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
   }
 }
 
-.realfi-start__yield {
-  width: 100%;
-  max-width: 360px;
-  margin-top: var(--g-s-5);
-  text-align: left;
+.realfi-guide-disclosure {
+  @include g-glass-panel(false);
+  margin-bottom: var(--g-s-3);
+  border: 1px solid var(--g-hairline-1);
+  border-radius: var(--g-r-card);
+}
+
+.realfi-guide-disclosure__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--g-s-3);
+  min-height: 44px;
+  padding: 0 var(--g-s-4);
+  color: var(--g-text-1);
+  cursor: pointer;
+  list-style: none;
+
+  &::-webkit-details-marker {
+    display: none;
+  }
+}
+
+.realfi-guide-disclosure__chevron {
+  color: var(--g-text-2);
+  transition: transform var(--g-dur-fast) var(--g-ease);
+}
+
+.realfi-guide-disclosure[open] .realfi-guide-disclosure__chevron {
+  transform: rotate(180deg);
+}
+
+.realfi-guide-disclosure__guide {
+  box-sizing: border-box;
+  padding: var(--g-s-2) var(--g-s-4) var(--g-s-4);
 }
 
 .realfi-unstaking {
   @include g-glass-panel(false);
-  padding: var(--g-s-4) var(--g-s-5);
-  margin-bottom: var(--g-s-4);
+  padding: var(--g-s-3) var(--g-s-4);
+  margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-card);
 }
@@ -1453,7 +1493,7 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
   justify-content: space-between;
   gap: var(--g-s-3);
   padding: var(--g-s-3) var(--g-s-4);
-  margin-bottom: var(--g-s-4);
+  margin-bottom: var(--g-s-3);
   background: var(--g-overlay);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-control);
@@ -1480,47 +1520,50 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 
 .realfi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--g-s-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--g-s-3);
 }
 
 .realfi-card {
   @include g-glass-panel(false);
-  padding: var(--g-s-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--g-s-3);
+  padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
 }
 
-.realfi-card__intro {
-  margin-bottom: var(--g-s-2);
-}
-
+/* The compact button's height, held in the cards without one, so the row's cards start level. */
 .realfi-card__head {
-  margin-bottom: var(--g-s-3);
-}
-
-.realfi-card__head--action {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--g-s-3);
+  gap: var(--g-s-1);
+  min-height: var(--g-btn-h-compact);
 }
 
-.realfi-card__foot {
-  margin-top: var(--g-s-3);
+.realfi-card__action {
+  margin-left: auto;
 }
 
-.realfi-card__about {
-  margin: var(--g-s-1) 0 0;
-  color: var(--g-text-3);
-}
-
-.realfi-stat {
+.realfi-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--g-s-2) var(--g-s-5);
   margin: 0;
-  font-size: 24px;
-  font-weight: 620;
-  letter-spacing: -0.02em;
-  color: var(--g-text-1);
+
+  dt {
+    color: var(--g-text-3);
+  }
+
+  /* One line height for every value: the mono code is set smaller than the figures. */
+  dd {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    margin: 0;
+    color: var(--g-text-1);
+  }
 }
 
 .realfi-mult {
@@ -1534,19 +1577,6 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
   vertical-align: middle;
   background: var(--g-overlay);
   border-radius: var(--g-r-chip);
-}
-
-.realfi-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--g-s-3);
-  padding: var(--g-s-2) 0;
-  border-bottom: 1px solid var(--g-hairline-1);
-
-  &:last-child {
-    border-bottom: none;
-  }
 }
 
 .realfi-orders {
@@ -1624,53 +1654,67 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 
 .realfi-start {
   @include g-glass-panel(false);
-  margin-bottom: var(--g-s-4);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: var(--g-s-6) var(--g-s-5);
-  text-align: center;
+  padding: var(--g-s-4);
+  margin-bottom: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-card);
+  container-type: inline-size;
 }
 
 .realfi-start__hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+  display: flex;
   gap: var(--g-s-5);
   align-items: center;
-  width: 100%;
-  text-align: left;
+  padding-bottom: var(--g-s-4);
+  margin-bottom: var(--g-s-4);
+  border-bottom: 1px solid var(--g-hairline-1);
 }
 
 .realfi-start__art {
-  width: 100%;
-  justify-self: end;
+  flex: none;
+  width: 200px;
+}
+
+.realfi-start__intro {
+  flex: 1;
+  min-width: 0;
 }
 
 .realfi-start__title {
-  margin: 0 0 var(--g-s-2);
+  margin: 0 0 var(--g-s-1);
 }
 
 .realfi-start__body {
-  max-width: 46ch;
+  max-width: 52ch;
   margin: 0;
 }
 
-@media (max-width: 720px) {
-  .realfi-start__hero {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.realfi-start__note {
+  max-width: 60ch;
+  margin: var(--g-s-2) 0 0;
+}
 
+.realfi-start__yield {
+  flex: 0 0 300px;
+}
+
+/* The scene is the first to go: the words and the yield are what a narrow page needs. */
+@container (max-width: 860px) {
   .realfi-start__art {
-    max-width: 320px;
-    justify-self: center;
+    display: none;
   }
 }
 
-.realfi-start__note {
-  max-width: 46ch;
-  margin: var(--g-s-4) 0 0;
+@container (max-width: 640px) {
+  .realfi-start__hero {
+    flex-direction: column;
+    gap: var(--g-s-4);
+    align-items: stretch;
+  }
+
+  .realfi-start__yield {
+    flex: none;
+  }
 }
 
 .realfi-empty {
