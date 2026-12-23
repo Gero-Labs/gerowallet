@@ -196,7 +196,17 @@ function readLimits(value: unknown, networkId: number): ProposalLimits {
 export function createProposals(deps: ProposalDeps) {
   // In this worker's memory: what is being signed or submitted, and which proposals have a phone
   // request out. A worker restart forgets both, and `settle` reads the stored state accordingly.
-  const busy = new Set<string>();
+  // `busy` counts its holders: the phone's approval and a password approval of the same proposal
+  // can overlap, and the one that gives up must not release the other's hold.
+  const busy = new Map<string, number>();
+  const hold = (id: string): void => {
+    busy.set(id, (busy.get(id) ?? 0) + 1);
+  };
+  const release = (id: string): void => {
+    const left = (busy.get(id) ?? 1) - 1;
+    if (left > 0) busy.set(id, left);
+    else busy.delete(id);
+  };
   const onPhone = new Set<string>();
 
   /** Moves records on by the clock and the chain. Returns whether any changed. */
@@ -280,7 +290,7 @@ export function createProposals(deps: ProposalDeps) {
   async function finish(wallet: WalletRef, proposalId: string, reviewId: string, signatures: Map<string, string>): Promise<void> {
     // Held before it is stored as leaving and until its outcome is stored: a read in between sees
     // `submitting` with its submission under way, and does not call it uncertain.
-    busy.add(proposalId);
+    hold(proposalId);
     try {
       let signed = '';
       const leaving = await update(wallet, (records) => {
@@ -304,12 +314,17 @@ export function createProposals(deps: ProposalDeps) {
         if (record?.state === 'submitting') record.state = next;
       }).catch(() => undefined);
     } finally {
-      busy.delete(proposalId);
+      release(proposalId);
     }
   }
 
-  /** One request to the phone for an open proposal. Resolves when the phone answered or did not. */
-  async function askPhone(wallet: WalletRef, proposalId: string): Promise<void> {
+  /**
+   * One request to the phone for an open proposal. Resolves when the phone answered or did not.
+   * `direct`: sent as soon as the proposal was built, with no window on the computer. If such a
+   * request brings no usable answer the window opens after all, so the owner is not left with a
+   * proposal nobody told them about; a request they started in Gero needs no second window.
+   */
+  async function askPhone(wallet: WalletRef, proposalId: string, direct = false): Promise<void> {
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
     try {
@@ -346,17 +361,19 @@ export function createProposals(deps: ProposalDeps) {
           return;
         }
       }
-      await update(wallet, (records) => {
+      const stillOpen = await update(wallet, (records) => {
         const found = records.find(r => r.id === proposalId);
-        if (!found || found.state !== 'awaiting') return;
+        if (!found || found.state !== 'awaiting') return false;
         if (refused) {
           found.state = 'rejected';
           found.settledAt = deps.now();
           delete found.phone;
-        } else if (note) {
-          found.phone = note;
+          return false;
         }
+        if (note) found.phone = note;
+        return true;
       });
+      if (direct && stillOpen) deps.notify(proposalId);
     } finally {
       onPhone.delete(proposalId);
     }
@@ -446,7 +463,7 @@ export function createProposals(deps: ProposalDeps) {
     });
     if (late) return fail(late);
 
-    if (pairing.phone && deps.phone.available()) void askPhone(wallet, record.id).catch(() => undefined);
+    if (pairing.phone && deps.phone.available()) void askPhone(wallet, record.id, true).catch(() => undefined);
     else deps.notify(record.id);
     return { ok: true, result: { proposalId: record.id, status: STATUS.awaiting, expiresInSeconds: AGENT_PROPOSAL_TTL_MS / 1000 } };
   }
@@ -531,7 +548,7 @@ export function createProposals(deps: ProposalDeps) {
     const password = data['password'];
     if (typeof password !== 'string' || password.length === 0) throw new AgentSettingsError('BAD_REQUEST');
     if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');
-    busy.add(proposalId);
+    hold(proposalId);
     let signatures: Map<string, string>;
     try {
       try {
@@ -542,7 +559,7 @@ export function createProposals(deps: ProposalDeps) {
       // Signing took a moment: the wallet must still be the one the proposal is for.
       if (!openWallet(wallet)) throw new AgentSettingsError('WRONG_WALLET');
     } finally {
-      busy.delete(proposalId);
+      release(proposalId);
     }
     await finish(wallet, proposalId, record.reviewId, signatures);
     return listed();

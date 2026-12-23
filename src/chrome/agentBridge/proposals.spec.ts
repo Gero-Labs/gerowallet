@@ -92,7 +92,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const flush = async () => {
     for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, own, cborFor, flush };
+  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, own, cborFor, flush, witness };
 }
 
 const owner = (t: Awaited<ReturnType<typeof setup>>, data: Record<string, unknown>) => t.proposals.owner({ walletId: WALLET.id, ...data });
@@ -361,6 +361,64 @@ describe('the owner approves on the phone', () => {
     expect(t.notify).not.toHaveBeenCalled();
     expect(t.phoneRequest).toHaveBeenCalledTimes(1);
     expect(await t.status(id, { ...PAIRING, phone: true })).toMatchObject({ status: 'submitted' });
+  });
+
+  it('opens Gero\'s window after all when a request sent straight to the phone brought no usable answer', async () => {
+    for (const reason of ['expired', 'unsupported_tx']) {
+      const t = await setup();
+      t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason });
+      const id = await t.proposed(undefined, { ...PAIRING, phone: true });
+      await t.flush();
+      // The owner is pointed to the proposal in Gero, where the password or another try waits.
+      expect(t.notify.mock.calls).toEqual([[id]]);
+      expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting' });
+    }
+  });
+
+  it('opens no window for a plain no from the phone, nor for a request the owner started in Gero', async () => {
+    const t = await setup();
+    t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected' });
+    await t.proposed(undefined, { ...PAIRING, phone: true });
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+
+    const other = await setup();
+    const id = await other.proposed();
+    other.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason: 'expired' });
+    await owner(other, { action: 'phone', proposalId: id, reviewId: await other.reviewOf(id) });
+    await other.flush();
+    // Only the window that announced the proposal: the owner is already looking at it.
+    expect(other.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a payment the phone approved as leaving while a password approval of the same request gives up', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    const reviewId = await t.reviewOf(id);
+    // The owner asked the phone, and it is still thinking.
+    let answerPhone!: () => void;
+    t.phoneRequest.mockImplementationOnce(async (txCbor: string) => {
+      await new Promise<void>((resolve) => { answerPhone = resolve; });
+      return { decision: 'approved', witnessSetCbor: await t.witness(txCbor) };
+    });
+    await owner(t, { action: 'phone', proposalId: id, reviewId });
+    await t.flush();
+    // Its submission takes a while.
+    let sent!: (txId: string) => void;
+    t.submit.mockImplementationOnce(() => new Promise<string>((resolve) => { sent = resolve; }));
+    // Meanwhile the owner also types the password; the phone's approval lands while that is signed.
+    t.sign.mockImplementationOnce(async (txCbor: string) => {
+      answerPhone();
+      await t.flush();
+      return t.witness(txCbor);
+    });
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId, password: 'correct' }))).toBe('EXPIRED');
+    // The password attempt is over; the phone's submission is still under way and is not called uncertain.
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'submitting' });
+    sent('ab'.repeat(32));
+    await t.flush();
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+    expect(t.submit).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to Gero\'s window when the phone cannot be asked', async () => {
