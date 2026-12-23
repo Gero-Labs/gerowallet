@@ -301,7 +301,11 @@ async function confirm() {
     if (error instanceof DeviceSignCancelled) return;
     const message = shownText(error);
     // The coins changed since the quote: show the new fee before asking again
-    if ((error as Error).cause === 'FEE_CHANGED') await load();
+    if ((error as Error).cause === 'FEE_CHANGED') {
+      await load();
+      // No new fee to check: load() has said why
+      if (!selected.value) return;
+    }
     // As on Send: the snackbar says it, and the dialog stays open to try again
     snackbar.setError(message);
   }

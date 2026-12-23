@@ -115,6 +115,16 @@ describe('Bitcoin speed up dialog', () => {
     expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorFailed');
   });
 
+  it('says why no fee can be paid, not to check the new one, when the coins changed that much', async () => {
+    const wrapper = await open();
+    answers['BITCOIN_SPEED_UP'] = { data: { success: false, error: 'FEE_CHANGED' } };
+    answers['BITCOIN_SPEED_UP_QUOTE'] = quote([{ feeRate: 2, error: 'NOT_ENOUGH' }, { feeRate: 9, error: 'NOT_ENOUGH' }]);
+    await wrapper.find('.pw').setValue('secret');
+    await wrapper.find('.act').trigger('click');
+    await flushPromises();
+    expect(failure.mock.calls).toEqual([['bitcoin.speedUp.errorNotEnough']]);
+  });
+
   it('offers the lowest valid fee as well when no speed can be paid', async () => {
     answers['BITCOIN_SPEED_UP_QUOTE'] = quote([{ feeRate: 2, fee: 282, addedCoin: false }, { feeRate: 9, error: 'NOT_ENOUGH' }, { feeRate: 5, error: 'NOT_ENOUGH' }]);
     const wrapper = await open();
