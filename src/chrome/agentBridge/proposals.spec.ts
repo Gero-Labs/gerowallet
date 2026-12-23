@@ -30,7 +30,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const kv = memoryKv();
   // `phone`: whether the pairing holds the phone permission NOW. `through`: the slot the wallet's
   // history is complete through (null: unknown), which is what lets an unseen payment be called failed.
-  const state = { now: T0, flag: true, allowed: true, phone: true, through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  const state = { now: T0, flag: true, allowed: true, phone: true, through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -87,7 +87,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     return (answer.result as { proposalId: string }).proposalId;
   };
   const list = async () => (await proposals.owner({ walletId: WALLET.id, action: 'list' })) as {
-    proposals: Array<Record<string, unknown>>; limits: unknown; limitsUnreadable: boolean; phone: { available: boolean; required: boolean; unknown: boolean };
+    proposals: Array<Record<string, unknown>>; limits: unknown; limitsUnreadable: boolean; password: boolean; phone: { available: boolean; required: boolean; unknown: boolean };
   };
   const status = async (proposalId: string, pairing = PAIRING) => {
     const answer = await proposals.status(pairing, WALLET, { proposalId });
@@ -139,7 +139,7 @@ describe('an assistant proposes a payment', () => {
     ];
     for (const [code, arrange, args] of cases) {
       t.state.flag = true;
-      t.state.wallet = { ...WALLET, networkId: 0, supported: true, syncing: false };
+      t.state.wallet = { ...WALLET, networkId: 0, supported: true, password: true, syncing: false };
       await arrange();
       expect(await t.propose(args), code).toEqual({ ok: false, code });
     }
@@ -387,6 +387,43 @@ describe('the owner approves with the spending password', () => {
     const id = await t.proposed();
     expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('PHONE_REQUIRED');
     expect(t.sign).not.toHaveBeenCalled();
+  });
+});
+
+describe('a wallet no spending password opens (a PassKey wallet)', () => {
+  const passkey = (t: Awaited<ReturnType<typeof setup>>) => { t.state.wallet = { ...t.state.wallet!, password: false }; };
+
+  it('takes a request, and the owner\'s phone approves and signs it', async () => {
+    const t = await setup();
+    expect((await t.list()).password).toBe(true);
+    passkey(t);
+    const id = await t.proposed();
+    // The page is told the password approves nothing here, so it offers only the phone.
+    expect((await t.list()).password).toBe(false);
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('is never signed for on this computer, whatever a page sends as a password', async () => {
+    const t = await setup();
+    passkey(t);
+    const id = await t.proposed();
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('WALLET_NOT_SUPPORTED');
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+  });
+
+  it('takes no request while no phone can be asked: nothing could approve it', async () => {
+    const t = await setup({ phone: { available: () => false } });
+    passkey(t);
+    expect(await t.propose()).toEqual({ ok: false, code: 'WALLET_NOT_SUPPORTED' });
+    expect(t.build).not.toHaveBeenCalled();
+    expect((await t.list()).proposals).toEqual([]);
   });
 });
 

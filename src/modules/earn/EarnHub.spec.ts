@@ -112,6 +112,20 @@ describe('EarnHub', () => {
     expect(hub.find('[data-test="earn-hub-notice-realfi"]').text()).toBe('realfi.claim.title');
   });
 
+  it('gives the bright button only to a card with something waiting', () => {
+    setActions({ staking: { kind: 'withdraw', lovelace: 12_400_000n } });
+    const hub = mountHub();
+    expect(hub.find('[data-test="earn-hub-open-staking"]').classes()).toContain('g-btn--primary');
+    expect(hub.find('[data-test="earn-hub-staking"]').classes()).toContain('earn-hub__card--waiting');
+    expect(hub.find('[data-test="earn-hub-open-realfi"]').classes()).toContain('g-btn--secondary');
+    expect(hub.find('[data-test="earn-hub-realfi"]').classes()).not.toContain('earn-hub__card--waiting');
+  });
+
+  it('lists what can be opened before what is coming soon', () => {
+    const order = mountHub().findAll('article').map((card) => card.attributes('data-test'));
+    expect(order).toEqual(['staking', 'cashback', 'realfi', 'drip', 'fluid', 'drops'].map((id) => `earn-hub-${id}`));
+  });
+
   it('sends rewards that wait for a vote delegate to My governance', async () => {
     setActions({ staking: { kind: 'locked', lovelace: 5_000_000n } });
     const hub = mountHub();

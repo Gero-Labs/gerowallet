@@ -15,8 +15,10 @@ import type { ProposalLimits, ProposalView } from '@/chrome/agentBridge/proposal
 export interface ProposalsState {
   /** The proposals flag, as the worker reads it. */
   flag: boolean;
-  /** Whether the open wallet can approve a proposal in this version. */
+  /** Whether a request can be approved for the open wallet at all (a software wallet). */
   supported: boolean;
+  /** Whether the spending password can approve. False for a PassKey wallet: only the phone approves. */
+  password: boolean;
   proposals: ProposalView[];
   /** The owner's limits. Null with `limitsUnreadable`: a stored entry that cannot be read. */
   limits: ProposalLimits | null;

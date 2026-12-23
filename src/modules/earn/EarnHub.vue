@@ -2,7 +2,7 @@
   <section class="earn-hub" data-test="earn-hub">
     <header>
       <h2 class="t-heading">{{ $t('earn.hub.title') }}</h2>
-      <p class="t-body-sm earn-hub__muted">{{ $t('earn.hub.subtitle') }}</p>
+      <p class="t-body earn-hub__subtitle">{{ $t('earn.hub.subtitle') }}</p>
     </header>
 
     <div class="earn-hub__grid">
@@ -10,66 +10,61 @@
         v-for="p in products"
         :key="p.id"
         class="earn-hub__card"
-        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon' }"
+        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon', 'earn-hub__card--waiting': isWaiting(p) }"
         :data-test="`earn-hub-${p.id}`"
       >
         <div class="earn-hub__top">
           <div class="earn-hub__logo">
-            <v-icon v-if="ICONS[p.id]" size="28" color="var(--g-accent)" aria-hidden="true">{{ ICONS[p.id] }}</v-icon>
+            <v-icon v-if="ICONS[p.id]" size="22" color="var(--g-accent)" aria-hidden="true">{{ ICONS[p.id] }}</v-icon>
             <img v-else :src="LOGOS[p.id]" :alt="$t('earn.hub.logoAlt', { name: nameOf(p) })" />
           </div>
-          <div class="earn-hub__chips">
-            <span class="t-caption earn-hub__chip">{{ $t(`earn.hub.${p.id}.kind`) }}</span>
-            <span v-if="p.preview" class="t-caption earn-hub__chip earn-hub__chip--info">{{ $t('earn.hub.preview') }}</span>
+          <div class="earn-hub__heading">
+            <div class="earn-hub__title">
+              <h3 class="t-body-lg earn-hub__name">{{ nameOf(p) }}</h3>
+              <v-progress-circular
+                v-if="isDropsOpen(p) && dropsStatus === 'loading'"
+                indeterminate
+                size="14"
+                width="2"
+                :aria-label="$t('earn.hub.drops.checking')"
+                data-test="earn-hub-drops-loading"
+              />
+            </div>
+            <span class="t-caption">{{ $t(`earn.hub.${p.id}.kind`) }}</span>
           </div>
+          <span v-if="p.preview" class="t-caption earn-hub__chip">{{ $t('earn.hub.preview') }}</span>
         </div>
 
-        <div class="earn-hub__title">
-          <h3 class="t-title earn-hub__name">{{ nameOf(p) }}</h3>
-          <v-progress-circular
-            v-if="isDropsOpen(p) && dropsStatus === 'loading'"
-            indeterminate
-            size="16"
-            width="2"
-            :aria-label="$t('earn.hub.drops.checking')"
-            data-test="earn-hub-drops-loading"
-          />
-        </div>
-        <p class="t-body-sm earn-hub__muted earn-hub__body">{{ $t(`earn.hub.${p.id}.body`) }}</p>
+        <p class="t-body-sm earn-hub__body">{{ $t(`earn.hub.${p.id}.body`) }}</p>
 
-        <div
-          v-if="isDropsOpen(p) && dropsStatus !== 'off' && dropsStatus !== 'loading'"
-          class="earn-hub__claimable"
-          :class="{ 'earn-hub__claimable--ready': dropsStatus === 'ready' }"
-          aria-live="polite"
-          data-test="earn-hub-drops-status"
-        >
-          <template v-if="dropsStatus === 'ready'">
-            <span class="t-caption earn-hub__claimable-label">{{ $t('earn.hub.drops.ready') }}</span>
-            <span v-for="row in dropsRows" :key="row.id" class="t-body g-num earn-hub__claimable-amount">
-              {{ $t('earn.drops.amount', { amount: row.amount, name: row.name }) }}
-            </span>
-          </template>
-          <span v-else-if="dropsStatus === 'none'" class="t-body-sm earn-hub__muted">{{ $t('earn.drops.empty') }}</span>
-          <span v-else class="t-body-sm earn-hub__muted">{{ $t('earn.hub.drops.unknown') }}</span>
-        </div>
+        <!-- One line at the foot of every card: what is waiting on the left, the way in on the right. -->
+        <div class="earn-hub__foot">
+          <div
+            v-if="isDropsOpen(p) && dropsStatus !== 'off' && dropsStatus !== 'loading'"
+            class="earn-hub__claimable"
+            aria-live="polite"
+            data-test="earn-hub-drops-status"
+          >
+            <template v-if="dropsStatus === 'ready'">
+              <span class="t-caption">{{ $t('earn.hub.drops.ready') }}</span>
+              <span v-for="row in dropsRows" :key="row.id" class="t-body-lg g-num earn-hub__claimable-amount">
+                {{ $t('earn.drops.amount', { amount: row.amount, name: row.name }) }}
+              </span>
+            </template>
+            <span v-else-if="dropsStatus === 'none'" class="t-caption">{{ $t('earn.drops.empty') }}</span>
+            <span v-else class="t-caption">{{ $t('earn.hub.drops.unknown') }}</span>
+          </div>
 
-        <div
-          v-if="notices[p.id]"
-          class="earn-hub__claimable"
-          :class="{ 'earn-hub__claimable--ready': notices[p.id].ready }"
-          aria-live="polite"
-          :data-test="`earn-hub-notice-${p.id}`"
-        >
-          <span class="t-caption earn-hub__claimable-label">{{ notices[p.id].label }}</span>
-          <span v-for="amount in notices[p.id].amounts" :key="amount" class="t-body g-num earn-hub__claimable-amount">{{ amount }}</span>
-        </div>
+          <div v-if="notices[p.id]" class="earn-hub__claimable" aria-live="polite" :data-test="`earn-hub-notice-${p.id}`">
+            <span class="t-caption">{{ notices[p.id].label }}</span>
+            <span v-for="amount in notices[p.id].amounts" :key="amount" class="t-body-lg g-num earn-hub__claimable-amount">{{ amount }}</span>
+          </div>
 
-        <div class="earn-hub__action">
           <GButton
             v-if="p.state.kind !== 'comingSoon'"
-            tier="primary"
-            block
+            class="earn-hub__open"
+            :tier="isWaiting(p) ? 'primary' : 'secondary'"
+            compact
             :title="p.state.kind === 'external' ? $t('earn.hub.external', { site: p.state.site }) : undefined"
             :data-test="`earn-hub-open-${p.id}`"
             @click="act(p)"
@@ -77,7 +72,7 @@
             {{ actionLabel(p) }}
             <v-icon v-if="p.state.kind === 'external'" size="small" end aria-hidden="true">mdi-open-in-new</v-icon>
           </GButton>
-          <p v-else class="t-body-sm earn-hub__muted earn-hub__status">{{ $t('earn.hub.comingSoon') }}</p>
+          <span v-else class="t-body-sm earn-hub__soon">{{ $t('earn.hub.comingSoon') }}</span>
         </div>
       </article>
     </div>
@@ -110,7 +105,12 @@ const LOGOS: Partial<Record<EarnProductId, string>> = { realfi: realfiLogo, flui
 const ICONS: Partial<Record<EarnProductId, string>> = { staking: 'mdi-finance', cashback: 'mdi-shopping-outline' };
 
 const wallet = computed(() => walletStore.loggedWallet);
-const products = computed(() => earnProducts(wallet.value?.chain, wallet.value?.network, wallet.value?.baseAddress));
+/** What this wallet can open comes first; what is still to come goes to the end. */
+const products = computed(() => {
+  const all = earnProducts(wallet.value?.chain, wallet.value?.network, wallet.value?.baseAddress);
+  const isSoon = (p: EarnProduct) => p.state.kind === 'comingSoon';
+  return [...all.filter((p) => !isSoon(p)), ...all.filter(isSoon)];
+});
 
 /** What the wallet can claim or do, on the card it belongs to, so nobody has to open each one to find out. */
 const { staking, realFiReady, cashback, dropsStatus, dropsRows, markSeen, refreshIfOld } = useEarnActions();
@@ -153,6 +153,12 @@ function isDropsOpen(p: EarnProduct): boolean {
 const chooseDelegate = computed(() => staking.value?.kind === 'locked' && featureFlagsStore.isGovernanceEnabled()
   && networks.resolveGovernanceSupport(wallet.value?.chain, wallet.value?.network));
 
+/** Something to collect or settle now: the card stands out and gets the page's bright button. */
+function isWaiting(p: EarnProduct): boolean {
+  if (p.id === 'staking' && chooseDelegate.value) return true;
+  return notices.value[p.id]?.ready === true || (isDropsOpen(p) && dropsStatus.value === 'ready');
+}
+
 function actionLabel(p: EarnProduct): string {
   if (p.id === 'staking' && chooseDelegate.value) return t('staking.voteSet');
   if (p.id === 'staking' && staking.value?.kind === 'withdraw') return t('staking.withdraw');
@@ -183,18 +189,20 @@ onActivated(visited);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--g-s-5);
+  gap: var(--g-s-4);
 }
 .earn-hub > header {
   text-align: center;
 }
-.earn-hub__muted {
-  color: var(--g-text-2);
+.earn-hub__subtitle {
+  margin: var(--g-s-1) 0 0;
+  text-wrap: balance;
 }
+/* Three across on the dashboard, so six products take two rows; one across in the side panel. */
 .earn-hub__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--g-s-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 264px), 1fr));
+  gap: var(--g-s-3);
   width: 100%;
   max-width: 1080px;
 }
@@ -202,21 +210,26 @@ onActivated(visited);
   @include g-glass-panel(false);
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-2);
-  padding: var(--g-s-5);
+  gap: var(--g-s-3);
+  padding: var(--g-s-4);
   border-radius: var(--g-r-card);
+}
+/* A network with one product: a card, not a banner. */
+.earn-hub__card:only-child {
+  justify-self: center;
+  width: 100%;
+  max-width: 420px;
+}
+.earn-hub__card--waiting {
+  border-color: color-mix(in srgb, var(--g-accent) 45%, transparent);
 }
 .earn-hub__card--off .earn-hub__logo {
   opacity: 0.6;
 }
 .earn-hub__top {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--g-s-2);
-  /* One fixed height, the logo's: the chips never push the title down, so every card's title lines up. */
-  height: 48px;
-  margin-bottom: var(--g-s-2);
+  align-items: center;
+  gap: var(--g-s-3);
 }
 /* A logo tile, a control-sized solid so every partner's mark reads on the same ground. */
 .earn-hub__logo {
@@ -224,8 +237,8 @@ onActivated(visited);
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
   padding: var(--g-s-2);
   border-radius: var(--g-r-control);
   border: 1px solid var(--g-hairline-2);
@@ -237,28 +250,9 @@ onActivated(visited);
   height: 100%;
   object-fit: contain;
 }
-/* Chips stack on the right, inside the logo's height (two fit), so the card's width never cuts them. */
-.earn-hub__chips {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+.earn-hub__heading {
+  flex: 1;
   min-width: 0;
-  gap: var(--g-s-1);
-}
-/* A chip wider than the space left beside the logo is shortened with an ellipsis. */
-.earn-hub__chip {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 2px var(--g-s-2);
-  white-space: nowrap;
-  border-radius: var(--g-r-pill);
-  border: 1px solid var(--g-hairline-2);
-  color: var(--g-text-2);
-}
-.earn-hub__chip--info {
-  border-color: color-mix(in srgb, var(--g-accent) 40%, transparent);
-  color: var(--g-accent);
 }
 .earn-hub__title {
   display: flex;
@@ -268,33 +262,43 @@ onActivated(visited);
 .earn-hub__name {
   margin: 0;
 }
-.earn-hub__claimable {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
-  margin-top: var(--g-s-2);
-  padding: var(--g-s-3);
-  border-radius: var(--g-r-control);
-  border: 1px solid var(--g-hairline-2);
-}
-.earn-hub__claimable--ready {
-  border-color: color-mix(in srgb, var(--g-accent) 40%, transparent);
-}
-.earn-hub__claimable-label {
-  color: var(--g-text-2);
-}
-.earn-hub__claimable-amount {
-  color: var(--g-text-1);
+.earn-hub__chip {
+  flex: none;
+  padding: 2px var(--g-s-2);
+  white-space: nowrap;
+  border-radius: var(--g-r-pill);
+  border: 1px solid color-mix(in srgb, var(--g-accent) 40%, transparent);
+  color: var(--g-accent);
 }
 .earn-hub__body {
   flex: 1;
   margin: 0;
 }
-.earn-hub__action {
-  margin-top: var(--g-s-2);
+/* The button drops under a long notice instead of squeezing it. */
+.earn-hub__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--g-s-2);
+  min-height: 40px;
 }
-.earn-hub__status {
-  padding: var(--g-s-2) 0;
-  text-align: center;
+.earn-hub__claimable {
+  display: flex;
+  flex: 1 1 104px;
+  flex-direction: column;
+  align-self: center;
+  min-width: 0;
+}
+.earn-hub__claimable-amount {
+  overflow-wrap: anywhere;
+}
+.earn-hub__open {
+  flex: none;
+  margin-inline-start: auto;
+}
+.earn-hub__soon {
+  margin-inline-start: auto;
+  color: var(--g-text-3);
 }
 </style>
