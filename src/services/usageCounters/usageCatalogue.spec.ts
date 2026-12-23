@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fixtureJson from './catalogue.fixture.json';
 import {
   COHORT, ERROR_CODES, FEATURE_KEYS, SOURCE_TYPES, USAGE_BROWSERS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SOURCES, USAGE_SURFACES,
-  USAGE_SYSTEMS, USAGE_VERSION,
+  USAGE_SYSTEMS, USAGE_TRAFFIC, USAGE_VERSION,
   networkClass, toUsageWire, usageTypeSubjects,
   type UsageContext, type UsageEventInput,
 } from './usageCatalogue';
@@ -85,6 +85,19 @@ describe('toUsageWire', () => {
     expect(bad({ type: 'installed' }, { ...ctx, os: undefined })).toBeNull();
   });
 
+  it('carries the mark of a test run on every type, and nothing for a person', () => {
+    const test = { ...ctx, traffic: 'test' as const };
+    for (const event of [{ type: 'feature_open', subject: 'send' }, { type: 'error', subject: 'other' }, { type: 'installed' }, { type: 'onboarding_start' }] as UsageEventInput[]) {
+      expect(toUsageWire(event, test)?.traffic).toBe('test');
+      expect(toUsageWire(event, ctx)).not.toHaveProperty('traffic');
+    }
+    expect(toUsageWire({ type: 'active_day' }, test, 'pre')?.traffic).toBe('test');
+    // A mark nobody knows drops the event: sent without it, a test run would be counted as a person.
+    expect(bad({ type: 'installed' }, { ...ctx, traffic: 'qa' })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, traffic: true })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, traffic: '' })).toBeNull();
+  });
+
   it('rejects a subject on a subjectless type', () => {
     expect(bad({ type: 'installed', subject: 'x' })).toBeNull();
     expect(bad({ type: 'active_day', subject: 'x' }, ctx, 'pre')).toBeNull();
@@ -131,6 +144,7 @@ describe('catalogue', () => {
       sourceTypes: [...SOURCE_TYPES].sort(),
       browsers: [...USAGE_BROWSERS].sort(),
       systems: [...USAGE_SYSTEMS].sort(),
+      traffic: [...USAGE_TRAFFIC].sort(),
       versionPattern: USAGE_VERSION.source,
       cohortPattern: COHORT.source,
     });

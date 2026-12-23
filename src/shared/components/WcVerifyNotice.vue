@@ -3,7 +3,7 @@
        Verify API found, so a claimed domain never reads like a browser-stamped
        site origin. Shown in the side panel and on the popup approvals. -->
   <div v-if="verification" class="wc-verify" :role="verification.state === 'verified' ? undefined : 'alert'" data-testid="wc-verify-notice">
-    <div class="wc-verify-row">
+    <div v-if="!compact || verification.state === 'verified'" class="wc-verify-row">
       <v-icon size="13" class="mr-1" :color="verification.state === 'verified' ? 'success' : 'warning'">
         {{ verification.state === 'verified' ? 'mdi-shield-check-outline' : 'mdi-shield-alert-outline' }}
       </v-icon>
@@ -28,6 +28,8 @@ import { readWcVerification } from '@/services/walletConnect/verifyContext';
 const props = defineProps<{
   /** `wcVerify` from the background-built request; anything else renders nothing. */
   verification?: unknown;
+  /** The proposal already identifies WalletConnect directly above its warning. */
+  compact?: boolean;
 }>();
 
 const verification = computed(() => readWcVerification(props.verification));

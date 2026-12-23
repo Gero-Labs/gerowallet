@@ -3,14 +3,16 @@
     <div class="welcome-content">
       <div class="welcome-header">
         <div class="logo-container">
-          <div
-            class="logo"
-            :style="{
-              backgroundImage: `url(${logo})`,
-              backgroundSize: 'contain',
-              backgroundRepeat: 'no-repeat',
-            }"
-          />
+          <FestiveLogo stacked>
+            <div
+              class="logo"
+              :style="{
+                backgroundImage: `url(${logo})`,
+                backgroundSize: 'contain',
+                backgroundRepeat: 'no-repeat',
+              }"
+            />
+          </FestiveLogo>
         </div>
       </div>
 
@@ -25,6 +27,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { geroDashboardBitcoin, geroDashboardSolana, geroDashboard } from '@/utils/assets';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import WalletsListLogin from '@/options/modules/welcome/components/WalletsListLogin.vue';
 import { NetworkInfo } from '@/utils/networks';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';

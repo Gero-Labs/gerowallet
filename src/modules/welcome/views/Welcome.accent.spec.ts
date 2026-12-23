@@ -23,7 +23,7 @@ vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   return { walletStore: reactive({ loggedWallet: null as { chain: string } | null }) };
 });
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isMultiAccountEnabled: () => false } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isFestiveLookEnabled: () => false, isMultiAccountEnabled: () => false } }));
 vi.mock('@/stores/geroStore', () => ({ geroStore: Vue.reactive({ wallets: {} }) }));
 vi.mock('@/utils/networks', () => ({ default: { networks: [{ blockchain: 'Cardano' }], resolveNetwork: () => null } }));
 vi.mock('@/utils/assets', () => ({ default: {} }));

@@ -1,6 +1,7 @@
 <template>
   <v-card variant="outlined" class="pa-4 d-flex flex-column justify-space-between fill-height transparent" :disabled="disabled">
-    <v-card-title class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: var(--g-text-0); word-break: break-word">{{ title }}</v-card-title>
+    <slot v-if="$slots['identity']" name="identity" :risk-icon="loading ? undefined : websiteRiskIcon" />
+    <v-card-title v-else class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: var(--g-text-0); word-break: break-word">{{ title }}</v-card-title>
     <v-card-title class="justify-center py-0" style="font-size: 16px;" v-if="showWebsite">
       <span style="color: var(--g-text-label)">{{ $t('common.labelColon', { label: $t('navigation.websiteLabel') }) }}&nbsp;</span>
       <div v-if="domain" style="display: contents;">

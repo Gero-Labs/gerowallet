@@ -5,12 +5,25 @@
     :img="walletConnectLogo"
     imgColor="var(--g-accent)"
     :title="$t('walletConnect.walletConnect')"
-    :subtitle="$t('walletConnect.pairSubtitle')"
+    :subtitle="unavailable || stage ? undefined : $t('walletConnect.pairSubtitle')"
     size="sm"
     :min-height="0"
     :loading="loading"
   >
-    <v-card-text class="px-0 pt-2 pb-0" style="min-height: 0;">
+    <v-card-text v-if="unavailable" class="px-0" role="status">
+      <p>{{ $t('walletConnect.error.noProjectId') }}</p>
+      <details class="mt-3">
+        <summary>{{ $t('walletConnect.supportDetails') }}</summary>
+        <code>{{ WC_ERROR.NO_PROJECT_ID }}</code>
+      </details>
+    </v-card-text>
+    <v-card-text v-else-if="stage" class="px-0 text-center" role="status" aria-live="polite">
+      <v-progress-circular v-if="stage === 'waiting' || stage === 'reviewing'" indeterminate size="24" />
+      <v-icon v-else-if="stage === 'connected'" color="success">mdi-check-circle-outline</v-icon>
+      <p class="mt-2">{{ $t(stageKeys[stage]) }}</p>
+    </v-card-text>
+    <v-card-text v-else class="px-0 pt-2 pb-0" style="min-height: 0;">
+      <p v-if="serviceError" class="t-body-sm mb-2" role="alert">{{ $t(serviceError) }}</p>
       <v-tabs
         v-model="tab"
         grow
@@ -35,6 +48,9 @@
           <v-text-field
             id="wc-uri-input"
             v-model="uri"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
             :placeholder="$t('walletConnect.uriPlaceholder')"
             variant="outlined"
             density="compact"
@@ -48,29 +64,34 @@
 
         <!-- QR Scanner -->
         <v-window-item>
-          <div v-if="tab === 1" class="wc-scanner">
+          <div v-if="modelValue && tab === 1" class="wc-scanner">
             <AnimatedQRScanner
+              ref="scanner"
               mode="text"
               @scan="onQrScan"
-              @error="onQrError"
+              @error="qrError = 'walletConnect.scanFailed'"
             />
           </div>
-          <div v-if="qrError" class="t-caption delta-down text-center mt-2">
-            {{ qrError }}
+          <div v-if="qrError" class="text-center mt-2">
+            <p role="alert" class="t-caption delta-down">{{ $t(qrError) }}</p>
+            <GButton class="mt-2" data-test="wc-scan-again" @click="scanAgain">{{ $t('walletConnect.scanAgain') }}</GButton>
           </div>
         </v-window-item>
       </v-window>
     </v-card-text>
 
-    <v-card-actions v-if="tab === 0" class="px-0 pt-4 pb-0">
+    <v-card-actions v-if="unavailable || stage" class="px-0 pb-0">
+      <GButton block @click="close">{{ $t('common.close') }}</GButton>
+    </v-card-actions>
+    <v-card-actions v-else-if="tab === 0" class="px-0 pt-4 pb-0">
       <GButton
         tier="primary"
         block
-        :disabled="!isValidUri"
+        :disabled="!topic || !!invalidated"
         :loading="loading"
         @click="pair"
       >
-        {{ $t('walletConnect.connect') }}
+        {{ $t('walletConnect.reviewRequest') }}
       </GButton>
     </v-card-actions>
   </BaseDialog>
@@ -85,6 +106,9 @@ import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import AnimatedQRScanner from '@/shared/components/AnimatedQRScanner.vue';
 import assets from '@/utils/assets';
+import { pairErrorKey, WC_ERROR } from '@/services/walletConnect/wcErrors';
+import { pairingTopic, PROPOSAL_WAIT_MS, WC_PROGRESS, type PairingStage } from '@/services/walletConnect/pairingProgress';
+import storeMessaging from '@/services/storeMessaging.service';
 
 const walletConnectLogo = assets.walletConnectLogo;
 
@@ -96,69 +120,119 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void;
-  (e: 'paired'): void;
 }>();
 
 const tab = ref(0);
 const uri = ref('');
 const loading = ref(false);
-const errorMessage = ref('');
+const scanner = ref<{ reset: () => void }>();
 const qrError = ref('');
+const serviceError = ref('');
+const unavailable = ref(!(import.meta.env['VITE_WALLETCONNECT_PROJECT_ID'] ?? '').trim());
+const stageKeys = {
+  waiting: 'walletConnect.waiting',
+  reviewing: 'walletConnect.reviewing',
+  connected: 'walletConnect.connected',
+  timeout: 'walletConnect.timeout',
+  rejected: 'walletConnect.rejected',
+  failed: 'walletConnect.pairingFailed',
+};
+const stage = ref<PairingStage | 'waiting'>();
+const invalidLinks = ref(new Map<string, string>());
+const link = computed(() => (uri.value ?? '').trim());
+const topic = computed(() => pairingTopic(link.value));
+const invalidated = computed(() => invalidLinks.value.get(topic.value));
+const errorMessage = computed(() => invalidated.value ? t(invalidated.value)
+  : link.value && !topic.value ? t('walletConnect.invalidUri') : '');
 
-const isValidUri = computed(() => (uri.value ?? '').trim().startsWith('wc:'));
+let requestId: string | undefined;
+let timeout: ReturnType<typeof setTimeout>;
+function endAttempt() {
+  clearTimeout(timeout);
+  requestId = undefined;
+  loading.value = false;
+}
 
-// Reset state when dialog opens
-watch(() => props.modelValue, (open) => {
-  if (open) {
-    uri.value = '';
-    errorMessage.value = '';
-    qrError.value = '';
-    loading.value = false;
-    tab.value = 0;
+function progress(next: PairingStage | 'waiting') {
+  clearTimeout(timeout);
+  loading.value = false;
+  stage.value = next;
+  if (next === 'waiting' || next === 'reviewing') {
+    // Also recover if the worker or its store port goes away during pairing.
+    timeout = setTimeout(() => progress('timeout'), next === 'waiting' ? PROPOSAL_WAIT_MS : 300_000);
+  } else {
+    endAttempt();
   }
-});
+}
 
-const pair = async () => {
-  if (!isValidUri.value) {
-    errorMessage.value = t('walletConnect.invalidUri');
+watch(() => props.modelValue, (open, _, onCleanup) => {
+  if (!open) return;
+  tab.value = 0;
+  qrError.value = '';
+  serviceError.value = '';
+  stage.value = undefined;
+  const unsubscribe = storeMessaging.subscribe(WC_PROGRESS, update => {
+    if (!requestId || update['id'] !== requestId) return;
+    const next = update['stage'];
+    if (next === 'reviewing' || next === 'connected' || next === 'rejected' || next === 'failed' || next === 'timeout') {
+      progress(next);
+    }
+  });
+  onCleanup(() => {
+    unsubscribe();
+    endAttempt();
+    invalidLinks.value.clear();
+    uri.value = '';
+  });
+}, { immediate: true });
+
+watch(link, () => {
+  endAttempt();
+  serviceError.value = '';
+}, { flush: 'sync' });
+watch(tab, () => { qrError.value = ''; });
+
+async function pair() {
+  if (!props.modelValue || unavailable.value || loading.value || stage.value || !topic.value || invalidated.value) return;
+  const id = crypto.randomUUID();
+  requestId = id;
+  loading.value = true;
+  serviceError.value = '';
+  timeout = setTimeout(() => progress('timeout'), PROPOSAL_WAIT_MS);
+  let response: { data?: { success?: boolean; error?: string } } | undefined;
+  try {
+    response = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.WC_PAIR,
+      id,
+      data: { uri: link.value },
+    }) as typeof response;
+  } catch { /* No response uses the generic localized failure below. */ }
+  if (id !== requestId || stage.value) return;
+  if (response?.data?.success) {
+    progress('waiting');
     return;
   }
+  endAttempt();
+  const error = response?.data?.error;
+  if (error === WC_ERROR.NO_PROJECT_ID) unavailable.value = true;
+  else if (error === WC_ERROR.PAIR_EXPIRED || error === WC_ERROR.PAIR_USED) invalidLinks.value.set(topic.value, pairErrorKey(error));
+  else serviceError.value = pairErrorKey(error);
+}
 
-  loading.value = true;
-  errorMessage.value = '';
-
-  try {
-    const response = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.WC_PAIR,
-      data: { uri: (uri.value ?? '').trim() },
-    }) as { data?: { success?: boolean; error?: string } };
-
-    if (response.data?.success) {
-      emit('paired');
-      close();
-    } else if (response.data?.error === 'locked') {
-      errorMessage.value = t('walletConnect.unlockToPair');
-    } else {
-      errorMessage.value = response.data?.error || t('walletConnect.pairingFailed');
-    }
-  } catch (error) {
-    errorMessage.value = (error instanceof Error && error.message) || t('walletConnect.pairingFailed');
-  } finally {
-    loading.value = false;
+function onQrScan(text: string) {
+  if (!pairingTopic(text.trim())) {
+    qrError.value = 'walletConnect.invalidQr';
+    return;
   }
-};
+  uri.value = text;
+  tab.value = 0;
+  void pair();
+}
 
-const onQrScan = (text: string) => {
-  if (text && text.startsWith('wc:')) {
-    uri.value = text;
-    tab.value = 0; // Switch to paste tab to show the URI
-    pair();
-  }
-};
-
-const onQrError = (error: string) => {
-  qrError.value = error;
-};
+function scanAgain() {
+  qrError.value = '';
+  scanner.value?.reset();
+}
 
 const close = () => {
   emit('update:modelValue', false);

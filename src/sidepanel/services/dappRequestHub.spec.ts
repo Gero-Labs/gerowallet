@@ -245,6 +245,23 @@ describe('dappRequestHub', () => {
     });
   });
 
+  it('rejectAll declines current and queued WalletConnect proposals exactly once', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    hub.setOverlayReady(true);
+    for (const requestId of ['w1', 'w2']) {
+      port._fire({ type: 'dapp-request', method: 'wcSessionProposal', requestId, payload: {} });
+    }
+    expect(hub.currentRequest.value?.requestId).toBe('w1');
+    hub.rejectAll();
+    expect(hub.currentRequest.value).toBeNull();
+    expect(hub.requestQueue.value).toHaveLength(0);
+    for (const requestId of ['w1', 'w2']) {
+      expect(port.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.requestId === requestId))
+        .toEqual([{ type: 'dapp-response', requestId, data: null, error: 'user_rejected' }]);
+    }
+  });
+
   it('rejectAll clears the queue and the current request', async () => {
     const { initDappRequestHub, hub } = await import('./dappRequestHub');
     await initDappRequestHub();
