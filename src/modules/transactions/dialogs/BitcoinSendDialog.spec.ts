@@ -258,7 +258,8 @@ describe('BitcoinSendDialog slide to send', () => {
     await settle();
     expect(slide().attributes('aria-label')).toBe('slideConfirm.tryAgain');
     expect(slide().attributes('aria-disabled')).toBeUndefined();
-    expect(wrapper.text()).toContain('send.transactionError');
+    expect(wrapper.text()).not.toContain('send.transactionError');
+    expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: expect.stringContaining('send.transactionError') });
 
     send.mockResolvedValueOnce({ data: { success: true, txId: 'cd'.repeat(32) } });
     await slideToSend();
@@ -495,9 +496,10 @@ describe('BitcoinSendDialog Ledger transport', () => {
   });
 
   it.each([
-    ['a Ledger', 'Ledger', new Error('Transaction rejected on Ledger device.', { cause: { statusCode: 0x6985 } })],
-    ['a Trezor', 'Trezor', new Error('Cancelled', { cause: { code: 'Failure_ActionCancelled' } })],
-  ])('says in the snackbar, not in the dialog, that %s rejected, and can send again', async (_case, type, rejection) => {
+    ['a Ledger', 'Ledger', new Error('Transaction rejected on Ledger device.')],
+    ['a Ledger with the wrong app open', 'Ledger', new Error('Open the Bitcoin Test app')],
+    ['a Trezor', 'Trezor', new Error('Cancelled')],
+  ])('says in the snackbar, not in the dialog, that %s did not sign, and can send again', async (_case, type, rejection) => {
     store.loggedWallet = { ...saved, type } as never;
     await toConfirm();
     send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
@@ -510,17 +512,6 @@ describe('BitcoinSendDialog Ledger transport', () => {
     expect(wrapper.text()).not.toContain('send.transactionError');
     expect(button('send.send').attributes('disabled')).toBeUndefined();
     expect(wrapper.emitted('update:modelValue')).toBeUndefined();
-  });
-
-  it('keeps any other device error in the dialog, where it says what to do', async () => {
-    store.loggedWallet = { ...saved, type: 'Ledger' } as never;
-    await toConfirm();
-    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
-    ledgerSign.mockReset().mockRejectedValue(new Error('Open the Bitcoin Test app', { cause: { statusCode: 0x6a82 } }));
-    const toasts = toastMessages.length;
-    await button('send.send').trigger('click');
-    await vi.waitFor(() => expect(wrapper.find('.btc-notice--error').text()).toContain('send.transactionError'));
-    expect(toastMessages).toHaveLength(toasts);
   });
 
   it('starts each Send on USB again', async () => {
@@ -783,5 +774,30 @@ describe('BitcoinSendDialog fee of the coins the worker picks', () => {
     } finally {
       walletStore.utxos = before;
     }
+  });
+});
+
+describe('BitcoinSendDialog errors before the send', () => {
+  const store = walletStore as unknown as { loggedWallet: Record<string, unknown> };
+  let saved: Record<string, unknown>;
+  beforeEach(() => { saved = store.loggedWallet; });
+  afterEach(() => { store.loggedWallet = saved; });
+
+  it('says in the snackbar that no PassKey is set up', async () => {
+    store.loggedWallet = { ...saved, encryptionMethod: 'prf' };
+    await openReview();
+    await button('security.authenticateWithPassKey').trigger('click');
+    await settle();
+    expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: 'security.passKeyNotConfigured' });
+    expect(wrapper.text()).not.toContain('security.passKeyNotConfigured');
+  });
+
+  it('says in the snackbar that the Keystone scan failed', async () => {
+    store.loggedWallet = { ...saved, type: 'Keystone' };
+    await openReview();
+    wrapper.findComponent({ name: 'KeystoneSignDialog' }).vm.$emit('error', 'camera blocked');
+    await settle();
+    expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: 'camera blocked' });
+    expect(wrapper.text()).not.toContain('camera blocked');
   });
 });
