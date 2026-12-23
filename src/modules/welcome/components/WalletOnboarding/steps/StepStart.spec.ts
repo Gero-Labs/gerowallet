@@ -37,6 +37,7 @@ vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
 }));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
+import WalletRestoreDialog from '@/modules/welcome/backup/WalletRestoreDialog.vue';
 
 const mountStep = () => mount(StepStart, {
   props: { network: networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)! },
@@ -127,14 +128,14 @@ describe('Import wallets row', () => {
     await ui.get('.gero-archive').trigger('click');
     await flushPromises();
     // A network that cannot pair a device only closes the import.
-    ui.getComponent('.archive-open').vm.$emit('pair', networks.resolveNetwork(Blockchain.CARDANO, Network.PREPROD)!);
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', networks.resolveNetwork(Blockchain.CARDANO, Network.PREPROD)!);
     await flushPromises();
     expect(ui.find('.archive-open').exists()).toBe(false);
     expect(ui.emitted('select')).toBeUndefined();
     await ui.get('.gero-archive').trigger('click');
     await flushPromises();
     const mainnet = networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)!;
-    ui.getComponent('.archive-open').vm.$emit('pair', mainnet);
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', mainnet);
     await flushPromises();
     expect(ui.find('.archive-open').exists()).toBe(false);
     expect(ui.emitted('change')).toEqual([[mainnet]]);
