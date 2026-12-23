@@ -205,6 +205,10 @@ describe('GeroSwapEmbed signing refusals', () => {
 
   it('keeps the generic text for an unrelated widget error', async () => {
     const { el } = mountWithInput('50');
+    const button = document.createElement('button');
+    button.className = 'gs-swap-btn';
+    el.append(button);
+    button.click();
     el.dispatchEvent(widgetEvent('swap-error', { code: 'UNKNOWN', message: 'TypeError: x is undefined' }));
     expect(setError).toHaveBeenCalledWith(i18n.t('errors.unknownError'));
   });
