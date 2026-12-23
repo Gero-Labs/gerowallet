@@ -364,6 +364,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import snackbar from '@/plugins/snackbar';
+import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -903,9 +904,19 @@ function hardwareAccount(): BitcoinHardwareAccount {
   return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
 }
 
+/** Whether the owner said no on the device, rather than something having failed. */
+function rejectedOnDevice(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return cause?.code === 'Failure_ActionCancelled'
+    || classifyBitcoinLedgerError(error, loggedWallet.value?.network ?? '').kind === 'rejected';
+}
+
+/** A failure stays in the dialog, where it can say what to do; a rejection only needs a snackbar. */
 function failSend(error: unknown) {
-  const msg = error instanceof Error ? error.message : String(error);
-  txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+  const message = t('send.transactionError', { error: error instanceof Error ? error.message : String(error) });
+  const rejected = rejectedOnDevice(error);
+  if (rejected) snackbar.setError(message);
+  txStatus.value = rejected ? { type: 'info', message: '' } : { type: 'error', message };
   loading.value = false;
 }
 

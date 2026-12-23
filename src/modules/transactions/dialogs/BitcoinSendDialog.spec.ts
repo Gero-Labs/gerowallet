@@ -19,6 +19,8 @@ vi.mock('@/api/bitcoin-api', () => ({
 }));
 const ledgerSign = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/utils/ledger', () => ({ default: { signBitcoinTransaction: ledgerSign } }));
+const trezorSign = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/utils/trezor', () => ({ default: { signBitcoinTransaction: trezorSign } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
@@ -490,6 +492,35 @@ describe('BitcoinSendDialog Ledger transport', () => {
     await vi.waitFor(() => expect(ledgerSign).toHaveBeenCalled());
     expect(ledgerSign).toHaveBeenCalledTimes(1);
     expect(ledgerSign.mock.calls[0][2]).toBe(false); // isUsb: false, so Bluetooth
+  });
+
+  it.each([
+    ['a Ledger', 'Ledger', new Error('Transaction rejected on Ledger device.', { cause: { statusCode: 0x6985 } })],
+    ['a Trezor', 'Trezor', new Error('Cancelled', { cause: { code: 'Failure_ActionCancelled' } })],
+  ])('says in the snackbar, not in the dialog, that %s rejected, and can send again', async (_case, type, rejection) => {
+    store.loggedWallet = { ...saved, type } as never;
+    await toConfirm();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    const sign = type === 'Ledger' ? ledgerSign : trezorSign;
+    sign.mockReset().mockRejectedValue(rejection);
+    await button('send.send').trigger('click');
+    await vi.waitFor(() => expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: expect.stringContaining('send.transactionError') }));
+    await settle();
+    expect(wrapper.find('.btc-notice--error').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('send.transactionError');
+    expect(button('send.send').attributes('disabled')).toBeUndefined();
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  it('keeps any other device error in the dialog, where it says what to do', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger' } as never;
+    await toConfirm();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    ledgerSign.mockReset().mockRejectedValue(new Error('Open the Bitcoin Test app', { cause: { statusCode: 0x6a82 } }));
+    const toasts = toastMessages.length;
+    await button('send.send').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.btc-notice--error').text()).toContain('send.transactionError'));
+    expect(toastMessages).toHaveLength(toasts);
   });
 
   it('starts each Send on USB again', async () => {
