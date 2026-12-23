@@ -161,15 +161,26 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       const refusal = await relayRefusal();
       if (opts.cancelled?.()) return 'cancelled';
       if (refusal) return refusal;
+      // What this check saw: which socket, and whether the relay reports registration at
+      // all (a relay that does shows something other than `unknown` once it has answered).
+      const socket = registration?.socket();
+      const reports = registration !== undefined && registration.status() !== 'unknown';
       const msg = await sign();
       if (opts.cancelled?.()) return 'cancelled';
       if (!msg) return 'sign_failed';
-      // `unknown` is sent on purpose, also when the socket was replaced while the envelope
-      // was signed. It is what a relay that never reports registration shows at all times,
-      // and a new socket shows it too until the relay has challenged it: that first moment
-      // cannot be told apart from such a relay, so it is the one gap this does not close.
       const status = registration ? registration.status() : 'unknown';
       if (status === 'pending') continue; // registered anew while signing: wait for that ack, sign afresh
+      // `unknown` after a socket change, on a relay that reported the socket this began on:
+      // the new socket has not answered yet. That is not "a relay that never reports", and
+      // the frame is not sent into it. (A new socket that is registered again by now is
+      // sent to; one that is registering was handled above.)
+      if (status === 'unknown' && reports && registration !== undefined && registration.socket() !== socket) {
+        return 'not_registered';
+      }
+      // Any other `unknown` is sent on purpose: the relay never reported registration on
+      // the socket this began on. That is today's relay, and also a brand-new socket of a
+      // reporting relay before its first challenge, which cannot be told apart from it at
+      // the first check: the one gap this does not close.
       const late = relayRefusalOf(status);
       if (late) return late;
       opts.beforeSend?.(msg);

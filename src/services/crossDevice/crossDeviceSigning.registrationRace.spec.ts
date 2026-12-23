@@ -55,6 +55,18 @@ function setup(initial: RelayRegistration, extra: { registrationWaitMs?: number 
 beforeEach(() => { signing.waiting.length = 0; signing.started = 0; });
 
 describe('SIGN_REQUEST: the registration is checked again right before the frame is sent', () => {
+  it('rejects a replacement socket during signing when the previous socket was registered', async () => {
+    const { registration, sent, service } = setup('registered');
+    const decision = service.requestSignature({ unsignedCbor: '84a4', to: PHONE, ttlMs: 60 });
+    await settle();
+    expect(signing.started).toBe(1);
+    registration.reset();
+    await finishSigning();
+    expect.soft(sent.map(m => m.type)).toEqual([]);
+    expect(await decision).toMatchObject({ decision: 'rejected', reason: 'not_registered' });
+    service.dispose();
+  });
+
   it('a restricted DEVICES that arrives while the envelope is signed stops the frame', async () => {
     const { registration, sent, service } = setup('registered');
     const decision = service.requestSignature({ unsignedCbor: '84a4', to: PHONE, ttlMs: 60_000 });
@@ -105,6 +117,51 @@ describe('SIGN_REQUEST: the registration is checked again right before the frame
     await expect(decision).resolves.toEqual({ decision: 'rejected', reason: 'needs_proof' });
     expect(sent).toEqual([]);
     expect(signing.started).toBe(1);
+    service.dispose();
+  });
+
+  // The first check saw a registered socket, so this relay reports registration. A new
+  // socket that has said nothing yet is then "not answered", not "a relay that never reports".
+  it('a new socket while the envelope is signed, already registered again: the frame goes out', async () => {
+    const { registration, sent, service } = setup('registered');
+    const decision = service.requestSignature({ unsignedCbor: '84a4', to: PHONE, ttlMs: 50 });
+    await settle();
+    registration.reset();
+    registration.onRegisterSent();
+    registration.onAck(REGISTERED);
+    await finishSigning();
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect((await decision).reason).toBe('expired'); // nobody answers here; the frame did go out
+    service.dispose();
+  });
+
+  it('a new socket while the envelope is signed, registering: waits for its ack, then sends a fresh request', async () => {
+    const { registration, sent, service } = setup('registered');
+    const decision = service.requestSignature({ unsignedCbor: '84a4', to: PHONE, ttlMs: 50 });
+    await settle();
+    registration.reset();
+    registration.onRegisterSent(); // the relay challenged the new socket; its ack is out
+    await finishSigning();
+    expect(sent).toEqual([]);
+    registration.onAck(REGISTERED);
+    await settle();
+    await finishSigning();
+    expect(signing.started).toBe(2);
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect((await decision).reason).toBe('expired');
+    service.dispose();
+  });
+
+  it('a new socket while the envelope is signed, and the new socket is refused: nothing is sent', async () => {
+    const { registration, sent, service } = setup('registered');
+    const decision = service.requestSignature({ unsignedCbor: '84a4', to: PHONE, ttlMs: 60_000 });
+    await settle();
+    registration.reset();
+    registration.onRegisterSent();
+    registration.onAck(NEEDS_PROOF);
+    await finishSigning();
+    await expect(decision).resolves.toEqual({ decision: 'rejected', reason: 'needs_proof' });
+    expect(sent).toEqual([]);
     service.dispose();
   });
 
@@ -194,6 +251,29 @@ describe('PAIR_ACK follows the same rule', () => {
     expect(sent).toEqual([]);
     registration.onAck(REGISTERED);
     await settle();
+    await finishSigning();
+    await done;
+    expect(sent.map((m) => m.type)).toEqual(['PAIR_ACK']);
+    service.dispose();
+  });
+
+  it('a new socket while it is signed, on a relay that reported the old one: not sent', async () => {
+    const { registration, sent, service } = setup('registered');
+    const done = service.sendPairAck(PHONE, 'nonce');
+    await settle();
+    expect(signing.started).toBe(1);
+    registration.reset();
+    await finishSigning();
+    await done;
+    expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  it('a relay that never reports registration: a new socket while it is signed changes nothing', async () => {
+    const { registration, sent, service } = setup('unknown');
+    const done = service.sendPairAck(PHONE, 'nonce');
+    await settle();
+    registration.reset();
     await finishSigning();
     await done;
     expect(sent.map((m) => m.type)).toEqual(['PAIR_ACK']);
