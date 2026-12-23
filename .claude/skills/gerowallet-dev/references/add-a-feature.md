@@ -86,7 +86,7 @@ For the dot, `feature.version` in `FEATURE_DEFINITIONS` must equal `package.json
 
 ## Handing the user a file, and which surface you are on
 
-Before adding a control that downloads something, pin down where it renders. The two routers are disjoint: `/transactions` exists only in `src/modules/navigation/router.ts` (the options app), while `src/sidepanel/router.ts` is a separate table (`/`, `/staking`, `/market`, `/perps`, `/vaults`, `/activity`, `/feed`). Adding a button to an options-page screen does **not** put it in the side panel, and a component shared by both needs checking in both.
+Before adding a control that downloads something, pin down where it renders. The two routers are disjoint: `/transactions` exists only in `src/modules/navigation/router.ts` (the options app), while `src/sidepanel/router.ts` is a separate table (`/`, `/earn`, `/staking`, `/market`, `/perps`, `/vaults`, `/activity`, `/feed`). Adding a button to an options-page screen does **not** put it in the side panel, and a component shared by both needs checking in both.
 
 That distinction is load-bearing for downloads: an anchor-click blob download behaves differently across extension surfaces, and the existing export helper revokes its object URL immediately after `a.click()` on an anchor never added to the DOM. If you copy it, verify in the surface you actually ship to - the failure mode is the dialog closing with no file and no console error.
 

@@ -126,7 +126,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
 
     // No transactions or staking address. Earn is the first visible item in its group.
     expect(layout()).toEqual([
-      '/', '|', '/realfi', '|', '/vaults', '/agentic-wallet', '|', '/card', '/cashback', '|', '/governance/me', '|', 'tools',
+      '/', '|', '/realfi', '|', '/vaults', '/agentic-wallet', '|', '/card', '|', '/governance/me', '|', 'tools',
     ]);
 
     walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Solana', network: 'Devnet' } as never;

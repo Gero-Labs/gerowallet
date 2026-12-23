@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const avail = { realfi: true, fluid: false, drip: false, drops: false };
+const avail = { staking: true, realfi: true, fluid: false, drip: false, drops: false };
+const isMainnet = (chain: string, network: string) => chain === 'Cardano' && network === 'Mainnet';
 vi.mock('./earnAvailability', () => ({
+  stakingAvailable: (chain: string) => chain === 'Cardano' && avail.staking,
+  cashbackAvailable: isMainnet,
   realFiAvailable: () => avail.realfi,
   fluidLendingAvailable: () => avail.fluid,
   dripDropzAvailable: () => avail.drip,
   geroDropsAvailable: () => avail.drops,
-  earnNetworkOpen: (chain: string, network: string) => chain === 'Cardano' && network === 'Mainnet',
+  earnNetworkOpen: isMainnet,
 }));
 const sample = { on: false };
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({
@@ -17,66 +20,54 @@ vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({
 
 const { earnProducts, DRIPDROPZ_URL } = await import('./earnProducts');
 
-type Product = ReturnType<typeof earnProducts>[number];
-const byId = (chain: string, network: string) =>
-  Object.fromEntries(earnProducts(chain, network).map((p) => [p.id, p])) as Record<Product['id'], Product>;
+const ids = (chain: string, network: string) => earnProducts(chain, network).map((p) => p.id);
+const mainnet = (id: string) => earnProducts('Cardano', 'Mainnet').find((p) => p.id === id);
 
 describe('earnProducts', () => {
   beforeEach(() => {
-    avail.realfi = true;
-    avail.fluid = false;
-    avail.drip = false;
-    avail.drops = false;
+    Object.assign(avail, { staking: true, realfi: true, fluid: false, drip: false, drops: false });
     sample.on = false;
   });
 
-  it('lists RealFi, FluidTokens and DripDropz in that order', () => {
-    expect(earnProducts('Cardano', 'Mainnet').map((p) => p.id)).toEqual(['realfi', 'fluid', 'drip', 'drops']);
+  it('lists Staking and Cashback first on mainnet, each on its own page', () => {
+    expect(ids('Cardano', 'Mainnet')).toEqual(['staking', 'cashback', 'realfi', 'fluid', 'drip', 'drops']);
+    expect(mainnet('staking')?.state).toEqual({ kind: 'route', path: '/staking' });
+    expect(mainnet('cashback')?.state).toEqual({ kind: 'route', path: '/cashback' });
   });
 
-  it('lists Gero Drops as coming soon on mainnet while its flag is off, open when available', () => {
-    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'comingSoon' });
+  it('lists Staking alone on the testnets, and nothing on another chain', () => {
+    expect(ids('Cardano', 'Preprod')).toEqual(['staking']);
+    expect(ids('Cardano', 'Preview')).toEqual(['staking']);
+    expect(ids('Bitcoin', 'Mainnet')).toEqual([]);
+  });
+
+  it('leaves out Staking for an address that cannot delegate, and RealFi while its flag is off', () => {
+    avail.staking = false;
+    avail.realfi = false;
+    expect(ids('Cardano', 'Mainnet')).toEqual(['cashback', 'fluid', 'drip', 'drops']);
+  });
+
+  it('shows Gero Drops and FluidTokens as coming soon until each is available', () => {
+    expect(mainnet('drops')?.state).toEqual({ kind: 'comingSoon' });
+    expect(mainnet('fluid')?.state).toEqual({ kind: 'comingSoon' });
     avail.drops = true;
-    expect(byId('Cardano', 'Mainnet').drops.state).toEqual({ kind: 'open', tab: 'drops' });
-  });
-
-  it('lists Gero Drops as unavailable on a network it does not serve', () => {
-    expect(byId('Cardano', 'Preprod').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
-    expect(byId('Cardano', 'Preview').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
-    expect(byId('Bitcoin', 'Mainnet').drops.state).toEqual({ kind: 'unavailable', reason: 'network' });
-  });
-
-  it('opens RealFi and lending inside Gero when available', () => {
     avail.fluid = true;
-    const p = byId('Cardano', 'Mainnet');
-    expect(p.realfi.state).toEqual({ kind: 'open', tab: 'realfi' });
-    expect(p.fluid.state).toEqual({ kind: 'open', tab: 'lending' });
-  });
-
-  it('shows FluidTokens as coming soon on Cardano while its flag is off', () => {
-    expect(byId('Cardano', 'Mainnet').fluid.state).toEqual({ kind: 'comingSoon' });
+    expect(mainnet('drops')?.state).toEqual({ kind: 'open', tab: 'drops' });
+    expect(mainnet('fluid')?.state).toEqual({ kind: 'open', tab: 'lending' });
+    expect(mainnet('realfi')?.state).toEqual({ kind: 'open', tab: 'realfi' });
   });
 
   it('marks FluidTokens as a preview only when it shows sample data', () => {
     avail.fluid = true;
-    expect(byId('Cardano', 'Mainnet').fluid.preview).toBe(false);
+    expect(mainnet('fluid')?.preview).toBe(false);
     sample.on = true;
-    expect(byId('Cardano', 'Mainnet').fluid.preview).toBe(true);
+    expect(mainnet('fluid')?.preview).toBe(true);
   });
 
-  it('opens DripDropz inside the wallet when its claims are available', () => {
-    avail.drip = true;
-    expect(byId('Cardano', 'Mainnet').drip.state).toEqual({ kind: 'open', tab: 'drip' });
-  });
-
-  it('links DripDropz out on Cardano mainnet only, to its fixed site', () => {
-    expect(byId('Cardano', 'Mainnet').drip.state).toEqual({ kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' });
+  it('links DripDropz to its fixed site, and opens it inside the wallet when its claims are available', () => {
+    expect(mainnet('drip')?.state).toEqual({ kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' });
     expect(DRIPDROPZ_URL).toBe('https://dripdropz.io');
-    expect(byId('Cardano', 'Preprod').drip.state).toEqual({ kind: 'unavailable', reason: 'mainnetOnly' });
-  });
-
-  it('marks RealFi unavailable where it is not offered', () => {
-    avail.realfi = false;
-    expect(byId('Cardano', 'Preview').realfi.state).toEqual({ kind: 'unavailable', reason: 'network' });
+    avail.drip = true;
+    expect(mainnet('drip')?.state).toEqual({ kind: 'open', tab: 'drip' });
   });
 });

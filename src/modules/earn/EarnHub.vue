@@ -10,12 +10,13 @@
         v-for="p in products"
         :key="p.id"
         class="earn-hub__card"
-        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon' || p.state.kind === 'unavailable' }"
+        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon' }"
         :data-test="`earn-hub-${p.id}`"
       >
         <div class="earn-hub__top">
-          <div class="earn-hub__logo" :class="`earn-hub__logo--${p.id}`">
-            <img :src="LOGOS[p.id]" :alt="$t('earn.hub.logoAlt', { name: p.name })" />
+          <div class="earn-hub__logo">
+            <v-icon v-if="ICONS[p.id]" size="28" color="var(--g-accent)" aria-hidden="true">{{ ICONS[p.id] }}</v-icon>
+            <img v-else :src="LOGOS[p.id]" :alt="$t('earn.hub.logoAlt', { name: nameOf(p) })" />
           </div>
           <div class="earn-hub__chips">
             <span class="t-caption earn-hub__chip">{{ $t(`earn.hub.${p.id}.kind`) }}</span>
@@ -24,7 +25,7 @@
         </div>
 
         <div class="earn-hub__title">
-          <h3 class="t-title earn-hub__name">{{ p.name }}</h3>
+          <h3 class="t-title earn-hub__name">{{ nameOf(p) }}</h3>
           <v-progress-circular
             v-if="isDropsOpen(p) && dropsStatus === 'loading'"
             indeterminate
@@ -53,21 +54,30 @@
           <span v-else class="t-body-sm earn-hub__muted">{{ $t('earn.hub.drops.unknown') }}</span>
         </div>
 
+        <div
+          v-if="notices[p.id]"
+          class="earn-hub__claimable"
+          :class="{ 'earn-hub__claimable--ready': notices[p.id].ready }"
+          aria-live="polite"
+          :data-test="`earn-hub-notice-${p.id}`"
+        >
+          <span class="t-caption earn-hub__claimable-label">{{ notices[p.id].label }}</span>
+          <span v-for="amount in notices[p.id].amounts" :key="amount" class="t-body g-num earn-hub__claimable-amount">{{ amount }}</span>
+        </div>
+
         <div class="earn-hub__action">
           <GButton
-            v-if="p.state.kind === 'open' || p.state.kind === 'external'"
+            v-if="p.state.kind !== 'comingSoon'"
             tier="primary"
             block
             :title="p.state.kind === 'external' ? $t('earn.hub.external', { site: p.state.site }) : undefined"
             :data-test="`earn-hub-open-${p.id}`"
-            @click="act(p.state)"
+            @click="act(p)"
           >
-            {{ isDropsOpen(p) && dropsStatus === 'ready' ? $t('earn.drops.claim') : $t('earn.hub.open', { name: p.name }) }}
+            {{ actionLabel(p) }}
             <v-icon v-if="p.state.kind === 'external'" size="small" end aria-hidden="true">mdi-open-in-new</v-icon>
           </GButton>
-          <p v-else class="t-body-sm earn-hub__muted earn-hub__status">
-            {{ p.state.kind === 'comingSoon' ? $t('earn.hub.comingSoon') : $t(`earn.hub.unavailable.${p.state.reason}`) }}
-          </p>
+          <p v-else class="t-body-sm earn-hub__muted earn-hub__status">{{ $t('earn.hub.comingSoon') }}</p>
         </div>
       </article>
     </div>
@@ -75,11 +85,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onActivated, onMounted } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import { formatLovelaceAsAda2, formatTokenQuantity } from '@/shared/utils/format';
+import featureFlagsStore from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
-import { earnProducts, type EarnProduct, type EarnProductId, type EarnProductState, type EarnTab } from './earnProducts';
-import { useDropsClaimable } from '@/modules/drops/useDropsClaimable';
+import networks from '@/utils/networks';
+import { earnProducts, type EarnProduct, type EarnProductId, type EarnTab } from './earnProducts';
+import { useEarnActions } from './useEarnActions';
 import realfiLogo from '@/assets/partners/realfi.svg';
 import fluidLogo from '@/assets/partners/fluidtokens.svg';
 import dripLogo from '@/assets/partners/dripdropz.svg';
@@ -87,28 +101,81 @@ import geroLogo from '@/assets/svg/gero-notext.svg';
 
 defineOptions({ name: 'EarnHub' });
 
-const emit = defineEmits<{ open: [tab: EarnTab] }>();
+/** `open`: a screen of the Earn page. `navigate`: another page. The host (dashboard or side panel) goes there. */
+const emit = defineEmits<{ open: [tab: EarnTab]; navigate: [path: string] }>();
+const { t } = useTranslation();
 
-/** Product logos, bundled with the build and drawn as images only (never inline SVG). */
-const LOGOS: Record<EarnProductId, string> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo, drops: geroLogo };
+/** Partner logos, bundled with the build and drawn as images only (never inline SVG). */
+const LOGOS: Partial<Record<EarnProductId, string>> = { realfi: realfiLogo, fluid: fluidLogo, drip: dripLogo, drops: geroLogo };
+const ICONS: Partial<Record<EarnProductId, string>> = { staking: 'mdi-finance', cashback: 'mdi-shopping-outline' };
 
-const products = computed(() => {
-  const w = walletStore.loggedWallet;
-  return earnProducts(w?.chain, w?.network);
+const wallet = computed(() => walletStore.loggedWallet);
+const products = computed(() => earnProducts(wallet.value?.chain, wallet.value?.network, wallet.value?.baseAddress));
+
+/** What the wallet can claim or do, on the card it belongs to, so nobody has to open each one to find out. */
+const { staking, realFiReady, cashback, dropsStatus, dropsRows, markSeen, refreshIfOld } = useEarnActions();
+
+interface Notice { label: string; amounts: string[]; ready: boolean }
+
+const notices = computed<Partial<Record<EarnProductId, Notice>>>(() => {
+  const list: Partial<Record<EarnProductId, Notice>> = {};
+  const action = staking.value;
+  if (action?.kind === 'start') {
+    list.staking = { label: t('earn.hub.staking.start'), amounts: [], ready: false };
+  } else if (action) {
+    const name = networks.resolveCurrencySymbol(wallet.value?.chain, wallet.value?.network);
+    list.staking = {
+      label: t(action.kind === 'locked' ? 'earn.hub.staking.locked' : 'earn.hub.staking.ready'),
+      amounts: [t('earn.drops.amount', { amount: formatLovelaceAsAda2(action.lovelace), name })],
+      ready: action.kind === 'withdraw',
+    };
+  }
+  if (cashback.value.length > 0) {
+    list.cashback = {
+      label: t('earn.hub.drops.ready'),
+      amounts: cashback.value.map((c) => t('earn.drops.amount', { amount: formatTokenQuantity(c.amount, 6), name: c.symbol })),
+      ready: true,
+    };
+  }
+  if (realFiReady.value) list.realfi = { label: t('realfi.claim.title'), amounts: [], ready: true };
+  return list;
 });
 
-/** Gero Drops shows what the wallet can claim on its card, so nobody has to open it to find out. */
-const { status: dropsStatus, rows: dropsRows } = useDropsClaimable();
+function nameOf(p: EarnProduct): string {
+  return p.nameKey ? t(p.nameKey) : p.name ?? '';
+}
 
 function isDropsOpen(p: EarnProduct): boolean {
   return p.id === 'drops' && p.state.kind === 'open';
 }
 
-/** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */
-function act(state: EarnProductState): void {
-  if (state.kind === 'open') emit('open', state.tab);
-  else if (state.kind === 'external') window.open(state.url, '_blank', 'noopener,noreferrer');
+/** Rewards wait for a vote delegate, and this wallet can choose one on My governance. */
+const chooseDelegate = computed(() => staking.value?.kind === 'locked' && featureFlagsStore.isGovernanceEnabled()
+  && networks.resolveGovernanceSupport(wallet.value?.chain, wallet.value?.network));
+
+function actionLabel(p: EarnProduct): string {
+  if (p.id === 'staking' && chooseDelegate.value) return t('staking.voteSet');
+  if (p.id === 'staking' && staking.value?.kind === 'withdraw') return t('staking.withdraw');
+  if (p.id === 'cashback' && cashback.value.length > 0) return t('earn.drops.claim');
+  if (isDropsOpen(p) && dropsStatus.value === 'ready') return t('earn.drops.claim');
+  return t('earn.hub.open', { name: nameOf(p) });
 }
+
+/** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */
+function act(p: EarnProduct): void {
+  if (p.id === 'staking' && chooseDelegate.value) emit('navigate', '/governance/me');
+  else if (p.state.kind === 'open') emit('open', p.state.tab);
+  else if (p.state.kind === 'route') emit('navigate', p.state.path);
+  else if (p.state.kind === 'external') window.open(p.state.url, '_blank', 'noopener,noreferrer');
+}
+
+function visited(): void {
+  markSeen();
+  refreshIfOld();
+}
+onMounted(visited);
+// The dashboard keeps the page alive: coming back to it is a visit too.
+onActivated(visited);
 </script>
 
 <style lang="scss" scoped>
@@ -205,6 +272,7 @@ function act(state: EarnProductState): void {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
+  margin-top: var(--g-s-2);
   padding: var(--g-s-3);
   border-radius: var(--g-r-control);
   border: 1px solid var(--g-hairline-2);

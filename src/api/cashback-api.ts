@@ -6,6 +6,23 @@ export interface CashbackPortalBootstrap {
   token: string;
 }
 
+/** An amount the user can claim from Bring now. */
+export interface CashbackClaimable {
+  symbol: string;
+  amount: number;
+}
+
+/** The claimable amounts in Bring's answer. Anything that is not a positive amount of a named token is left out. */
+export function toCashbackClaimable(raw: unknown): CashbackClaimable[] {
+  const eligible = (raw as { data?: { eligible?: unknown } } | null)?.data?.eligible;
+  if (!Array.isArray(eligible)) return [];
+  return eligible.flatMap((row: { tokenSymbol?: unknown; tokenAmount?: unknown } | null) => {
+    const amount = Number(row?.tokenAmount);
+    const symbol = row?.tokenSymbol;
+    return typeof symbol === 'string' && symbol && Number.isFinite(amount) && amount > 0 ? [{ symbol, amount }] : [];
+  });
+}
+
 export interface CashbackResponse {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
@@ -37,6 +54,15 @@ export default {
       const { data, status } = await axiosInstance.post(`/api/bring/retailers`, requestBody);
       if (status === 200) return data;
       throw parseHttpError(data);
+    } catch (error) {
+      throw parseHttpError(error);
+    }
+  },
+  /** What the wallet can claim from Bring now (its aggregated cashback record). */
+  async claimable(walletAddress: string): Promise<CashbackClaimable[]> {
+    try {
+      const { data } = await axiosInstance.post('/api/bring/cache', { walletAddress });
+      return toCashbackClaimable(data);
     } catch (error) {
       throw parseHttpError(error);
     }

@@ -1,6 +1,9 @@
 <template>
   <div class="d-flex flex-wrap flex-grow-1">
     <v-row no-gutters>
+      <v-col cols="12" class="px-2">
+        <EarnBackButton @back="router.push(EARN_HOME)" />
+      </v-col>
       <v-col cols="12" class="pa-2" v-if="account?.controlled_amount && account?.pool_id">
         <StakingCard @unstaked="followStakeChange(null)" />
       </v-col>
@@ -368,6 +371,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, toRefs, watch, onBeforeUnmount, getCurrentInstance } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
+import { useRouter } from 'vue-router';
+import EarnBackButton from '@/modules/earn/EarnBackButton.vue';
+import { EARN_HOME } from '@/modules/earn/earnNav';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useStakingRefresh } from './useStakingRefresh';
 import { useDelegation } from '@/shared/composables/useDelegation';
@@ -386,6 +392,8 @@ import { walletStore } from '@/stores/walletStore';
 import stakingStore from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
 import { setWalletConfiguration } from '@/db/wallet-db';
+
+const router = useRouter();
 
 const { t } = useTranslation();
 const followStakeChange = useStakingRefresh(t);
