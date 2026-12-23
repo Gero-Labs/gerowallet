@@ -551,6 +551,22 @@ describe('Hardware wallet restoration with simulated devices', () => {
       expect(await getAllWallets()).toEqual({});
     }
   });
+  it('leaves an Eternl device wallet\'s 1854 multisig account out and reconnects its 1852 accounts', async () => {
+    const r = await open(fromEternl('ledger', false, [{ path: [1854, 1815, 0] }]));
+    expect(r.choices[0]).toMatchObject({
+      hardware: WalletType.Ledger,
+      issue: undefined,
+      accounts: [{ index: 0 }, { index: 7, name: 'Travel' }],
+    });
+    r.reconnect(0, simulatedDevice());
+    await r.save([0]);
+    const saved = Object.values<Wallet>(await getAllWallets());
+    expect(saved.map(w => w.accountIndex)).toEqual([0, 7]);
+    expect(saved.every(w => w.type === WalletType.Ledger)).toBe(true);
+    // Only a multisig account is passed over: one multisig and one scripted account still refuse the wallet.
+    const mixed = await open(fromEternl('ledger', false, [{ path: [1854, 1815, 0] }, { path: [1852, 1815, 3], stakeScript: {} }]));
+    expect(mixed.choices[0]).toMatchObject({ issue: 'hardware', hardware: WalletType.Ledger, accounts: [] });
+  });
   it('refuses unsupported networks, groups and device derivations', async () => {
     const rows = ledgerRows();
     expect((await open(pack([{ ...rows[0], network: Network.PREVIEW }]))).choices[0].issue).toBe('unavailable');

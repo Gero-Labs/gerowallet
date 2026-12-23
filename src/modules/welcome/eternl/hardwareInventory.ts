@@ -113,9 +113,11 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
         if (rows[0].accountIndex !== 0) return skip('unsupported');
         return { rows, eternl };
       }
+      // A device wallet: its CIP-1852 accounts, each checked against the device before saving.
+      // As for a software wallet, a 1854 multisig account is left out and anything else refuses it.
       if (
         checked.route !== 'pair-device' ||
-        checked.skipped.length ||
+        !checked.skipped.every(reason => reason === 'multisig') ||
         checked.needsAccountZero ||
         !checked.accounts.length
       )
