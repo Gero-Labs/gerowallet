@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 // The repo root from this file's own place: `process.cwd()` is polyfilled in specs and answers `/`.
 const ROOT = resolve(__dirname, '../../..');
-const DIRS = ['scripts', 'test'];
+const DIRS = ['scripts', 'test', 'spikes'];
 const CODE = /\.(cjs|mjs|js|ts)$/;
 /** The unit suite's own setup: happy-dom is no browser harness, and it sets the flag to model a person's browser. */
 const NOT_A_HARNESS = new Set(['test/setup.ts']);
@@ -33,13 +33,11 @@ function files(dir: string): string[] {
   });
 }
 
-/** The source without its comments: a comment may name what it avoids. */
-function code(path: string): string {
-  return readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-}
-
+// The source is read as it is, comments included. Stripping comments first would be wrong here: a string
+// such as 'assets/*.wasm' opens a "comment" that swallows the code after it, and a swallowed line is a
+// violation this spec no longer sees. So a comment in a harness may not spell these switches out either.
 const sources = DIRS.flatMap((dir) => files(join(ROOT, dir)))
-  .map((path) => ({ name: relative(ROOT, path).split(sep).join('/'), source: code(path) }))
+  .map((path) => ({ name: relative(ROOT, path).split(sep).join('/'), source: readFileSync(path, 'utf8') }))
   .filter((file) => !NOT_A_HARNESS.has(file.name));
 
 const STARTS_A_BROWSER = /launchPersistentContext|chromium\s*\.\s*launch\s*\(|puppeteer\s*\.\s*launch\s*\(|firefox\s*\.\s*launch\s*\(|webkit\s*\.\s*launch\s*\(/;
@@ -47,8 +45,12 @@ const STARTS_A_BROWSER = /launchPersistentContext|chromium\s*\.\s*launch\s*\(|pu
 /** Each way a harness could make a driven browser look like a person's, and what it is. */
 const HIDES: Array<[RegExp, string]> = [
   [/AutomationControlled/, 'turns off the AutomationControlled feature, which makes navigator.webdriver false'],
-  [/ignoreDefaultArgs/, 'drops default launch arguments (--enable-automation, the switch behind navigator.webdriver, is one of them)'],
-  [/webdriver['"`]?\s*[,:\]]/, 'redefines navigator.webdriver in the page'],
+  [/ignoreDefaultArgs\s*:\s*true/, 'drops every default launch argument, --enable-automation included'],
+  [/ignoreDefaultArgs\s*:\s*\[[^\]]*enable-automation/, 'drops --enable-automation, the switch behind navigator.webdriver'],
+  [/defineProperty\s*\([^)]*webdriver/, 'redefines navigator.webdriver in the page'],
+  [/delete\s+[^;\n]*webdriver/, 'deletes navigator.webdriver in the page'],
+  [/deleteProperty\s*\([^)]*webdriver/, 'deletes navigator.webdriver in the page'],
+  [/webdriver['"`\]]*\s*=(?!=)/, 'assigns navigator.webdriver in the page'],
 ];
 
 /** A browser a script starts itself for the debugging port is automated only when told so. */
@@ -62,6 +64,7 @@ describe('browser harnesses carry the test mark', () => {
     expect(harnesses).toContain('scripts/help-browser/foundation-smoke.cjs');
     expect(harnesses).toContain('scripts/migration-browser/store-sync-smoke.cjs');
     expect(harnesses).toContain('test/visual-parity/browser.cjs');
+    expect(harnesses).toContain('spikes/notify-b0/run.mjs');
   });
 
   it('none of them, nor any helper beside them, hides that a test tool drives the browser', () => {
@@ -82,13 +85,22 @@ describe('browser harnesses carry the test mark', () => {
     const hidden = [
       "args: ['--disable-blink-features=AutomationControlled']",
       "launch({ ignoreDefaultArgs: ['--enable-automation'] })",
+      "launch({ ignoreDefaultArgs: true })",
       "await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }))",
       'await context.addInitScript(() => { delete Object.getPrototypeOf(navigator)["webdriver"]; })',
+      'await page.addInitScript(() => { delete Object.getPrototypeOf(navigator).webdriver; })',
+      "await page.addInitScript(() => Reflect.deleteProperty(Navigator.prototype, 'webdriver'))",
+      'await page.addInitScript(() => { navigator.webdriver = false; })',
+      // After a string that would open a comment, were comments stripped first.
+      "await context.route('**/*', r => r.continue()); const args = ['--disable-blink-features=AutomationControlled']; /** done */",
     ];
     for (const line of hidden) expect(HIDES.some(([pattern]) => pattern.test(line)), line).toBe(true);
     const fine = [
       "args: [`--load-extension=${extension}`, '--host-resolver-rules=MAP * ~NOTFOUND']",
       "const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true })",
+      "ignoreDefaultArgs: ['--disable-extensions', '--disable-background-networking'],",
+      'const seen = { webdriver: await page.evaluate(() => navigator.webdriver) };',
+      'if (navigator.webdriver === true) report.automated = true;',
     ];
     for (const line of fine) expect(HIDES.some(([pattern]) => pattern.test(line)), line).toBe(false);
   });

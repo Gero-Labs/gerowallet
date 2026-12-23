@@ -406,16 +406,38 @@ describe('usageWorker', () => {
       expect(sent()).toEqual([{ type: 'error', subject: 'sync_stalled', surface: 'worker', chain: 'midnight', network: 'testnet', version: '2.9.0', locale: 'de-DE', browser: 'chrome', os: 'windows' }]);
     });
 
-    it('marks every count of a test run: the install, the active pings, a funnel step and an error', async () => {
+    it('marks every count of a test run: the install, the active pings and an error', async () => {
       const { usageWorker } = await load();
       await usageWorker.noteInstall('install');
       await usageWorker.pageOpened(report({ traffic: 'test' }));
+      // The funnel counts product installs only, and a test run's install is none: its steps are not sent at all.
       await usageWorker.funnel({ type: 'onboarding_start' }, report({ traffic: 'test' }));
       await usageWorker.error('sync_stalled');
       expect(sent().map((e) => [e['type'], e['traffic']])).toEqual([
-        ['installed', 'test'], ['active_day', 'test'], ['active_week', 'test'], ['active_month', 'test'],
-        ['onboarding_start', 'test'], ['error', 'test'],
+        ['installed', 'test'], ['active_day', 'test'], ['active_week', 'test'], ['active_month', 'test'], ['error', 'test'],
       ]);
+    });
+
+    it('marks a funnel step when a test run drives an install that a person made', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      await usageWorker.funnel({ type: 'onboarding_start' }, report({ traffic: 'test' }));
+      expect(sent().map((e) => [e['type'], e['traffic']])).toEqual([['onboarding_start', 'test']]);
+    });
+
+    it('gives an install first opened by a test run no product cohort, so a person\'s later pings name none', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.pageOpened(report({ traffic: 'test' }));
+      expect(state()).toMatchObject({ cohort: 'pre' });
+      expect(sent().filter((e) => e['type'] !== 'installed').map((e) => e['cohort'])).toEqual(['pre', 'pre', 'pre']);
+      // The next day a person opens the same profile: counted, unmarked, and in no install week.
+      fetchMock.mockClear();
+      vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+      await usageWorker.pageOpened(report());
+      expect(sent()).toEqual([{ type: 'active_day', surface: 'worker', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US', browser: 'chrome', os: 'windows', cohort: 'pre' }]);
     });
 
     it('stops marking once a person\'s page reports: the mark follows the last page, like the privacy signal', async () => {

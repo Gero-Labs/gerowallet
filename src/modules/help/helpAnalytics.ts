@@ -89,7 +89,8 @@ function toWire(event: HelpEvent): WireEvent | null {
   const wire: WireEvent = { type: event.type, surface: event.surface, locale: helpLocale(i18n.locale) as HelpEventLocale, chain };
   if (rule !== null) wire.subject = subject as string;
   // A test run says so (usageSwitch.ts `usageTraffic`), and the backend does not count a marked event.
-  if (usageTraffic()) wire.traffic = usageTraffic();
+  const traffic = usageTraffic();
+  if (traffic) wire.traffic = traffic;
   return wire;
 }
 

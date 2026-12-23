@@ -27,6 +27,7 @@ function walletChain(chain: unknown): UsageChain {
  */
 export function usagePageContext(): UsageContext & { surface: PageSurface } {
   const wallet = walletStore.loggedWallet as { chain?: unknown; network?: unknown } | null;
+  const traffic = usageTraffic();
   return {
     surface,
     chain: walletChain(wallet?.chain),
@@ -36,6 +37,6 @@ export function usagePageContext(): UsageContext & { surface: PageSurface } {
     browser: usageBrowser(),
     os: usageSystem(),
     source: usageSource(),
-    ...(usageTraffic() ? { traffic: usageTraffic() } : {}),
+    ...(traffic ? { traffic } : {}),
   };
 }

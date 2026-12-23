@@ -144,7 +144,9 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   // `installed` cannot be sent it never will be, so no cohort may count this install as returning:
   // it becomes `pre`.
   const installing = (state.pending ?? []).some((p) => p.type === 'installed');
-  const cohort = !installing ? state.cohort : allowed ? isoWeekLabel(now) : 'pre';
+  // An install a test run reports is in no product figure, so no product cohort may stand behind it: the
+  // counts a person later sends from this profile name `pre`, like an install that could not be sent.
+  const cohort = !installing ? state.cohort : allowed && !report.traffic ? isoWeekLabel(now) : 'pre';
   // Pending events and `last` move on whether or not anything is sent: turning the switch on later,
   // or a page without the signal, never backfills what happened while counting was off.
   await setPrivate(USAGE_STATE_KEY, {

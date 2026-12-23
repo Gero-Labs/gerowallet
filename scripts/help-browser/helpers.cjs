@@ -49,7 +49,8 @@ const scrollsSideways = page => page.evaluate(() => document.documentElement.scr
  * host name unresolvable, so nothing a scenario does can leave the machine whatever the route sees. Requests
  * the route answers never get as far as a lookup.
  *
- * Nothing here hides that a test tool drives the browser (no `AutomationControlled`, no `ignoreDefaultArgs`).
+ * Nothing here hides that a test tool drives the browser: no switch that turns the automation flag off, and no
+ * default launch argument dropped.
  * `navigator.webdriver` is how the wallet knows a test run and marks every count it sends with
  * `traffic: 'test'`, which the backend keeps out of the product figures. `anonymousEvents()` checks the mark,
  * and `src/services/usageCounters/testHarnesses.spec.ts` fails for a harness that hides it.
