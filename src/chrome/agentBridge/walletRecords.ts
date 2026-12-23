@@ -37,9 +37,13 @@ export const proposalsKey = (walletId: number): string => PROPOSALS_PREFIX + wal
 /** The owner's limits on proposals. Absent: none. */
 export const proposalLimitsKey = (walletId: number): string => 'agentAccess:proposalLimits:' + walletId;
 
+/** The owner's choice of where requests ask ("Ask me on", `route.ts`). Absent: not chosen. */
+export const proposalRouteKey = (walletId: number): string => 'agentAccess:askOn:' + walletId;
+
 export async function removeProposalRecords(walletId: number): Promise<void> {
   await removePrivate(proposalsKey(walletId));
   await removePrivate(proposalLimitsKey(walletId));
+  await removePrivate(proposalRouteKey(walletId));
 }
 
 /** Backstop when the deletion message never reached the worker. The worker's pairing updates

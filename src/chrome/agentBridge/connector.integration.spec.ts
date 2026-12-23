@@ -747,10 +747,11 @@ it('honors a phone permission withdrawn during a build through the real settings
   }
 });
 
-// The approval route: with its flag on and a phone that says it shows the request in full, a
-// payment to an address the owner never listed goes straight to the phone, and the request says
-// who asked, by the name the OWNER gave the paired app through the real settings handler.
-it('sends a request for an unlisted address straight to a phone that shows it, naming the paired app', async () => {
+// The approval route: with its flag on, where a request asks is the owner's setting. Set to
+// Phone, with a phone that says it shows the request in full, a payment to an address the owner
+// never listed goes straight to the phone, and the request says who asked, by the name the OWNER
+// gave the paired app through the real settings handler.
+it('sends a request straight to a phone that shows it when the owner chose Phone, naming the paired app', async () => {
   const request = vi.fn(async (_cbor: string, _origin: unknown) => ({ decision: 'rejected' as const, reason: 'expired' }));
   const shows = { value: true };
   startAgentBridge({
@@ -796,15 +797,26 @@ it('sends a request for an unlisted address straight to a phone that shows it, n
     await vi.waitFor(() => expect(fixture.popup.mock.calls.length).toBe(opened + 1));
     expect(request).not.toHaveBeenCalled();
 
-    // On: the owner names the app, and its next request goes straight to the phone, marked.
+    // The flag off: no setting is taken either.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'askOn', mode: 'phone' })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
+
+    // On: the owner names the app. The pairing needs no phone permission any more.
     await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true, isAgentApprovalRouteEnabled: true });
     const second = await pair();
-    expect(await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true } })).toMatchObject({ success: true });
     expect(await settings('AGENT_SET_NAME', { id: second.id, name: 'Claude Desktop' })).toMatchObject({ success: true, result: { pairing: { name: 'Claude Desktop' } } });
     expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: true, phoneShowsRequests: true } });
+    // Not chosen yet, with a phone paired: Auto. The owner is at the computer, so Gero would open.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' })).toMatchObject({ result: { route: { mode: 'auto', chosen: null, computer: 'ok', phone: 'ok' } } });
+    // They choose Phone. The first app's request, which waited in Gero, goes to the phone now
+    // (that app was never named: the phone will say an AI app asked), and the next request goes
+    // straight there, naming the app.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'askOn', mode: 'phone' })).toMatchObject({ success: true, result: { route: { mode: 'phone', chosen: 'phone' } } });
     const answer = await second.call('propose_send', { to: recipient, amount: '2000000' }) as { result?: { proposalId?: string } };
-    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
-    expect(request.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: answer.result?.proposalId });
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    const origins = request.mock.calls.map(call => call[1] as { kind: string; name: string; requestId: string });
+    expect(origins.find(origin => origin.name === '')).toMatchObject({ kind: 'agent', name: '' });
+    expect(origins.find(origin => origin.requestId === answer.result?.proposalId)).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: answer.result?.proposalId });
     // The assistant is told neither the name nor where the request went.
     expect(JSON.stringify(answer)).not.toContain('Claude Desktop');
 
@@ -815,6 +827,7 @@ it('sends a request for an unlisted address straight to a phone that shows it, n
     build.mockRestore();
     await removePrivate('agentAccess:proposals:7');
     await removePrivate('agentAccess:proposalLimits:7');
+    await removePrivate('agentAccess:askOn:7');
     await writeFeatureFlagMirror({ isAgentAccessEnabled: true });
     startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
   }
