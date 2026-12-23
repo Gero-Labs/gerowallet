@@ -74,7 +74,7 @@ describe('Cardano history rebuild', () => {
     const { memoryKv, WALLET } = await import('@/chrome/agentBridge/testKit');
     const kv = memoryKv();
     const now = Date.now();
-    const wallet = { ...WALLET, networkId: 0, supported: true, password: true, syncing: false };
+    const wallet = { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false };
     const payment = {
       id: 'review', pairingId: 'p', walletId: wallet.id, walletKey: wallet.key, to: 'recipient',
       amount: '2000000', fee: '200000', txCbor: '', txId: fresh.id, signers: [], reviewId: 'r',

@@ -157,7 +157,7 @@ describe('an assistant proposes a payment', () => {
     ];
     for (const [code, arrange, args] of cases) {
       t.state.flag = true;
-      t.state.wallet = { ...WALLET, networkId: 0, supported: true, password: true, syncing: false };
+      t.state.wallet = { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false };
       await arrange();
       expect(await t.propose(args), code).toEqual({ ok: false, code });
     }
