@@ -32,13 +32,16 @@ import type { OwnInput } from './proposalVerify';
  * Whether the open wallet's policy leaves only a trusted device to approve a payment, read so
  * that "nothing is required" is only ever a fact. `held` is what the worker holds in memory:
  * the defaults until the settings were loaded at login, and the defaults again when that load
- * failed. So it can only say `required`; anything else is asked of the wallet's own stored row,
- * and a row that cannot be read is `unknown`.
+ * failed. So it can only say `required`; anything else is asked of the wallet's own stored row
+ * (`readRemoteSigningSettings`, which answers null when the read itself failed), and a row that
+ * cannot be read is `unknown`.
  */
 export async function readTrustedDeviceRule(walletId: number, held: RemoteSigningSettings): Promise<TrustedDeviceRule> {
   if (requiresRemoteForSend(held)) return 'required';
   try {
-    return requiresRemoteForSend(await readRemoteSigningSettings(walletId)) ? 'required' : 'not_required';
+    const stored = await readRemoteSigningSettings(walletId);
+    if (!stored) return 'unknown';
+    return requiresRemoteForSend(stored) ? 'required' : 'not_required';
   } catch {
     return 'unknown';
   }

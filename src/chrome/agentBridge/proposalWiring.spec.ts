@@ -81,6 +81,10 @@ describe('whether only a trusted device may approve', () => {
   });
 
   it('does not know when the stored settings cannot be read', async () => {
+    // The reader answers null for a read that failed.
+    stores.readSettings.mockResolvedValueOnce(null);
+    expect(await readTrustedDeviceRule(7, NOTHING)).toBe('unknown');
+    // And a reader that throws has not found out either.
     stores.readSettings.mockRejectedValueOnce(new Error('config unavailable'));
     expect(await readTrustedDeviceRule(7, NOTHING)).toBe('unknown');
   });
