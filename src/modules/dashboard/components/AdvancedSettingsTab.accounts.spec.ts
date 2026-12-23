@@ -9,6 +9,8 @@ const { env, stub } = vi.hoisted(() => ({
     // The background: LOGIN answers with `loginSucceeds`, everything else with success.
     loginSucceeds: true,
     agentEnabled: false,
+    // The chains the network registry says the AI assistant connector serves.
+    servedChains: ['Cardano'],
     send: vi.fn(),
     removeWallet: vi.fn(),
     push: vi.fn(),
@@ -17,14 +19,14 @@ const { env, stub } = vi.hoisted(() => ({
 }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', stub);
 vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({
-  default: { name: 'AgentAccessSettingsRow', emits: ['manage'], render: () => null },
+  default: { name: 'AgentAccessSettingsRow', props: ['offer'], emits: ['manage'], render: () => null },
 }));
 vi.mock('@/shared/components/ToggleSwitch.vue', stub);
 vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ isTurnedOff: false }), setTurnOff: vi.fn() }));
 vi.mock('@/utils/networks', () => ({ default: {
   resolveCashbackSupport: () => false, resolveStakingSupport: () => false,
-  // The Manage shortcut asks the registry which chains the connector serves.
-  resolveAgentAccessChain: (chain: string) => chain === 'Cardano',
+  // The AI assistant row and its Manage shortcut ask the registry which chains the connector serves.
+  resolveAgentAccessChain: (chain: string) => env.servedChains.includes(chain),
 } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.send } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }) }));
@@ -89,7 +91,28 @@ afterEach(() => {
   vi.clearAllMocks();
   env.loginSucceeds = true;
   env.agentEnabled = false;
+  env.servedChains = ['Cardano'];
   document.body.innerHTML = '';
+});
+
+// From a review: the row asked for Cardano by name while its Manage handler asked the registry.
+it.each([
+  ['a chain the registry serves, whatever its name', 'Bitcoin', ['Bitcoin'], true],
+  ['Cardano, while the registry serves it', 'Cardano', ['Cardano'], true],
+  ['Cardano, once the registry no longer serves it', 'Cardano', [], false],
+  ['a chain the registry does not serve', 'Bitcoin', ['Cardano'], false],
+])('offers the AI assistant row and its Manage shortcut for %s', async (_what, chain, served, offered) => {
+  env.servedChains = served;
+  env.agentEnabled = true;
+  const view = render({ ...daily, chain });
+  try {
+    const row = view.getComponent({ name: 'AgentAccessSettingsRow' });
+    expect(row.props('offer')).toBe(offered);
+    row.vm.$emit('manage');
+    expect(env.push).toHaveBeenCalledTimes(offered ? 1 : 0);
+  } finally {
+    view.unmount();
+  }
 });
 
 it('closes Settings and navigates to Agentic Wallet only while the flag still allows it', async () => {

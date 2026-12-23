@@ -226,6 +226,34 @@ describe('owner-only x402 checkout', () => {
     expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null });
   });
 
+  // From a review of this change. Every `setTip` stores `time: undefined` for a block that came
+  // without one, and the slot "now" of such a tip is its own slot: a payment ending there has
+  // expired before it is signed, the service refuses it, and its receipt stays pending.
+  it.each([
+    ['no block time', { slot: 120_000_000 }],
+    ['a block time in seconds', { slot: 120_000_000, time: Math.floor(Date.now() / 1000) }],
+  ])('builds nothing from a tip with %s: the end of a payment\'s validity is never guessed', async (_what, tip) => {
+    stores.network.tip = tip as never;
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null });
+  });
+
+  it.each([
+    ['has passed on chain', () => ({ slot: 120_010_000, time: Date.now() })],
+    ['is the slot the chain is at', () => ({ slot: 120_000_000 + 135, time: Date.now() })],
+    ['can no longer be checked', () => ({ slot: 120_000_050 })],
+  ])('sends no proof of a reviewed payment whose last valid slot %s, and leaves nothing pending', async (_what, later) => {
+    const { service, pay } = await review();
+    // Twenty seconds of the tip plus the offer's 115: the payment was built to end at slot 120,000,135.
+    stores.network.tip = later() as never;
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // Nothing left the wallet and nothing was reserved: the owner can look at an offer again at once.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await records()).toHaveLength(0);
+    stores.network.tip = { slot: 120_010_000, time: Date.now() };
+    expect((await service.owner(inspect) as Checkout).draft).toBeTruthy();
+  });
+
   it('has no built-in price cap: with no limit set, a 250 ADA offer is payable from a wallet that holds it', async () => {
     stores.wallet['utxos'] = [[input, { address: own, value: { coins: 400000000n } }]];
     request.mockImplementation(() => unpaid('250000000'));

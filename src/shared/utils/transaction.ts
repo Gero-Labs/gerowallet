@@ -39,6 +39,25 @@ export function currentSlotFrom(tip: TipForValidity, now: number = Date.now()): 
 }
 
 /**
+ * The chain's slot at the time `atMs`, counted from a tip that carries the time of its block, or
+ * undefined when the tip cannot tell it: no tip, no whole slot, or no usable time.
+ *
+ * For a bound that must never be guessed. `currentSlotFrom` answers the tip's own slot when the
+ * tip has no usable time, and every `setTip` stores `time: undefined` for a block that came
+ * without one. That is right for "an hour from the slot now", and wrong for the END of a validity
+ * counted to a moment and handed to someone else to submit: a transaction that ends at the tip's
+ * own slot has expired before it is signed.
+ */
+export function slotAtFrom(tip: TipForValidity | null | undefined, atMs: number): number | undefined {
+  if (!tip || tip.slot === undefined || tip.slot === null) return undefined;
+  const slot = typeof tip.slot === 'string' && !tip.slot.trim() ? Number.NaN : Number(tip.slot);
+  const time = Number(tip.time);
+  if (!Number.isSafeInteger(slot) || tip.time === undefined || !Number.isFinite(time) || time < MIN_TIP_TIME_MS
+    || !Number.isFinite(atMs)) return undefined;
+  return slot + Math.floor((atMs - time) / SLOT_MS);
+}
+
+/**
  * The last slot a transaction built now is valid in: the usual hour from the slot now
  * (`currentSlotFrom`, not the tip's own slot), or `cap` when the caller allows less.
  */

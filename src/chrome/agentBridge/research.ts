@@ -2,7 +2,7 @@ import type { Cardano } from '@cardano-sdk/core';
 import { WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
-import { currentSlotFrom } from '@/shared/utils/transaction';
+import { slotAtFrom } from '@/shared/utils/transaction';
 import networks from '@/utils/networks';
 import { getPrivate, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import {
@@ -49,11 +49,9 @@ function checkoutNetwork(): PaymentNetwork | null {
   return {
     name,
     id,
-    // Counted from the tip the wallet holds, as every validity bound in the wallet is.
-    slotAt: (atMs) => {
-      const tip = networkStore.tip;
-      return tip && 'slot' in tip && tip.slot != null ? currentSlotFrom(tip, atMs) : undefined;
-    },
+    // Counted from the tip the wallet holds and the time of its block. Never guessed: a tip with
+    // no usable time tells no slot (`slotAtFrom`), and then no payment is built.
+    slotAt: (atMs) => slotAtFrom(networkStore.tip, atMs),
   };
 }
 
@@ -141,6 +139,12 @@ export function createResearch(guard: Guard) {
     const on = checkoutNetwork();
     if (!wallet || !on || on.name !== challenge.network || on.id !== challenge.networkId || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
       || wallet.prfEncryptedPrivateKey || walletStore.isSyncing || !networkStore.epochParams) return null;
+    // The payment must still be valid on chain, when it is shown and again when it is sent
+    // (`redeem` prepares it once more, before any proof exists): past its last slot the service
+    // refuses it, and a proof sent anyway would only leave a pending receipt behind. A tip that
+    // can no longer tell the slot counts as passed.
+    const slotNow = on.slotAt(Date.now());
+    if (slotNow === undefined || challenge.until === undefined || challenge.until <= slotNow) return null;
     const keys = walletStore.keys;
     const addresses = new Set<string>([...(keys?.payment ?? []), ...(keys?.change ?? [])].map(k => k.address));
     return preparePayment(challenge, walletStore.utxos as Cardano.Utxo[], addresses, networkStore.epochParams, Date.now(), limit);

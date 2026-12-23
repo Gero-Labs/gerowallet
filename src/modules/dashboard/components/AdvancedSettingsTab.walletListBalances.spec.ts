@@ -16,7 +16,11 @@ vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: {
   template: '<button type="button" class="toggle" :data-on="String(modelValue)" @click="$emit(\'update:modelValue\', !modelValue)" />',
 } }));
 vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ isTurnedOff: false }), setTurnOff: vi.fn() }));
-vi.mock('@/utils/networks', () => ({ default: { resolveCashbackSupport: () => false, resolveStakingSupport: () => false } }));
+vi.mock('@/utils/networks', () => ({ default: {
+  resolveCashbackSupport: () => false, resolveStakingSupport: () => false,
+  // The AI assistant row asks the registry which chains the connector serves.
+  resolveAgentAccessChain: (chain: string) => chain === 'Cardano',
+} }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }) }));
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: Vue.reactive({ proofServer: { mode: 'remote' } }) }));

@@ -111,10 +111,10 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
-      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, offered to Cardano wallets
-           only. With another chain's wallet open the row still shows the pairings that exist, so
-           they can be removed from here too. -->
-      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" @manage="manageAgent" />
+      <!-- AI assistant connector (src/chrome/agentBridge/): offered to wallets of a chain the
+           network registry says it serves, never to a chain named here. With another chain's wallet
+           open the row still shows the pairings that exist, so they can be removed from here too. -->
+      <AgentAccessSettingsRow :offer="agentOffered" @manage="manageAgent" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -226,8 +226,10 @@ const vmProxy = getCurrentInstance()!.proxy as {
 };
 const router = vmProxy.$router
 
+// One answer for the row and for its Manage shortcut: the registry's, for the open wallet's chain.
+const agentOffered = computed(() => networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? ''));
 function manageAgent() {
-  if (!networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? '') || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  if (!agentOffered.value || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
   emit('close');
   router.push('/agentic-wallet');
 }
