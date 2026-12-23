@@ -113,7 +113,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     expect(entry.attributes('aria-current')).toBeUndefined();
   });
 
-  it('separates visible groups and drops empty groups when the wallet changes', async () => {
+  it('lists the pages without dividers, with one above Tools & Support', async () => {
     vi.spyOn(featureFlagsStore, 'isCopilotEnabled').mockReturnValue(false);
     vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
     vi.spyOn(featureFlagsStore, 'isRealFiEnabled').mockReturnValue(true);
@@ -124,9 +124,9 @@ describe('NavigationDrawer with native Vuetify injections', () => {
       .filter(row => row.isVisible())
       .map(row => row.classes().includes('drawer-divider') ? '|' : row.attributes('href') ?? 'tools');
 
-    // No transactions or staking address. Earn is the first visible item in its group.
+    // No transactions or staking address, so Earn follows Dashboard.
     expect(layout()).toEqual([
-      '/', '|', '/realfi', '|', '/vaults', '/agentic-wallet', '|', '/card', '|', '/governance/me', '|', 'tools',
+      '/', '/realfi', '/vaults', '/agentic-wallet', '/card', '/governance/me', '|', 'tools',
     ]);
 
     walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Solana', network: 'Devnet' } as never;
