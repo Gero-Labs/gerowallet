@@ -137,6 +137,8 @@ export default {
   'walletImport.rebind': 'Este ID de billetera ya se usa. Confirma dos veces la misma clave de acceso para proteger la nueva copia. La billetera existente no cambiará.',
   'walletImport.extraLock': 'No se puede restaurar desde este archivo. Usa el método original si hay otra contraseña.',
   'walletImport.hardware': 'Datos de dispositivo incompletos o incompatibles · Vincule manualmente',
+  'walletImport.hardwarePair': 'Billetera {device} · No se puede añadir desde este archivo · Vincula el dispositivo',
+  'walletImport.pairInstead': 'No se puede importar nada de este archivo. Para añadir tu billetera de hardware, vincula el dispositivo con Gero. Sus claves se quedan en el dispositivo, así que no se pierde nada.',
   'walletImport.watch': 'Dirección de solo lectura · Sin claves de firma',
   'walletImport.google': 'Solo datos · Inicia sesión con Google',
   'walletImport.reference': 'Solo datos · Usa el método de recuperación original',

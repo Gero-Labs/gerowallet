@@ -22,7 +22,11 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions:
 
 vi.mock('@/modules/welcome/backup/WalletRestoreDialog.vue', () => ({
   __esModule: true,
-  default: { props: ['eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
+  default: {
+    props: ['eternl'],
+    emits: ['pair', 'close', 'done'],
+    template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />',
+  },
 }));
 vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
   __esModule: true,
@@ -33,6 +37,7 @@ vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
 }));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
+import WalletRestoreDialog from '@/modules/welcome/backup/WalletRestoreDialog.vue';
 
 const mountStep = () => mount(StepStart, {
   props: { network: networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)! },
@@ -116,6 +121,26 @@ describe('Import wallets row', () => {
     ui.unmount();
     walletStore.isLocked = false;
     sessionStorage.removeItem('gero.archiveInterrupted');
+  });
+
+  it('leaves the import for device pairing on the network of a hardware wallet the file could not add', async () => {
+    const ui = mountStep();
+    await ui.get('.gero-archive').trigger('click');
+    await flushPromises();
+    // A network that cannot pair a device only closes the import.
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', networks.resolveNetwork(Blockchain.CARDANO, Network.PREPROD)!);
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    expect(ui.emitted('select')).toBeUndefined();
+    await ui.get('.gero-archive').trigger('click');
+    await flushPromises();
+    const mainnet = networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)!;
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', mainnet);
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    expect(ui.emitted('change')).toEqual([[mainnet]]);
+    expect(ui.emitted('select')).toEqual([['pair']]);
+    ui.unmount();
   });
 
   it('shows the interruption after a lock and clears it on the next import', async () => {
