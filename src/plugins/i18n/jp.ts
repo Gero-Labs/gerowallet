@@ -137,6 +137,8 @@ export default {
   'walletImport.rebind': 'このウォレットIDは使用中です。同じパスキーで2回確認し、新しいコピーを保護します。既存のウォレットは変更されません。',
   'walletImport.extraLock': '追加のパスワード保護があるため、このファイルからは復元できません。元の復元方法をご利用ください。',
   'walletImport.hardware': 'デバイス情報が不足しているか非対応です · 手動で接続してください',
+  'walletImport.hardwarePair': '{device}ウォレット · このファイルからは追加できません · デバイスをペアリングしてください',
+  'walletImport.pairInstead': 'このファイルからインポートできるウォレットはありません。ハードウェアウォレットを追加するには、デバイスをGeroとペアリングしてください。鍵はデバイスに残るため、失われるものはありません。',
   'walletImport.watch': '閲覧専用 · 署名鍵なし',
   'walletImport.google': '情報のみ · Googleでログイン',
   'walletImport.reference': '情報のみ · 元の方法で復元',

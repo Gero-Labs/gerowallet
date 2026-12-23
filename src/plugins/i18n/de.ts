@@ -137,6 +137,8 @@ export default {
   'walletImport.rebind': 'Diese Wallet-ID ist belegt. Bestätigen Sie denselben Passkey zweimal, um die neue Kopie zu schützen. Die vorhandene Wallet bleibt unverändert.',
   'walletImport.extraLock': 'Keine Wiederherstellung aus dieser Datei möglich. Verwenden Sie bei Zusatzpasswort die ursprüngliche Methode.',
   'walletImport.hardware': 'Gerätedaten unvollständig oder nicht unterstützt · Manuell koppeln',
+  'walletImport.hardwarePair': '{device}-Wallet · Lässt sich aus dieser Datei nicht hinzufügen · Stattdessen das Gerät koppeln',
+  'walletImport.pairInstead': 'Aus dieser Datei lässt sich nichts importieren. Um Ihre Hardware-Wallet hinzuzufügen, koppeln Sie das Gerät mit Gero. Die Schlüssel bleiben auf dem Gerät, es geht also nichts verloren.',
   'walletImport.watch': 'Beobachtungsadresse · Keine Signaturschlüssel',
   'walletImport.google': 'Nur Daten · Mit Google anmelden',
   'walletImport.reference': 'Nur Daten · Ursprüngliche Wiederherstellungsmethode verwenden',
