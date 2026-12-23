@@ -21,10 +21,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('reportPageOpened', () => {
-  it('tells the worker not to count when a test tool drives the browser', () => {
+  it('tells the worker this is a test run when a test tool drives the browser, so the worker marks its own counts', () => {
     vi.stubGlobal('navigator', { webdriver: true });
     reportPageOpened();
-    expect((h.send.mock.calls[0]![0] as { data: { privacySignal: boolean } }).data.privacySignal).toBe(true);
+    const report = (h.send.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+    expect(report['traffic']).toBe('test');
+    expect(report['privacySignal']).toBe(false);
+  });
+
+  it('says nothing about traffic for a person', () => {
+    vi.stubGlobal('navigator', {});
+    reportPageOpened();
+    expect((h.send.mock.calls[0]![0] as { data: Record<string, unknown> }).data).not.toHaveProperty('traffic');
   });
 
   it('sends the closed-list context and the browser privacy signal, nothing else', () => {
