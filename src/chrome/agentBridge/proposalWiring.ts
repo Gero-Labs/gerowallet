@@ -16,6 +16,7 @@ import {
 import { WalletType } from '@/models/types';
 import { withoutPendingSpends } from '@/shared/utils/pendingSpends';
 import { slotAfter } from '@/shared/utils/transaction';
+import { loadingState } from '@/stores/loading';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
@@ -125,8 +126,14 @@ export function proposalStoreDeps(): StoreDeps {
 
     // The tip the worker holds is the block this wallet's sync last applied, with its
     // transactions (`sync.service.ts` `setSync`), or its stored checkpoint after a login: the
-    // history is complete through it, and says nothing about any later slot.
+    // history is complete through it, and says nothing about any later slot. Not while the
+    // answer to a SUBSCRIBE is still out (`syncPending`): gero-sync sends newer blocks and the
+    // batches of a reconnect gap ahead of it, each applied as it comes, so the tip can be ahead
+    // of the gap's transactions. Nor while stored rows are still on their way into the list
+    // `confirmed` reads (`loadingTxs`). Left open: an answer that never comes is given up on
+    // after five minutes (`SYNC_PENDING_MAX_MS`), and the flag then drops without it.
     historyThrough() {
+      if (loadingState.syncPending || loadingState.loadingTxs) return null;
       const slot = (networkStore.tip as { slot?: unknown } | null)?.slot;
       return typeof slot === 'number' && Number.isFinite(slot) ? slot : null;
     },

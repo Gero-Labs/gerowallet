@@ -7,10 +7,12 @@ import { AGENT_PROPOSAL_VALIDITY_MS } from './config';
 const stores = vi.hoisted(() => ({
   wallet: {} as Record<string, unknown>,
   network: {} as Record<string, unknown>,
+  loading: {} as Record<string, unknown>,
   build: vi.fn(),
 }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
 vi.mock('@/stores/networkStore', () => ({ networkStore: stores.network }));
+vi.mock('@/stores/loading', () => ({ loadingState: stores.loading }));
 vi.mock('@/api/nexus-tx-api', async (original) => ({
   ...(await original<typeof import('@/api/nexus-tx-api')>()),
   nexusTxApi: { buildTransferTx: stores.build },
@@ -31,6 +33,7 @@ const utxo = (tx: string, index: number, at: string, coins: bigint): Cardano.Utx
 beforeEach(() => {
   for (const key of Object.keys(stores.wallet)) delete stores.wallet[key];
   for (const key of Object.keys(stores.network)) delete stores.network[key];
+  Object.assign(stores.loading, { syncPending: false, loadingTxs: false });
   Object.assign(stores.wallet, {
     loggedWallet: { id: 7, chain: Blockchain.CARDANO, network: Network.PREPROD, type: WalletType.Normal, baseAddress: OWN },
     isSyncing: false,
@@ -130,6 +133,20 @@ describe('what proposals read from the wallet', () => {
     expect(historyThrough()).toBeNull();
     stores.network['tip'] = null;
     expect(historyThrough()).toBeNull();
+  });
+
+  it('says nothing about the history while the wallet is still catching up to the chain', () => {
+    const { historyThrough } = proposalStoreDeps();
+    // The answer to a SUBSCRIBE is not in yet: a newer block can be applied, and move the tip,
+    // ahead of the transactions of the gap before it.
+    stores.loading['syncPending'] = true;
+    expect(historyThrough()).toBeNull();
+    stores.loading['syncPending'] = false;
+    // Stored, but the rows are still on their way into the list `confirmed` reads.
+    stores.loading['loadingTxs'] = true;
+    expect(historyThrough()).toBeNull();
+    stores.loading['loadingTxs'] = false;
+    expect(historyThrough()).toBe(1000);
   });
 
   it('calls a transaction confirmed only when the wallet\'s history shows it in a block', () => {

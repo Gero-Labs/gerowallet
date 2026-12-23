@@ -153,7 +153,7 @@ export interface ProposalDeps {
   confirmed: (txId: string) => boolean;
   /**
    * The slot through which the open wallet's history is complete: the block its sync last
-   * applied. Null when unknown.
+   * applied. Null when unknown, or while the wallet is still catching up to the chain.
    */
   historyThrough: () => number | null;
   /** Opens Gero's window on the proposal. Must not throw. */
