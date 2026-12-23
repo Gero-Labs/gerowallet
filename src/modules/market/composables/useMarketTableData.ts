@@ -1,4 +1,5 @@
 import { computed, shallowRef, type ShallowRef } from 'vue';
+import marketApi from '@/api/market-api';
 import marketTerminalApi, {
   type AssetFlow,
   type CurrencyRate,
@@ -9,8 +10,8 @@ import { walletStore } from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
 import { indexFlows, indexRsi, largestTrades, topInflows } from '@/modules/market/utils/marketTableMetrics';
 
-// The market table's API-backed extras: RSI, 24h order flow, the ADA row's past prices and the
-// largest recent trade. Module-level state, read by the table, the stat bar and useMarketData
+// The market table's API-backed extras: RSI, 24h order flow, the ADA row's past prices and 7-day
+// line, and the largest recent trade. Module-level state, read by the table, the stat bar and useMarketData
 // (which stamps the figures on the rows). useMarketData's poll calls refreshMarketTableExtras()
 // on each cycle; each route is asked at most once per EXTRAS_MIN_INTERVAL_MS.
 //
@@ -27,6 +28,10 @@ export const LARGEST_TRADE_MIN_ADA = 25_000;
 export const LARGEST_TRADE_LIMIT = 500;
 /** The flows route's maximum. */
 export const FLOWS_LIMIT = 200;
+/** ADA's 7-day line: 4-hour candles, the same 42 points the sparkline feed gives each token. */
+const ADA_SPARKLINE_RESOLUTION = '4H';
+const ADA_SPARKLINE_SECONDS = 7 * 86400;
+const NO_POINTS: number[] = [];
 
 export type ExtraStatus = 'idle' | 'ready' | 'unavailable';
 
@@ -43,6 +48,7 @@ const rsiSlot: ShallowRef<ExtraSlot<Map<string, number>>> = shallowRef(idle());
 const flowSlot: ShallowRef<ExtraSlot<Map<string, AssetFlow>>> = shallowRef(idle());
 const rateSlot: ShallowRef<ExtraSlot<CurrencyRate>> = shallowRef(idle());
 const largestTradeSlot: ShallowRef<ExtraSlot<DexSwap[]>> = shallowRef(idle());
+const adaSparklineSlot: ShallowRef<ExtraSlot<number[]>> = shallowRef(idle());
 
 // Bumped by reset(): an answer that arrives for an earlier generation is dropped.
 let generation = 0;
@@ -89,6 +95,18 @@ export function resetMarketTableExtras(): void {
   flowSlot.value = idle();
   rateSlot.value = idle();
   largestTradeSlot.value = idle();
+  adaSparklineSlot.value = idle();
+}
+
+/** The sparkline feed lists tokens only, so ADA's line comes from its own USD candles. */
+async function readAdaSparkline(now: number): Promise<MarketReadResult<number[]>> {
+  const to = Math.floor(now / 1000);
+  const candles = await marketApi.getCandles(
+    'lovelace', ADA_SPARKLINE_RESOLUTION, String(to - ADA_SPARKLINE_SECONDS), String(to), 'usd');
+  const points = candles.map(c => c.close).filter(close => close != null);
+  // An answer with no line in it counts as a failure, so the last good one stays.
+  if (points.length < 2) throw new Error('No ADA candles');
+  return { state: 'ready', data: points };
 }
 
 /**
@@ -97,7 +115,7 @@ export function resetMarketTableExtras(): void {
  */
 export function refreshMarketTableExtras(now: number = Date.now()): Promise<boolean> {
   if (!isMarketExtrasWallet()) {
-    const hadData = [rsiSlot, flowSlot, rateSlot, largestTradeSlot].some(s => s.value.status !== 'idle');
+    const hadData = [rsiSlot, flowSlot, rateSlot, largestTradeSlot, adaSparklineSlot].some(s => s.value.status !== 'idle');
     if (hadData) resetMarketTableExtras();
     return Promise.resolve(hadData);
   }
@@ -110,6 +128,7 @@ export function refreshMarketTableExtras(now: number = Date.now()): Promise<bool
     load(rateSlot, () => marketTerminalApi.getCurrencyRate(), rate => rate, now, gen),
     load(largestTradeSlot, () => marketTerminalApi.getRecentSwaps({ minAda: LARGEST_TRADE_MIN_ADA, limit: LARGEST_TRADE_LIMIT }),
       swaps => largestTrades(swaps), now, gen),
+    load(adaSparklineSlot, () => readAdaSparkline(now), points => points, now, gen),
   ])
     .then(changed => changed.some(Boolean))
     .catch(() => false)
@@ -131,6 +150,11 @@ export function flowOf(unit: string): AssetFlow | undefined {
 /** The currency-rate answer, or null until it is ready. */
 export function currencyRateOrNull(): CurrencyRate | null {
   return rateSlot.value.status === 'ready' ? rateSlot.value.data : null;
+}
+
+/** ADA's USD price over the last 7 days, oldest first; [] until it is ready. */
+export function adaSparkline(): number[] {
+  return adaSparklineSlot.value.data ?? NO_POINTS;
 }
 
 /** Read-only view for components. Fetching is driven by useMarketData's poll, never from here. */
