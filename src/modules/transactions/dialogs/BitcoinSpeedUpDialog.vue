@@ -86,11 +86,6 @@
           </template>
         </template>
       </template>
-
-      <div v-if="errorMessage" class="speed-up__notice speed-up__notice--error" role="alert">
-        <v-icon size="small">mdi-alert-circle-outline</v-icon>
-        <span>{{ errorMessage }}</span>
-      </div>
     </v-card-text>
 
     <v-card-actions class="px-0 pt-0 pb-0 speed-up__actions">
@@ -157,7 +152,6 @@ const quote = ref<SpeedUpQuote | null>(null);
 const selectedRate = ref<number | null>(null);
 const password = ref('');
 const useBluetooth = ref(false);
-const errorMessage = ref('');
 /** Answers to an earlier opening are dropped */
 let generation = 0;
 
@@ -245,7 +239,6 @@ async function ask<T>(method: MessageTypes, data: Record<string, unknown>): Prom
 async function load() {
   const current = ++generation;
   loading.value = true;
-  errorMessage.value = '';
   quote.value = null;
   try {
     const { getBitcoinFeeEstimatorFor } = await import('@/chains/bitcoin/bitcoinFeeEstimator');
@@ -258,9 +251,9 @@ async function load() {
     tiers.value = rates;
     quote.value = answer;
     // Nothing payable: say why instead of a dead button
-    if (!selected.value) errorMessage.value = errorText(choices.value[0]?.error);
+    if (!selected.value) snackbar.setError(errorText(choices.value[0]?.error));
   } catch (error) {
-    if (current === generation) errorMessage.value = shownText(error);
+    if (current === generation) snackbar.setError(shownText(error));
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -296,7 +289,6 @@ async function send(request: Record<string, unknown>): Promise<string> {
 async function confirm() {
   if (!canConfirm.value || !selected.value) return;
   busy.value = true;
-  errorMessage.value = '';
   try {
     const { feeRate, fee } = selected.value;
     const txId = await send({ txid: props.txid, feeRate, fee });
@@ -309,8 +301,13 @@ async function confirm() {
     if (error instanceof DeviceSignCancelled) return;
     const message = shownText(error);
     // The coins changed since the quote: show the new fee before asking again
-    if ((error as Error).cause === 'FEE_CHANGED') await load();
-    errorMessage.value = message;
+    if ((error as Error).cause === 'FEE_CHANGED') {
+      await load();
+      // No new fee to check: load() has said why
+      if (!selected.value) return;
+    }
+    // As on Send: the snackbar says it, and the dialog stays open to try again
+    snackbar.setError(message);
   }
 }
 
@@ -320,7 +317,6 @@ function close() {
   password.value = '';
   selectedRate.value = null;
   useBluetooth.value = false;
-  errorMessage.value = '';
   quote.value = null;
   emit('update:modelValue', false);
 }
@@ -429,12 +425,6 @@ watch(() => props.modelValue, (open) => { if (open) void load(); }, { immediate:
   border-color: var(--g-warning-line);
   background: var(--g-warning-fill);
   color: var(--g-warning);
-}
-
-.speed-up__notice--error {
-  border-color: var(--g-error-line);
-  background: var(--g-error-fill);
-  color: var(--g-error);
 }
 
 .speed-up__actions {

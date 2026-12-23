@@ -19,7 +19,7 @@ vi.mock('vue-router', async () => {
 vi.mock('@/stores/featureFlagsStore', async () => {
   const { reactive } = await import('vue');
   const flags = (h.flags = reactive(h.flags));
-  return { featureFlagsStore: { isMultiAccountEnabled: () => flags.multiAccount } };
+  return { featureFlagsStore: { isFestiveLookEnabled: () => false, isMultiAccountEnabled: () => flags.multiAccount } };
 });
 vi.mock('@/stores/geroStore', () => ({
   geroStore: Vue.reactive({ wallets: { 7: { id: 7, name: 'Daily', chain: 'Cardano', network: 'Mainnet', type: 'Normal', encryptionMethod: 'password' } } }),
