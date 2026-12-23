@@ -43,7 +43,7 @@ import { isHardwareWalletType } from '@/utils/nftMarketDeployments';
 import { APIError, BITCOIN_METHOD, CIP103_HARDWARE_REFUSAL_MESSAGE, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, MIDNIGHT_METHOD, SOLANA_METHOD, MidnightErrorCode, METHOD, NFT_MARKET_SIGN_REFUSAL_MESSAGE, POPUP, SENDER, TARGET, TxSendError, TxSignError } from '@/chrome/config';
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
-import { ownExtension } from '@/chrome/senderTrust';
+import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
 import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
@@ -54,6 +54,10 @@ import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, 
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
+import { WC_ERROR, pairErrorKey, wcErrorCode } from '@/services/walletConnect/wcErrors';
+import { PairingProgress, requestProposalDecision, WC_PROGRESS, type PairingStage } from '@/services/walletConnect/pairingProgress';
+import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
+import { assessProposal } from '@/services/walletConnect/proposalChains';
 import { embeddingSite, promptSite } from '@/chrome/originBinding';
 import { answerBalanceUnsealedTransaction } from '@/chrome/midnightBalanceUnsealed';
 import { replyOnce } from '@/chrome/connectorReply';
@@ -6586,6 +6590,31 @@ app.addToOptions(MessageTypes.BITCOIN_SP_DISABLE, async (request, sendResponse) 
 
 // ====== WalletConnect v2 ======
 
+const wcPairings = new PairingProgress();
+
+// Deep links have no open wallet dialog. Report only localized, fixed messages
+// in an extension-owned notification, never SDK text or a page-supplied URI.
+async function notifyWalletConnect(key: string) {
+  try {
+    const locale = await workerLocale();
+    await chrome.notifications.create('walletconnect-pairing', {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('public/logo128.png'),
+      title: 'WalletConnect',
+      message: String(i18n.t(key, locale)),
+    });
+  } catch { /* The OS may suppress notifications. */ }
+}
+
+function pairingReporter(id: string | undefined) {
+  return (stage: PairingStage) => {
+    if (id) backgroundStoreMessaging.broadcastUpdate(WC_PROGRESS, { id, stage });
+    else if (stage === 'failed') void notifyWalletConnect('walletConnect.pairingFailed');
+    else if (stage === 'timeout') void notifyWalletConnect('walletConnect.timeout');
+    else if (stage === 'connected') void notifyWalletConnect('walletConnect.connected');
+  };
+}
+
 /**
  * Read isWalletConnectEnabled from the chrome.storage.local `featureFlags` mirror
  * (same path walletManager uses for isBitcoinGeroSyncEnabled). The EventSource
@@ -6624,6 +6653,10 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
   // ---- Session Proposal → mini-gero panel (if one's open) or approval popup ----
   wcService.onSessionProposal = async (proposal) => {
+    const report = wcPairings.take(proposal.params.pairingTopic);
+    let result: PairingStage = 'failed';
+    let answered = false;
+    report?.('reviewing');
     try {
       const proposalData = proposal.params;
       const peerUrl = proposalData?.proposer?.metadata?.url || '';
@@ -6656,40 +6689,32 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         }
       }
 
-      let approved = false;
       const useMiniGero = miniGeroPorts.size > 0;
       console.log(`🔗 WC proposal routing: ${useMiniGero ? 'mini-gero panel' : 'popup'} (miniGeroPorts=${miniGeroPorts.size})`);
-      // Feed the peer URL (+ icon) as query params so PopupHeader renders the
-      // dApp website + favicon + risk scan instead of "N/A" — WC popups carry
-      // no tab origin, unlike injected-dApp popups — plus the Verify verdict.
+      // PopupHeader scans the attested origin. The proposal itself travels over the popup port.
       const openProposalPopup = async (): Promise<boolean> => {
-        const peerIcon = proposalData?.proposer?.metadata?.icons?.[0] || '';
         const q = new URLSearchParams({ website: peerUrl || 'WalletConnect', ...wcVerificationQuery(wcVerify) });
-        if (peerIcon) q.set('favIconUrl', peerIcon);
         const popupURL = chrome.runtime.getURL(`index.html#/${POPUP.wcSessionProposal}?${q.toString()}`);
         const tab = await focusOrCreatePopup(popupURL, 470, 600);
         const popupResponse = await Messaging.sendToPopupInternal(tab.id, { data: { ...proposalData, wcVerify } }) as { data?: { approved?: boolean } };
         return !!popupResponse?.data?.approved;
       };
-      if (useMiniGero) {
-        try {
-          const response = await sendToMiniGero('wcSessionProposal', { ...proposalData, website: peerUrl || 'WalletConnect', wcVerify }, undefined);
-          approved = !!(response.data as { approved?: boolean } | undefined)?.approved;
-        } catch (miniErr) {
-          // A dead/stale panel port must not silently reject a real approval —
-          // fall back to the standalone popup instead of hard-rejecting.
-          console.warn('⚠️ WC mini-gero proposal failed, falling back to popup:', miniErr);
-          approved = await openProposalPopup();
-        }
-      } else {
-        approved = await openProposalPopup();
-      }
+      const approved = await requestProposalDecision(
+        useMiniGero ? () => sendToMiniGero('wcSessionProposal', { ...proposalData, website: peerUrl || 'WalletConnect', wcVerify }, undefined) : undefined,
+        openProposalPopup,
+      );
 
       if (approved) {
         // Build accounts from current wallet
         const loggedWallet = WalletStore.state.loggedWallet;
         if (!loggedWallet) {
           await wcService.rejectSession(proposalData.id, 'No wallet logged in');
+          return;
+        }
+        const verdict = assessProposal(proposalData, loggedWallet);
+        if (!verdict.canApprove) {
+          console.log('🔗 WC proposal refused:', verdict.reason);
+          await wcService.rejectSession(proposalData.id, `Unsupported chains (${verdict.reason})`);
           return;
         }
 
@@ -6700,16 +6725,22 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
           accounts.bitcoin = loggedWallet.bitcoinAddress ? [loggedWallet.bitcoinAddress] : [];
         }
 
-        console.log('🔗 WC approving session:', { chain: loggedWallet.chain, network: loggedWallet.network, accounts });
         await wcService.approveSession(proposalData.id, accounts, loggedWallet.chain, loggedWallet.network);
+        answered = true;
+        result = 'connected';
         await updateStore();
       } else {
-        console.log('🔗 WC proposal not approved → rejecting');
+        answered = true;
         await wcService.rejectSession(proposalData.id, 'User rejected');
+        result = 'rejected';
       }
     } catch (e) {
-      console.error('❌ WC session proposal handling failed:', e);
-      try { await wcService.rejectSession(proposal.params.id, 'Internal error'); } catch {}
+      console.error('WC session proposal handling failed:', e instanceof Error ? e.name : typeof e);
+      if (!answered) {
+        try { await wcService.rejectSession(proposal.params.id, 'Internal error'); } catch { /* expired */ }
+      }
+    } finally {
+      report?.(result);
     }
   };
 
@@ -6966,23 +6997,30 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 }
 
 app.addToOptions(MessageTypes.WC_PAIR, async (request, sendResponse) => {
+  const deepLink = !isOwnExtensionPageSender(request.send, ownExtension());
+  const fail = (error: string) => {
+    if (deepLink) void notifyWalletConnect(pairErrorKey(error));
+    sendResponse({ id: request.id, data: { success: false, error }, target: TARGET, sender: SENDER.extension });
+  };
+  let cancel: (() => void) | undefined;
   try {
-    // A `wc:` link clicked on any page lands here (content.ts): no pairing starts behind the lock screen.
-    if (refuseSettingsWhileLocked(request, sendResponse)) return;
-    if (!(await isWalletConnectEnabled())) {
-      sendResponse({ id: request.id, data: { success: false, error: 'WalletConnect is disabled' }, target: TARGET, sender: SENDER.extension });
+    if (refuseSettingsWhileLocked(request, sendResponse)) {
+      if (deepLink) void notifyWalletConnect(pairErrorKey('locked'));
       return;
     }
+    if (!(await isWalletConnectEnabled())) return fail(WC_ERROR.DISABLED);
     const { walletConnectService } = await import('@/services/walletConnect/walletConnect.service');
     if (!walletConnectService.initialized) {
       await walletConnectService.initialize();
-      // Wire event handlers in case pairing happens before the login-time init ran.
       setupWalletConnectCallbacks(walletConnectService);
     }
-    await walletConnectService.pair(request.data.uri);
+    const uri = request.data.uri;
+    cancel = wcPairings.start(uri, pairingReporter(deepLink ? undefined : request.id));
+    await walletConnectService.pair(uri);
     sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+    cancel?.();
+    fail(wcErrorCode(error));
   }
 });
 

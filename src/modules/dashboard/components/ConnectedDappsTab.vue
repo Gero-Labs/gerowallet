@@ -139,7 +139,7 @@
     </v-dialog>
 
     <!-- WalletConnect Pair Dialog -->
-    <WalletConnectPairDialog v-if="wcEnabled" v-model="showPairDialog" @paired="onPaired" />
+    <WalletConnectPairDialog v-if="wcEnabled" v-model="showPairDialog" />
 
     <!-- CIP-45 Pair Dialog -->
     <Cip45PairDialog v-if="cip45Enabled" v-model="showCip45Dialog" />
@@ -233,10 +233,6 @@ const wcDisconnect = async () => {
   }
   wcSessionToDisconnect.value = null;
   confirmWcDialog.value = false;
-};
-
-const onPaired = () => {
-  // Pairing successful — session proposal will appear as a popup
 };
 
 // CIP-45 methods
