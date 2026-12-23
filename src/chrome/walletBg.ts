@@ -1753,7 +1753,8 @@ export class WalletBg {
     await db.table('rewards').bulkPut(res);
   }
 
-  async setAccountTransactions(txs): Promise<unknown> {
+  /** A failed write leaves a history back-fill due for the next retry. */
+  async setAccountTransactions(txs): Promise<boolean> {
     return this.getDb()
       .then(async db => {
         const txsTable = db.table('transactions');
@@ -1808,9 +1809,11 @@ export class WalletBg {
             debugLog(`No transaction updates needed - all ${convertedTxs.length} transactions unchanged`);
           }
         }
+        return !!txsTable;
       })
       .catch(err => {
-        console.error(`Failed to open database: ${err.stack || err}`);
+        console.error(`Failed to store wallet transactions: ${err.stack || err}`);
+        return false;
       });
   }
 
@@ -2016,13 +2019,21 @@ export class WalletBg {
    * Never fails the sync: what cannot be stored still holds for this worker.
    */
   async saveCredentialRange(historyOwed: boolean): Promise<void> {
+    if (historyOwed && !this.historyBackfill) {
+      this.historyBackfill = { attempts: 0, lastAttemptAt: 0 };
+    }
     try {
-      await setWalletConfiguration(this.id, WalletBg.CREDENTIAL_RANGE_CONFIG_KEY, String(this.credentialRange));
+      // A restart with just the larger range would never rediscover the missing history.
+      const db = await this.getDb();
+      const config = db.table('config');
+      await db.transaction('rw', config, async () => {
+        await config.put({ key: WalletBg.CREDENTIAL_RANGE_CONFIG_KEY, value: String(this.credentialRange) });
+        if (this.historyBackfill) {
+          await config.put({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY, value: JSON.stringify(this.historyBackfill) });
+        }
+      });
     } catch (e) {
       debugLog('Could not store the credential range', e);
-    }
-    if (historyOwed && !this.historyBackfill) {
-      await this.storeHistoryBackfill({ attempts: 0, lastAttemptAt: 0 });
     }
   }
 

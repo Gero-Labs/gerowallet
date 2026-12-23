@@ -300,9 +300,10 @@ export class SyncService {
       if (syncObject.rewards) {
         promises.push(this.walletBg.setAccountRewards(syncObject.rewards));
       }
-      if (!historyCommitted && syncObject.transactions) {
-        promises.push(this.walletBg.setAccountTransactions(syncObject.transactions));
-      }
+      const historyWrite = !historyCommitted && syncObject.transactions
+        ? this.walletBg.setAccountTransactions(syncObject.transactions)
+        : undefined;
+      if (historyWrite) promises.push(historyWrite);
       if (syncObject.epoch_params) {
         promises.push(this.walletBg.setEpochParams(syncObject.epoch_params));
       }
@@ -350,8 +351,8 @@ export class SyncService {
       if (promises.length > 0) {
         await Promise.all(promises);
       }
-      // The back-fill's replay is stored with the tip as its cursor: nothing is owed any more.
-      if (syncObject.historyBackfill === true) {
+      // Empty replays need no write. Keep the retry marker if storage failed.
+      if (syncObject.historyBackfill === true && (!historyWrite || await historyWrite)) {
         await this.walletBg.completeHistoryBackfill();
       }
       // Fallback for unregistered stake addresses: gero-sync sends either `account:

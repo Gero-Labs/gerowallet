@@ -182,6 +182,59 @@ describe('credential range across service-worker starts', () => {
     expect(restarted.historyBackfillDue()).toBe(true);
   });
 
+  it('does not commit a grown range alone when the back-fill marker cannot be written', async () => {
+    const first = bootWallet();
+    first.expandCredentialsIfNeeded([FAR]);
+    const config = (await first.getDb()).table('config');
+    const failMarker = (_key: unknown, row: { key: string }) => {
+      if (row.key === 'cardanoHistoryBackfill') throw new Error('Interrupted marker write');
+    };
+    config.hook('creating', failMarker);
+    try {
+      await first.saveCredentialRange(true);
+    } finally {
+      config.hook('creating').unsubscribe(failMarker);
+    }
+    expect(first.historyBackfillDue()).toBe(true);
+    const restarted = bootWallet();
+    await restarted.loadCredentialRange();
+    expect(restarted.expandCredentialsIfNeeded([FAR])).not.toBeNull();
+  });
+
+  it('retries a back-fill after a failed transaction write, including after a restart', async () => {
+    const first = bootWallet();
+    first.expandCredentialsIfNeeded([FAR]);
+    await first.saveCredentialRange(true);
+    await first.noteHistoryBackfillStarted();
+    const transactions = (await first.getDb()).table('transactions');
+    const failWrite = vi.fn(() => { throw new Error('Interrupted history write'); });
+    transactions.hook('creating', failWrite);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await first.syncService.setSync({
+        type: 'SYNC', historyBackfill: true, block: block(1001),
+        transactions: [{ id: 'tx1', utxo: { inputs: [], outputs: [] } }],
+      });
+    } finally {
+      transactions.hook('creating').unsubscribe(failWrite);
+      log.mockRestore();
+    }
+    expect(failWrite).toHaveBeenCalled();
+    const restarted = bootWallet();
+    await restarted.loadCredentialRange();
+    expect(restarted.historyBackfillDue()).toBe(false);
+    expect(restarted.historyBackfillDue(Date.now() + 15 * MINUTE)).toBe(true);
+
+    await restarted.syncService.setSync({
+      type: 'SYNC', historyBackfill: true, block: block(1001),
+      transactions: [{ id: 'tx1', utxo: { inputs: [], outputs: [] } }],
+    });
+    expect(await transactions.get('tx1')).toBeDefined();
+    const done = bootWallet();
+    await done.loadCredentialRange();
+    expect(done.historyBackfillDue(Date.now() + 15 * MINUTE)).toBe(false);
+  });
+
   it('keeps the owed back-fill until it completes, backing off between attempts', async () => {
     const first = bootWallet();
     first.expandCredentialsIfNeeded([FAR]);
