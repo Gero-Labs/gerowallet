@@ -4168,6 +4168,14 @@ app.addToOptions(MessageTypes.PRODUCE_DEVICE_REGISTER_PROOF, async (request, sen
 // (no cached proof / no stake) so the UI can prompt to re-enable.
 app.addToOptions(MessageTypes.GET_PAIRING_QR, async (request, sendResponse) => {
   try {
+    // A relay that enforces registrations drops the phone's PAIR_CONFIRM for a session
+    // it did not register: the phone would show "Paired" and this browser would never
+    // hear of it. Say why instead of showing a code that cannot work; no nonce is minted.
+    const refusal = await walletManager.getRelayRefusal();
+    if (refusal) {
+      sendResponse(crossDeviceReply(request.id, { success: false, refusal }));
+      return;
+    }
     const payload = await walletManager.buildPairingQrPayload();
     sendResponse(crossDeviceReply(request.id, { success: !!payload, payload }));
   } catch (error) {

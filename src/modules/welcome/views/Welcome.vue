@@ -23,6 +23,8 @@
         class="welcome-background-image"
         :class="{ 'background-active': selectedNetwork?.blockchain?.includes('Midnight') }"
       />
+      <!-- Seasonal: over the art, behind the content. -->
+      <FestiveSnow />
     </div>
 
     <!-- Language Selector - Floating top-right -->
@@ -108,6 +110,7 @@ import { walletStore } from '@/stores/walletStore';
 import { canAddAccounts, parentWallet } from '@/shared/utils/walletAccount';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks, { NetworkInfo } from '@/utils/networks';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import assets from '@/utils/assets';
 import WalletOnboarding from '@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue';
 import WalletCreation from '@/modules/welcome/components/WalletCreation/WalletCreation.vue';

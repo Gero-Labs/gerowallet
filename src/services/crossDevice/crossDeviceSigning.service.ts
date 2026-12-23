@@ -15,6 +15,10 @@
 import { parseCrossDeviceMessage, type CrossDeviceMessage, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
 import { signMessage, verifyMessage } from './envelope';
 import { createRequest, applyResponse, type MachineState } from './signRequestMachine';
+import {
+  relayRefusalAfterWait, relayRefusalOf, REGISTRATION_WAIT_MS,
+  type RelayRefusal, type RelayRegistrationSource,
+} from './relayRegistration';
 
 export interface Transport {
   send(msg: CrossDeviceMessage): void;
@@ -52,11 +56,31 @@ export interface CrossDeviceDeps {
   // Wake tuning (defaults below). Injected mainly so tests can run the poll fast.
   wakePollMs?: number;
   wakeWindowMs?: number;
+  // What the relay said about THIS session's own registration (relayRegistration.ts).
+  // A relay in mode `enforce` drops SIGN_REQUEST and PAIR_ACK from a session it did
+  // not register and answers nothing, so such a frame is not sent: the request fails
+  // at once with `needs_proof` or `not_registered`. Absent, or `unknown` (a relay
+  // that does not report it), sends exactly as before.
+  registration?: RelayRegistrationSource;
+  /** How long a frame waits for a registration ack that is in flight. */
+  registrationWaitMs?: number;
+  /**
+   * That ack never came (the registration or its ack was lost). The frame is not
+   * sent; the caller registers again on this socket so the next attempt can work.
+   * Never called for a registration the relay answered with a refusal.
+   */
+  onRegistrationStalled?: () => void;
 }
 
 export interface SignDecision {
   decision: 'approved' | 'rejected';
   witnessSetCbor?: string;
+  /**
+   * Why it was rejected. From this device, before anything was sent: `needs_proof`
+   * and `not_registered` (the relay does not count this session, see
+   * `CrossDeviceDeps.registration`), `sign_failed`, `disposed`. After sending:
+   * `expired`, `wake_timeout`, `wake_exhausted`, or the other device's own reason.
+   */
   reason?: string;
 }
 
@@ -95,6 +119,10 @@ const WAKE_POLL_MS = 2_000;
 // Cap re-issues so a relay that keeps reporting the target offline can't loop the
 // desktop forever (each online-detection re-issues; this bounds it).
 const MAX_WAKE_REISSUES = 3;
+// A frame is signed again when this session registered anew while it was being signed
+// (a re-SUBSCRIBE). Bounded, so a session that keeps re-registering cannot hold a
+// sender in a loop; past it the frame is not sent.
+const MAX_REGISTRATION_ROUNDS = 3;
 
 export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSigning {
   const { transport, identity, resolvePubKey, now, newId } = deps;
@@ -104,6 +132,63 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   const isResponderTrusted = deps.isResponderTrusted ?? (() => true);
   const wakePollMs = deps.wakePollMs ?? WAKE_POLL_MS;
   const wakeWindowMs = deps.wakeWindowMs ?? WAKE_WINDOW_MS;
+  const registration = deps.registration;
+  const registrationWaitMs = deps.registrationWaitMs ?? REGISTRATION_WAIT_MS;
+
+  /** Why a relay frame must not be sent now (after a short wait for an ack in flight), or null. */
+  async function relayRefusal(): Promise<RelayRefusal | null> {
+    if (!registration) return null;
+    return relayRefusalAfterWait(registration, registrationWaitMs, deps.onRegistrationStalled);
+  }
+
+  /**
+   * Sign one relay frame and send it, unless the relay does not count this session.
+   *
+   * The registration is checked twice. Before signing, waiting for an ack that is in
+   * flight. And again once the envelope is signed, with nothing awaited between that
+   * check and the send: signing is asynchronous, and a restricted DEVICES, a refused
+   * ack or a re-SUBSCRIBE can arrive while it runs. If the session registered anew
+   * meanwhile, its ack is waited for and a fresh envelope is signed.
+   *
+   * `sign` returns null when signing failed. `beforeSend` runs synchronously right
+   * before the send, for bookkeeping that must be in place when the answer arrives.
+   */
+  async function sendWhenRegistered<M extends CrossDeviceMessage>(
+    sign: () => Promise<M | null>,
+    opts: { cancelled?: () => boolean; beforeSend?: (msg: M) => void } = {},
+  ): Promise<'sent' | 'cancelled' | 'sign_failed' | RelayRefusal> {
+    for (let round = 0; round < MAX_REGISTRATION_ROUNDS; round += 1) {
+      const refusal = await relayRefusal();
+      if (opts.cancelled?.()) return 'cancelled';
+      if (refusal) return refusal;
+      // What this check saw: which socket, and whether the relay reports registration at
+      // all (a relay that does shows something other than `unknown` once it has answered).
+      const socket = registration?.socket();
+      const reports = registration !== undefined && registration.status() !== 'unknown';
+      const msg = await sign();
+      if (opts.cancelled?.()) return 'cancelled';
+      if (!msg) return 'sign_failed';
+      const status = registration ? registration.status() : 'unknown';
+      if (status === 'pending') continue; // registered anew while signing: wait for that ack, sign afresh
+      // `unknown` after a socket change, on a relay that reported the socket this began on:
+      // the new socket has not answered yet. That is not "a relay that never reports", and
+      // the frame is not sent into it. (A new socket that is registered again by now is
+      // sent to; one that is registering was handled above.)
+      if (status === 'unknown' && reports && registration !== undefined && registration.socket() !== socket) {
+        return 'not_registered';
+      }
+      // Any other `unknown` is sent on purpose: the relay never reported registration on
+      // the socket this began on. That is today's relay, and also a brand-new socket of a
+      // reporting relay before its first challenge, which cannot be told apart from it at
+      // the first check: the one gap this does not close.
+      const late = relayRefusalOf(status);
+      if (late) return late;
+      opts.beforeSend?.(msg);
+      transport.send(msg);
+      return 'sent';
+    }
+    return 'not_registered';
+  }
 
   let machine: MachineState = { byId: {}, seen: [] };
   // Pending requester promises awaiting their SIGN_RESPONSE, keyed by the CURRENT
@@ -282,43 +367,54 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       // pending entry under it. Used for the initial send and each re-issue on wake.
       async function issue(): Promise<void> {
         if (done) return;
-        const reqId = newId();
-        const nonce = newId();
-        const expiresAt = Math.floor(now() / 1000) + Math.ceil(ttlMs / 1000);
-        let req: SignRequest;
-        try {
-          req = await signMessage<SignRequest>(
-            {
-              type: 'SIGN_REQUEST',
-              reqId,
-              nonce,
-              from: identity.deviceId,
-              // Routing hint (not in the signed subject); omit when absent so the
-              // relay falls back to broadcast for callers that do not target a device.
-              ...(to ? { to } : {}),
-              stakeAddress: input.stakeAddress,
-              unsignedCbor: input.unsignedCbor,
-              intent: input.intent,
-              expiresAt,
+        // The registration is checked for every issue, the re-issue after a wake too:
+        // this device's own session can have been reset (a re-SUBSCRIBE, a new socket)
+        // while it waited for the phone.
+        const outcome = await sendWhenRegistered<SignRequest>(
+          async () => {
+            const expiresAt = Math.floor(now() / 1000) + Math.ceil(ttlMs / 1000);
+            try {
+              return await signMessage<SignRequest>(
+                {
+                  type: 'SIGN_REQUEST',
+                  reqId: newId(),
+                  nonce: newId(),
+                  from: identity.deviceId,
+                  // Routing hint (not in the signed subject); omit when absent so the
+                  // relay falls back to broadcast for callers that do not target a device.
+                  ...(to ? { to } : {}),
+                  stakeAddress: input.stakeAddress,
+                  unsignedCbor: input.unsignedCbor,
+                  intent: input.intent,
+                  expiresAt,
+                },
+                identity.privKeyHex,
+              );
+            } catch {
+              return null;
+            }
+          },
+          {
+            cancelled: () => done,
+            beforeSend: (req) => {
+              machine = createRequest(machine, req);
+              // Move the pending entry to the new reqId (drop any prior one).
+              if (currentReqId) {
+                const prev = waiting.get(currentReqId);
+                if (prev?.timer) clearTimeout(prev.timer);
+                waiting.delete(currentReqId);
+              }
+              currentReqId = req.reqId;
+              const timer = setTimeout(() => finish({ decision: 'rejected', reason: 'expired' }), ttlMs);
+              waiting.set(req.reqId, { resolve: finish, timer, onWake });
             },
-            identity.privKeyHex,
-          );
-        } catch {
-          finish({ decision: 'rejected', reason: 'sign_failed' });
-          return;
+          },
+        );
+        if (outcome === 'sent' || outcome === 'cancelled') return;
+        if (outcome !== 'sign_failed') {
+          log(`SIGN_REQUEST not sent: this session is not registered with the relay (${outcome})`);
         }
-        if (done) return;
-        machine = createRequest(machine, req);
-        // Move the pending entry to the new reqId (drop any prior one).
-        if (currentReqId) {
-          const prev = waiting.get(currentReqId);
-          if (prev?.timer) clearTimeout(prev.timer);
-          waiting.delete(currentReqId);
-        }
-        currentReqId = reqId;
-        const timer = setTimeout(() => finish({ decision: 'rejected', reason: 'expired' }), ttlMs);
-        waiting.set(reqId, { resolve: finish, timer, onWake });
-        transport.send(req);
+        finish({ decision: 'rejected', reason: outcome });
       }
 
       // Relay reported the target offline (a wake was sent). Pause the short
@@ -367,13 +463,17 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   }
 
   async function sendPairAck(to: string, nonce: string): Promise<void> {
+    // The ack is cosmetic (the pin is already stored), so an unregistered session
+    // just skips it: the relay would drop it anyway.
     // from = THIS device's deviceId (== the deviceId in the QR the phone scanned);
     // the phone verifies the sig against the pubKey it pinned from that QR.
-    const ack = await signMessage<PairAck>(
+    const outcome = await sendWhenRegistered<PairAck>(() => signMessage<PairAck>(
       { type: 'PAIR_ACK', from: identity.deviceId, to, nonce },
       identity.privKeyHex,
-    );
-    transport.send(ack);
+    ));
+    if (outcome !== 'sent') {
+      log(`PAIR_ACK not sent: this session is not registered with the relay (${outcome})`);
+    }
   }
 
   function dispose(): void {

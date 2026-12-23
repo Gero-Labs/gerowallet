@@ -8,6 +8,8 @@
             :class="[dashboardBackground.className, { 'is-light': resolvedTheme === 'light' }]"
             :style="{ backgroundImage: `url(${dashboardBackground.image})` }"
           ></div>
+          <!-- Seasonal: over the art, behind the content. -->
+          <FestiveSnow class="dashboard-snow" />
 
           <v-layout>
             <NavigationDrawer v-model="drawer" />
@@ -339,6 +341,7 @@ import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
 import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import { useConfirmingFunds } from '@/shared/composables/useConfirmingFunds';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
@@ -979,6 +982,11 @@ onBeforeUnmount(() => {
 }
 .bitcoin-background-dashboard.is-light[style*='url('] {
   opacity: 0.45;
+}
+
+/* The art's own layer; later in the page, so over it. */
+.dashboard-snow {
+  z-index: -1;
 }
 
 /* Force progress bar colors to use CSS variables with higher specificity */

@@ -6,6 +6,8 @@
       :class="{ 'mini-bg--midnight': isMidnight, 'mini-bg--cardano': isCardanoBg, 'is-light': resolvedTheme === 'light' }"
       :style="{ backgroundImage: `url(${bgImage})` }"
     ></div>
+    <!-- Seasonal: over the art, behind the content. -->
+    <FestiveSnow />
 
     <main class="mini-content">
       <MiniHeader
@@ -33,6 +35,7 @@ import { useRoute } from 'vue-router';
 import MiniHeader from '../components/MiniHeader.vue';
 import BottomNav from '../components/BottomNav.vue';
 import SwapSheet from '../components/flows/SwapSheet.vue';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';

@@ -3,6 +3,7 @@ import { createCrossDeviceSigning, type SignDecision } from './crossDeviceSignin
 import { generateDeviceKeypair, deviceIdFromPubKey } from './deviceIdentity';
 import { signMessage, verifyMessage } from './envelope';
 import { isPairAck, type CrossDeviceMessage, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
+import { createRelayRegistration, type RelayRegistration } from './relayRegistration';
 
 // A shared in-memory bus that fans every published message out to all
 // subscribed listeners (simulating gero-sync's fan-out to sibling devices).
@@ -602,5 +603,168 @@ describe('crossDeviceSigning trusted-device gates', () => {
     expect(result.witnessSetCbor).toBe('a100');
     requester.dispose();
     approver.dispose();
+  });
+});
+
+// A relay in mode `enforce` drops SIGN_REQUEST and PAIR_ACK from a session whose
+// registration it did not accept, and answers nothing. Without this gate the
+// request waits out its whole ttl and ends in "expired".
+describe('crossDeviceSigning relay registration gate', () => {
+  function mkGated(initial: RelayRegistration, extra: { registrationWaitMs?: number; onRegistrationStalled?: () => void } = {}) {
+    const registration = createRelayRegistration();
+    if (initial === 'pending') registration.onRegisterSent();
+    else if (initial === 'registered') registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: true });
+    else if (initial === 'needs_proof') registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, proofStatus: 'absent', registered: false });
+    else if (initial === 'refused') registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: false });
+    expect(registration.status()).toBe(initial);
+    const sent: CrossDeviceMessage[] = [];
+    const service = createCrossDeviceSigning({
+      transport: { send: (m) => { sent.push(m); }, onMessage: () => () => undefined },
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => pubKeyRegistry[id] ?? null,
+      now: () => 1000,
+      newId: (() => { let n = 0; return () => `gate-${n++}`; })(),
+      registration,
+      ...extra,
+    });
+    return { registration, sent, service };
+  }
+
+  it('does not release an in-flight request on socket reset without a new ack', async () => {
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 100 });
+    try {
+      const decision = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 150 });
+      registration.reset();
+      registration.onRegisterSent();
+      registration.onAck({ type: 'DEVICE_REGISTER_ACK', registered: false, proofStatus: 'absent', deviceId: requesterId });
+      const result = await decision;
+      expect.soft(sent).toHaveLength(0);
+      expect.soft(result.reason).not.toBe('expired');
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('honors a restriction arriving during envelope signing', async () => {
+    const { registration, sent, service } = mkGated('registered');
+    try {
+      const decision = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 150 });
+      // Let the first registration check resolve before asynchronous signing finishes.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      registration.onDevices(true);
+      const result = await decision;
+      expect.soft(sent).toHaveLength(0);
+      expect.soft(result.reason).toBe('not_registered');
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it.each(['unknown', 'registered'] as const)('%s: the request goes out exactly as before', async (status) => {
+    const { sent, service } = mkGated(status);
+    const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60 });
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect(result).toEqual({ decision: 'rejected', reason: 'expired' }); // nobody answers in this test
+    service.dispose();
+  });
+
+  it('needs_proof: nothing is sent, and it fails at once with the reason', async () => {
+    const { sent, service } = mkGated('needs_proof');
+    const started = Date.now();
+    const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    expect(result).toEqual({ decision: 'rejected', reason: 'needs_proof' });
+    expect(sent).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(1000);
+    service.dispose();
+  });
+
+  it('refused: nothing is sent, and it fails at once as not_registered', async () => {
+    const { sent, service } = mkGated('refused');
+    const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    expect(result).toEqual({ decision: 'rejected', reason: 'not_registered' });
+    expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  it('pending (the gap after a re-SUBSCRIBE): waits for the ack, then sends', async () => {
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 500 });
+    const pending = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60 });
+    await flush();
+    expect(sent).toEqual([]); // held back while the ack is out
+    registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, proofStatus: 'verified', sessionStatus: 'verified', registered: true });
+    const result = await pending;
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect(result.reason).toBe('expired');
+    service.dispose();
+  });
+
+  it('pending, and the ack refuses the proof: fails with needs_proof, nothing sent', async () => {
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 500 });
+    const pending = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    await flush();
+    registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, proofStatus: 'invalid', sessionStatus: 'verified', registered: false });
+    await expect(pending).resolves.toEqual({ decision: 'rejected', reason: 'needs_proof' });
+    expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  it('pending, and no ack within the wait: fails as not_registered, nothing sent', async () => {
+    const { sent, service } = mkGated('pending', { registrationWaitMs: 40 });
+    const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    expect(result).toEqual({ decision: 'rejected', reason: 'not_registered' });
+    expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  // The frame or its ack was lost. Nothing else re-sends the registration on this socket, so
+  // without this "try again" would fail the same way until the next reconnect.
+  it('an ack that never came asks for a fresh registration, so the next attempt can work', async () => {
+    const stalled = vi.fn();
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 40, onRegistrationStalled: stalled });
+    const first = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    expect(first.reason).toBe('not_registered');
+    expect(stalled).toHaveBeenCalledTimes(1);
+
+    registration.onRegisterSent(); // what the caller does on onRegistrationStalled
+    registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: true });
+    const second = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60 });
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect(second.reason).toBe('expired');
+    expect(stalled).toHaveBeenCalledTimes(1);
+    service.dispose();
+  });
+
+  it.each(['needs_proof', 'refused'] as const)('%s was answered, not stalled: no fresh registration is asked for', async (status) => {
+    const stalled = vi.fn();
+    const { service } = mkGated(status, { onRegistrationStalled: stalled });
+    await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    await service.sendPairAck(phoneId, 'n1');
+    expect(stalled).not.toHaveBeenCalled();
+    service.dispose();
+  });
+
+  it('dispose() while waiting for the ack resolves disposed and never sends', async () => {
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 500 });
+    const pending = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    await flush();
+    service.dispose();
+    await expect(pending).resolves.toEqual({ decision: 'rejected', reason: 'disposed' });
+    registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: true });
+    await flush();
+    expect(sent).toEqual([]);
+  });
+
+  it.each(['needs_proof', 'refused'] as const)('%s: PAIR_ACK is not sent either', async (status) => {
+    const { sent, service } = mkGated(status);
+    await service.sendPairAck(phoneId, 'n1');
+    expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  it.each(['unknown', 'registered'] as const)('%s: PAIR_ACK is sent as before', async (status) => {
+    const { sent, service } = mkGated(status);
+    await service.sendPairAck(phoneId, 'n1');
+    expect(sent.map((m) => m.type)).toEqual(['PAIR_ACK']);
+    service.dispose();
   });
 });

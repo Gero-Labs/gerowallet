@@ -1723,6 +1723,8 @@ export default {
   'crossDevice.signOnAnotherDevice': 'Auf einem anderen Gerät signieren',
   'crossDevice.requestExpired': 'Die Signieranfrage ist abgelaufen. Bitte versuchen Sie es erneut.',
   'crossDevice.requestRejected': 'Die Signieranfrage wurde abgelehnt.',
+  'crossDevice.requestNeedsProof': 'Bestätigen Sie die Remote-Signierung in den Sicherheitseinstellungen erneut, bevor Sie von diesem Browser eine Anfrage senden.',
+  'crossDevice.requestNotRegistered': 'Dieser Browser ist noch nicht mit der Remote-Signierung verbunden. Versuchen Sie es gleich noch einmal.',
   'crossDevice.intentSign': 'Transaktion signieren',
   'crossDevice.intentSend': '{amount} ADA senden',
   'crossDevice.settings.title': 'Remote-Signierung',
