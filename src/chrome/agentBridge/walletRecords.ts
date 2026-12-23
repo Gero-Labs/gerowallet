@@ -2,6 +2,7 @@
  * Private records shared by the connector and the database deletion path. A PassKey restore
  * can reuse both the id and the account key, so deletion must also revoke the pairing itself.
  */
+import { historyMarkKey } from '@/services/historyCheckpoint';
 import { getPrivate, getPrivateEntries, removePrivate, withPrivateTransaction } from '@/utils/privateStore';
 import { ASSISTANT_LOCK_KEY } from './assistantLock';
 
@@ -30,6 +31,17 @@ export async function removeCheckoutRecords(walletId: number): Promise<void> {
   await removePrivate(purchaseLimitKey(walletId));
 }
 
+/** Proposals of one wallet: the open ones and the recent settled ones (`proposals.ts`). */
+export const PROPOSALS_PREFIX = 'agentAccess:proposals:';
+export const proposalsKey = (walletId: number): string => PROPOSALS_PREFIX + walletId;
+/** The owner's limits on proposals. Absent: none. */
+export const proposalLimitsKey = (walletId: number): string => 'agentAccess:proposalLimits:' + walletId;
+
+export async function removeProposalRecords(walletId: number): Promise<void> {
+  await removePrivate(proposalsKey(walletId));
+  await removePrivate(proposalLimitsKey(walletId));
+}
+
 /** Backstop when the deletion message never reached the worker. The worker's pairing updates
  * and activity writes also use a private-store transaction, so none can undo this cleanup.
  */
@@ -43,5 +55,8 @@ export function removeAgentWalletRecords(walletId: number): Promise<void> {
     const lock = await getPrivate<{ walletId: number }>(ASSISTANT_LOCK_KEY);
     if (lock?.walletId === walletId) await removePrivate(ASSISTANT_LOCK_KEY);
     await removeCheckoutRecords(walletId);
+    await removeProposalRecords(walletId);
+    // What is known of the deleted wallet's history is nothing about the next one with its id.
+    await removePrivate(historyMarkKey(walletId));
   });
 }

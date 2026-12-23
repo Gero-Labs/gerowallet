@@ -1,8 +1,9 @@
 /**
  * The agent connector's settings requests (`agentBridge/`). Every one is extension-page-only
  * (`senderTrust.ts`): they make or remove a pairing, change what it may read, show its activity,
- * (`AGENT_REFRESH`) have the worker read its gates again after a page wrote the flag mirror, or
- * (`AGENT_WALLET_REMOVED`) have it forget a wallet that is being deleted.
+ * (`AGENT_REFRESH`) have the worker read its gates again after a page wrote the flag mirror,
+ * (`AGENT_WALLET_REMOVED`) have it forget a wallet that is being deleted, or (`AGENT_PROPOSALS`)
+ * carry the owner's own answer to a payment an assistant proposed: approve, ask the phone, reject.
  * Kept free of imports so `senderTrust.ts` and `featureFlagsStore.ts` can use them.
  */
 export const AGENT_BRIDGE_MESSAGES = [
@@ -13,6 +14,7 @@ export const AGENT_BRIDGE_MESSAGES = [
   'AGENT_SET_SCOPES',
   'AGENT_ACTIVITY',
   'AGENT_RESEARCH',
+  'AGENT_PROPOSALS',
   'AGENT_REFRESH',
   'AGENT_WALLET_REMOVED',
 ] as const;

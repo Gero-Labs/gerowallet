@@ -5,6 +5,7 @@ import { midnightStore } from '@/stores/midnightStore';
 import { PROVE_MESSAGE_TYPES } from '@/services/crossDevice/proveProtocol';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
 import { usageWorker } from '@/services/usageCounters/usageWorker';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 
 interface WsSyncBlock {
   hash: string;
@@ -396,6 +397,8 @@ class WebSocketService {
   private applyWalletFrame(handler: WsHandlers['onSync'], frame: WsSyncMessage): Promise<void> | undefined {
     if (!handler) return undefined;
     if (this.chain !== 'CARDANO') return handler(frame);
+    // Which SUBSCRIBE was out when the frame came in: it may be applied after the next one.
+    historyCheckpoint.received(frame);
     const session = this.handlers;
     return this.cardanoWrites(() => this.handlers === session ? handler(frame) : undefined);
   }
@@ -676,6 +679,8 @@ class WebSocketService {
    */
   private armSyncPending(): void {
     this.abortRebuild('Subscription replaced');
+    // Until this SUBSCRIBE is answered, how far the stored history is complete is not known.
+    if (this.chain === 'CARDANO') historyCheckpoint.subscribed();
     const token = LoadingState.setSyncPending(true);
     this.syncPendingToken = token;
     this.clearSyncPendingTimer();

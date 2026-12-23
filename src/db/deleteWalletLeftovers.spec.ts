@@ -68,6 +68,8 @@ describe('deleteWallet leftovers', () => {
     for (const wallet of [id, other]) {
       await setPrivate(`agentAccess:purchase:${wallet}`, { txId: 'ab'.repeat(32), merchant: 'merchant.example', state: 'settled' });
       await setPrivate(`agentAccess:purchaseLimit:${wallet}`, '5000000');
+      // What is on record about the wallet's stored history (historyCheckpoint.ts).
+      await setPrivate(`historyCheckpoint:${wallet}`, 'broken');
     }
 
     await deleteWallet(id);
@@ -76,6 +78,9 @@ describe('deleteWallet leftovers', () => {
     expect(await getPrivate(`agentAccess:purchaseLimit:${id}`)).toBeUndefined();
     expect(await getPrivate(`agentAccess:purchase:${other}`)).toBeDefined();
     expect(await getPrivate(`agentAccess:purchaseLimit:${other}`)).toBe('5000000');
+    // The next wallet to take this id starts with no hole on record.
+    expect(await getPrivate(`historyCheckpoint:${id}`)).toBeUndefined();
+    expect(await getPrivate(`historyCheckpoint:${other}`)).toBe('broken');
     expect(await getPrivate('agentPairing:deadbeef')).toBeUndefined();
     expect(await getPrivate('agentActivity:deadbeef')).toBeUndefined();
     expect(await getPrivate('agentPairing:cafecafe')).toEqual({ walletIds: [other] });

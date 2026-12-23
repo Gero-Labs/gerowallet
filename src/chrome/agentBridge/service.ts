@@ -20,10 +20,13 @@ import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { createAssistantLock } from './assistantLock';
 import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
-import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_STARTUP_WAIT_MS } from './config';
+import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PROPOSALS_FLAG, AGENT_STARTUP_WAIT_MS } from './config';
 import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
+import { createProposals, type ProposalDeps } from './proposals';
+import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { createResearch } from './research';
 import { walletBindingOf } from './walletBinding';
@@ -218,8 +221,75 @@ watch([
   () => walletStore.loggedWallet?.network, () => walletStore.isLocked,
 ], () => research.clear(), { flush: 'sync' });
 
+/**
+ * What proposals need that lives in background.ts: the wallet's own signer, its submitter and the
+ * request to the paired phone. Set by `startAgentBridge`. Only the owner's approval from a Gero
+ * page reaches the first two (`proposals.owner`); an assistant's request never does.
+ */
+export interface ProposalExternals {
+  sign: ProposalDeps['sign'];
+  submit: ProposalDeps['submit'];
+  phone: ProposalDeps['phone'];
+}
+let proposalExternals: ProposalExternals | null = null;
+const notStarted = (): Promise<never> => Promise.reject(new Error('agent bridge not started'));
+
+/** Gero's own window, on the Agentic Wallet page where the proposal waits. */
+function openProposal(proposalId: string): void {
+  try {
+    const url = chrome.runtime.getURL(`index.html#/agentic-wallet?proposal=${encodeURIComponent(proposalId)}`);
+    void focusOrCreatePopup(url, 1180, 860).catch(() => undefined);
+  } catch {
+    // No window could be opened: the proposal still waits on the page.
+  }
+}
+
+const proposals = createProposals({
+  kv,
+  now,
+  newId: () => crypto.randomUUID(),
+  flagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
+  wallet: () => {
+    const wallet = loggedWallet();
+    const facts = proposalWalletFacts();
+    if (!wallet || wallet.isLocked || unservedReason(wallet) || !facts) return null;
+    return { id: wallet.id, key: wallet.key, ...facts };
+  },
+  // Asked again before a request leaves for the phone and before signed bytes leave: the connector
+  // on, the pairing still there and allowed to propose, and whether it holds the phone permission.
+  pairingNow: async (id) => {
+    if (!(await enabled())) return null;
+    const scopes = (await pairings.get(id))?.scopes;
+    return scopes?.propose === true ? { phone: scopes.phone === true } : null;
+  },
+  ...proposalStoreDeps(),
+  sign: (txCbor, password) => proposalExternals ? proposalExternals.sign(txCbor, password) : notStarted(),
+  submit: signed => proposalExternals ? proposalExternals.submit(signed) : notStarted(),
+  phone: {
+    available: () => proposalExternals?.phone.available() === true,
+    // No reader (the bridge has not been started) is no leave to sign here.
+    rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
+    request: unsignedCbor => proposalExternals ? proposalExternals.phone.request(unsignedCbor) : notStarted(),
+  },
+  notify: openProposal,
+});
+
+// The wallet was locked, logged out or switched: every request still waiting for the owner is
+// over, and an approval that comes back for one (the phone's) is not used. An assistant can lock
+// the wallet itself, so a lock must not leave a request alive behind it. The worker's own start,
+// which fills the store from nothing, is not such a change.
+watch([
+  () => walletStore.loggedWallet?.id, () => walletStore.loggedWallet?.accountIndex,
+  () => walletStore.loggedWallet?.network, () => walletStore.isLocked,
+], ([id, account, network, locked], [oldId, oldAccount, oldNetwork]) => {
+  if (oldId === undefined) return;
+  if (locked === true || id !== oldId || account !== oldAccount || network !== oldNetwork) void proposals.cancelAll().catch(() => undefined);
+}, { flush: 'sync' });
+
 const bridge = createAgentBridge({
   research: research.read,
+  // An assistant reaches these three and nothing else of the proposals.
+  proposals: { propose: proposals.propose, status: proposals.status, cancelPairing: proposals.cancelPairing },
   pairings, activity, now, random, enabled, wallet: loggedWallet,
   lock: lockForAssistant,
   openUnlock,
@@ -266,6 +336,11 @@ const settings = createAgentSettings({
   flagOn,
   switchOn,
   research: research.owner,
+  proposals: proposals.owner,
+  cancelProposals: proposals.cancelPairing,
+  cancelAllProposals: proposals.cancelAll,
+  proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
+  phoneAvailable: () => proposalExternals?.phone.available() === true,
   setSwitch: (on) => {
     if (!on) research.clear();
     return setPrivate(SWITCH_KEY, on);
@@ -276,12 +351,19 @@ const settings = createAgentSettings({
   },
   forgetWallet: async (walletId) => {
     await research.forget(walletId);
+    await proposals.forgetWallet(walletId);
+    // A hole in the deleted wallet's history is none in the next wallet with its id.
+    await historyCheckpoint.forget(walletId).catch(() => undefined);
     // A lock an assistant asked for on this wallet is no lock on the one that takes its id.
     if (await assistantLock.holds(walletId)) await assistantLock.forget();
   },
   linkStates: links.states,
   refresh: async () => {
-    if (!(await enabled())) research.clear();
+    if (!(await enabled())) {
+      research.clear();
+      // The connector went off (its flag, or the switch): nothing waits for the owner any more.
+      await proposals.cancelAll();
+    }
     await links.refresh();
   },
   restart: links.restart,
@@ -295,8 +377,9 @@ const settings = createAgentSettings({
  * a worker woken by the alarm needs it; a tick before the check is done dials nothing and leaves
  * the alarm as it is. A check that fails or never settles leaves the connector shut.
  */
-export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean> }): void {
+export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean>; proposals?: ProposalExternals }): void {
   lockWallet = deps.lock;
+  proposalExternals = deps.proposals ?? null;
   sessionOpen = false;
   sessionSettled = false;
   const checked = deps.sessionChecked.then(ok => ok === true, () => false);

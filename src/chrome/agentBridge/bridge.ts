@@ -15,15 +15,17 @@
  *      assistant may do, not only what it may read), the pairing's scope for the method, and room
  *      in the pairing's rate window. A read also needs the wallet unlocked.
  *
- * Phase 1 has no method that builds, signs or submits anything, and nothing here reaches a signer.
- * `lock_wallet` locks as the lock button does; `request_unlock` only opens Gero's login window, and
- * the person unlocks there. Nothing here touches the auto-lock activity time, so assistant requests
+ * Nothing here reaches a signer. `lock_wallet` locks as the lock button does; `request_unlock`
+ * only opens Gero's login window, and the person unlocks there. `propose_send` and
+ * `get_proposal_status` (phase 2, `proposals.ts`) ask the wallet to prepare one payment and read
+ * what became of it: the bridge is given those two functions and nothing else, and the signing
+ * and the submitting are reached only by the owner's own approval from a Gero page. Nothing here touches the auto-lock activity time, so assistant requests
  * never hold off auto-lock (`autoLockTripwire.spec.ts`).
  */
 import networks from '@/utils/networks';
 import { AGENT_MAX_FRAME_CHARS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
-import { namesWallet, needsTouch, type PairingRecord, type PairingStore } from './pairings';
+import { namesWallet, needsTouch, type PairingRecord, type PairingStore, type WalletRef } from './pairings';
 import {
   type AgentErrorCode,
   type AgentFrame,
@@ -60,6 +62,15 @@ export interface AgentBridgeDeps {
   enabled: () => Promise<boolean>;
   wallet: () => AgentLoggedWallet | null;
   research?: (walletId: number, method: string, args: unknown) => Promise<AgentResponseBody>;
+  /**
+   * Proposals: what an assistant may ask of them, and no more. Absent in a build without them.
+   * `cancelPairing` ends what a pairing asked for when it turns out to have lost the right to ask.
+   */
+  proposals?: {
+    propose: (pairing: { id: string; phone: boolean; balance: boolean }, wallet: WalletRef, args: unknown) => Promise<AgentResponseBody>;
+    status: (pairing: { id: string }, wallet: WalletRef, args: unknown) => Promise<AgentResponseBody>;
+    cancelPairing: (pairingId: string) => Promise<void>;
+  };
   /**
    * Locks this wallet the way the lock button does, if it is still the logged one. False: another
    * wallet (or none) was open by the time the lock would have been set, and nothing was locked.
@@ -106,7 +117,8 @@ export type FrameOutcome =
 
 /** The methods the bridge answers, for the tripwire spec and the helper's tool list. */
 const RESEARCH = { find_market_assets: 'trading', compare_swap_quotes: 'trading', get_x402_status: 'x402' } as const;
-export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS), ...Object.keys(RESEARCH)]);
+const PROPOSALS: readonly string[] = ['propose_send', 'get_proposal_status'];
+export const AGENT_METHODS: readonly string[] = Object.freeze(['wallet_status', 'lock_wallet', 'request_unlock', ...Object.keys(READ_TOOLS), ...Object.keys(RESEARCH), ...PROPOSALS]);
 
 export function createAgentBridge(deps: AgentBridgeDeps) {
   const windows = new Map<string, number[]>();
@@ -235,6 +247,33 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
       if (unserved) return fail(unserved);
       if (wallet && !wallet.isLocked) return { ok: true, result: { status: 'already_unlocked' } };
       return requestUnlock(pairingId, pairing);
+    }
+
+    if (PROPOSALS.includes(method)) {
+      // The same gates as a read, then the permission. The phone permission alone proposes nothing.
+      if (!wallet) return fail('NO_WALLET');
+      if (!namesWallet(pairing, wallet)) return fail('WALLET_NOT_ALLOWED');
+      if (wallet.isLocked) return fail('LOCKED');
+      const unservedWallet = unservedReason(wallet);
+      if (unservedWallet) return fail(unservedWallet);
+      if (!pairing.scopes.propose) return fail('SCOPE_DENIED');
+      if (!allowRead(pairingId)) return fail('RATE_LIMITED');
+      if (!deps.proposals) return fail('NOT_AVAILABLE');
+      const ref = { id: wallet.id, key: wallet.key };
+      if (method === 'get_proposal_status') return deps.proposals.status({ id: pairingId }, ref, args);
+      // `balance`: a pairing that may not read the balance is told nothing that bounds it.
+      const response = await deps.proposals.propose(
+        { id: pairingId, phone: pairing.scopes.phone === true, balance: pairing.scopes.balance === true }, ref, args,
+      );
+      // Building took a moment. A pairing removed, or stripped of the permission, in it has no
+      // open request: whatever was stored for it is ended, and it is told why.
+      const latest = await deps.pairings.get(pairingId);
+      const lost: AgentErrorCode | null = !latest ? 'NOT_PAIRED' : !latest.scopes.propose ? 'SCOPE_DENIED' : !(await deps.enabled()) ? 'NOT_ENABLED' : null;
+      if (lost) {
+        await deps.proposals.cancelPairing(pairingId);
+        return fail(lost);
+      }
+      return response;
     }
 
     const tool = Object.prototype.hasOwnProperty.call(READ_TOOLS, method) ? READ_TOOLS[method] : undefined;

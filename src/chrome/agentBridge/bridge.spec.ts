@@ -67,6 +67,11 @@ describe('agent bridge', () => {
   let lock: Mock<(walletId: number) => Promise<boolean>>;
   let closeWindow: () => void;
   let openUnlock: Mock<(pairingId: string) => Promise<{ closed: Promise<void> }>>;
+  let proposals: {
+    propose: Mock<(pairing: { id: string; phone: boolean; balance: boolean }, wallet: { id: number; key: string }, args: unknown) => Promise<{ ok: true; result: unknown } | { ok: false; code: never }>>;
+    status: Mock<(pairing: { id: string }, wallet: { id: number; key: string }, args: unknown) => Promise<{ ok: true; result: unknown }>>;
+    cancelPairing: Mock<(pairingId: string) => Promise<void>>;
+  };
 
   async function call(m: string, a?: unknown): Promise<{ ok: boolean; result?: unknown; code?: string }> {
     seq += 1;
@@ -87,6 +92,11 @@ describe('agent bridge', () => {
     closeWindow = () => undefined;
     openUnlock = vi.fn(async () => ({ closed: new Promise<void>((resolve) => { closeWindow = resolve; }) }));
     enabled = true;
+    proposals = {
+      propose: vi.fn(async () => ({ ok: true as const, result: { proposalId: 'p1', status: 'awaiting_approval' } })),
+      status: vi.fn(async () => ({ ok: true as const, result: { proposalId: 'p1', status: 'awaiting_approval' } })),
+      cancelPairing: vi.fn(async () => undefined),
+    };
     kv = memoryKv();
     const random = countingRandom();
     const now = () => clock;
@@ -94,7 +104,7 @@ describe('agent bridge', () => {
     bridge = createAgentBridge({
       pairings, activity: createActivityLog(kv, now), now, random,
       enabled: async () => enabled, wallet: () => wallet,
-      lock, openUnlock,
+      lock, openUnlock, proposals,
     });
     const created = await pairings.create(WALLET);
     if (!created.ok) throw new Error('pairing');
@@ -458,6 +468,87 @@ describe('agent bridge', () => {
     const views = await pairings.list();
     expect(JSON.stringify(views)).not.toContain('keyHex');
     expect(AGENT_METHODS).toEqual(['wallet_status', 'lock_wallet', 'request_unlock', 'get_balance', 'list_tokens', 'list_transactions',
-      'get_receive_address', 'get_staking', 'find_market_assets', 'compare_swap_quotes', 'get_x402_status']);
+      'get_receive_address', 'get_staking', 'find_market_assets', 'compare_swap_quotes', 'get_x402_status',
+      'propose_send', 'get_proposal_status']);
+  });
+
+  describe('proposals', () => {
+    const ask = { to: 'addr_test1recipient', amount: '2000000' };
+
+    it('needs the permission, which no pairing has until the owner gives it', async () => {
+      expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+      expect(await call('get_proposal_status', { proposalId: 'p1' })).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+      expect(proposals.propose).not.toHaveBeenCalled();
+      expect(proposals.status).not.toHaveBeenCalled();
+    });
+
+    it('hands the request to the proposals with the pairing and the wallet it was checked for', async () => {
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      expect(await call('propose_send', ask)).toEqual({ ok: true, result: { proposalId: 'p1', status: 'awaiting_approval' } });
+      // With whether this pairing may read the balance: one that may not is told nothing that bounds it.
+      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: false, balance: true }, { id: WALLET.id, key: WALLET.key }, ask);
+      await pairings.setScopes(pairingId, { balance: false }, freely);
+      await call('propose_send', ask);
+      expect(proposals.propose).toHaveBeenLastCalledWith({ id: pairingId, phone: false, balance: false }, expect.anything(), ask);
+      expect(await call('get_proposal_status', { proposalId: 'p1' })).toMatchObject({ ok: true });
+      expect(proposals.status).toHaveBeenCalledWith({ id: pairingId }, { id: WALLET.id, key: WALLET.key }, { proposalId: 'p1' });
+    });
+
+    it('sends straight to the phone only when the owner allowed that too', async () => {
+      // The phone permission alone proposes nothing.
+      await pairings.setScopes(pairingId, { phone: true }, freely);
+      expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      await call('propose_send', ask);
+      expect(proposals.propose).toHaveBeenCalledWith({ id: pairingId, phone: true, balance: true }, expect.anything(), ask);
+    });
+
+    it('runs every gate of the connector first', async () => {
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      const refused: Array<[string, () => void]> = [
+        ['NOT_ENABLED', () => { enabled = false; }],
+        ['NO_WALLET', () => { wallet = null; }],
+        ['LOCKED', () => { wallet = walletOf({ isLocked: true }); }],
+        ['WALLET_NOT_ALLOWED', () => { wallet = walletOf({ key: OTHER_KEY }); }],
+        ['CHAIN_NOT_SUPPORTED', () => { wallet = walletOf({ chain: Blockchain.BITCOIN }); }],
+      ];
+      for (const [code, arrange] of refused) {
+        enabled = true;
+        wallet = walletOf();
+        arrange();
+        expect(await call('propose_send', ask), code).toEqual({ ok: false, code });
+        expect(await call('get_proposal_status', { proposalId: 'p1' }), code).toEqual({ ok: false, code });
+      }
+      expect(proposals.propose).not.toHaveBeenCalled();
+      expect(proposals.status).not.toHaveBeenCalled();
+    });
+
+    it('counts against the pairing\'s rate window like every other request', async () => {
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      for (let i = 0; i < AGENT_READS_PER_MINUTE; i++) await call('get_proposal_status', { proposalId: 'p1' });
+      expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'RATE_LIMITED' });
+    });
+
+    it('ends a proposal whose pairing lost the permission, or was removed, while it was built', async () => {
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      proposals.propose.mockImplementationOnce(async () => {
+        await pairings.setScopes(pairingId, { propose: false }, freely);
+        return { ok: true as const, result: { proposalId: 'p1', status: 'awaiting_approval' } };
+      });
+      expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+      expect(proposals.cancelPairing).toHaveBeenCalledWith(pairingId);
+    });
+
+    it('answers that proposals are not available in a build that has none', async () => {
+      const bare = createAgentBridge({
+        pairings, activity: createActivityLog(kv, () => clock), now: () => clock, random: countingRandom(),
+        enabled: async () => enabled, wallet: () => wallet, lock, openUnlock,
+      });
+      await pairings.setScopes(pairingId, { propose: true }, freely);
+      const session = bare.openSession(pairingId);
+      const outcome = await bare.handle(session, sealFrame(key, 'a2w', pairingId, session.id, 1, { m: 'propose_send', a: ask }));
+      if (!('reply' in outcome)) throw new Error('closed');
+      expect(JSON.parse(outcome.reply.body)).toEqual({ ok: false, code: 'NOT_AVAILABLE' });
+    });
   });
 });

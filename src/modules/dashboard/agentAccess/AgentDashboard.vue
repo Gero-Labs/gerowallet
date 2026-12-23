@@ -14,7 +14,7 @@
             <InfoTooltip :label="t('agentWallet.title')" :text="t('settings.agentAccess.helper')" open-on-tap />
           </div>
           <div class="summary t-body-sm">
-            <v-icon size="15">mdi-shield-check-outline</v-icon>{{ t('agentWallet.readOnly') }} <span>·</span
+            <v-icon size="15">mdi-shield-check-outline</v-icon>{{ t(mayPropose ? 'agentWallet.approvalNeeded' : 'agentWallet.readOnly') }} <span>·</span
             ><span class="text-truncate">{{ walletStore.loggedWallet?.name }}</span> <span>·</span
             >{{ walletStore.loggedWallet?.network }}
           </div>
@@ -65,8 +65,10 @@
         <v-tab value="overview">{{ t('market.overview') }}</v-tab>
         <v-tab value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
         <v-tab v-if="checkoutOffered" value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
+        <v-tab v-if="proposalsOffered" value="payments" data-test="agent-payments">{{ t('agentWallet.proposals.tab') }}</v-tab>
       </v-tabs>
-      <AgentTrading v-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
+      <AgentProposals v-if="proposalsOffered && section === 'payments'" :wallet-id="status.walletId!" :now="now" />
+      <AgentTrading v-else-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
       <AgentCheckout v-else-if="checkoutOffered && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
       <AgentUsage
         v-if="section === 'overview' && !incomplete"
@@ -136,6 +138,8 @@
                   :pairing="app"
                   :research="status.flag"
                   :payments="onCheckoutNetwork"
+                  :proposals="proposalsOffered"
+                  :phone="status.phoneApproval === true"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"
@@ -263,6 +267,7 @@ import { computed, ref, watch } from 'vue';
 import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
 import networks from '@/utils/networks';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -275,6 +280,7 @@ import AgentPermissions from './AgentPermissions.vue';
 import AgentUsage from './AgentUsage.vue';
 import AgentTrading from './AgentTrading.vue';
 import AgentCheckout from './AgentCheckout.vue';
+import AgentProposals from './AgentProposals.vue';
 import AgentCalls from './AgentCalls.vue';
 import AgentActivityLog from './AgentActivityLog.vue';
 import {
@@ -323,8 +329,16 @@ const onCheckoutNetwork = computed(() => {
   return !!wallet && !!networks.resolveX402Network(wallet.chain, wallet.network);
 });
 const checkoutOffered = computed(() => !!toolsAvailable.value && onCheckoutNetwork.value);
-watch([toolsAvailable, checkoutOffered], ([available, checkout]) => {
-  if (!available || (!checkout && section.value === 'x402')) section.value = 'overview';
+// Proposals have their own flag beside the connector's. Off, the page offers neither the tab nor
+// a new permission; one already given stays listed so it can be taken away.
+const proposalsOffered = computed(() => !!toolsAvailable.value && featureFlagsStore.isAgentProposalsEnabled() === true);
+// The worker opens this page on a proposal (`?proposal=<id>` after the route): start on its tab.
+const openedOnProposal = typeof location !== 'undefined' && new URLSearchParams(location.hash.split('?')[1] ?? '').has('proposal');
+watch(proposalsOffered, (offered) => {
+  if (offered && openedOnProposal && section.value === 'overview') section.value = 'payments';
+}, { immediate: true });
+watch([toolsAvailable, checkoutOffered, proposalsOffered], ([available, checkout, payments]) => {
+  if (!available || (!checkout && section.value === 'x402') || (!payments && section.value === 'payments')) section.value = 'overview';
 });
 const period = ref<Period>('7D');
 const selected = ref('');
@@ -339,6 +353,8 @@ const apps = computed(() =>
   }))
 );
 const ids = computed(() => apps.value.map(p => p.id));
+// An app that may propose payments is more than a reader: the header says what protects the owner.
+const mayPropose = computed(() => apps.value.some(p => p.scopes.propose));
 const full = computed(() => apps.value.length >= AGENT_MAX_PAIRINGS);
 const online = computed(() => (runs.value ? apps.value.filter(a => a.link === 'connected').length : 0));
 const log = computed(() => activity(ids.value, entries.value, now.value));

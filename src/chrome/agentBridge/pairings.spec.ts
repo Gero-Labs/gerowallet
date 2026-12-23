@@ -99,6 +99,19 @@ describe('pairing store writes', () => {
     expect((await pairings.get(id))?.scopes).toMatchObject({ trading: true, x402: false });
   });
 
+  it('keeps proposing payments and the phone request off until the owner turns each on', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ propose: false, phone: false });
+    // A row written before these permissions existed reads both as off.
+    const row = [...kv.data.values()][0] as { scopes: Record<string, boolean> };
+    delete row.scopes['propose'];
+    delete row.scopes['phone'];
+    expect((await pairings.list())[0].scopes).toMatchObject({ propose: false, phone: false });
+    await pairings.setScopes(id, { propose: true }, freely);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ propose: true, phone: false });
+  });
+
   it('keeps a pairing removed when a usage time is written at the same moment', async () => {
     for (const order of ['use first', 'remove first'] as const) {
       const { pairings, kv } = setup();

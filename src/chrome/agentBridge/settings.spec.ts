@@ -7,7 +7,7 @@ import { createPairingStore } from './pairings';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { countingRandom, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
-interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null }
+interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null; proposalsFlag?: boolean; phone?: boolean }
 
 function setup(state: State = {}) {
   const kv = memoryKv();
@@ -21,7 +21,13 @@ function setup(state: State = {}) {
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);
   const forgetWallet = vi.fn(async (_walletId: number) => undefined);
+  const proposals = vi.fn(async (data: Record<string, unknown>) => ({ asked: data['action'] }));
+  const cancelProposals = vi.fn(async (_pairingId: string) => undefined);
+  const cancelAllProposals = vi.fn(async () => undefined);
   const settings = createAgentSettings({
+    proposals, cancelProposals, cancelAllProposals,
+    proposalsFlagOn: async () => state.proposalsFlag ?? true,
+    phoneAvailable: () => state.phone ?? true,
     pairings, activity, bridge,
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
@@ -30,7 +36,7 @@ function setup(state: State = {}) {
     linkStates: () => ({}),
     refresh, restart, forgetWallet,
   });
-  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet };
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet, proposals, cancelProposals, cancelAllProposals };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -206,6 +212,66 @@ describe('agent settings messages', () => {
     // after it, and would give the permission back.
     expect(await Promise.all([change(false), change(true)])).toEqual(['none', refusal]);
     expect((await pairings.list())[0].scopes.balance).toBe(false);
+  });
+
+  it('serves the owner\'s proposal actions only for the open wallet while the connector is on', async () => {
+    const ask = { walletId: 7, action: 'list' };
+    expect(await code(setup({ flag: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ walletId: null }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ walletId: 8 }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    const { settings, proposals } = setup();
+    expect(await settings.AGENT_PROPOSALS(ask)).toEqual({ asked: 'list' });
+    expect(proposals).toHaveBeenCalledWith(ask);
+  });
+
+  it('ends a removed pairing\'s open proposal', async () => {
+    const { settings, cancelProposals } = setup();
+    const started = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    await settings.AGENT_REMOVE_PAIRING({ id: started.pairing.id });
+    expect(cancelProposals).toHaveBeenCalledWith(started.pairing.id);
+  });
+
+  it('gives the payment permissions only while proposals are on, and the phone request only where it can work', async () => {
+    const paired = async (state: State) => {
+      const t = setup(state);
+      const started = await t.settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+      return { ...t, id: started.pairing.id };
+    };
+    // The page hides them while the proposals flag is off; the worker refuses them too.
+    const off = await paired({ proposalsFlag: false });
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { propose: true } }))).toBe('NOT_AVAILABLE');
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { propose: true, phone: true } }))).toBe('NOT_AVAILABLE');
+    // Another permission is not held back by that flag.
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { history: true } }))).toBe('none');
+    expect((await off.pairings.get(off.id))?.scopes).toMatchObject({ propose: false, phone: false, history: true });
+
+    // The phone request does nothing without the permission to propose, and needs a phone to ask.
+    const on = await paired({});
+    expect(await code(on.settings.AGENT_SET_SCOPES({ id: on.id, scopes: { phone: true } }))).toBe('BAD_REQUEST');
+    expect(await code(on.settings.AGENT_SET_SCOPES({ id: on.id, scopes: { propose: true, phone: true } }))).toBe('none');
+    const noPhone = await paired({ phone: false });
+    expect(await code(noPhone.settings.AGENT_SET_SCOPES({ id: noPhone.id, scopes: { propose: true, phone: true } }))).toBe('PHONE_UNAVAILABLE');
+    expect(await code(noPhone.settings.AGENT_SET_SCOPES({ id: noPhone.id, scopes: { propose: true } }))).toBe('none');
+    expect((await noPhone.settings.AGENT_STATUS({}) as { phoneApproval: boolean }).phoneApproval).toBe(false);
+    expect((await on.settings.AGENT_STATUS({}) as { phoneApproval: boolean }).phoneApproval).toBe(true);
+  });
+
+  it('ends open requests when a payment permission is taken away or the connector is switched off', async () => {
+    const { settings, cancelProposals, cancelAllProposals } = setup();
+    const { pairing: { id } } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    await settings.AGENT_SET_SCOPES({ id, scopes: { propose: true, phone: true } });
+    expect(cancelProposals).not.toHaveBeenCalled();
+    await settings.AGENT_SET_SCOPES({ id, scopes: { phone: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(1);
+    await settings.AGENT_SET_SCOPES({ id, scopes: { propose: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(2);
+    // A permission that has nothing to do with payments ends nothing.
+    await settings.AGENT_SET_SCOPES({ id, scopes: { tokens: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(2);
+    await settings.AGENT_SET_ENABLED({ enabled: false });
+    expect(cancelAllProposals).toHaveBeenCalledTimes(1);
   });
 
   it('reads the gates again when a page says the flag mirror changed', async () => {

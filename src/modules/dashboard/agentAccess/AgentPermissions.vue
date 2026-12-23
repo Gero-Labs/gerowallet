@@ -11,6 +11,8 @@
       hide-details
       @update:model-value="$emit('change', scope, $event === true)"
     />
+    <!-- What the phone shows for such a request today, in plain words, beside the tick that turns it on. -->
+    <p v-if="scopes.includes('phone')" class="t-caption phone-help">{{ t('agentWallet.proposals.phoneScopeHelp') }}</p>
   </div>
 </template>
 
@@ -26,14 +28,22 @@ const props = defineProps<{
   research?: boolean;
   /** The open wallet is on a network the registry names an x402 network for. */
   payments?: boolean;
+  /** Proposals are on (their flag) for the open wallet: the two permissions may be offered. */
+  proposals?: boolean;
+  /** A phone can be asked to approve for the open wallet (the worker checks again when it is given). */
+  phone?: boolean;
 }>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
-const originalScopes = AGENT_SCOPE_KEYS.filter(key => key !== 'trading' && key !== 'x402');
+const originalScopes = AGENT_SCOPE_KEYS.filter(key => !['trading', 'x402', 'propose', 'phone'].includes(key));
 // Off the checkout's networks the x402 permission would read nothing, so it is not offered there.
 // One that is already on stays listed: it can always be taken away.
+// The same for proposals while their flag is off, and for the phone request, which does nothing
+// without the permission to propose and needs a phone to ask: offered only beside it, with one.
 const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScopes)
-  .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402));
+  .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402)
+  .filter(scope => scope !== 'propose' || props.proposals || props.pairing.scopes.propose)
+  .filter(scope => scope !== 'phone' || (props.proposals && props.phone && props.pairing.scopes.propose) || props.pairing.scopes.phone));
 </script>
 
 <style scoped>
@@ -49,5 +59,10 @@ const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScope
 }
 .agent-access-scopes :deep(.v-selection-control) {
   min-height: 34px;
+}
+.phone-help {
+  grid-column: 1 / -1;
+  margin: var(--g-s-1) 0 0;
+  color: var(--g-text-2);
 }
 </style>

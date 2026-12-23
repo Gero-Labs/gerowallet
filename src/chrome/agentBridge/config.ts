@@ -1,10 +1,12 @@
 /**
  * Reviewed constants of the agent connector (docs/superpowers/specs/2026-12-13-agent-connector-design.md).
  *
- * Phase 1 is read-only: an AI assistant (an MCP client) runs the Gero bridge (`gero-agent`) on this
- * computer, the worker dials it at `ws://127.0.0.1:<pairing port>`, and the assistant may read what
- * the person allowed. No MCP method can build, sign or submit a transaction. x402 checkout is
- * a separate owner action in the wallet UI. The assistant can only read its redacted status.
+ * An AI assistant (an MCP client) runs the Gero bridge (`gero-agent`) on this computer, the worker
+ * dials it at `ws://127.0.0.1:<pairing port>`, and the assistant may read what the person allowed.
+ * No MCP method can sign or submit a transaction. x402 checkout is a separate owner action in the
+ * wallet UI, and the assistant can only read its redacted status. Phase 2 (`proposals.ts`, its own
+ * flag below) lets an assistant ask the wallet to prepare one payment: the wallet builds it, and
+ * only the owner's approval, in Gero or on their paired phone, signs and sends it.
  */
 
 /**
@@ -18,6 +20,43 @@
 
 /** The feature flag, read by the worker from the private-store mirror. Default off. */
 export const AGENT_ACCESS_FLAG = 'isAgentAccessEnabled';
+
+/**
+ * The flag of phase 2, proposals: an assistant asks the wallet to prepare a payment and the owner
+ * approves it (`proposals.ts`). Its own flag beside `AGENT_ACCESS_FLAG`, read from the same
+ * private-store mirror; both must be on. Default off.
+ */
+export const AGENT_PROPOSALS_FLAG = 'isAgentProposalsEnabled';
+
+/** How long a proposal waits for the owner. Past it, it reads as expired. */
+export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
+/**
+ * After the owner refused a pairing's proposal, or left one unanswered, that pairing may not
+ * propose again for this long: an assistant cannot keep Gero's window, or a phone, busy.
+ */
+export const AGENT_PROPOSAL_COOLDOWN_MS = 10 * 60_000;
+/**
+ * After the owner approved a pairing's proposal, that pairing may not propose again for this
+ * long: a second request right behind a yes ("it asked again") is how a payment gets approved twice.
+ */
+export const AGENT_PROPOSAL_APPROVED_WAIT_MS = 60_000;
+/**
+ * How long after its building a proposed transaction stays valid on chain. Longer than the
+ * proposal's own life, so an approval at the last moment can still be included, and short enough
+ * that a transaction nobody approved, or whose submission was lost, ends by itself.
+ */
+export const AGENT_PROPOSAL_VALIDITY_MS = 15 * 60_000;
+/**
+ * Longest the worker waits for the build. The bridge waits 15 s for the answer to one call
+ * (`ANSWER_MS` in gero-agent), so `propose_send` must be answered well inside it.
+ */
+export const AGENT_PROPOSAL_BUILD_MS = 10_000;
+/** How long one request to the phone waits for an answer, as Send's "Sign on another device". */
+export const AGENT_PROPOSAL_PHONE_TTL_MS = 180_000;
+/** Proposals kept per wallet: the open ones and the most recent settled ones. */
+export const AGENT_PROPOSAL_HISTORY = 30;
+/** Most addresses in the owner's list of allowed recipients. */
+export const AGENT_PROPOSAL_MAX_RECIPIENTS = 50;
 
 /** Protocol version carried by every frame. */
 export const AGENT_PROTOCOL_VERSION = 1;

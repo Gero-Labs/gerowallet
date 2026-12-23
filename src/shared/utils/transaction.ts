@@ -65,6 +65,14 @@ export function txExpirySlot(tip: TipForValidity, cap?: number, now: number = Da
   return Math.min(currentSlotFrom(tip, now) + DEFAULT_TX_TTL_SLOTS, cap ?? Infinity);
 }
 
+/**
+ * The slot `ms` from now, counted from the slot now (`currentSlotFrom`): the validity end of a
+ * transaction that should live for a chosen time instead of the usual hour.
+ */
+export function slotAfter(tip: TipForValidity, ms: number, now: number = Date.now()): number {
+  return currentSlotFrom(tip, now) + Math.ceil(ms / SLOT_MS);
+}
+
 export function getTransactionEpoch(txInfo: { epoch?: number | null; slot?: number | null; block_height?: number | null }): number | null {
     const epochLengthInSlots = SLOTS_PER_EPOCH;
     const epochLengthInBlocks = 21600;

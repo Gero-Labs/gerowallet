@@ -247,7 +247,8 @@ describe('the connector and the worker start', () => {
     const open = at('settleSessionChecked(autoLockChecked);');
     expect([stored, network, autoLock, login, open]).toEqual([stored, network, autoLock, login, open].sort((a, b) => a - b));
     expect(at('settleSessionChecked(false);')).toBeGreaterThan(open);
-    expect(source).toContain('startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });');
+    // Started with the worker's own lock and the session check (and what proposals need of the worker).
+    expect(source).toMatch(/startAgentBridge\(\{\s*lock: lockWalletForAssistant,\s*sessionChecked,/);
     // The connector reads the owner's "Require a trusted device" rule from the wallet manager,
     // never from a page, and as three answers: the settings in memory are the disabled defaults
     // until they were read, and after a failed read.

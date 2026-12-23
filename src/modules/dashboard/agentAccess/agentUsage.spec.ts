@@ -38,6 +38,9 @@ describe('recorded MCP calls', () => {
   it('distinguishes policy refusals from tool failures and unknown codes', () => {
     expect(resultOf('RATE_LIMITED')).toBe('blocked');
     expect(resultOf('WALLET_NOT_ALLOWED')).toBe('blocked');
+    // A proposal the owner's own settings or answer held back is blocked, not a fault.
+    for (const code of ['OWNER_LIMIT', 'PROPOSAL_PENDING', 'PROPOSAL_COOLDOWN', 'NOT_AVAILABLE', 'WALLET_NOT_SUPPORTED']) expect(resultOf(code)).toBe('blocked');
+    expect(resultOf('BUILD_FAILED')).toBe('error');
     expect(resultOf('UNKNOWN_METHOD')).toBe('error');
     expect(resultOf('unexpected')).toBe('error');
   });
