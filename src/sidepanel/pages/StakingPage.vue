@@ -1,5 +1,6 @@
 <template>
   <div class="mini-page staking-page">
+    <EarnBackButton class="mb-2" @back="router.push('/earn')" />
     <!-- Pool list or governance -->
     <div class="segment-toggle-wrapper">
       <GSegmented
@@ -70,6 +71,7 @@
 
 <script setup lang="ts">
 import { ref, computed, toRefs, watch, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
 import stakingStoreActions from '@/stores/stakingStore';
 import governanceStoreActions from '@/stores/governanceStore';
@@ -78,10 +80,12 @@ import networks from '@/utils/networks';
 import StakingStatusCard from '../components/staking/StakingStatusCard.vue';
 import PoolListView from '../components/staking/PoolListView.vue';
 import GovernanceView from '../components/staking/GovernanceView.vue';
+import EarnBackButton from '@/modules/earn/EarnBackButton.vue';
 import BottomSheet from '../components/BottomSheet.vue';
 import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { useChainContext } from '../composables/useChainContext';
 
+const router = useRouter();
 const activeTab = ref(0);
 const showClaimSheet = ref(false);
 const claimLoading = ref(false);

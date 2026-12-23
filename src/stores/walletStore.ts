@@ -896,6 +896,11 @@ export default {
         walletStore.bitcoinBalance = balance;
         broadcastFromBackground({ bitcoinBalance: balance });
       }
+    } else if (walletStore.bitcoinBalance?.total) {
+      // The last Bitcoin coin was spent. Only Bitcoin wallets ever have this balance.
+      const balance: IBalance = { available: 0n, total: 0n, locked: 0n };
+      walletStore.bitcoinBalance = balance;
+      broadcastFromBackground({ bitcoinBalance: balance });
     }
     walletStore.utxos = utxos;
     broadcastFromBackground({ utxos });
