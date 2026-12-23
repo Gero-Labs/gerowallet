@@ -46,8 +46,15 @@ export function sanitizeTrusted(raw: unknown): Record<string, TrustedDevice> {
   return out;
 }
 
-/** Load a wallet's remote-signing settings, tolerant of missing/partial rows. */
-export async function loadRemoteSigningSettings(walletId: number): Promise<RemoteSigningSettings> {
+/**
+ * Read a wallet's remote-signing settings, tolerant of missing/partial rows, or null when the
+ * read itself failed. A wallet with no row yet reads as the defaults: that read succeeded.
+ *
+ * Whoever decides whether something may sign on this computer must tell "the owner set no rule"
+ * from "the rule is not known", and asks here. `loadRemoteSigningSettings` answers the disabled
+ * defaults for both.
+ */
+export async function readRemoteSigningSettings(walletId: number): Promise<RemoteSigningSettings | null> {
   try {
     const db = await getDb(walletId);
     const row = await db.table('config').where({ key: CONFIG_KEY }).first();
@@ -61,9 +68,14 @@ export async function loadRemoteSigningSettings(walletId: number): Promise<Remot
       serveProofs: v['serveProofs'] === true,
     };
   } catch (e) {
-    console.warn('loadRemoteSigningSettings failed, using defaults:', e);
-    return defaultRemoteSigningSettings();
+    console.warn('readRemoteSigningSettings failed:', e);
+    return null;
   }
+}
+
+/** Load a wallet's remote-signing settings; the disabled defaults when they cannot be read. */
+export async function loadRemoteSigningSettings(walletId: number): Promise<RemoteSigningSettings> {
+  return (await readRemoteSigningSettings(walletId)) ?? defaultRemoteSigningSettings();
 }
 
 /** Persist a wallet's remote-signing settings. */

@@ -53,7 +53,7 @@ vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
 vi.mock('@cardano-sdk/core', () => ({ Cardano: {} }));
 vi.mock('@/services/crossDevice/crossDeviceBootstrap', () => ({ bootstrapCrossDeviceSigning: vi.fn() }));
 vi.mock('@/services/crossDevice/localProverProfile', () => ({ createLocalProverServingOptions: vi.fn(), localProverProfile: {} }));
-vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
+vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), readRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentityStore', () => ({ loadOrCreateDeviceIdentity: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentity', () => ({ isDeviceIdConsistent: vi.fn() }));
 vi.mock('@/services/crossDevice/registerProof', () => ({ verifyDeviceRegisterProof: vi.fn(), buildDeviceRegisterSubject: vi.fn() }));
@@ -61,7 +61,11 @@ vi.mock('@/chrome/supportChatAuth', () => ({ authenticateSupportChat: vi.fn() })
 vi.mock('@/services/crossDevice/deviceProofStore', () => ({ loadDeviceRegisterProof: vi.fn(), saveDeviceRegisterProof: vi.fn() }));
 vi.mock('@/services/crossDevice/pairingNonceStore', () => ({ mintPairingNonce: vi.fn(), consumePairingNonce: vi.fn(), peekPairingNonce: vi.fn() }));
 vi.mock('@/services/crossDevice/pairingQr', () => ({ buildPairingQrPayload: vi.fn() }));
-vi.mock('@/services/crossDevice/crossDeviceTrust', () => ({ defaultRemoteSigningSettings: () => ({}) }));
+vi.mock('@/services/crossDevice/crossDeviceTrust', () => ({
+  defaultRemoteSigningSettings: () => ({ enabled: false, policy: 'ask', trustedDevices: {} }),
+  // The real rule: remote signing on, and the policy set to require it.
+  requiresRemoteForSend: (settings: { enabled?: boolean; policy?: string }) => settings.enabled === true && settings.policy === 'require_remote',
+}));
 vi.mock('@/chrome/mpcSessionCache', () => ({ mpcSessionCache: {} }));
 vi.mock('@/chrome/mpcLoginShareCache', () => ({ mpcLoginShareCache: {} }));
 vi.mock('@/services/midnight-sync.service', () => ({ default: {} }));
@@ -99,6 +103,48 @@ async function manager() {
   vi.spyOn(instance, 'logout').mockImplementation(async () => { env.state.loggedWallet = null; });
   return { instance, initialize };
 }
+
+// The connector's checkout and anything else that would sign on this computer ask this before
+// they do. "Not known" must hold them as "required" does: the settings loader answers the
+// disabled defaults when its read fails, and the settings load a moment after the login.
+describe('the trusted-device rule the worker reports for a send', () => {
+  const rule = (enabled: boolean, policy: 'ask' | 'require_remote') => ({ enabled, policy, trustedDevices: {}, serveProofs: false });
+  type Loader = { loadRemoteSigning(walletId: number): Promise<void>; currentWalletId: number | null };
+
+  it('is unknown until the open wallet\'s own settings were read, and for a read that failed', async () => {
+    const { instance } = await manager();
+    const settings = await import('@/services/crossDevice/crossDeviceSettings');
+    const read = vi.mocked(settings.readRemoteSigningSettings);
+    const internal = instance as unknown as Loader;
+    internal.currentWalletId = null;
+    expect(instance.trustedDeviceRuleForSend()).toBe('unknown');
+    internal.currentWalletId = wallet.id;
+    expect(instance.trustedDeviceRuleForSend()).toBe('unknown');
+
+    read.mockResolvedValueOnce(rule(true, 'require_remote'));
+    await internal.loadRemoteSigning(wallet.id);
+    expect(instance.trustedDeviceRuleForSend()).toBe('required');
+    read.mockResolvedValueOnce(rule(true, 'ask'));
+    await internal.loadRemoteSigning(wallet.id);
+    expect(instance.trustedDeviceRuleForSend()).toBe('not_required');
+    read.mockResolvedValueOnce(rule(false, 'require_remote'));
+    await internal.loadRemoteSigning(wallet.id);
+    expect(instance.trustedDeviceRuleForSend()).toBe('not_required');
+
+    // The read fails: the settings in memory are the disabled defaults, and say nothing.
+    read.mockResolvedValueOnce(null);
+    await internal.loadRemoteSigning(wallet.id);
+    expect(instance.trustedDeviceRuleForSend()).toBe('unknown');
+    expect(instance.getRemoteSigningSettings()).toMatchObject({ enabled: false, policy: 'ask' });
+
+    // Settings read for one wallet say nothing about another that is open by now.
+    read.mockResolvedValueOnce(rule(true, 'ask'));
+    await internal.loadRemoteSigning(wallet.id);
+    internal.currentWalletId = wallet.id + 1;
+    expect(instance.trustedDeviceRuleForSend()).toBe('unknown');
+    internal.currentWalletId = null;
+  });
+});
 
 describe('wallet login after worker startup', () => {
   it.each(['switch', 'logout'])('does not unlock after %s during credential verification', async action => {

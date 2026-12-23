@@ -22,9 +22,13 @@ vi.mock('@/stores/featureFlagsStore', () => {
   ].map(key => [`is${key}Enabled`, () => state.enabled])) };
   return { default: flags, featureFlagsStore: flags };
 });
-vi.mock('@/utils/networks', () => ({ default: Object.fromEntries([
-  'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'GoMining', 'Ordinals', 'Thorchain', 'Lightning', 'RealFi',
-].map(key => [`resolve${key}Support`, () => state.supported])) }));
+vi.mock('@/utils/networks', () => ({ default: {
+  ...Object.fromEntries([
+    'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'GoMining', 'Ordinals', 'Thorchain', 'Lightning', 'RealFi',
+  ].map(key => [`resolve${key}Support`, () => state.supported])),
+  // The Agentic Wallet route asks the registry which chains the connector serves.
+  resolveAgentAccessChain: (chain: string) => chain === 'Cardano',
+} }));
 vi.mock('@/modules/help/HelpLayout.vue', () => ({ default: {} }));
 vi.mock('@/modules/navigation/layouts/BlankLayout.vue', () => ({ default: {} }));
 vi.mock('@/modules/navigation/layouts/ContentLayout.vue', () => ({ default: {} }));

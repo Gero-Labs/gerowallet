@@ -24,13 +24,13 @@ const props = defineProps<{
   busy: boolean;
   canGrant: boolean;
   research?: boolean;
-  /** The open wallet is on the network where x402 checkout exists. */
+  /** The open wallet is on a network the registry names an x402 network for. */
   payments?: boolean;
 }>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
 const originalScopes = AGENT_SCOPE_KEYS.filter(key => key !== 'trading' && key !== 'x402');
-// Off the checkout's network the x402 permission would read nothing, so it is not offered there.
+// Off the checkout's networks the x402 permission would read nothing, so it is not offered there.
 // One that is already on stays listed: it can always be taken away.
 const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScopes)
   .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402));

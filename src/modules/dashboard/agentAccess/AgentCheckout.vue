@@ -5,9 +5,13 @@
       <h2 class="t-heading">{{ t('agentWallet.services') }}</h2>
     </div>
     <p class="t-body-sm">{{ t('agentWallet.pilot') }}</p>
+    <!-- The owner's "Require a trusted device" rule: checkout cannot ask a phone, so it pays nothing. -->
+    <GNote v-if="trustedDeviceRequired" tone="info" icon="mdi-cellphone-lock">
+      {{ t(state?.signingPolicyUnknown ? 'agentWallet.signingPolicyUnknown' : 'agentWallet.trustedDeviceRequired') }}
+    </GNote>
     <div v-if="canEditLimit" class="limit">
       <form class="request" data-test="agent-limit" @submit.prevent="saveLimit">
-        <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" suffix="tADA"
+        <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" :suffix="ticker"
           inputmode="decimal" maxlength="24" persistent-placeholder hide-details :error="!!limitError" autocomplete="off"
           :disabled="busy" variant="outlined" density="comfortable" />
         <GButton type="submit" :disabled="!canSaveLimit">{{ t('common.save') }}</GButton>
@@ -18,7 +22,7 @@
         {{ limitNote }}
       </p>
     </div>
-    <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
+    <GNote v-if="error" tone="error" role="alert">{{ message(error) }}</GNote>
     <v-progress-linear v-if="busy" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && !busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
@@ -41,12 +45,12 @@
         </dl>
         <GNote v-if="expired" tone="info">{{ t('agentWallet.expired') }}</GNote>
         <GNote v-else-if="overLimit" tone="info">{{ t('agentWallet.overLimit', { limit: ada(state.limit!) }) }}</GNote>
-        <GNote v-else-if="!state.draft" tone="info">{{ t('agentWallet.cannotPay') }}</GNote>
-        <GNote v-else tone="info" icon="mdi-shield-alert-outline">{{ t('agentWallet.disclosure') }}</GNote>
+        <GNote v-else-if="!state.draft && !trustedDeviceRequired" tone="info">{{ t('agentWallet.cannotPay') }}</GNote>
+        <GNote v-else-if="state.draft && !trustedDeviceRequired" tone="info" icon="mdi-shield-alert-outline">{{ t('agentWallet.disclosure') }}</GNote>
         <div class="d-flex justify-end flex-wrap ga-2">
           <GButton :disabled="busy" @click="cancel">{{ t('common.cancel') }}</GButton>
           <!-- Held back while the limit field holds an edit that is not saved: see limitNote. -->
-          <GButton v-if="state.draft && !expired" tier="primary" :disabled="busy || limitChanged" @click="confirm = true">
+          <GButton v-if="state.draft && !expired && !trustedDeviceRequired" tier="primary" :disabled="busy || limitChanged" @click="confirm = true">
             {{ t('agentWallet.approve') }}
           </GButton>
         </div>
@@ -78,7 +82,7 @@
       </article>
       <p class="t-caption">{{ t('agentWallet.shared') }}</p>
     </template>
-    <BaseDialog v-if="confirm && state?.offer && state.draft" :is-open="true" :title="t('agentWallet.approve')"
+    <BaseDialog v-if="confirm && state?.offer && state.draft && !trustedDeviceRequired" :is-open="true" :title="t('agentWallet.approve')"
       size="sm" :min-height="0" :persistent="busy" @close="close">
       <v-card-text class="d-flex flex-column ga-3">
         <strong class="t-heading g-num">{{ ada(BigInt(state.offer.amount) + BigInt(state.draft.fee)) }}</strong>
@@ -86,10 +90,10 @@
         <span class="g-mono">{{ state.offer.payTo }}</span>
         <v-text-field v-model="password" type="password" variant="outlined" :label="t('staking.spendingPassword')"
           autocomplete="off" hide-details :disabled="busy" />
-        <GNote v-if="error" role="alert" tone="error">{{ t(error) }}</GNote>
+        <GNote v-if="error" role="alert" tone="error">{{ message(error) }}</GNote>
         <div class="d-flex justify-end ga-2">
           <GButton :disabled="busy" @click="close">{{ t('common.cancel') }}</GButton>
-          <GButton tier="primary" :loading="busy" :disabled="expired || !password" @click="pay">{{ t('agentWallet.pay') }}</GButton>
+          <GButton tier="primary" :loading="busy" :disabled="expired || !password" @click="pay">{{ t('agentWallet.pay', { currency: ticker }) }}</GButton>
         </div>
       </v-card-text>
     </BaseDialog>
@@ -103,8 +107,10 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
+import { currencyTickerNow } from '@/modules/market/composables/useNativeCurrency';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { remoteSigningStore } from '@/stores/remoteSigningStore';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -123,7 +129,12 @@ const password = ref('');
 const receiptLabels = { pending: 'common.pending', settled: 'agentWallet.settled', confirmed: 'agentWallet.onChain' };
 let disposed = false;
 const expired = computed(() => props.now + 10000 >= (state.value?.offer?.expiresAt ?? 0));
-const ada = (value: string | bigint) => baseUnitsToDecimalString(value, 6) + ' tADA';
+// The unit is the open wallet's own: ADA on Mainnet, where a payment is real, tADA on a test network.
+const ticker = computed(currencyTickerNow);
+const ada = (value: string | bigint) => baseUnitsToDecimalString(value, 6) + ' ' + ticker.value;
+/** An error's text. The one for "no supported offer" names the network the service was asked on. */
+const message = (key: string) => key === 'agentWallet.invalidOffer'
+  ? t(key, { network: walletStore.loggedWallet?.network ?? '' }) : t(key);
 const time = (at: number) => new Date(at).toLocaleString(getLocaleCode(i18n.locale));
 
 function close() {
@@ -131,6 +142,12 @@ function close() {
   confirm.value = false;
 }
 watch(expired, value => { if (value) close(); });
+// "Require a trusted device": the worker builds no payment under that rule and says so in its
+// answer. The page holds the same line for an answer it loaded before the rule was turned on, from
+// the settings it already has (it asks the worker for nothing more).
+const trustedDeviceRequired = computed(() => state.value?.trustedDeviceRequired === true
+  || (remoteSigningStore.state.loaded && remoteSigningStore.requiresRemoteForSend()));
+watch(trustedDeviceRequired, (required) => { if (required) close(); });
 onBeforeUnmount(() => { disposed = true; close(); });
 
 async function request(action: 'checkout' | 'cancel' | 'inspect' | 'acknowledge') {
@@ -215,7 +232,7 @@ function live() {
 
 async function pay() {
   const draft = state.value?.draft;
-  if (busy.value || !draft || !password.value || !confirm.value || limitChanged.value || !live()) return;
+  if (busy.value || !draft || !password.value || !confirm.value || limitChanged.value || trustedDeviceRequired.value || !live()) return;
   busy.value = true;
   error.value = '';
   const typed = password.value;

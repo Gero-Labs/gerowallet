@@ -276,33 +276,34 @@ it('revokes a pairing even if the deletion message is lost and the same account 
   await deleteWallet(wallet.id);
 });
 
-it('does not issue a pairing on a network the build does not serve', async () => {
-  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
+it('does not issue a pairing on a network the registry does not serve', async () => {
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.TESTNET };
   expect(await settings('AGENT_PAIR_START')).toMatchObject({ success: false, error: 'NETWORK_NOT_ALLOWED' });
 });
 
 it('pairs a Mainnet wallet and answers its reads', async () => {
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
-  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { canPair: true, networks: [Network.MAINNET, Network.PREPROD] } });
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { canPair: true, networks: [Network.MAINNET, Network.PREPROD, Network.PREVIEW] } });
   const { call } = await pair();
   expect(await call('wallet_status')).toMatchObject({ result: { wallet: { allowed: true, network: Network.MAINNET } } });
   expect(await call('get_balance')).toMatchObject({ ok: true });
 });
 
-// Checkout builds a payment, and exists on Preprod only: on Mainnet the assistant is told so, and
-// the owner's own request fetches no service and builds nothing.
-it('keeps the x402 checkout off a Mainnet wallet, for the assistant and for the owner', async () => {
+// Checkout follows the wallet's network: on Mainnet the assistant reads a Mainnet status, and the
+// owner's own request reaches the checkout.
+it('answers the x402 status and the owner checkout of a Mainnet wallet as Mainnet\'s', async () => {
   // Paired as a Mainnet wallet from the start: a wallet does not change network.
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
   const { id, call } = await pair();
   await settings('AGENT_SET_SCOPES', { id, scopes: { x402: true } });
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  expect(await call('get_x402_status')).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
-  for (const action of ['inspect', 'checkout', 'cancel']) {
-    expect(await settings('AGENT_RESEARCH', { walletId: 7, action, url: 'https://merchant.example/' }))
-      .toEqual({ success: false, error: 'NETWORK_NOT_ALLOWED' });
-  }
+  expect(await call('get_x402_status')).toEqual({ ok: true, result: {
+    network: 'cardano:mainnet', asset: 'lovelace', offer: null, latestPayment: null,
+  } });
+  expect(await settings('AGENT_RESEARCH', { walletId: 7, action: 'checkout' }))
+    .toMatchObject({ success: true, result: { limit: null, offer: null, draft: null, receipt: null } });
+  // Looking at the checkout asks no service.
   expect(fetch).not.toHaveBeenCalled();
   // The other reads of the same pairing go on.
   expect(await call('get_balance')).toMatchObject({ ok: true });
@@ -310,7 +311,7 @@ it('keeps the x402 checkout off a Mainnet wallet, for the assistant and for the 
 
 it('rejects lock requests for a saved pairing on an unsupported network', async () => {
   const { call } = await pair();
-  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.TESTNET };
   const response = await call('lock_wallet');
   expect(fixture.lock).not.toHaveBeenCalled();
   expect(response).toMatchObject({ ok: false });

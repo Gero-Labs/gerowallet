@@ -12,6 +12,7 @@ import {
 } from 'lightweight-charts';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { chartPaletteFor } from '@/config/themes';
+import { walletStore } from '@/stores/walletStore';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
@@ -74,7 +75,7 @@ const host = ref<HTMLDivElement>();
 let chart: IChartApi | undefined;
 let series: ISeriesApi<'Area'> | undefined;
 const tip = ref('');
-const theme = computed(() => chartPaletteFor('cardano', resolvedTheme.value));
+const theme = computed(() => chartPaletteFor(walletStore.loggedWallet?.chain, resolvedTheme.value));
 const seriesOptions = () => ({
   lineColor: theme.value.line,
   topColor: theme.value.topFill,

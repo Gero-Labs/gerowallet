@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_TX_TTL_SLOTS, currentSlotFrom, txExpirySlot } from './transaction';
+import { DEFAULT_TX_TTL_SLOTS, currentSlotFrom, slotAtFrom, txExpirySlot } from './transaction';
 
 // Mainnet, 2026-12-21: what the wallet held and what the node answered.
 const CHECKPOINT = { slot: 205_707_609, time: 1_797_273_900_000 }; // 2026-12-14 18:45:00 UTC
@@ -91,5 +91,37 @@ describe('who counts a validity bound', () => {
     for (const file of ['utils/builder.ts', 'composables/usePoolSigning.ts']) {
       expect(read(file)).not.toMatch(/Number\(tip\.slot\)\s*\+/);
     }
+  });
+});
+
+// `currentSlotFrom` answers the tip's own slot when the tip carries no usable time. That is right
+// for "an hour from now", and wrong for the END of a validity that someone else will submit: a
+// bound at the tip's own slot has passed before the transaction is signed.
+describe('the slot at a time, for a bound that must never be guessed', () => {
+  const tip = { slot: 1_000, time: 1_800_000_000_000 };
+
+  it('counts whole slots from the time of the tip\'s block, forward and back', () => {
+    expect(slotAtFrom(tip, tip.time)).toBe(1_000);
+    expect(slotAtFrom(tip, tip.time + 30_999)).toBe(1_030);
+    expect(slotAtFrom(tip, tip.time - 2_000)).toBe(998);
+    expect(slotAtFrom({ slot: '1000', time: tip.time }, tip.time + 5_000)).toBe(1_005);
+  });
+
+  it.each([
+    ['no tip', null],
+    ['no tip at all', undefined],
+    ['a tip with no time', { slot: 1_000 }],
+    ['a tip whose time is undefined', { slot: 1_000, time: undefined }],
+    ['a time in seconds', { slot: 1_000, time: 1_800_000_000 }],
+    ['a time that is no number', { slot: 1_000, time: Number.NaN }],
+    ['a tip with no slot', { time: 1_800_000_000_000 }],
+    ['a slot that is no whole number', { slot: 10.5, time: 1_800_000_000_000 }],
+    ['a slot that is no number', { slot: 'tip', time: 1_800_000_000_000 }],
+  ])('answers nothing for %s', (_what, bad) => {
+    expect(slotAtFrom(bad as never, 1_800_000_030_000)).toBeUndefined();
+  });
+
+  it('answers nothing when asked about a time that is no number', () => {
+    expect(slotAtFrom(tip, Number.NaN)).toBeUndefined();
   });
 });

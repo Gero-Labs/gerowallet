@@ -20,8 +20,8 @@
  * the person unlocks there. Nothing here touches the auto-lock activity time, so assistant requests
  * never hold off auto-lock (`autoLockTripwire.spec.ts`).
  */
-import { Blockchain } from '@/models/types';
-import { AGENT_BRIDGE_NETWORKS, AGENT_MAX_FRAME_CHARS, AGENT_X402_NETWORK, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
+import networks from '@/utils/networks';
+import { AGENT_MAX_FRAME_CHARS, AGENT_READS_PER_MINUTE, AGENT_UNLOCK_COOLDOWN_MS, AGENT_UNLOCK_PROMPT_MS } from './config';
 import type { ActivityLog } from './activity';
 import { namesWallet, needsTouch, type PairingRecord, type PairingStore } from './pairings';
 import {
@@ -88,8 +88,9 @@ function noArgs(args: unknown): boolean {
  * rule behind making a pairing (settings.ts) and every method here.
  */
 export function unservedReason(wallet: { chain: string; network: string }): 'CHAIN_NOT_SUPPORTED' | 'NETWORK_NOT_ALLOWED' | null {
-  if (wallet.chain !== Blockchain.CARDANO) return 'CHAIN_NOT_SUPPORTED';
-  return AGENT_BRIDGE_NETWORKS.includes(wallet.network) ? null : 'NETWORK_NOT_ALLOWED';
+  // Asked of the wallet's network registry: no chain or network is named here.
+  if (networks.resolveAgentAccessSupport(wallet.chain, wallet.network)) return null;
+  return networks.resolveAgentAccessChain(wallet.chain) ? 'NETWORK_NOT_ALLOWED' : 'CHAIN_NOT_SUPPORTED';
 }
 
 /** One verified bridge connection: the pairing it proved and its own sequence numbers. */
@@ -244,8 +245,8 @@ export function createAgentBridge(deps: AgentBridgeDeps) {
     if (wallet.isLocked) return fail('LOCKED');
     const unserved = unservedReason(wallet);
     if (unserved) return fail(unserved);
-    // Checkout exists on one network only: on another there is no offer or payment to report.
-    if (scope === 'x402' && wallet.network !== AGENT_X402_NETWORK) return fail('NETWORK_NOT_ALLOWED');
+    // Checkout exists where the registry names an x402 network: elsewhere there is no offer or payment to report.
+    if (scope === 'x402' && !networks.resolveX402Network(wallet.chain, wallet.network)) return fail('NETWORK_NOT_ALLOWED');
     if (!pairing.scopes[scope]) return fail('SCOPE_DENIED');
     if (!allowRead(pairingId)) return fail('RATE_LIMITED');
     if (tool) return tool.run(wallet.snapshot(), args);
