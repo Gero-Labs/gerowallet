@@ -45,8 +45,6 @@
           @keydown.esc="section.tools && closeTools()"
         >
           <template v-for="item in section.items" :key="item.link || item.href">
-            <hr v-if="item.dividerBefore" class="drawer-divider" aria-hidden="true" />
-
             <v-list-item
               v-if="item.link"
               :to="item.link"
@@ -314,7 +312,6 @@ interface NavigationItem {
   icon?: string;
   link?: string;
   href?: string;
-  dividerBefore?: boolean;
   enabled?: boolean;
   soon?: boolean;
   new?: boolean;
@@ -522,17 +519,14 @@ const items = computed((): NavigationItemUnion[] => {
     },
   ];
 
-  // Dashboard is always present. Empty groups contribute no divider.
-  const groups = [activity, wallets, cardAndRewards, bitcoinTools, governance];
-  for (const group of groups) {
-    const first = group.find(isVisible);
-    if (first) first.dividerBefore = true;
-  }
-
   return [
     { title: t('navigation.dashboard'), icon: assts.barChart, link: '/', enabled: true },
     { title: t('navigation.copilotFeed'), icon: 'mdi-bell-outline', link: '/copilot-feed', enabled: featureFlagsStore.isCopilotEnabled() },
-    ...groups.flat(),
+    ...activity,
+    ...wallets,
+    ...cardAndRewards,
+    ...bitcoinTools,
+    ...governance,
   ];
 });
 
