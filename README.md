@@ -482,6 +482,7 @@ See [SECURITY.md](SECURITY.md) for the full policy, scope, and safe-harbor terms
 - **GitHub Discussions**: Ask questions, share ideas
 - **Discord**: Join our community (coming soon)
 - **Twitter**: [@GeroWallet](https://twitter.com/GeroWallet)
+- **Instagram**: [@gerowallet.io](https://www.instagram.com/gerowallet.io/)
 
 ---
 
