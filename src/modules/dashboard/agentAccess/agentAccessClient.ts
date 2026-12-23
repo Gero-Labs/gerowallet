@@ -41,6 +41,10 @@ export interface AgentAccessStatus {
   bridge: { min: string; recommended: string };
   /** A phone can be asked to approve for the open wallet: remote signing is on and a signing device is paired. */
   phoneApproval?: boolean;
+  /** The approval route is on: a paired app can be given a name (and `pairings[].name` is told). */
+  naming?: boolean;
+  /** And the open wallet's phone shows a request in full, so one for any address may go straight to it. */
+  phoneShowsRequests?: boolean;
 }
 
 export class AgentAccessError extends Error {
@@ -73,6 +77,8 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),
     remove: (id: string) => call<{ removed: string }>('AGENT_REMOVE_PAIRING', { id }),
     setScopes: (id: string, scopes: Partial<AgentScopes>) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, scopes }),
+    /** Names a paired app, or takes its name away (empty). */
+    setName: (id: string, name: string) => call<{ pairing: PairingView }>('AGENT_SET_NAME', { id, name }),
     activity: (id: string) => call<{ entries: ActivityEntry[] }>('AGENT_ACTIVITY', { id }),
   };
 }

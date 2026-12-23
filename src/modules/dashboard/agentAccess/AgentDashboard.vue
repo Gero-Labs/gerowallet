@@ -67,7 +67,7 @@
         <v-tab v-if="checkoutOffered" value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
         <v-tab v-if="proposalsOffered" value="payments" data-test="agent-payments">{{ t('agentWallet.proposals.tab') }}</v-tab>
       </v-tabs>
-      <AgentProposals v-if="proposalsOffered && section === 'payments'" :wallet-id="status.walletId!" :now="now" />
+      <AgentProposals v-if="proposalsOffered && section === 'payments'" :wallet-id="status.walletId!" :now="now" :names="names" />
       <AgentTrading v-else-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
       <AgentCheckout v-else-if="checkoutOffered && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
       <AgentUsage
@@ -140,6 +140,7 @@
                   :payments="onCheckoutNetwork"
                   :proposals="proposalsOffered"
                   :phone="status.phoneApproval === true"
+                  :phone-shows="status.phoneShowsRequests === true"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"
@@ -163,6 +164,17 @@
                       :disabled="hidden || incomplete"
                       @click="openLog({ app: app.id, period })"
                       >{{ t('settings.agentAccess.activity') }}</v-btn
+                    >
+                    <!-- The name the owner's phone shows when this app asks for a payment. -->
+                    <v-btn
+                      v-if="status.naming"
+                      variant="text"
+                      size="small"
+                      color="primary"
+                      :disabled="!!busy"
+                      data-test="agent-rename"
+                      @click="renaming = { id: app.id, name: app.name ?? '' }"
+                      >{{ t('gerovault.addressBook.rename') }}</v-btn
                     >
                     <v-btn variant="text" color="error" size="small" :disabled="!!busy" @click="confirm = app.id">{{
                       t('common.remove')
@@ -205,7 +217,45 @@
       @select="detail = $event"
     />
 
-    <AgentPairDialog v-if="setup" :code="setup.code" :pairing-id="setup.id" @close="setup = null" />
+    <AgentPairDialog
+      v-if="setup"
+      :code="setup.code"
+      :pairing-id="setup.id"
+      :naming="status?.naming === true"
+      @close="closeSetup"
+    />
+    <BaseDialog
+      v-if="renaming"
+      :is-open="true"
+      size="sm"
+      :min-height="0"
+      :title="t('gerovault.addressBook.rename')"
+      :subtitle="t('agentWallet.appNameHelp')"
+      icon="mdi-pencil-outline"
+      @close="renaming = null"
+    >
+      <v-card-text class="px-3 pt-4 pb-2">
+        <v-text-field
+          v-model="renaming.name"
+          :label="t('common.name')"
+          :maxlength="AGENT_PAIRING_NAME_MAX"
+          autocomplete="off"
+          autofocus
+          hide-details
+          variant="outlined"
+          density="comfortable"
+          data-test="agent-rename-name"
+          @keyup.enter="commitRename"
+        />
+      </v-card-text>
+      <v-card-actions class="px-3 pb-3">
+        <GButton tier="tertiary" @click="renaming = null">{{ t('common.cancel') }}</GButton>
+        <v-spacer />
+        <GButton tier="primary" :disabled="!!busy" data-test="agent-rename-save" @click="commitRename">
+          {{ t('common.save') }}
+        </GButton>
+      </v-card-actions>
+    </BaseDialog>
     <BaseDialog
       v-if="confirm"
       :is-open="true"
@@ -237,7 +287,7 @@
         <dl class="facts t-body-sm">
           <div>
             <dt>{{ t('agentWallet.app') }}</dt>
-            <dd>{{ t('settings.agentAccess.pairingName', { id: detail.appId }) }}</dd>
+            <dd>{{ names[detail.appId] ?? t('settings.agentAccess.pairingName', { id: detail.appId }) }}</dd>
           </div>
           <div>
             <dt>{{ t('agentWallet.tool') }}</dt>
@@ -264,7 +314,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_NAME_MAX } from '@/chrome/agentBridge/config';
 import networks from '@/utils/networks';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -305,11 +355,13 @@ const {
   errorText,
   networkChoice,
   linkText,
+  appLabel,
   walletLine,
   formatDate,
   canGrant,
   pair,
   remove,
+  rename,
   toggle,
   setScope,
   refresh,
@@ -346,12 +398,16 @@ const expanded = ref('');
 const confirm = ref('');
 const filters = ref<Filters | null>(null);
 const detail = ref<LogItem | null>(null);
+// The app whose name is being changed, with the text in the field.
+const renaming = ref<{ id: string; name: string } | null>(null);
 const apps = computed(() =>
   (status.value?.pairings ?? []).map(p => ({
     ...p,
-    label: t('settings.agentAccess.pairingName', { id: p.id }),
+    label: appLabel(p),
   }))
 );
+/** What each paired app is called, by id: the name its owner gave it, else "Assistant <id>". */
+const names = computed<Record<string, string>>(() => Object.fromEntries(apps.value.map(app => [app.id, app.label])));
 const ids = computed(() => apps.value.map(p => p.id));
 // An app that may propose payments is more than a reader: the header says what protects the owner.
 const mayPropose = computed(() => apps.value.some(p => p.scopes.propose));
@@ -378,6 +434,7 @@ watch(ids, (current, previous) => {
   else if (!previous.length || (expanded.value && !current.includes(expanded.value))) expanded.value = current[0] ?? '';
   if (confirm.value !== 'pause' && !current.includes(confirm.value)) confirm.value = '';
   if (detail.value && !current.includes(detail.value.appId)) detail.value = null;
+  if (renaming.value && !current.includes(renaming.value.id)) renaming.value = null;
 });
 watch(hidden, value => {
   if (value) {
@@ -387,6 +444,18 @@ watch(hidden, value => {
 });
 function openLog(next: Filters) {
   if (!hidden.value) filters.value = next;
+}
+/** The pair dialog closed. Done hands over the name left in its field; any other way out names nothing. */
+function closeSetup(name?: string) {
+  const id = setup.value?.id;
+  setup.value = null;
+  if (id && name) void rename(id, name);
+}
+/** Saves the name in the rename dialog. An empty one takes the name away. */
+function commitRename() {
+  const next = renaming.value;
+  renaming.value = null;
+  if (next) void rename(next.id, next.name.trim());
 }
 function commit() {
   const action = confirm.value;

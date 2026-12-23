@@ -183,7 +183,12 @@ const REFRESH_MS = 3_000;
 /** The coin's smallest unit is a millionth of it. Proposals serve Cardano wallets only. */
 const COIN_DECIMALS = 6;
 
-const props = defineProps<{ walletId: number; now: number }>();
+const props = defineProps<{
+  walletId: number;
+  now: number;
+  /** What each paired app is called, by pairing id (the name its owner gave it). */
+  names?: Record<string, string>;
+}>();
 const { t } = useTranslation();
 const client = createAgentAccessClient();
 const state = shallowRef<ProposalsState>();
@@ -219,7 +224,7 @@ const networkTitle = computed(() => networks.resolveNetwork(chain.value, network
 
 const coin = (value: string | bigint) => `${baseUnitsToDecimalString(value, COIN_DECIMALS)} ${ticker.value}`.trim();
 const time = (at: number) => new Date(at).toLocaleString(getLocaleCode(i18n.locale));
-const appName = (pairingId: string) => t('settings.agentAccess.pairingName', { id: pairingId });
+const appName = (pairingId: string) => props.names?.[pairingId] || t('settings.agentAccess.pairingName', { id: pairingId });
 function remaining(expiresAt: number): string {
   const seconds = Math.max(0, Math.ceil((expiresAt - props.now) / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
