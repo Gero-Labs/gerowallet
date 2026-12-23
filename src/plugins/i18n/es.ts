@@ -6124,6 +6124,7 @@ export default {
   'agentWallet.review': 'Revisar pago del servicio',
   'agentWallet.disclosure': 'Verifica el servicio y el destinatario. El servicio recibe tu transacción firmada y puede enviarla aunque se pierda la respuesta.',
   'agentWallet.cannotPay': 'Necesitas una billetera con contraseña sincronizada, un pago mínimo válido y una entrada de solo ADA suficiente para la comisión y el cambio.',
+  'agentWallet.trustedDeviceRequired': 'El pago está desactivado para esta billetera. Sus envíos deben aprobarse en un dispositivo de confianza, y un pago hecho aquí aún no puede enviarse a tu teléfono para su aprobación.',
   'agentWallet.expired': 'La oferta venció. Cancela y vuelve a consultar.',
   'agentWallet.approve': 'Revisar y firmar',
   'agentWallet.pay': 'Pagar con {currency}',

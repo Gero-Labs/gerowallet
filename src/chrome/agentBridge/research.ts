@@ -12,6 +12,7 @@ import {
 import { comparison, compareMarket, marketAssets } from './market';
 import { purchaseKey, purchaseLimitKey, removeCheckoutRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
+import { trustedDeviceRequired } from './signingPolicy';
 import type { AgentResponseBody } from './protocol';
 
 type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft'] };
@@ -97,10 +98,12 @@ export function createResearch(guard: Guard) {
     const limit = await limitOf(id);
     const review = active(id);
     const offer = review?.challenge;
+    // Under the owner's trusted-device rule there is nothing to approve here, and the page says why.
+    const held = trustedDeviceRequired();
     return {
       limit: limit?.toString() ?? null,
       offer: offer ? { network: offer.network, url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
-      draft: review?.draft ?? null, receipt,
+      draft: held ? null : review?.draft ?? null, receipt, trustedDeviceRequired: held,
     };
   }
 
@@ -134,6 +137,10 @@ export function createResearch(guard: Guard) {
   }
 
   function prepare(challenge: Challenge, limit: bigint | null) {
+    // The owner's "Require a trusted device" rule: a send is approved on their phone, and checkout
+    // signs on this computer. So nothing is built, and `redeem` (which prepares the payment once
+    // more, before any proof exists) releases nothing, while the rule is on or cannot be read.
+    if (trustedDeviceRequired()) return null;
     const wallet = walletStore.loggedWallet;
     // An offer is paid by the wallet it was read for, on the network it was read for.
     const on = checkoutNetwork();

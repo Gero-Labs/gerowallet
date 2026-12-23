@@ -82,6 +82,11 @@ export interface Checkout {
   draft: (PaymentDraft & { reviewId: string }) | null;
   receipt: Receipt | null;
   content?: string;
+  /**
+   * The owner requires a trusted device to approve a send ("Require a trusted device"). Checkout
+   * cannot ask a phone, so the worker builds no payment and the page offers nothing to approve.
+   */
+  trustedDeviceRequired?: boolean;
 }
 
 // Only the person operating the wallet can supply a resource. Do not follow a redirect

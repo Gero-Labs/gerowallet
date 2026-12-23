@@ -7,6 +7,7 @@ import type { Checkout } from '@/services/agent/x402';
 import networks from '@/utils/networks';
 import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import { createResearch } from './research';
+import { setTrustedDevicePolicy } from './signingPolicy';
 
 const stores = vi.hoisted(() => ({
   wallet: {} as Record<string, unknown>,
@@ -50,6 +51,8 @@ beforeEach(async () => {
   });
   // The synced tip: a block of twenty seconds ago.
   stores.network.tip = { slot: 120_000_000, time: Date.now() - 20_000 };
+  // The owner's signing policy is "ask each time" unless a test says otherwise.
+  setTrustedDevicePolicy(() => false);
   guard.mockReset();
   for (const [key] of await records()) await removePrivate(key);
   vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
@@ -209,6 +212,35 @@ describe('owner-only x402 checkout', () => {
     } finally {
       resolve.mockRestore();
     }
+  });
+
+  // From a review of this change: with "Require a trusted device" on, checkout still signed on
+  // this computer after the password. Checkout cannot ask a phone, so it pays nothing then.
+  it('builds no payment and releases no proof while the wallet requires a trusted device', async () => {
+    let required = true;
+    setTrustedDevicePolicy(() => required);
+    const service = createResearch(guard);
+    // The offer can be looked at; there is nothing to approve, and the page is told why.
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true });
+
+    // The rule is turned on after a payment was reviewed: that payment is not sent either.
+    required = false;
+    const reviewed = await service.owner(inspect) as Checkout;
+    expect(reviewed).toMatchObject({ trustedDeviceRequired: false });
+    expect(reviewed.draft).toBeTruthy();
+    required = true;
+    expect(await service.owner({ walletId, action: 'checkout' })).toMatchObject({ draft: null, trustedDeviceRequired: true });
+    const pay = { walletId, action: 'redeem', witnesses, txId: reviewed.draft!.txId, reviewId: reviewed.draft!.reviewId };
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // Two looks at the offer, no paid request, nothing reserved.
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(await records()).toHaveLength(0);
+  });
+
+  it('pays nothing when the signing policy cannot be read', async () => {
+    setTrustedDevicePolicy(() => { throw new Error('settings not loaded'); });
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ draft: null, trustedDeviceRequired: true });
   });
 
   it('counts the validity from the synced tip once: the reviewed payment stays the same when the tip moves on', async () => {

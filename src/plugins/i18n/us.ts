@@ -6190,6 +6190,7 @@ export default {
   'agentWallet.review': 'Review service payment',
   'agentWallet.disclosure': 'Verify the service and recipient. The service receives your signed transaction and can submit it even if the response is lost.',
   'agentWallet.cannotPay': 'Payment requires a synced password wallet, a valid minimum payment and one ADA-only input with enough for fees and change.',
+  'agentWallet.trustedDeviceRequired': 'Payment is off for this wallet. Its sends must be approved on a trusted device, and a payment here cannot be sent to your phone for approval yet.',
   'agentWallet.expired': 'This offer has expired. Cancel and check again.',
   'agentWallet.approve': 'Review and sign',
   'agentWallet.pay': 'Pay with {currency}',

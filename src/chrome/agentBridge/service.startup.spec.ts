@@ -248,6 +248,9 @@ describe('the connector and the worker start', () => {
     expect([stored, network, autoLock, login, open]).toEqual([stored, network, autoLock, login, open].sort((a, b) => a - b));
     expect(at('settleSessionChecked(false);')).toBeGreaterThan(open);
     expect(source).toContain('startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });');
+    // The connector reads the owner's "Require a trusted device" rule from the wallet manager's
+    // own settings, never from a page.
+    expect(source).toContain('setTrustedDevicePolicy(() => requiresRemoteForSend(walletManager.getRemoteSigningSettings()));');
     // An assistant's lock names its wallet all the way down to the step that sets it.
     expect(source).toContain('await walletManager.lockIfLogged(walletId)');
     // Every settle is one of the three reviewed ones.

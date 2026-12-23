@@ -245,3 +245,44 @@ it('requires a retry after a checkout error before the saved limit can be change
     page.unmount();
   }
 });
+
+// From a review of this change: with "Require a trusted device" on, the page asked the worker to
+// sign on this computer after the password. The worker now builds no payment under that rule
+// (research.spec.ts); the page says why and offers nothing to approve.
+it('offers no approval and signs nothing while the wallet requires a trusted device', async () => {
+  env.checkout.mockReset().mockResolvedValue({ ...pending, draft: null, trustedDeviceRequired: true });
+  const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
+  try {
+    await flushPromises();
+    expect(page.text()).toContain('agentWallet.trustedDeviceRequired');
+    expect(page.text()).not.toContain('agentWallet.cannotPay');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+    expect(page.find('input[type=password]').exists()).toBe(false);
+    expect(env.message).not.toHaveBeenCalled();
+  } finally {
+    page.unmount();
+  }
+});
+
+it('holds the same line for a payment it loaded before the rule was turned on', async () => {
+  const { remoteSigningStore } = await import('@/stores/remoteSigningStore');
+  const before = { settings: remoteSigningStore.state.settings, loaded: remoteSigningStore.state.loaded };
+  // The review is open, the password typed, and the worker's last answer still carries a payment.
+  const { page } = await openReview();
+  try {
+    remoteSigningStore.state.settings = { ...before.settings, enabled: true, policy: 'require_remote' };
+    remoteSigningStore.state.loaded = true;
+    await flushPromises();
+    const pay = page.findAll('button').find(b => b.text().includes('agentWallet.pay'));
+    await pay?.trigger('click');
+    await flushPromises();
+    expect(env.message.mock.calls.map(([r]) => r.method)).not.toContain(MessageTypes.SIGN_TX);
+    expect(env.message.mock.calls.map(([r]) => r.method)).not.toContain(MessageTypes.VERIFY_SPENDING_PASSWORD);
+    expect(page.text()).toContain('agentWallet.trustedDeviceRequired');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+  } finally {
+    page.unmount();
+    remoteSigningStore.state.settings = before.settings;
+    remoteSigningStore.state.loaded = before.loaded;
+  }
+});
