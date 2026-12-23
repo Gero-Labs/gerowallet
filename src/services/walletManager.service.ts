@@ -594,9 +594,8 @@ export class WalletManager {
       if (!btcWsEnabled) {
         // Fallback only: seed the store from the Esplora poller. When WS is enabled
         // (default) the gero-sync catch-up loads UTxOs/txs after connect() below.
-        await walletBg.syncBitcoinWallet();
-        LoadingState.setText('Loading Bitcoin transactions...');
-        await walletBg.syncBitcoinTransactions();
+        // A failed read does not stop the login: the periodic poll reads again.
+        await walletBg.syncBitcoinWalletComplete();
       }
 
       // Load wallet-specific data
@@ -2159,7 +2158,7 @@ export class WalletManager {
    * (the remote kill-switch that falls back to the Esplora poller). Also returns
    * true when storage is empty/unreadable, so a fresh wallet uses WS immediately.
    */
-  private async isBitcoinGeroSyncEnabled(): Promise<boolean> {
+  async isBitcoinGeroSyncEnabled(): Promise<boolean> {
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
         return true;

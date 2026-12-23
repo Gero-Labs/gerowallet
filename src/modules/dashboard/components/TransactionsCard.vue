@@ -408,6 +408,7 @@ import {
   isMinswap,
   isMinswapForward,
   isMuesliSwap,
+  compareNewestFirst,
   isPendingTooLong,
   isSplash,
   isStakeRegistration,
@@ -688,7 +689,7 @@ const transactions = computed<StoredTransaction[]>(() => {
   }
 
   // `result` is a fresh array (filter), so sorting it in place is safe
-  return result.sort((a, b) => (sortDesc.value ? b.tx_timestamp - a.tx_timestamp : a.tx_timestamp - b.tx_timestamp));
+  return result.sort((a, b) => (sortDesc.value ? compareNewestFirst(a, b) : compareNewestFirst(b, a)));
 });
 
 // The store replaces history on sync. Derive the visible slice directly so a
@@ -996,15 +997,17 @@ const chainAmountClass = (key: string): string => {
 };
 
 const groupedTransactions = computed(() => {
-  const groups: { key: string; label: string; net: string; entries: ListEntry[] }[] = [];
+  const groups: { key: string; day: string; label: string; net: string; entries: ListEntry[] }[] = [];
   for (const swapEntry of swapEntries.value) {
     const item = swapEntry.kind === 'tx' ? swapEntry.item : swapEntry.items[0];
-    const key = dayKey(item.tx_timestamp);
+    const day = dayKey(item.tx_timestamp);
     let group = groups[groups.length - 1];
-    if (!group || group.key !== key) {
-      const net = dayNets.value.get(key) ?? 0;
+    if (!group || group.day !== day) {
+      const net = dayNets.value.get(day) ?? 0;
       group = {
-        key,
+        // A day comes up twice when a payment waiting since then stands above newer ones
+        key: groups.some((other) => other.day === day) ? `${day}:${item.id}` : day,
+        day,
         label: dayLabel(item.tx_timestamp),
         net: hideBalances.value || !loggedWallet.value
           ? ''

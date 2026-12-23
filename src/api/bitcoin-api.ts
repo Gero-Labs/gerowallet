@@ -90,13 +90,17 @@ const ESPLORA_PROVIDERS = {
   ],
 };
 
+/** How long a read waits for a provider before it asks the next one. */
+const READ_TIMEOUT_MS = 15_000;
+
 /**
- * The HTTP status when an Esplora error should fall through to the next
- * provider (429 rate-limited or 5xx), otherwise undefined.
+ * Whether the provider itself failed, so the next one is asked: rate-limited (429), a server
+ * error (5xx), or no answer at all (a timeout or a dropped connection).
  */
-function retryableStatus(err: unknown): number | undefined {
-  const status = axios.isAxiosError(err) ? err.response?.status : undefined;
-  return status !== undefined && (status === 429 || (status >= 500 && status < 600)) ? status : undefined;
+function isProviderFailure(err: unknown): boolean {
+  if (!axios.isAxiosError(err)) return false;
+  const status = err.response?.status;
+  return status === undefined || status === 429 || (status >= 500 && status < 600);
 }
 
 export class BitcoinApi extends Api {
@@ -106,7 +110,7 @@ export class BitcoinApi extends Api {
 
   /**
    * Retry a request against fallback Esplora providers when the primary
-   * returns 429 (rate-limited) or 5xx (server error).
+   * returns 429 (rate-limited) or 5xx (server error), or does not answer.
    */
   private async withFallback<T>(
     request: (api: AxiosInstance) => Promise<T>
@@ -118,12 +122,11 @@ export class BitcoinApi extends Api {
     let lastError: unknown;
     for (const baseURL of providers) {
       try {
-        const api = axios.create({ baseURL, timeout: 30000, headers: { 'Content-Type': 'application/json' } });
+        const api = axios.create({ baseURL, timeout: READ_TIMEOUT_MS, headers: { 'Content-Type': 'application/json' } });
         return await request(api);
       } catch (err: unknown) {
-        const status = retryableStatus(err);
-        if (status !== undefined) {
-          console.warn(`⛓ Bitcoin API: ${baseURL} returned ${status}, trying next provider…`);
+        if (isProviderFailure(err)) {
+          console.warn(`⛓ Bitcoin API: ${baseURL} failed, trying next provider…`);
           lastError = err;
           continue;
         }
@@ -132,31 +135,33 @@ export class BitcoinApi extends Api {
     }
     throw lastError;
   }
-  /**
-   * Get UTXOs for a Bitcoin address.
-   *
-   * For testnet, testnet3 and testnet4 are independent chains — a 200 []
-   * from the primary provider just means no funds there, so we fall through
-   * to the next provider before giving up.
-   */
-  async getUtxos(address: string): Promise<BitcoinUtxo[]> {
-    const providers = this.network === 'MAINNET'
-      ? ESPLORA_PROVIDERS.MAINNET
-      : ESPLORA_PROVIDERS.TESTNET;
 
-    for (const baseURL of providers) {
+  /**
+   * A list read for one address. Mainnet's providers serve one chain, so the first answer counts.
+   * testnet3 and testnet4 are independent chains: an empty list from one only means nothing there,
+   * so the other is asked too.
+   * Throws when a provider that could have had entries did not answer: unknown is not empty.
+   */
+  private async readAddressList<T>(path: string): Promise<T[]> {
+    const mainnet = this.network === 'MAINNET';
+    let failure: unknown;
+    for (const baseURL of mainnet ? ESPLORA_PROVIDERS.MAINNET : ESPLORA_PROVIDERS.TESTNET) {
       try {
-        const api = axios.create({ baseURL, timeout: 30000, headers: { 'Content-Type': 'application/json' } });
-        const { data } = await api.get<BitcoinUtxo[]>(`/address/${address}/utxo`);
-        if (data.length > 0) return data;
+        const api = axios.create({ baseURL, timeout: READ_TIMEOUT_MS, headers: { 'Content-Type': 'application/json' } });
+        const { data } = await api.get<T[]>(path);
+        if (mainnet || data.length > 0) return data;
       } catch (err: unknown) {
-        // Only skip to next provider for rate-limit / server errors
-        if (retryableStatus(err) !== undefined) continue;
-        throw err;
+        if (!isProviderFailure(err)) throw err;
+        failure = err;
       }
     }
+    if (failure) throw failure;
+    return [];
+  }
 
-    return []; // Address has no UTXOs on any provider
+  /** The coins at a Bitcoin address. Throws when they could not be read. */
+  async getUtxos(address: string): Promise<BitcoinUtxo[]> {
+    return this.readAddressList<BitcoinUtxo>(`/address/${address}/utxo`);
   }
 
   /**
@@ -249,7 +254,7 @@ export class BitcoinApi extends Api {
     let failure: unknown;
     for (const baseURL of providers) {
       try {
-        const api = axios.create({ baseURL, timeout: 15000 });
+        const api = axios.create({ baseURL, timeout: READ_TIMEOUT_MS });
         const { data: tx } = await api.get<BitcoinTransaction>(path);
         const { data: outspends } = await api.get<Array<{ spent?: boolean }>>(`${path}/outspends`);
         if (typeof tx?.status?.confirmed !== 'boolean' || !Array.isArray(outspends)) throw new Error('Unreadable transaction status');
@@ -263,31 +268,27 @@ export class BitcoinApi extends Api {
   }
 
   /**
-   * Get transaction history for an address.
-   *
-   * Same fall-through logic as getUtxos — testnet3 and testnet4 are
-   * separate chains so an empty 200 response triggers trying the next provider.
+   * The raw transaction, in hex, from the first provider that has it (testnet3 and testnet4 are
+   * separate chains). Throws when none does. The caller checks that it is the one asked for.
    */
-  async getTransactions(address: string, afterHeight?: number): Promise<BitcoinTransaction[]> {
-    const providers = this.network === 'MAINNET'
-      ? ESPLORA_PROVIDERS.MAINNET
-      : ESPLORA_PROVIDERS.TESTNET;
-
-    let transactions: BitcoinTransaction[] = [];
-
-    for (const baseURL of providers) {
+  async getTransactionHex(txid: string): Promise<string> {
+    // OX Agent: [javascript-path-traversal-prevention] the id is encoded as one path segment
+    const path = `/tx/${encodeURIComponent(txid)}/hex`;
+    let failure: unknown;
+    for (const baseURL of this.network === 'MAINNET' ? ESPLORA_PROVIDERS.MAINNET : ESPLORA_PROVIDERS.TESTNET) {
       try {
-        const api = axios.create({ baseURL, timeout: 30000, headers: { 'Content-Type': 'application/json' } });
-        const { data } = await api.get<BitcoinTransaction[]>(`/address/${address}/txs`);
-        if (data.length > 0) {
-          transactions = data;
-          break;
-        }
+        const { data } = await axios.create({ baseURL, timeout: READ_TIMEOUT_MS }).get<string>(path);
+        return String(data).trim();
       } catch (err: unknown) {
-        if (retryableStatus(err) !== undefined) continue;
-        throw err;
+        failure = err;
       }
     }
+    throw failure;
+  }
+
+  /** Transaction history for an address. Throws when it could not be read. */
+  async getTransactions(address: string, afterHeight?: number): Promise<BitcoinTransaction[]> {
+    let transactions = await this.readAddressList<BitcoinTransaction>(`/address/${address}/txs`);
 
     if (afterHeight !== undefined) {
       transactions = transactions.filter(tx =>

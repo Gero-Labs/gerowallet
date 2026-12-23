@@ -19,6 +19,8 @@ vi.mock('@/api/bitcoin-api', () => ({
 }));
 const ledgerSign = vi.hoisted(() => vi.fn());
 vi.mock('@/shared/utils/ledger', () => ({ default: { signBitcoinTransaction: ledgerSign } }));
+const trezorSign = vi.hoisted(() => vi.fn());
+vi.mock('@/shared/utils/trezor', () => ({ default: { signBitcoinTransaction: trezorSign } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
@@ -71,7 +73,7 @@ import BitcoinSendDialog from './BitcoinSendDialog.vue';
 import { Messaging } from '@/chrome/messaging';
 import { walletStore } from '@/stores/walletStore';
 import { getBitcoinFeeEstimatorFor } from '@/chains/bitcoin/bitcoinFeeEstimator';
-import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, selectCoins } from '@/chains/bitcoin/bitcoinCoinSelection';
 
 const send = vi.mocked(Messaging.sendToBackgroundFromOptions);
 
@@ -332,10 +334,10 @@ describe('BitcoinSendDialog Max before the fee rates (issue 1447)', () => {
     await button('common.max').trigger('click');
     await settle();
     expect(amountInput().element.value).toBe(MAX_AT_17);
-    // Entered after Max: its fee no longer fits
+    // Entered after Max: still fits, as Max left room for a change output this send does not make
     await wrapper.find('input.g-mono').setValue('bc1precipient');
     await settle();
-    expect(wrapper.text()).toContain('send.insufficientBalance');
+    expect(wrapper.text()).not.toContain('send.insufficientBalance');
     await button('common.max').trigger('click');
     await settle();
     expect(amountInput().element.value).toBe(((1_000_000 - Math.ceil(calculateTxSize(1, 2, 12) * 17)) / 1e8).toFixed(8));
@@ -490,6 +492,35 @@ describe('BitcoinSendDialog Ledger transport', () => {
     await vi.waitFor(() => expect(ledgerSign).toHaveBeenCalled());
     expect(ledgerSign).toHaveBeenCalledTimes(1);
     expect(ledgerSign.mock.calls[0][2]).toBe(false); // isUsb: false, so Bluetooth
+  });
+
+  it.each([
+    ['a Ledger', 'Ledger', new Error('Transaction rejected on Ledger device.', { cause: { statusCode: 0x6985 } })],
+    ['a Trezor', 'Trezor', new Error('Cancelled', { cause: { code: 'Failure_ActionCancelled' } })],
+  ])('says in the snackbar, not in the dialog, that %s rejected, and can send again', async (_case, type, rejection) => {
+    store.loggedWallet = { ...saved, type } as never;
+    await toConfirm();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    const sign = type === 'Ledger' ? ledgerSign : trezorSign;
+    sign.mockReset().mockRejectedValue(rejection);
+    await button('send.send').trigger('click');
+    await vi.waitFor(() => expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: expect.stringContaining('send.transactionError') }));
+    await settle();
+    expect(wrapper.find('.btc-notice--error').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('send.transactionError');
+    expect(button('send.send').attributes('disabled')).toBeUndefined();
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+  });
+
+  it('keeps any other device error in the dialog, where it says what to do', async () => {
+    store.loggedWallet = { ...saved, type: 'Ledger' } as never;
+    await toConfirm();
+    send.mockResolvedValue({ data: { success: true, psbtHex: '70736274ff' } });
+    ledgerSign.mockReset().mockRejectedValue(new Error('Open the Bitcoin Test app', { cause: { statusCode: 0x6a82 } }));
+    const toasts = toastMessages.length;
+    await button('send.send').trigger('click');
+    await vi.waitFor(() => expect(wrapper.find('.btc-notice--error').text()).toContain('send.transactionError'));
+    expect(toastMessages).toHaveLength(toasts);
   });
 
   it('starts each Send on USB again', async () => {
@@ -726,5 +757,31 @@ describe('BitcoinSendDialog BIP-353 payment names', () => {
     for (let i = 0; i < 4; i++) await settle();
     expect(addressInput().element.value).toBe('bc1qsomeoneelse');
     expect(wrapper.find('[data-test="payment-name-paying"]').exists()).toBe(false);
+  });
+});
+
+// Issue 2122: with a small coin before one of 250,010 sats, a 249,800-sat send showed the fee of one
+// coin (141) and paid that of two (209).
+describe('BitcoinSendDialog fee of the coins the worker picks', () => {
+  it('shows the fee the transaction will pay', async () => {
+    const before = walletStore.utxos;
+    const coins = [50_000n, 250_010n].map((value, index) => ({ txHash: 'aa'.repeat(32), index, address: 'bc1qown', value, confirmed: true }));
+    walletStore.utxos = coins as never;
+    try {
+      getFeeEstimates.mockResolvedValue({ fastestFee: 1, halfHourFee: 1, hourFee: 1, economyFee: 1, minimumFee: 1 });
+      mountDialog();
+      await openWithRecipient();
+      await wrapper.find('input.btc-input__control--amount').setValue('0.00249800');
+      await settle();
+      await button('common.continue').trigger('click');
+      await settle();
+      const paid = selectCoins(coins, [{ address: 'bc1qrecipient', value: 249_800n }], 1, 'bc1qown');
+      expect(paid.selectedUtxos).toHaveLength(2);
+      expect(paid.fee).toBe(209n);
+      expect(wrapper.text()).toContain('0.00000209');
+      expect(wrapper.text()).not.toContain('0.00000141');
+    } finally {
+      walletStore.utxos = before;
+    }
   });
 });
