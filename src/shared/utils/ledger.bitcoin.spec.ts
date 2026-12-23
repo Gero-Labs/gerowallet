@@ -100,6 +100,15 @@ describe('ledger.signBitcoinTransaction', () => {
     expect(() => signed.finalizeAllInputs().extractTransaction()).not.toThrow();
   });
 
+  it.each([
+    ["Failed to execute 'requestDevice' on 'USB': No device selected.", 'wallet.ledgerNoDevice'],
+    ["Failed to execute 'requestDevice' on 'USB': Must be handling a user gesture to show a permission request.", 'wallet.ledgerPickAgain'],
+  ])('says what to do, not the browser’s words: %s', async (raw, key) => {
+    const { default: i18n } = await import('@/plugins/i18n');
+    vi.spyOn(ledger, 'connectViaUSB').mockRejectedValue(new Error(raw));
+    await expect(ledger.signBitcoinTransaction(unsigned.toHex(), account)).rejects.toThrow(i18n.t(key) as string);
+  });
+
   // Without them the device warns "Unverified inputs": it cannot check the amounts it spends.
   describe('the transactions its coins come from', () => {
     const previous = (value: number) => {
