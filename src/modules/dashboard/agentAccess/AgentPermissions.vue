@@ -26,7 +26,7 @@ const props = defineProps<{
   busy: boolean;
   canGrant: boolean;
   research?: boolean;
-  /** The open wallet is on the network where x402 checkout exists. */
+  /** The open wallet is on a network the registry names an x402 network for. */
   payments?: boolean;
   /** Proposals are on (their flag) for the open wallet: the two permissions may be offered. */
   proposals?: boolean;
@@ -36,7 +36,7 @@ const props = defineProps<{
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
 const originalScopes = AGENT_SCOPE_KEYS.filter(key => !['trading', 'x402', 'propose', 'phone'].includes(key));
-// Off the checkout's network the x402 permission would read nothing, so it is not offered there.
+// Off the checkout's networks the x402 permission would read nothing, so it is not offered there.
 // One that is already on stays listed: it can always be taken away.
 // The same for proposals while their flag is off, and for the phone request, which does nothing
 // without the permission to propose and needs a phone to ask: offered only beside it, with one.

@@ -110,6 +110,7 @@ import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
 import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
+import { setTrustedDevicePolicy } from '@/chrome/agentBridge/signingPolicy';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -3474,6 +3475,9 @@ startAgentBridge({
     },
   },
 });
+// The connector signs nothing on this computer while the owner requires a trusted device for a
+// send, or while that rule is not reliably known. Asked of the wallet manager, never of a page.
+setTrustedDevicePolicy(() => walletManager.trustedDeviceRuleForSend());
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
@@ -4206,6 +4210,14 @@ app.addToOptions(MessageTypes.PRODUCE_DEVICE_REGISTER_PROOF, async (request, sen
 // (no cached proof / no stake) so the UI can prompt to re-enable.
 app.addToOptions(MessageTypes.GET_PAIRING_QR, async (request, sendResponse) => {
   try {
+    // A relay that enforces registrations drops the phone's PAIR_CONFIRM for a session
+    // it did not register: the phone would show "Paired" and this browser would never
+    // hear of it. Say why instead of showing a code that cannot work; no nonce is minted.
+    const refusal = await walletManager.getRelayRefusal();
+    if (refusal) {
+      sendResponse(crossDeviceReply(request.id, { success: false, refusal }));
+      return;
+    }
     const payload = await walletManager.buildPairingQrPayload();
     sendResponse(crossDeviceReply(request.id, { success: !!payload, payload }));
   } catch (error) {

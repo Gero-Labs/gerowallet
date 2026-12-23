@@ -8,25 +8,15 @@
  * flag below) lets an assistant ask the wallet to prepare one payment: the wallet builds it, and
  * only the owner's approval, in Gero or on their paired phone, signs and sends it.
  */
-import { Network } from '@/models/types';
 
 /**
- * Networks the connector answers for. A build-time gate beside the `isAgentAccessEnabled` flag and
- * the person's own switch: a wallet on any other network gets `NETWORK_NOT_ALLOWED`. Empty means
- * the connector answers nothing but `wallet_status`. Mainnet is served since 2026-12-22: what an
- * assistant gets there is the reads, the lock and the unlock window, never a payment (below).
+ * No chain or network is named in the connector. Which wallets it serves, and where the owner's
+ * x402 checkout exists and under what name, is asked of the wallet's network registry
+ * (`utils/networks.ts`: `agentAccessSupport`, `x402Network`), beside the `isAgentAccessEnabled`
+ * flag and the person's own switch. A wallet the registry does not serve gets
+ * `CHAIN_NOT_SUPPORTED` or `NETWORK_NOT_ALLOWED` (`unservedReason` in `bridge.ts`). Checkout
+ * is the only thing in Agentic Wallet that builds a payment; on Mainnet it pays real ADA.
  */
-export const AGENT_BRIDGE_NETWORKS: readonly string[] = [Network.MAINNET, Network.PREPROD];
-
-/**
- * The one network where the owner's x402 checkout exists. Narrower than the list above on purpose:
- * checkout is the only thing in Agentic Wallet that builds a payment, and `services/agent/x402.ts`
- * builds a Preprod payment only. On any other network the worker asks no service and keeps
- * no offer (`research.ts`), `get_x402_status` answers `NETWORK_NOT_ALLOWED` (`bridge.ts`), and the
- * page shows neither the checkout nor a new x402 permission. Adding Mainnet here is not enough to
- * pay on it, and is a reviewed change of its own.
- */
-export const AGENT_X402_NETWORK: string = Network.PREPROD;
 
 /** The feature flag, read by the worker from the private-store mirror. Default off. */
 export const AGENT_ACCESS_FLAG = 'isAgentAccessEnabled';

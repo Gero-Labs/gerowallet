@@ -2,15 +2,19 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MessageTypes } from '@/models/MessageTypes';
+import { walletStore } from '@/stores/walletStore';
 import AgentCheckout from './AgentCheckout.vue';
 
 const env = vi.hoisted(() => ({ enabled: true, checkout: vi.fn(), message: vi.fn() }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.message } }));
 vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ checkout: env.checkout }) }));
 vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isAgentAccessEnabled: () => env.enabled } }));
-vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { id: 7 }, isLocked: false, utxos: [], keys: {} } }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: {} } }));
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div class="dialog"><slot /></div>' } }));
-vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+// A translation is its key, followed by what was put into it.
+vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
+  t: (key: string, values?: Record<string, unknown>) => values ? key + JSON.stringify(values) : key,
+}) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' }, getLocaleCode: () => 'en-US' }));
 
 const offer = { url: 'https://merchant.example/pass', amount: '2000000', payTo: 'recipient', expiresAt: 0 };
@@ -38,6 +42,34 @@ async function openReview() {
     await flushPromises();
   } };
 }
+
+it.each([['Mainnet', 'ADA'], ['Preprod', 'tADA']])('shows a %s wallet its prices in %s, and names the network when a service has no offer for it', async (network, ticker) => {
+  walletStore.loggedWallet!.network = network;
+  const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
+  try {
+    await flushPromises();
+    const button = (key: string) => page.findAll('button').find(b => b.text().includes(key))!;
+    // The price, the fee and the total of the review, and the unit of the limit field.
+    expect(page.text()).toContain('2 ' + ticker);
+    expect(page.text()).toContain('2.2 ' + ticker);
+    expect(page.get('[data-test="agent-limit"]').text()).toContain(ticker);
+    // No amount of a Mainnet wallet reads as test ADA.
+    if (ticker === 'ADA') expect(page.text()).not.toMatch(/\d tADA/);
+    await button('agentWallet.approve').trigger('click');
+    expect(button('agentWallet.pay').text()).toBe('agentWallet.pay' + JSON.stringify({ currency: ticker }));
+    // A service with no offer for this network: the message names the network that was asked for.
+    env.checkout.mockResolvedValueOnce(idle).mockRejectedValueOnce(new Error('REQUIREMENTS'));
+    await button('common.cancel').trigger('click');
+    await flushPromises();
+    await page.get('input[type=url]').setValue('https://merchant.example/pass');
+    await page.get('input[type=url]').element.closest('form')!.dispatchEvent(new Event('submit'));
+    await flushPromises();
+    expect(page.text()).toContain('agentWallet.invalidOffer' + JSON.stringify({ network }));
+  } finally {
+    page.unmount();
+    walletStore.loggedWallet!.network = 'Preprod';
+  }
+});
 
 it('verifies the password and exact review before signing, passing only the witnesses and approval IDs to checkout', async () => {
   const { page, submit } = await openReview();
@@ -209,6 +241,62 @@ it('requires a retry after a checkout error before the saved limit can be change
     expect((form().get('input').element as HTMLInputElement).value).toBe('3');
     expect(form().get('button').attributes('disabled')).toBeDefined();
     expect(env.checkout.mock.calls.some(([, action]) => action === 'limit')).toBe(false);
+  } finally {
+    page.unmount();
+  }
+});
+
+// From a review of this change: with "Require a trusted device" on, the page asked the worker to
+// sign on this computer after the password. The worker now builds no payment under that rule
+// (research.spec.ts); the page says why and offers nothing to approve.
+it('offers no approval and signs nothing while the wallet requires a trusted device', async () => {
+  env.checkout.mockReset().mockResolvedValue({ ...pending, draft: null, trustedDeviceRequired: true });
+  const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
+  try {
+    await flushPromises();
+    expect(page.text()).toContain('agentWallet.trustedDeviceRequired');
+    expect(page.text()).not.toContain('agentWallet.cannotPay');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+    expect(page.find('input[type=password]').exists()).toBe(false);
+    expect(env.message).not.toHaveBeenCalled();
+  } finally {
+    page.unmount();
+  }
+});
+
+it('holds the same line for a payment it loaded before the rule was turned on', async () => {
+  const { remoteSigningStore } = await import('@/stores/remoteSigningStore');
+  const before = { settings: remoteSigningStore.state.settings, loaded: remoteSigningStore.state.loaded };
+  // The review is open, the password typed, and the worker's last answer still carries a payment.
+  const { page } = await openReview();
+  try {
+    remoteSigningStore.state.settings = { ...before.settings, enabled: true, policy: 'require_remote' };
+    remoteSigningStore.state.loaded = true;
+    await flushPromises();
+    const pay = page.findAll('button').find(b => b.text().includes('agentWallet.pay'));
+    await pay?.trigger('click');
+    await flushPromises();
+    expect(env.message.mock.calls.map(([r]) => r.method)).not.toContain(MessageTypes.SIGN_TX);
+    expect(env.message.mock.calls.map(([r]) => r.method)).not.toContain(MessageTypes.VERIFY_SPENDING_PASSWORD);
+    expect(page.text()).toContain('agentWallet.trustedDeviceRequired');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+  } finally {
+    page.unmount();
+    remoteSigningStore.state.settings = before.settings;
+    remoteSigningStore.state.loaded = before.loaded;
+  }
+});
+
+it('says the signing policy could not be read, not that a trusted device is required, when that is why payment is off', async () => {
+  env.checkout.mockReset().mockResolvedValue({ ...pending, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: true });
+  const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
+  try {
+    await flushPromises();
+    expect(page.text()).toContain('agentWallet.signingPolicyUnknown');
+    expect(page.text()).not.toContain('agentWallet.trustedDeviceRequired');
+    expect(page.text()).not.toContain('agentWallet.cannotPay');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+    expect(env.message).not.toHaveBeenCalled();
   } finally {
     page.unmount();
   }

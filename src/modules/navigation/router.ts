@@ -722,8 +722,9 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // Developer tools: a Cardano wallet AND the live flag (off until gero-sync says true), read
       // here too so a direct URL or a cold refresh before the flags load cannot open the page.
       devTools: (c) => c === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() === true,
-      // Management stays available on Cardano. Only the worker can offer a new pairing.
-      agentWallet: (c) => c === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true,
+      // Management stays available on a chain the connector serves (the network registry says
+      // which). Only the worker can offer a new pairing.
+      agentWallet: (c) => networks.resolveAgentAccessChain(c) && featureFlagsStore.isAgentAccessEnabled() === true,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
       midnightSwap: (c, n) => c === Blockchain.MIDNIGHT && isMidnightSwapNetwork(n),
       // GeroVault: a Cardano wallet AND the live flag, read here too so a cold refresh

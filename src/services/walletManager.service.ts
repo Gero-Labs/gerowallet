@@ -24,7 +24,7 @@ import { DEFAULT_LOCAL_PROOF_SERVER_URL_LEDGER9 } from '@/chains/midnight/midnig
 import { createLocalProverServingOptions, localProverProfile } from '@/services/crossDevice/localProverProfile';
 import type { CrossDeviceSigning } from '@/services/crossDevice/crossDeviceSigning.service';
 import {
-  loadRemoteSigningSettings,
+  readRemoteSigningSettings,
   saveRemoteSigningSettings,
 } from '@/services/crossDevice/crossDeviceSettings';
 import {
@@ -43,6 +43,7 @@ import { mintPairingNonce, consumePairingNonce, peekPairingNonce } from '@/servi
 import { buildPairingQrPayload, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
 import { isDeviceChallenge, type DeviceRegisterProof, type PairConfirm } from '@/services/crossDevice/protocol';
 import { createRegistrationSession, type RegistrationSession } from '@/services/crossDevice/registrationSession';
+import { relayRefusalAfterWait, REGISTRATION_WAIT_MS, type RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import { computeNeedsProof, isProofEligibleStakeAddress, wireNetworkOf, type XdevWallet } from '@/services/crossDevice/sessionBinding';
 import {
   defaultRemoteSigningSettings,
@@ -57,6 +58,7 @@ import {
   setServeProofs as trustSetServeProofs,
   setDeviceServeProofs as trustSetDeviceServeProofs,
   REQUIRE_PROOF_TO_PAIR,
+  requiresRemoteForSend,
   type RemoteSigningSettings,
   type SigningPolicy,
 } from '@/services/crossDevice/crossDeviceTrust';
@@ -142,6 +144,9 @@ export class WalletManager {
   // The bootstrap's trust predicates read this live, so trust/untrust/policy
   // changes take effect without a re-bootstrap.
   private remoteSigning: RemoteSigningSettings = defaultRemoteSigningSettings();
+  // The wallet whose settings `remoteSigning` was READ from, or null: nothing read yet, or the
+  // read failed and `remoteSigning` holds the disabled defaults, which say nothing about the rule.
+  private remoteSigningReadFor: number | null = null;
   // Stable relay-auth identity for this browser install (persisted), so pins made
   // by a sibling device survive a re-login instead of churning every session.
   private crossDeviceIdentity: StoredDeviceIdentity | null = null;
@@ -774,7 +779,7 @@ export class WalletManager {
       // this background service worker.
       // Per-wallet remote-signing settings (opt-in + trusted devices + policy).
       if (this.currentWalletId != null) {
-        this.remoteSigning = await loadRemoteSigningSettings(this.currentWalletId);
+        await this.loadRemoteSigning(this.currentWalletId);
       }
       if (!this.crossDeviceIdentity) {
         this.crossDeviceIdentity = await loadOrCreateDeviceIdentity();
@@ -821,7 +826,12 @@ export class WalletManager {
         // gone. Sends nothing itself. The relay's DEVICE_CHALLENGE triggers the one
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
-        onSocketOpen: () => this.xdevSession.onSocketOpen(),
+        // The bridge outlives the socket: what the relay said about the previous
+        // socket's registration (accepted, refused) is gone with that socket.
+        onSocketOpen: () => {
+          this.crossDevice?.onSocketOpen();
+          this.xdevSession.onSocketOpen();
+        },
         onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
             if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
@@ -1116,6 +1126,7 @@ export class WalletManager {
         // authorize the wrong phone). Re-loaded per-wallet on the next login. The
         // relay-auth identity is per-install and intentionally NOT reset here.
         this.remoteSigning = defaultRemoteSigningSettings();
+        this.remoteSigningReadFor = null;
         this.crossDeviceProof = null;
         this.xdevProofRejected = false;
         this.xdevWallet = null;
@@ -1709,6 +1720,20 @@ export class WalletManager {
     return soleSignerDeviceId(this.remoteSigning);
   }
 
+  /**
+   * Why the relay would not carry this browser's cross-device frames right now, or
+   * null. A relay that enforces registrations drops frames from and to a session it
+   * did not register and answers nothing (relayRegistration.ts), so pairing is not
+   * offered into that silence. Waits briefly for a registration ack that is in
+   * flight. Null with the bridge off, and against a relay that does not report it.
+   */
+  async getRelayRefusal(): Promise<RelayRefusal | null> {
+    const registration = this.crossDevice?.registration;
+    if (!registration) return null;
+    // An ack that never came: register again on this socket, as the signing service does.
+    return relayRefusalAfterWait(registration, REGISTRATION_WAIT_MS, () => this.xdevSession.register({ force: true }));
+  }
+
   // ---- QR pairing (scan-to-pair) -------------------------------------------
 
   /**
@@ -1833,6 +1858,25 @@ export class WalletManager {
   /** Current per-wallet remote-signing settings (enable, policy, trusted devices). */
   getRemoteSigningSettings(): RemoteSigningSettings {
     return this.remoteSigning;
+  }
+
+  /** Reads a wallet's remote-signing settings and notes whether, and for whom, the read succeeded. */
+  private async loadRemoteSigning(walletId: number): Promise<void> {
+    const read = await readRemoteSigningSettings(walletId);
+    this.remoteSigning = read || defaultRemoteSigningSettings();
+    this.remoteSigningReadFor = read ? walletId : null;
+  }
+
+  /**
+   * The open wallet's rule for a send ("Require a trusted device"), as far as it is reliably
+   * known. 'unknown' until this wallet's own settings were read successfully: with no wallet
+   * open, in the moment before they load at login, after a read that failed (the settings in
+   * memory are then the disabled defaults), and after a switch until the new wallet's are read.
+   * Whatever would sign on this computer must hold for 'unknown' as it does for 'required'.
+   */
+  trustedDeviceRuleForSend(): 'required' | 'not_required' | 'unknown' {
+    if (this.currentWalletId == null || this.remoteSigningReadFor !== this.currentWalletId) return 'unknown';
+    return requiresRemoteForSend(this.remoteSigning) ? 'required' : 'not_required';
   }
 
   /**
@@ -2046,6 +2090,8 @@ export class WalletManager {
       // stale_challenge -> re-register through the per-challenge dedupe.
       onRegisterRejected: () => { this.xdevProofRejected = true; },
       onStaleChallenge: () => this.xdevSession.onStaleChallenge(),
+      // The registration or its ack was lost: the same challenge signs it again.
+      onRegistrationStalled: () => this.xdevSession.register({ force: true }),
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
       ...createLocalProverServingOptions(profile, {
         isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),

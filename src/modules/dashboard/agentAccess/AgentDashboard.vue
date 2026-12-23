@@ -264,7 +264,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { AGENT_MAX_PAIRINGS, AGENT_X402_NETWORK } from '@/chrome/agentBridge/config';
+import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import networks from '@/utils/networks';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
@@ -320,9 +321,13 @@ const {
 const hidden = computed(() => !!walletStore.config?.hideBalances);
 const section = ref('overview');
 const toolsAvailable = computed(() => runs.value && !hidden.value && status.value?.canPair && status.value.walletId != null);
-// Checkout exists on one network (the worker refuses it elsewhere): a Mainnet wallet gets the
-// reads and the price comparison, not the Services tab or a new x402 permission.
-const onCheckoutNetwork = computed(() => walletStore.loggedWallet?.network === AGENT_X402_NETWORK);
+// Checkout exists where the wallet's network registry names an x402 network (the worker refuses
+// it elsewhere). Elsewhere a wallet gets the reads and the price comparison, not the Services tab
+// or a new x402 permission.
+const onCheckoutNetwork = computed(() => {
+  const wallet = walletStore.loggedWallet;
+  return !!wallet && !!networks.resolveX402Network(wallet.chain, wallet.network);
+});
 const checkoutOffered = computed(() => !!toolsAvailable.value && onCheckoutNetwork.value);
 // Proposals have their own flag beside the connector's. Off, the page offers neither the tab nor
 // a new permission; one already given stays listed so it can be taken away.

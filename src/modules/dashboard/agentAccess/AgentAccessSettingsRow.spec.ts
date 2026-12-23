@@ -161,18 +161,32 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     expect(offered(view, 'x402')).toBe(true);
   });
 
-  it('pairs on a Mainnet wallet, with no x402 checkout and no new x402 permission', async () => {
+  it('pairs on a Mainnet wallet, with the x402 checkout and its permission as on Preprod', async () => {
     walletStore.loggedWallet!.network = 'Mainnet';
     const view = await render(status({ networks: ['Mainnet', 'Preprod'] }), true);
     expect(pairButton(view)!.attributes('disabled')).toBeUndefined();
     expect(view.find('[data-test="agent-trading"]').exists()).toBe(true);
-    expect(view.find('[data-test="agent-x402"]').exists()).toBe(false);
-    expect(offered(view, 'x402')).toBe(false);
+    expect(view.find('[data-test="agent-x402"]').exists()).toBe(true);
+    expect(offered(view, 'x402')).toBe(true);
     expect(offered(view, 'trading')).toBe(true);
   });
 
-  it('still shows an x402 permission that is on, on a Mainnet wallet, so it can be taken away', async () => {
-    walletStore.loggedWallet!.network = 'Mainnet';
+  it('offers the x402 checkout on a test network the registry names, like on any other', async () => {
+    walletStore.loggedWallet!.network = 'Preview';
+    const view = await render(status({ networks: ['Mainnet', 'Preprod', 'Preview'] }), true);
+    expect(view.find('[data-test="agent-x402"]').exists()).toBe(true);
+    expect(offered(view, 'x402')).toBe(true);
+  });
+
+  it('offers no x402 checkout and no new x402 permission on a network with no checkout', async () => {
+    walletStore.loggedWallet!.network = 'Testnet';
+    const view = await render(status({ networks: ['Mainnet', 'Preprod'] }), true);
+    expect(view.find('[data-test="agent-x402"]').exists()).toBe(false);
+    expect(offered(view, 'x402')).toBe(false);
+  });
+
+  it('still shows an x402 permission that is on, on a network with no checkout, so it can be taken away', async () => {
+    walletStore.loggedWallet!.network = 'Testnet';
     const base = status().pairings[0];
     const view = await render(status({ pairings: [{ ...base, scopes: { ...base.scopes, x402: true } }] }), true);
     expect(offered(view, 'x402')).toBe(true);

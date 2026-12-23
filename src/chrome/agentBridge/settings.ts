@@ -6,7 +6,8 @@
 import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import type { ActivityLog } from './activity';
 import type { AgentBridge } from './bridge';
-import { AGENT_BRIDGE_NETWORKS, MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
+import networks from '@/utils/networks';
+import { MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
 import type { LinkState } from './link';
 import { namesWallet, type PairingStore } from './pairings';
 import { isPairingId } from './protocol';
@@ -86,7 +87,8 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         canPair: !!wallet && wallet.unserved === null,
         connected: Object.values(states).includes('connected'),
         pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
-        networks: [...AGENT_BRIDGE_NETWORKS],
+        // The networks the registry says are served, for the page's sentence about them.
+        networks: networks.agentAccessNetworks(),
         bridge: { min: MIN_BRIDGE_VERSION, recommended: RECOMMENDED_BRIDGE_VERSION },
         // Whether the phone request can be offered for the open wallet (the worker checks again).
         phoneApproval: !!wallet && deps.phoneAvailable?.() === true,
