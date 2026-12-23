@@ -1,6 +1,5 @@
 import { ref, toRefs, computed } from 'vue';
 import { Cardano, Serialization } from '@cardano-sdk/core';
-import { isCardanoTx } from '@/models/transaction.types';
 import { HexBlob } from '@cardano-sdk/util';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
@@ -13,7 +12,7 @@ import snackbar from '@/plugins/snackbar';
 import networks from '@/utils/networks';
 import { WalletType } from '@/models/types';
 import { isStakeKeyRegistered, StakeAccountError } from '@/shared/utils/stakeRegistration';
-import { delegationCertificates, POOL_DELEGATION_CERTIFICATES, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
+import { delegationCertificates, hasPendingPoolDelegation, signsSeparateStakeCertificates } from '@/shared/utils/stakeCertificates';
 import { refreshStakeAccount, assertStakeWalletUnchanged } from '@/shared/composables/refreshStakeAccount';
 import type { DelegateTarget } from '@/modules/governance/composables/useDRepDelegation';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
@@ -47,14 +46,7 @@ export function useDelegation() {
    * Lets the staking UI show a "delegation pending" state instead of the
    * delegate CTA until `account.pool_id` updates on confirmation (#499).
    */
-  const isDelegationPending = computed(() =>
-    (walletStore.transactions ?? []).some(
-      (tx) =>
-        tx.pending &&
-        isCardanoTx(tx) &&
-        (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTIFICATES.has(c.__typename)),
-    ),
-  );
+  const isDelegationPending = computed(() => hasPendingPoolDelegation(walletStore.transactions));
 
   /**
    * Delegate to the Gero pool (official wallet pool)

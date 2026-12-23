@@ -120,6 +120,9 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 - Never log sensitive data
 - Use `debugLog()` for dev logging
 
+### Scripted browser runs
+- **A browser you drive by script must look automated.** The wallet marks every usage count from an automated browser (`navigator.webdriver`) as a test run, and the backend keeps marked counts out of the product figures (`.claude/rules/usage-counters.md`). A browser launched by Playwright or Puppeteer is marked by itself. A Chrome you start yourself and drive over `--remote-debugging-port` is NOT, headless or windowed, until you also pass `--enable-automation`: without it every fresh profile is counted as a new customer install. Never pass `--disable-blink-features=AutomationControlled`, drop `--enable-automation` through `ignoreDefaultArgs`, or redefine `navigator.webdriver` in a page. `src/services/usageCounters/testHarnesses.spec.ts` checks the scripts in this repo; a one-off driver in a scratch folder is on you.
+
 ### Extension Context Detection
 - Use `typeof chrome !== 'undefined' && !!chrome.runtime?.id`
 - Do NOT use `import.meta.env.DEV` for URL selection (baked in at build time)

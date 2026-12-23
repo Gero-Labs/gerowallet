@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { getDropBalances, type DropBalances } from '@/api/drops-api';
 import { formatTokenQuantity } from '@/shared/utils/format';
 import { walletStore } from '@/stores/walletStore';
@@ -26,7 +26,7 @@ export type DropsClaimableStatus = 'off' | 'loading' | 'none' | 'ready' | 'error
 
 /**
  * What the logged wallet can claim from Gero Drops, read once when shown and again when the wallet
- * changes: for screens that only show it (the Earn hub). Asks nothing while Gero Drops is not
+ * changes: for screens that only show it (`useEarnActions`). Asks nothing while Gero Drops is not
  * available for the wallet's chain and network.
  */
 export function useDropsClaimable() {
@@ -45,14 +45,16 @@ export function useDropsClaimable() {
   // Also follows the flag, which may arrive after the card is shown (flags read their fallback until then).
   const available = computed(() => geroDropsAvailable(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network));
 
-  async function load(): Promise<void> {
+  /** `quiet`: a re-read for the same wallet keeps what is shown until the answer, and on a failure. */
+  async function load({ quiet = false }: { quiet?: boolean } = {}): Promise<void> {
     const mine = ++request;
-    balances.value = null;
+    const keep = quiet && balances.value !== null;
+    if (!keep) balances.value = null;
     if (!available.value || !stakeAddress.value || !network.value) {
       status.value = 'off';
       return;
     }
-    status.value = 'loading';
+    if (!keep) status.value = 'loading';
     try {
       const read = await getDropBalances(stakeAddress.value, network.value);
       // A later wallet's answer wins: an earlier request that returns last is dropped.
@@ -60,16 +62,15 @@ export function useDropsClaimable() {
       balances.value = read;
       status.value = claimableRows(read).length > 0 ? 'ready' : 'none';
     } catch {
-      if (mine !== request) return;
+      if (mine !== request || keep) return;
       status.value = 'error';
     }
   }
 
   const rows = computed(() => claimableRows(balances.value));
 
-  onMounted(() => { void load(); });
   // The network too, so the read never depends on stake addresses being network-specific.
-  watch([available, stakeAddress, network], () => { void load(); });
+  watch([available, stakeAddress, network], () => { void load(); }, { immediate: true });
 
-  return { status, rows };
+  return { status, rows, load };
 }

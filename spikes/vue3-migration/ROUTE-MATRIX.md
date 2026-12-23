@@ -19,10 +19,10 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 
 ## Summary
 
-- 61 routes: 52 options, 9 sidepanel.
-- By owner: V04 7, V08 11, V09 9, V10 4, V11 30.
-- 54 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 42 of the 54 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 62 routes: 52 options, 10 sidepanel.
+- By owner: V04 7, V08 11, V09 9, V10 4, V11 31.
+- 55 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 43 of the 55 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
 - 12 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
@@ -90,6 +90,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | Route | Name | Owner | Gates | Automated checks | Manual |
 |---|---|---|---|---|---|
 | `/` | `home` | V09 | - | unit: `sidepanel/pages/HomePage.spec.ts`<br>e2e: `08-post-v27/sidepanel-token-list.spec.ts`<br>e2e: `08-post-v27/production-store-sync.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | - |
+| `/earn` | `earn` | V11 | side-panel guard | unit: `sidepanel/pages/EarnPage.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | - |
 | `/staking` | `staking` | V11 | side-panel guard | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Delegate from the side panel with Ledger over Bluetooth. |
 | `/market` | `market` | V09 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Open the side-panel market and confirm the token list and category tabs render. |
 | `/perps` | `perps` | V10 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Mainnet only: open and close a Strike position (QA #1513). |
