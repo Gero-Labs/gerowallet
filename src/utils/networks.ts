@@ -154,6 +154,18 @@ export interface NetworkInfo {
    * testnet; mainnet flips on when their mainnet ships and we have signed off.
    */
   realFiSupport?: boolean;
+  /**
+   * The AI assistant connector (`src/chrome/agentBridge/`) serves wallets on this network. The
+   * connector keeps no list of chains or networks of its own: it asks here. On for the networks
+   * of a chain its reads are written for (Cardano today). Optional and resolved as false.
+   */
+  agentAccessSupport?: boolean;
+  /**
+   * The name x402 services use for this network (the canonical ids of the x402 scheme of its
+   * chain, e.g. `cardano:mainnet`). The owner's x402 checkout exists where this is set and reads
+   * an offer only if it carries this name. Absent: no checkout on this network.
+   */
+  x402Network?: string;
   networkParams: {
     networkMagic: number;
     /** Shelley genesis slotLength (converted to milliseconds) and epochLength. */
@@ -285,6 +297,8 @@ export default {
       // RealFi launched on mainnet 2026-10-01. Still behind isRealFiEnabled: this says
       // the network CAN reach RealFi, the flag says whether it is switched on.
       realFiSupport: true,
+      agentAccessSupport: true,
+      x402Network: 'cardano:mainnet',
       networkParams: {
         networkMagic: 764824073,
         slotTiming: { slotLengthMs: 1_000, slotsPerEpoch: SLOTS_PER_EPOCH },
@@ -338,6 +352,8 @@ export default {
       // RealFi runs its public testnet on Cardano preprod; this is the only
       // network the Earn surface is reachable from today.
       realFiSupport: true,
+      agentAccessSupport: true,
+      x402Network: 'cardano:preprod',
       networkParams: {
         networkMagic: 1,
         slotTiming: { slotLengthMs: 1_000, slotsPerEpoch: SLOTS_PER_EPOCH },
@@ -387,6 +403,8 @@ export default {
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREVIEW,
       cip113TransferScriptHashes: CIP113_TRANSFER_PREVIEW,
       dappStakingDeployments: DAPP_STAKING_PREVIEW,
+      agentAccessSupport: true,
+      x402Network: 'cardano:preview',
       networkParams: {
         networkMagic: 2
       }
@@ -858,6 +876,24 @@ export default {
   },
   resolveNetworkMagic(chain: string, network: string): number {
     return this.resolveNetwork(chain, network)?.networkParams?.networkMagic || 0;
+  },
+  /** Whether the AI assistant connector serves wallets of this chain on this network. */
+  resolveAgentAccessSupport(chain: string, network: string): boolean {
+    return this.resolveNetwork(chain, network)?.agentAccessSupport === true;
+  },
+  /** Whether the AI assistant connector serves any network of this chain: its menu entry, page and route ask this. */
+  resolveAgentAccessChain(chain: string): boolean {
+    return this.networks.some(info => info.blockchain === chain && info.agentAccessSupport === true);
+  },
+  /** The names of the networks the AI assistant connector serves, of one chain or of all, each once. */
+  agentAccessNetworks(chain?: string): string[] {
+    const served = this.networks.filter(info => info.agentAccessSupport === true && (chain === undefined || info.blockchain === chain));
+    return [...new Set(served.map(info => info.network))];
+  },
+  /** The name x402 services use for this network, or undefined where there is no x402 checkout. */
+  resolveX402Network(chain: string, network: string): string | undefined {
+    const name = this.resolveNetwork(chain, network)?.x402Network;
+    return typeof name === 'string' && name ? name : undefined;
   },
   resolveIconColor(chain: string, network: string): string {
     return this.resolveNetwork(chain, network)?.iconColor || 'green';

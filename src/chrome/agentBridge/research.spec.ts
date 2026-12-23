@@ -2,16 +2,18 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { Network, WalletType } from '@/models/types';
+import { Blockchain, Network, WalletType } from '@/models/types';
 import type { Checkout } from '@/services/agent/x402';
+import networks from '@/utils/networks';
 import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import { createResearch } from './research';
 
-const stores = vi.hoisted(() => ({ wallet: {} as Record<string, unknown> }));
+const stores = vi.hoisted(() => ({
+  wallet: {} as Record<string, unknown>,
+  network: { epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 }, tip: null as { slot: number; time: number } | null },
+}));
 vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
-vi.mock('@/stores/networkStore', () => ({ networkStore: {
-  epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 },
-} }));
+vi.mock('@/stores/networkStore', () => ({ networkStore: stores.network }));
 vi.mock('./market', () => ({}));
 
 const records = () => getPrivateEntries('agentAccess:');
@@ -42,10 +44,12 @@ async function review() {
 
 beforeEach(async () => {
   Object.assign(stores.wallet, {
-    loggedWallet: { id: walletId, type: WalletType.Normal, network: Network.PREPROD },
+    loggedWallet: { id: walletId, type: WalletType.Normal, chain: Blockchain.CARDANO, network: Network.PREPROD },
     keys: { payment: [{ address: own }] }, utxos: [[input, { address: own, value: { coins: 10000000n } }]],
     transactions: [], isSyncing: false,
   });
+  // The synced tip: a block of twenty seconds ago.
+  stores.network.tip = { slot: 120_000_000, time: Date.now() - 20_000 };
   guard.mockReset();
   for (const [key] of await records()) await removePrivate(key);
   vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
@@ -142,14 +146,68 @@ describe('owner-only x402 checkout', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('offers no checkout outside Preprod: no service is asked and nothing is built', async () => {
-    stores.wallet['loggedWallet'] = { id: walletId, type: WalletType.Normal, network: Network.MAINNET };
+  it.each([
+    ['another chain', { chain: Blockchain.BITCOIN, network: Network.MAINNET }],
+    ['a network the registry does not hold', { chain: Blockchain.CARDANO, network: Network.TESTNET }],
+  ])('offers no checkout on %s: no service is asked and nothing is built', async (_what, where) => {
+    stores.wallet['loggedWallet'] = { id: walletId, type: WalletType.Normal, ...where };
     const service = createResearch(guard);
     for (const action of ['inspect', 'checkout', 'cancel', 'redeem', 'acknowledge']) {
       await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
     }
+    expect(await service.read(walletId, 'get_x402_status', {})).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
     expect(request).not.toHaveBeenCalled();
     expect(await records()).toHaveLength(0);
+  });
+
+  // Nothing about a network is written into checkout: it works wherever the wallet's network
+  // registry gives a network an x402 name, with that network's own address id.
+  const payable = networks.networks.filter(info => info.x402Network);
+  it.each(payable.map(info => [info.network, info] as const))('checks out on a %s wallet in that network\'s name, addresses and receipt', async (_name, info) => {
+    const at = (byte: string) => Cardano.Address.fromBytes(HexBlob('6' + info.networkId + byte.repeat(28))).toBech32();
+    const mine = at('01');
+    const accepted = { ...req, payTo: at('02'), network: info.x402Network };
+    const other = payable.find(one => one.x402Network !== info.x402Network)!;
+    const offerFor = (requirements: object) => new Response(null, { status: 402, headers: {
+      'PAYMENT-REQUIRED': encode({ x402Version: 2, resource: { url }, accepts: [requirements] }),
+    } });
+    Object.assign(stores.wallet, {
+      loggedWallet: { id: walletId, type: WalletType.Normal, chain: info.blockchain, network: info.network },
+      keys: { payment: [{ address: mine }] }, utxos: [[{ ...input, address: mine }, { address: mine, value: { coins: 10000000n } }]],
+    });
+    const service = createResearch(guard);
+    // An offer for another network is no offer to this wallet.
+    request.mockImplementationOnce(() => offerFor({ ...accepted, network: other.x402Network }));
+    await expect(service.owner(inspect)).rejects.toThrow();
+    expect((await service.owner({ walletId, action: 'checkout' }) as Checkout).offer).toBeNull();
+    request.mockImplementation(() => offerFor(accepted));
+    const { draft, offer } = await service.owner(inspect) as Checkout;
+    expect(offer).toMatchObject({ network: info.x402Network, payTo: accepted.payTo, amount: req.amount });
+    const outputs = Serialization.Transaction.fromCbor(HexBlob(draft!.txCbor)).body().toCore().outputs;
+    expect(outputs.map(output => output.address)).toEqual([accepted.payTo, mine]);
+    expect(await service.read(walletId, 'get_x402_status', {})).toMatchObject({
+      ok: true, result: { network: info.x402Network, offer: { merchant: 'merchant.example', amount: req.amount } },
+    });
+    // The service must settle on the same network.
+    const pay = { walletId, action: 'redeem', witnesses, txId: draft!.txId, reviewId: draft!.reviewId };
+    const receipt = encode({ success: true, transaction: draft!.txId, network: info.x402Network });
+    request.mockResolvedValueOnce(new Response('pass', { headers: { 'PAYMENT-RESPONSE': receipt } }));
+    expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' }, content: 'pass' });
+  });
+
+  it('counts the validity from the synced tip once: the reviewed payment stays the same when the tip moves on', async () => {
+    const { service, pay } = await review();
+    // A new block arrives before the approval, with a time that is not a whole number of slots on.
+    stores.network.tip = { slot: 120_000_037, time: Date.now() + 1 };
+    const receipt = encode({ success: true, transaction: pay.txId, network: req.network });
+    request.mockResolvedValueOnce(new Response('pass', { headers: { 'PAYMENT-RESPONSE': receipt } }));
+    expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' } });
+  });
+
+  it('builds nothing while no tip is synced: there is no slot to end the payment\'s validity in', async () => {
+    stores.network.tip = null;
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null });
   });
 
   it('has no built-in price cap: with no limit set, a 250 ADA offer is payable from a wallet that holds it', async () => {

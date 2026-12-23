@@ -7,7 +7,7 @@
     <p class="t-body-sm">{{ t('agentWallet.pilot') }}</p>
     <div v-if="canEditLimit" class="limit">
       <form class="request" data-test="agent-limit" @submit.prevent="saveLimit">
-        <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" suffix="tADA"
+        <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" :suffix="ticker"
           inputmode="decimal" maxlength="24" persistent-placeholder hide-details :error="!!limitError" autocomplete="off"
           :disabled="busy" variant="outlined" density="comfortable" />
         <GButton type="submit" :disabled="!canSaveLimit">{{ t('common.save') }}</GButton>
@@ -18,7 +18,7 @@
         {{ limitNote }}
       </p>
     </div>
-    <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
+    <GNote v-if="error" tone="error" role="alert">{{ message(error) }}</GNote>
     <v-progress-linear v-if="busy" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && !busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
@@ -86,10 +86,10 @@
         <span class="g-mono">{{ state.offer.payTo }}</span>
         <v-text-field v-model="password" type="password" variant="outlined" :label="t('staking.spendingPassword')"
           autocomplete="off" hide-details :disabled="busy" />
-        <GNote v-if="error" role="alert" tone="error">{{ t(error) }}</GNote>
+        <GNote v-if="error" role="alert" tone="error">{{ message(error) }}</GNote>
         <div class="d-flex justify-end ga-2">
           <GButton :disabled="busy" @click="close">{{ t('common.cancel') }}</GButton>
-          <GButton tier="primary" :loading="busy" :disabled="expired || !password" @click="pay">{{ t('agentWallet.pay') }}</GButton>
+          <GButton tier="primary" :loading="busy" :disabled="expired || !password" @click="pay">{{ t('agentWallet.pay', { currency: ticker }) }}</GButton>
         </div>
       </v-card-text>
     </BaseDialog>
@@ -103,6 +103,7 @@ import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
+import { currencyTickerNow } from '@/modules/market/composables/useNativeCurrency';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -123,7 +124,12 @@ const password = ref('');
 const receiptLabels = { pending: 'common.pending', settled: 'agentWallet.settled', confirmed: 'agentWallet.onChain' };
 let disposed = false;
 const expired = computed(() => props.now + 10000 >= (state.value?.offer?.expiresAt ?? 0));
-const ada = (value: string | bigint) => baseUnitsToDecimalString(value, 6) + ' tADA';
+// The unit is the open wallet's own: ADA on Mainnet, where a payment is real, tADA on a test network.
+const ticker = computed(currencyTickerNow);
+const ada = (value: string | bigint) => baseUnitsToDecimalString(value, 6) + ' ' + ticker.value;
+/** An error's text. The one for "no supported offer" names the network the service was asked on. */
+const message = (key: string) => key === 'agentWallet.invalidOffer'
+  ? t(key, { network: walletStore.loggedWallet?.network ?? '' }) : t(key);
 const time = (at: number) => new Date(at).toLocaleString(getLocaleCode(i18n.locale));
 
 function close() {

@@ -2,12 +2,13 @@ import type { Cardano } from '@cardano-sdk/core';
 import { WalletType } from '@/models/types';
 import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
+import { currentSlotFrom } from '@/shared/utils/transaction';
+import networks from '@/utils/networks';
 import { getPrivate, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
 import {
   inspectResource, paymentProof, preparePayment, purchaseLimit, redeem,
-  type Challenge, type Checkout, type Receipt,
+  type Challenge, type Checkout, type PaymentNetwork, type Receipt,
 } from '@/services/agent/x402';
-import { AGENT_X402_NETWORK } from './config';
 import { comparison, compareMarket, marketAssets } from './market';
 import { purchaseKey, purchaseLimitKey, removeCheckoutRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
@@ -29,6 +30,27 @@ function replacePending(id: number, expected: Receipt, next: Receipt | null): Pr
     if (next) await setPrivate(key(id), next);
     else await removePrivate(key(id));
   });
+}
+
+/**
+ * What a payment must be told of the open wallet's network, read from the wallet's network
+ * registry and the synced tip: checkout names no chain and no network itself. Null where the
+ * registry gives the network no x402 name: nothing is asked, built or reported there. Whose
+ * wallet is open is the caller's to have checked.
+ */
+function checkoutNetwork(): PaymentNetwork | null {
+  const wallet = walletStore.loggedWallet;
+  const name = wallet ? networks.resolveX402Network(wallet.chain, wallet.network) : undefined;
+  if (!wallet || !name) return null;
+  return {
+    name,
+    id: networks.resolveNetworkId(wallet.chain, wallet.network),
+    // Counted from the tip the wallet holds, as every validity bound in the wallet is.
+    slotAt: (atMs) => {
+      const tip = networkStore.tip;
+      return tip && 'slot' in tip && tip.slot != null ? currentSlotFrom(tip, atMs) : undefined;
+    },
+  };
 }
 
 export function createResearch(guard: Guard) {
@@ -75,7 +97,7 @@ export function createResearch(guard: Guard) {
     const offer = review?.challenge;
     return {
       limit: limit?.toString() ?? null,
-      offer: offer ? { url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
+      offer: offer ? { network: offer.network, url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
       draft: review?.draft ?? null, receipt,
     };
   }
@@ -95,11 +117,15 @@ export function createResearch(guard: Guard) {
       return { ok: true, result: { network: 'cardano:mainnet', assets: matches.slice(0, 12), truncated: matches.length > 12 } };
     }
     if (method !== 'get_x402_status' || (args !== undefined && (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length))) return bad;
+    // The status is of the open wallet's own network, named so that a Mainnet payment is never
+    // taken for a test one. Read before anything is awaited, for the wallet the bridge checked.
+    const on = walletStore.loggedWallet?.id === id ? checkoutNetwork() : null;
+    if (!on) return { ok: false, code: 'NETWORK_NOT_ALLOWED' };
     // The status needs no limit, and never reads it: an assistant is told nothing about it.
     const receipt = await lastReceipt(id);
     const offer = active(id)?.challenge ?? null;
     return { ok: true, result: {
-      network: 'cardano:preprod', asset: 'lovelace',
+      network: on.name, asset: 'lovelace',
       offer: offer && { merchant: new URL(offer.url).hostname, amount: offer.amount, expiresAt: offer.expiresAt },
       latestPayment: receipt && { merchant: receipt.merchant, amount: receipt.amount, fee: receipt.fee, at: receipt.at, state: receipt.state },
     } };
@@ -107,7 +133,9 @@ export function createResearch(guard: Guard) {
 
   function prepare(challenge: Challenge, limit: bigint | null) {
     const wallet = walletStore.loggedWallet;
-    if (wallet?.network !== AGENT_X402_NETWORK || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
+    // An offer is paid by the wallet it was read for, on the network it was read for.
+    const on = checkoutNetwork();
+    if (!wallet || !on || on.name !== challenge.network || on.id !== challenge.networkId || wallet.type !== WalletType.Normal || wallet.encryptionMethod === 'prf'
       || wallet.prfEncryptedPrivateKey || walletStore.isSyncing || !networkStore.epochParams) return null;
     const keys = walletStore.keys;
     const addresses = new Set<string>([...(keys?.payment ?? []), ...(keys?.change ?? [])].map(k => k.address));
@@ -127,9 +155,10 @@ export function createResearch(guard: Guard) {
       if (!request) throw new AgentSettingsError('BAD_REQUEST');
       return compareMarket(request);
     }
-    // Everything below is checkout, which exists on one network. On any other no service is
-    // asked, no offer is kept and nothing is built, whatever the page sent.
-    if (walletStore.loggedWallet?.network !== AGENT_X402_NETWORK) throw new AgentSettingsError('NETWORK_NOT_ALLOWED');
+    // Everything below is checkout, which exists where the registry names an x402 network. Elsewhere
+    // no service is asked, no offer is kept and nothing is built, whatever the page sent.
+    const on = checkoutNetwork();
+    if (!on) throw new AgentSettingsError('NETWORK_NOT_ALLOWED');
     if (action === 'checkout') return checkout(walletId);
     if (busy) throw new AgentSettingsError('BUSY');
     busy = true;
@@ -170,7 +199,7 @@ export function createResearch(guard: Guard) {
         // Before any service is asked: an unreadable limit pays nothing.
         await limitOf(walletId);
         current = null;
-        const challenge = await inspectResource(data['url']);
+        const challenge = await inspectResource(data['url'], on);
         const limit = await limitOf(walletId);
         await guard(walletId);
         if (started !== generation) throw new AgentSettingsError('EXPIRED');
@@ -206,7 +235,7 @@ export function createResearch(guard: Guard) {
       let content: string | undefined;
       let receipt = pending;
       try {
-        content = await redeem(challenge.url, proof, draft.txId);
+        content = await redeem(challenge.url, proof, draft.txId, challenge.network);
         receipt = { ...pending, state: 'settled' };
         await replacePending(walletId, pending, receipt);
       } catch (error) {

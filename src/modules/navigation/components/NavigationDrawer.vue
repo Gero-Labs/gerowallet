@@ -460,7 +460,7 @@ const items = computed((): NavigationItemUnion[] => {
     // that are new in the release being prepared and comes off in the release after
     // (Multisig carried it in 2.8.2). No row carries it in 2.8.3.
     { title: t('gerovault.title'), icon: 'mdi-shield-lock-outline', link: '/vaults', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isVaultsEnabled() },
-    { title: t('agentWallet.title'), icon: 'mdi-robot-outline', link: '/agentic-wallet', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true },
+    { title: t('agentWallet.title'), icon: 'mdi-robot-outline', link: '/agentic-wallet', enabled: networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? '') && featureFlagsStore.isAgentAccessEnabled() === true },
   ];
 
   const cardAndRewards: NavigationLinkItem[] = [

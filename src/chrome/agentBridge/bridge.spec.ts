@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { Blockchain, Network } from '@/models/types';
+import networks from '@/utils/networks';
 import { createActivityLog } from './activity';
 import { type AgentLoggedWallet, AGENT_METHODS, type AgentSession, createAgentBridge } from './bridge';
 import {
@@ -153,7 +154,8 @@ describe('agent bridge', () => {
     expect(await call('wallet_status')).toEqual({ ok: true, result: { wallet: { allowed: false, locked: false, reason: 'WALLET_NOT_ALLOWED' } } });
     wallet = walletOf({ chain: Blockchain.BITCOIN });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'CHAIN_NOT_SUPPORTED' });
-    wallet = walletOf({ network: Network.PREVIEW });
+    // A network the wallet's registry holds no Cardano entry for.
+    wallet = walletOf({ network: Network.TESTNET });
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
     wallet = null;
     expect(await call('get_balance')).toEqual({ ok: false, code: 'NO_WALLET' });
@@ -184,10 +186,21 @@ describe('agent bridge', () => {
     expect(lock).toHaveBeenCalledWith(7);
   });
 
-  it('holds the network list for status, lock and unlock too, not only for reads', async () => {
+  // No list of networks is kept here: the wallet's network registry is asked.
+  it('serves every Cardano network of the registry, a test network like any other', async () => {
+    const served = networks.networks.filter(info => info.blockchain === Blockchain.CARDANO).map(info => info.network);
+    expect(served).toEqual([Network.MAINNET, Network.PREPROD, Network.PREVIEW]);
+    for (const network of served) {
+      wallet = walletOf({ network });
+      expect(await call('wallet_status')).toMatchObject({ ok: true, result: { wallet: { allowed: true, network } } });
+      expect(await call('get_balance')).toMatchObject({ ok: true, result: { spendableLovelace: '12500000' } });
+    }
+  });
+
+  it('holds the registry\'s answer for status, lock and unlock too, not only for reads', async () => {
     await pairings.setScopes(pairingId, { unlock: true }, freely);
     for (const [overrides, code] of [
-      [{ network: Network.PREVIEW }, 'NETWORK_NOT_ALLOWED'],
+      [{ network: Network.TESTNET }, 'NETWORK_NOT_ALLOWED'],
       [{ chain: Blockchain.BITCOIN }, 'CHAIN_NOT_SUPPORTED'],
     ] as const) {
       wallet = walletOf(overrides);

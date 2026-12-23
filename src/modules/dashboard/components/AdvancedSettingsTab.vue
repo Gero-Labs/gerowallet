@@ -227,7 +227,7 @@ const vmProxy = getCurrentInstance()!.proxy as {
 const router = vmProxy.$router
 
 function manageAgent() {
-  if (loggedWallet.value?.chain !== Blockchain.CARDANO || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  if (!networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? '') || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
   emit('close');
   router.push('/agentic-wallet');
 }
