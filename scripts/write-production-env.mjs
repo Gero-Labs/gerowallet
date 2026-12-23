@@ -34,7 +34,6 @@ export const VARIABLES = [
   'VITE_IS_BETA',
   'VITE_CIP45_DEFAULT_ENABLED',
   'VITE_OWNERSHIP_GUIDE_PUBLISHED',
-  // Public: WalletConnect sends it with every relay request.
   'VITE_WALLETCONNECT_PROJECT_ID',
 ];
 

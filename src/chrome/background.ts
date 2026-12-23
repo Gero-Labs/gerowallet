@@ -6378,7 +6378,6 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
           await wcService.rejectSession(proposalData.id, 'No wallet logged in');
           return;
         }
-        // Re-checked here: the active wallet can change while the prompt is open.
         const verdict = assessProposal(proposalData, loggedWallet);
         if (!verdict.canApprove) {
           console.log('🔗 WC proposal refused:', verdict.reason);
