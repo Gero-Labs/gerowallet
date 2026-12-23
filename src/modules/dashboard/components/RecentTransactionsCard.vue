@@ -185,10 +185,12 @@ function formatAmount(tx: StoredTransaction): string {
   return filters.toCurrency(
     tx.ada ?? 0,
     true,
-    0,
+    // As in Transactions: Bitcoin records hold sats, and keep all 8 decimals so small payments don't round to zero
+    isBitcoin.value ? 8 : 0,
     networks.resolveCurrencySymbol(loggedWallet.value.chain, loggedWallet.value.network),
     '',
     false,
+    isBitcoin.value ? 8 : 6,
   );
 }
 </script>
@@ -308,7 +310,8 @@ function formatAmount(tx: StoredTransaction): string {
   line-height: 1;
   text-align: right;
   white-space: nowrap;
-  max-width: 45%;
+  /* Room for eight Bitcoin decimals in the narrowest card; the label shortens first */
+  max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
 }

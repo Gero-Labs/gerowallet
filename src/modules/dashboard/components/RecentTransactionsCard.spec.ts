@@ -2,7 +2,8 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import * as Vue from 'vue';
 import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/stores/walletStore', () => ({
   walletStore: Vue.reactive({
@@ -161,5 +162,32 @@ describe('Recent Transactions card while the wallet is still loading or syncing'
     await nextTick();
     expect(wrapper.findAll('.recent-tx-row')[0].find('.spinner').exists()).toBe(true);
     wrapper.unmount();
+  });
+});
+
+describe('Recent Transactions card on Bitcoin', () => {
+  afterEach(() => {
+    walletStore.loggedWallet = { chain: 'Cardano', network: 'Mainnet' } as never;
+    walletStore.transactions = [];
+  });
+
+  it('shows sats as bitcoin, with all eight decimals', () => {
+    walletStore.loggedWallet = { chain: 'Bitcoin', network: 'Testnet' } as never;
+    walletStore.transactions = [
+      { ...received('in', 60), type: 'receive', ada: 5_000 },
+      { ...received('out', 120), type: 'send', ada: -1_141 },
+    ] as never;
+    const wrapper = mountCard();
+    const rows = wrapper.findAll('.recent-tx-row');
+    expect(rows.map((row) => row.find('.recent-tx-label').text())).toEqual(['transactions.receivedFunds', 'transactions.sentFunds']);
+    expect(rows[0].find('.recent-tx-amount').text()).toMatch(/^\+ tBTC0\.00005(000)?$/);
+    expect(rows[1].find('.recent-tx-amount').text()).toBe('- tBTC0.00001141');
+    wrapper.unmount();
+  });
+
+  it('is on the Bitcoin dashboard', () => {
+    const page = readFileSync('src/modules/portfolio/PortfolioPage.vue', 'utf8');
+    const bitcoin = page.slice(page.indexOf('v-else-if="isBitcoin && !isWalletEmpty"'), page.indexOf('<BitcoinEcosystemWidget />'));
+    expect(bitcoin).toContain('<RecentTransactionsCard />');
   });
 });
