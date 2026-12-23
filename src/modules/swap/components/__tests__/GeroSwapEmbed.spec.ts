@@ -45,7 +45,10 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions 
 const setError = vi.hoisted(() => vi.fn());
 vi.mock('@/plugins/snackbar', () => ({ default: { setError } }));
 const ledgerClick = vi.hoisted(() => ({ onClick: vi.fn(), take: vi.fn(), release: vi.fn() }));
-vi.mock('../../composables/ledgerSigningClick', () => ({ createLedgerSigningClick: () => ledgerClick }));
+vi.mock('../../composables/ledgerSigningClick', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composables/ledgerSigningClick')>()),
+  createLedgerSigningClick: () => ledgerClick,
+}));
 
 import GeroSwapEmbed from '../GeroSwapEmbed.vue';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
@@ -67,6 +70,15 @@ beforeEach(() => {
   setError.mockReset();
   walletStore.loggedWallet = { network: 'Mainnet', type: 'Normal' } as typeof walletStore.loggedWallet;
 });
+
+/** A click on the widget's own Swap button, as a user's swap starts. */
+function pressSwap(host: Element): void {
+  const button = document.createElement('button');
+  button.className = 'gs-swap-btn';
+  host.append(button);
+  button.click();
+  button.remove();
+}
 
 describe('GeroSwapEmbed', () => {
   it.each(['dialog', 'sidepanel', 'page'] as const)('updates the %s theme without replacing the widget', async (context) => {
@@ -154,10 +166,42 @@ describe('GeroSwapEmbed', () => {
 
   it('maps a widget error code to its translated message', async () => {
     const wrapper = mount(GeroSwapEmbed, {});
-    wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('swap-error', { code: 'NO_ROUTE', message: 'raw' }));
+    const el = wrapper.find('gero-swap').element;
+    pressSwap(el);
+    el.dispatchEvent(widgetEvent('swap-error', { code: 'NO_ROUTE', message: 'raw' }));
     await wrapper.vm.$nextTick();
     expect(setError).toHaveBeenCalledWith(i18n.t('swap.poolNotFound'));
     expect(wrapper.emitted('swap-error')?.[0]?.[0]).toEqual({ code: 'NO_ROUTE', message: 'raw' });
+  });
+
+  it('raises no alert for a failed quote, which the widget repeats every 10 seconds', () => {
+    const wrapper = mount(GeroSwapEmbed, {});
+    const el = wrapper.find('gero-swap').element;
+    const failedQuote = () => el.dispatchEvent(widgetEvent('swap-error', { code: 'NOT_FOUND', message: 'No liquidity found' }));
+    failedQuote();
+    failedQuote();
+    expect(setError).not.toHaveBeenCalled();
+    expect(wrapper.emitted('swap-error')).toHaveLength(2);
+
+    pressSwap(el);
+    el.dispatchEvent(widgetEvent('swap-error', { code: 'SUBMIT_REJECTED', message: 'rejected' }));
+    failedQuote();
+    expect(setError).toHaveBeenCalledExactlyOnceWith('rejected');
+  });
+
+  it('forgets a Swap click the user backed out of once a new quote arrives', () => {
+    const wrapper = mount(GeroSwapEmbed, {});
+    const el = wrapper.find('gero-swap').element;
+    pressSwap(el);
+    el.dispatchEvent(widgetEvent('quote', { route: null }));
+    el.dispatchEvent(widgetEvent('swap-error', { code: 'NOT_FOUND', message: 'No liquidity found' }));
+    expect(setError).not.toHaveBeenCalled();
+  });
+
+  it('still says when a token\'s decimals are unknown, which the widget does not show', () => {
+    const wrapper = mount(GeroSwapEmbed, {});
+    wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('swap-error', { code: 'UNKNOWN_TOKEN_DECIMALS', message: 'raw' }));
+    expect(setError).toHaveBeenCalledExactlyOnceWith(i18n.t('swap.unknownTokenDecimals'));
   });
 
   it('frees a Ledger the Swap click opened once the swap fails, and when the swap goes away', async () => {

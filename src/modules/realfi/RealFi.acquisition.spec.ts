@@ -170,12 +170,11 @@ describe('RealFi acquisition', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows eligibility before either acquisition option and never marks an external click complete', async () => {
+  it('lists the steps in order, with the country restrictions a link away', async () => {
     swapEnabled.value = true;
     const page = await mountPage();
-    const labels = page.findAll('.realfi-getting-started__step .t-label').map((item) => item.text());
-    expect(labels.slice(0, 4)).toEqual([
-      'realfi.gettingStarted.eligibilityTitle',
+    const labels = page.findAll('.realfi-getting-started__title').map((item) => item.text());
+    expect(labels).toEqual([
       'realfi.gettingStarted.usdcxTitle',
       'realfi.gettingStarted.acquireTitle',
       'realfi.gettingStarted.stakeTitle',
@@ -184,10 +183,6 @@ describe('RealFi acquisition', () => {
     expect(policy.attributes('href')).toBe('https://docs.realfi.co/compliance/jurisdictional-eligibility');
     expect(policy.attributes('target')).toBe('_blank');
     expect(policy.attributes('rel')).toBe('noopener noreferrer');
-    expect(page.text()).not.toContain('realfi.gettingStarted.eligibilityComplete');
-    await button(page, 'realfi.gettingStarted.eligibilityCta').trigger('click');
-    expect(openSpy).toHaveBeenCalledWith('https://app.realfi.co', '_blank', 'noopener,noreferrer');
-    expect(page.text()).not.toContain('realfi.gettingStarted.eligibilityComplete');
     expect(page.text()).toContain('realfi.gettingStarted.getUsdrf');
     expect(tokenCatalogStore.loadTokens).toHaveBeenCalled();
     expect(tokenCatalogStore.tokens[USDRF]).toEqual({ unit: USDRF, decimals: 6 });
@@ -247,8 +242,11 @@ describe('RealFi acquisition', () => {
 
   it('keeps the mainnet onboarding guide when the swap flag is off', async () => {
     const page = await mountPage();
-    expect(page.text()).toContain('realfi.gettingStarted.eligibilityTitle');
+    expect(page.text()).toContain('realfi.gettingStarted.usdcxTitle');
     expect(page.text()).toContain('realfi.gettingStarted.swapStatus.disabled');
+    // With swaps off, RealFi's own app stays one tap away.
+    await button(page, 'realfi.start.cta').trigger('click');
+    expect(openSpy).toHaveBeenCalledWith('https://app.realfi.co', '_blank', 'noopener,noreferrer');
     expect(page.text()).not.toContain('realfi.gettingStarted.getUsdrf');
     expect(page.text()).not.toContain('realfi.gettingStarted.getUsdcx');
     expect(tokenCatalogStore.loadTokens).not.toHaveBeenCalled();

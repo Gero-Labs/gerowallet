@@ -627,10 +627,13 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overflow-x: visible;
+  /* Never `visible`: beside a scrolling y-axis it computes to `auto`, and a button growing
+     under the pointer then shows a horizontal scrollbar. The side padding, taken back by the
+     margin, gives that growth room so the clip never cuts the button. */
+  overflow-x: hidden;
   border-radius: 0;
-  padding: 0 2px 4px; /* keep the action button off the scroll-clip edge */
-  margin: 0 -2px;
+  padding: 0 var(--g-s-3) var(--g-s-1);
+  margin: 0 calc(-1 * var(--g-s-3));
   display: flex;
   flex-direction: column;
 }
@@ -671,6 +674,7 @@ onUnmounted(() => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .content-body :deep(.onboarding-step:has(.step-scroll) .onboarding-actions) {

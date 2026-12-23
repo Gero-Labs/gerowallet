@@ -183,7 +183,12 @@ describe('GeroSwapEmbed and a token being wound down (issue 1780)', () => {
     const message = 'DJED was wound down by its issuer on 2026-12-31T23:59:00Z. Buying it is disabled; selling it is still available.';
     const wrapper = mountEmbed();
     await flushPromises();
-    wrapper.find('gero-swap').element.dispatchEvent(widgetEvent('swap-error', { code: 'TOKEN_WOUND_DOWN', message }));
+    const el = wrapper.find('gero-swap').element;
+    const button = document.createElement('button');
+    button.className = 'gs-swap-btn';
+    el.append(button);
+    button.click();
+    el.dispatchEvent(widgetEvent('swap-error', { code: 'TOKEN_WOUND_DOWN', message }));
     expect(snack.setError).toHaveBeenCalledExactlyOnceWith(message);
   });
 });
