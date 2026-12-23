@@ -8656,7 +8656,7 @@ export default {
   'walletConnect.error.uriExpired': 'This connection link has expired. Get a new QR code or link from the dApp.',
   'walletConnect.error.uriUsed': 'This connection link was already used. Get a new QR code or link from the dApp.',
   'walletConnect.sessionExpired': 'Session expired',
-  'walletConnect.block.noSupportedNetwork': 'Gero doesn’t support any of the networks offered. If the app lets you select Cardano or Bitcoin, choose one there and try again.',
+  'walletConnect.block.noSupportedNetwork': 'Gero doesn’t support any of the networks offered. If the app lets you select Cardano, choose it there and try again.',
   'walletConnect.block.multipleRequired': 'This app requires multiple networks at once ({chains}). Gero connects one network at a time. If possible, request just one in the app.',
   'walletConnect.block.unsupportedCapability': 'This app requires a feature Gero doesn’t support. Check whether the app offers another way to connect.',
   'walletConnect.missingFeatures': 'Unsupported features',

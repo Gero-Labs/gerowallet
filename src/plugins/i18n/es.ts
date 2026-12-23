@@ -8476,7 +8476,7 @@ export default {
   'walletConnect.error.uriExpired': 'Este enlace de conexión expiró. Obtén un nuevo código QR o enlace de la dApp.',
   'walletConnect.error.uriUsed': 'Este enlace de conexión ya se usó. Obtén un nuevo código QR o enlace de la dApp.',
   'walletConnect.sessionExpired': 'La sesión expiró',
-  'walletConnect.block.noSupportedNetwork': 'Gero no admite ninguna de las redes ofrecidas. Si la aplicación permite elegir Cardano o Bitcoin, selecciona una de ellas y vuelve a intentarlo.',
+  'walletConnect.block.noSupportedNetwork': 'Gero no admite ninguna de las redes ofrecidas. Si la aplicación permite elegir Cardano, selecciónala y vuelve a intentarlo.',
   'walletConnect.block.multipleRequired': 'La aplicación requiere {chains} a la vez. Gero conecta una red a la vez. Si puedes, solicita solo una en la aplicación.',
   'walletConnect.block.unsupportedCapability': 'La aplicación requiere una función que Gero no admite. Comprueba si ofrece otra forma de conectarte.',
   'walletConnect.missingFeatures': 'Funciones no compatibles',
