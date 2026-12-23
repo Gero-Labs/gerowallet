@@ -1545,6 +1545,8 @@ export default {
   "crossDevice.signOnAnotherDevice": "別のデバイスで署名",
   "crossDevice.requestExpired": "署名リクエストの期限が切れました。もう一度お試しください。",
   "crossDevice.requestRejected": "署名リクエストは拒否されました。",
+  "crossDevice.requestNeedsProof": "このブラウザからリクエストを送信する前に、セキュリティ設定でリモート署名を再確認してください。",
+  "crossDevice.requestNotRegistered": "このブラウザはまだリモート署名に接続されていません。しばらくしてからもう一度お試しください。",
   "crossDevice.intentSign": "トランザクションに署名",
   "crossDevice.intentSend": "{amount} ADAを送信",
   "crossDevice.settings.title": "リモート署名",

@@ -1640,6 +1640,8 @@ export default {
   'crossDevice.signOnAnotherDevice': 'Firmar en otro dispositivo',
   'crossDevice.requestExpired': 'La solicitud de firma expiró. Inténtalo de nuevo.',
   'crossDevice.requestRejected': 'La solicitud de firma fue rechazada.',
+  'crossDevice.requestNeedsProof': 'Vuelve a confirmar la firma remota en la configuración de seguridad antes de enviar una solicitud desde este navegador.',
+  'crossDevice.requestNotRegistered': 'Este navegador aún no está conectado a la firma remota. Inténtalo de nuevo en un momento.',
   'crossDevice.intentSign': 'Firmar transacción',
   'crossDevice.intentSend': 'Enviar {amount} ADA',
   'crossDevice.settings.title': 'Firma remota',

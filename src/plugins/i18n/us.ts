@@ -1655,6 +1655,8 @@ export default {
   'crossDevice.signOnAnotherDevice': 'Sign on another device',
   'crossDevice.requestExpired': 'The signing request expired. Please try again.',
   'crossDevice.requestRejected': 'The signing request was rejected.',
+  'crossDevice.requestNeedsProof': 'Re-confirm remote signing in Security settings before sending a request from this browser.',
+  'crossDevice.requestNotRegistered': 'This browser is not connected to remote signing yet. Try again in a moment.',
   'crossDevice.intentSign': 'Sign transaction',
   'crossDevice.intentSend': 'Send {amount} ADA',
   'crossDevice.settings.title': 'Remote signing',

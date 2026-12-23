@@ -681,6 +681,18 @@ describe('side-panel slide to send', () => {
     expect(slide().attributes('aria-label')).toBe('slideConfirm.signAndSend');
   });
 
+  it.each([
+    ['needs_proof', 'crossDevice.requestNeedsProof'],
+    ['not_registered', 'crossDevice.requestNotRegistered'],
+    ['expired', 'crossDevice.requestExpired'],
+  ])('says why a request for another device ended without an answer (%s)', async (reason, key) => {
+    const { view } = renderWithSlide();
+    mocks.send.mockResolvedValueOnce({ data: { decision: 'rejected', reason } });
+    await view.signOnAnotherDevice();
+    await flushPromises();
+    expect(view.passwordError).toBe(key);
+  });
+
   it.each([WalletType.Ledger, WalletType.Trezor, WalletType.Keystone])('a %s wallet keeps its Sign button: the device confirms', async (type) => {
     walletStore.loggedWallet = { ...walletStore.loggedWallet, type } as never;
     const { wrapper } = renderWithSlide();

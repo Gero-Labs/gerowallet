@@ -9,9 +9,17 @@ import {
 } from '@/services/crossDevice/crossDeviceTrust';
 import type { DeviceInfo } from '@/services/crossDevice/protocol';
 import type { PairingQrPayload } from '@/services/crossDevice/pairingQr';
+import type { RelayRefusal } from '@/services/crossDevice/relayRegistration';
 
 /** A device paired via QR scan (background-consumed on read). */
 export interface PairedResult { deviceId: string; label: string; at: number }
+
+/**
+ * The worker's answer to "show a pairing code". No payload and no refusal: the
+ * wallet has no cached proof (or no stake). A refusal: the relay does not count
+ * this browser's session, so a phone's confirm would never arrive.
+ */
+export interface PairingQrResult { payload: PairingQrPayload | null; refusal: RelayRefusal | null }
 
 /**
  * UI-side mirror of the per-wallet remote-signing settings that live in the
@@ -48,7 +56,7 @@ const state = reactive<RemoteSigningState>({
 
 interface SettingsReply { success: boolean; settings?: RemoteSigningSettings; needsProof?: boolean; error?: string }
 interface DevicesReply { success: boolean; devices?: CrossDeviceListEntry[]; error?: string }
-interface PairingQrReply { success: boolean; payload?: PairingQrPayload; error?: string }
+interface PairingQrReply { success: boolean; payload?: PairingQrPayload; refusal?: string; error?: string }
 interface PairingStatusReply { success: boolean; paired?: PairedResult | null }
 
 async function send<T>(method: MessageTypes, data?: Record<string, unknown>): Promise<T> {
@@ -144,15 +152,17 @@ export const remoteSigningStore = {
 
   /**
    * Mint the QR payload the phone scans (identity + wallet-control proof + a fresh
-   * single-use nonce). Returns null when the wallet can't be paired (no cached proof
-   * yet / no stake) so the dialog can prompt to re-enable.
+   * single-use nonce). No payload when the wallet can't be paired (no cached proof
+   * yet / no stake) so the dialog can prompt to re-enable, or when the relay does
+   * not count this browser's session (`refusal` says which case).
    */
-  async getPairingQr(): Promise<PairingQrPayload | null> {
+  async getPairingQr(): Promise<PairingQrResult> {
     // `send` can resolve to undefined on a messaging failure (e.g. an MV3 worker
     // recycle mid-round-trip), so guard with optional chaining rather than throw —
-    // the caller maps null to the dialog's error state.
+    // the caller maps a missing payload to the dialog's error state.
     const r = await send<PairingQrReply | undefined>(MessageTypes.GET_PAIRING_QR);
-    return r?.success && r.payload ? r.payload : null;
+    const refusal = r?.refusal === 'needs_proof' || r?.refusal === 'not_registered' ? r.refusal : null;
+    return { payload: r?.success && r.payload ? r.payload : null, refusal };
   },
 
   /** The last device paired via QR scan (background clears it on read). */
