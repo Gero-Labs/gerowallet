@@ -50,6 +50,7 @@
             <v-list-item
               v-if="item.link"
               :to="item.link"
+              @click="markUsageSource('menu')"
               v-show="isVisible(item)"
               :disabled="item.soon || item.loading || item.underMaintenance"
               :active-class="themeDark ? 'activePageDark' : 'activePage'"
@@ -296,6 +297,7 @@ import { debugLog } from '@/utils/debug';
 import { hasNewFeaturesInPath } from '@/shared/composables/useFeatureNotifications';
 import { GOVERNANCE_HOME, isGovernanceRoute } from './governanceNav';
 import { prefetchPage } from '@/modules/navigation/lazyPage';
+import { markUsageSource } from '@/services/usageCounters/usageSource';
 import { accountGroup, canAddAccounts, conflictingWalletNames, secretsWalletId, walletDisplayName } from '@/shared/utils/walletAccount';
 import { supportedWallets } from '@/shared/utils/supportedWallet';
 
@@ -547,6 +549,7 @@ const toolItems = computed((): NavigationLinkItem[] => {
     },
     { title: t('navigation.mediaPlayer'), icon: assts.mediaPlayer, link: '/media-player', enabled: loggedWallet.value?.chain !== Blockchain.BITCOIN && (musicPlaylist.value?.length ?? 0) > 0 },
     { title: t('navigation.poolOperator'), icon: 'mdi-server-network', link: '/pool-operator', enabled: networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isPoolOperatorEnabled() },
+    { title: t('dev.title'), icon: 'mdi-code-braces', link: '/dev-tools', enabled: loggedWallet.value?.chain === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() },
     { title: t('navigation.nexus'), icon: assts.nexusLogo, link: '/nexus', enabled: true, special: true },
   ];
 });

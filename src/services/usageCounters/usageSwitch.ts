@@ -2,8 +2,8 @@
  * The one gate every anonymous usage counter (the Help Center's and the app-wide ones) obeys.
  *
  * Nothing is counted unless ALL of these hold: a production build, the user's switch is on, the
- * remote kill switch is not on, a backend is configured, and the browser sends no Do Not Track or
- * Global Privacy Control signal.
+ * remote kill switch is not on, a backend is configured, the browser sends no Do Not Track or
+ * Global Privacy Control signal, and no test tool drives the browser.
  *
  * The switch lives in gero-db (extension-origin IndexedDB), read directly by pages and the worker.
  * The `chrome.storage.local` copy of `geroStore` is never read: a content script can rewrite it.
@@ -23,6 +23,20 @@ export function browserPrivacySignal(): boolean {
   if (typeof navigator === 'undefined') return false;
   const privacy = navigator as Navigator & { globalPrivacyControl?: boolean };
   return privacy.doNotTrack === '1' || privacy.globalPrivacyControl === true;
+}
+
+/**
+ * True when the browser says a test tool drives it (`navigator.webdriver`: Playwright, Selenium, Puppeteer and
+ * Chrome's own automation set it). A test run of a production build is not a person using the wallet, and its
+ * fresh profile would count as a new install each time. Only meaningful in a page.
+ */
+export function automatedBrowser(): boolean {
+  return typeof navigator !== 'undefined' && navigator.webdriver === true;
+}
+
+/** A page whose events must not be counted: the browser asks not to be tracked, or a test tool drives it. */
+export function pageMayNotCount(): boolean {
+  return browserPrivacySignal() || automatedBrowser();
 }
 
 /** The user's switch: on when never written or exactly `true`; a read error counts as off. */
@@ -53,15 +67,15 @@ export function usageEndpoint(path: string): string | null {
 }
 
 /**
- * May a counter be sent now? Pages pass nothing and the browser's signal is read here; the worker has
- * no such signal of its own and passes the last page report; without one it sends nothing.
+ * May a counter be sent now? Pages pass nothing and the browser's signals are read here (`pageMayNotCount`);
+ * the worker can read neither and passes the last page report; without one it sends nothing.
  */
 export async function usageAllowed(opts: { privacySignal?: boolean } = {}): Promise<boolean> {
   if (!isProductionBuild() || !usageEndpoint('')) return false;
-  // A worker has no page to read DNT/GPC from: until a page reports, it counts as blocked.
+  // A worker has no page to read DNT, GPC or the automation flag from: until a page reports, it counts as blocked.
   const inPage = typeof window !== 'undefined' && typeof document !== 'undefined';
   if (opts.privacySignal === undefined && !inPage) return false;
-  if (opts.privacySignal ?? browserPrivacySignal()) return false;
+  if (opts.privacySignal ?? pageMayNotCount()) return false;
   if (!(await switchOn())) return false;
   return !(await killSwitchOn());
 }

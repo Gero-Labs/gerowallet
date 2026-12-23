@@ -19,7 +19,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 async function load(): Promise<Mod> { vi.resetModules(); return import('./usageWorker'); }
 const sent = (): Array<Record<string, unknown>> => fetchMock.mock.calls.flatMap((c) => (JSON.parse(c[1].body as string) as { events: Array<Record<string, unknown>> }).events);
 const report = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', privacySignal: false, ...over,
+  surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', browser: 'chrome', os: 'windows', privacySignal: false, ...over,
 });
 const state = (): Record<string, unknown> | undefined => h.store.get('usage:state') as Record<string, unknown> | undefined;
 
@@ -47,7 +47,7 @@ describe('usageWorker', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://backend.test/api/usage/events');
     expect(init).toMatchObject({ method: 'POST', credentials: 'omit' });
-    const base = { surface: 'worker', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US' };
+    const base = { surface: 'worker', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US', browser: 'chrome', os: 'windows' };
     expect(sent()).toEqual([
       { type: 'installed', ...base },
       { type: 'active_day', ...base, cohort: '2026-W50' },
@@ -157,7 +157,7 @@ describe('usageWorker', () => {
     await usageWorker.noteInstall('update', '2.8.1');
     expect(state()).toMatchObject({ cohort: 'pre', pending: [{ type: 'updated' }] });
     await usageWorker.pageOpened(report({ chain: 'bitcoin', network: 'testnet', locale: 'de-DE' }));
-    expect(sent()[0]).toEqual({ type: 'updated', surface: 'worker', chain: 'bitcoin', network: 'testnet', version: '2.9.0', locale: 'de-DE' });
+    expect(sent()[0]).toEqual({ type: 'updated', surface: 'worker', chain: 'bitcoin', network: 'testnet', version: '2.9.0', locale: 'de-DE', browser: 'chrome', os: 'windows' });
     expect(sent().slice(1).map((e) => e['cohort'])).toEqual(['pre', 'pre', 'pre']);
   });
 
@@ -205,7 +205,8 @@ describe('usageWorker', () => {
     await usageWorker.noteInstall('install');
     for (const bad of [
       report({ surface: 'worker' }), report({ chain: 'ethereum' }), report({ network: 'preprod' }),
-      report({ locale: 'fr-FR' }), report({ privacySignal: 'no' }), report({ privacySignal: undefined }), null, 'x',
+      report({ locale: 'fr-FR' }), report({ browser: 'Mozilla/5.0' }), report({ browser: undefined }), report({ os: 'Windows 11' }),
+      report({ os: undefined }), report({ privacySignal: 'no' }), report({ privacySignal: undefined }), null, 'x',
     ]) await usageWorker.pageOpened(bad);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(state()).toEqual({ cohort: '2026-W50', pending: [{ type: 'installed' }] });
@@ -227,7 +228,7 @@ describe('usageWorker', () => {
   });
   describe('funnel', () => {
     const step = (type: string, subject?: string): Record<string, unknown> => (subject ? { type, subject } : { type });
-    const base = { surface: 'dashboard', chain: 'none', network: 'none', version: '2.9.0', locale: 'en-US' };
+    const base = { surface: 'dashboard', chain: 'none', network: 'none', version: '2.9.0', locale: 'en-US', browser: 'chrome', os: 'windows' };
     const fresh = (): Record<string, unknown> => report({ chain: 'none', network: 'none' });
 
     it('funnel sends steps for a new cohort', async () => {
@@ -306,7 +307,7 @@ describe('usageWorker', () => {
       await usageWorker.funnel(step('wallet_ready', 'restore'), report());
       expect(sent()).toEqual([
         { type: 'create_started', ...base },
-        { type: 'wallet_ready', subject: 'create', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US' },
+        { type: 'wallet_ready', subject: 'create', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US', browser: 'chrome', os: 'windows' },
       ]);
       expect(state()).toMatchObject({ onboarded: true });
     });
@@ -402,7 +403,7 @@ describe('usageWorker', () => {
       await usageWorker.pageOpened(report({ chain: 'midnight', network: 'testnet', locale: 'de-DE' }));
       fetchMock.mockClear();
       await usageWorker.error('sync_stalled');
-      expect(sent()).toEqual([{ type: 'error', subject: 'sync_stalled', surface: 'worker', chain: 'midnight', network: 'testnet', version: '2.9.0', locale: 'de-DE' }]);
+      expect(sent()).toEqual([{ type: 'error', subject: 'sync_stalled', surface: 'worker', chain: 'midnight', network: 'testnet', version: '2.9.0', locale: 'de-DE', browser: 'chrome', os: 'windows' }]);
     });
 
     it('maps an unknown code to other', async () => {

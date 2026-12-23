@@ -1,5 +1,5 @@
 // Which UTxOs Quick Send hands to Nexus: never one a submitted transaction already spends.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DOMWrapper, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { Cardano } from '@cardano-sdk/core';
@@ -105,6 +105,7 @@ vi.mock('@/shared/composables/useUnstake', async () => {
 import SendDialog from './SendDialog.vue';
 import { walletStore } from '@/stores/walletStore';
 import { networkStore } from '@/stores/networkStore';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 
 const txId = (n: number) => n.toString(16).padStart(64, '0');
 const utxo = (n: number, coins: number) => [{ txId: txId(n), index: 0 }, { address: 'own-address', value: { coins } }];
@@ -155,6 +156,51 @@ describe('Quick Send inputs', () => {
     await wrapper.setProps({ isOpen: true });
     await flushPromises();
     expect(dialog().get('[data-recipient-address]').text()).toBe('');
+  });
+
+  it('offers no CBOR import while the developer tools flag is off', async () => {
+    const { routerKey } = await import('vue-router');
+    mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key }, provide: { [routerKey as symbol]: { push: vi.fn() } },
+    } });
+    await flushPromises();
+    expect(dialog().find('[data-test="import-cbor"]').exists()).toBe(false);
+    expect(dialog().find('.base-dialog__meta').exists()).toBe(false);
+  });
+
+  it('offers the CBOR import on an empty form, and hides it in place once a draft starts', async () => {
+    const { routerKey } = await import('vue-router');
+    const flag = vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(true);
+    onTestFinished(() => flag.mockRestore());
+    const push = vi.fn();
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key }, provide: { [routerKey as symbol]: { push } },
+    } });
+    await flushPromises();
+    const button = () => dialog().get('[data-test="import-cbor"]');
+    expect((button().element as HTMLElement).style.visibility).toBe('visible');
+
+    // A draft in progress: the button is gone for the eye and the keyboard, its row is not,
+    // so the recipient field does not move at the first typed character.
+    await dialog().get('[data-address]').trigger('click');
+    expect((button().element as HTMLElement).style.visibility).toBe('hidden');
+    await button().trigger('click');
+    expect(push).not.toHaveBeenCalled();
+    expect(wrapper.emitted('close')).toBeUndefined();
+  });
+
+  it('opens the developer tools from the import button and closes Quick Send', async () => {
+    const { routerKey } = await import('vue-router');
+    const flag = vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(true);
+    onTestFinished(() => flag.mockRestore());
+    const push = vi.fn();
+    const wrapper = mount(SendDialog, { attachTo: document.body, props: { isOpen: true }, global: {
+      plugins: [createTestVuetify()], mocks: { $t: (key: string) => key }, provide: { [routerKey as symbol]: { push } },
+    } });
+    await flushPromises();
+    await dialog().get('[data-test="import-cbor"]').trigger('click');
+    expect(push).toHaveBeenCalledWith({ name: 'devTools' });
+    expect(wrapper.emitted('close')).toHaveLength(1);
   });
 
   it('never offers Nexus a UTxO that a submitted transaction already spends', async () => {

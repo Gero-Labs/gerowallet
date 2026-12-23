@@ -155,6 +155,18 @@ describe('NavigationDrawer with native Vuetify injections', () => {
   it('keeps Help Center first and Nexus last when all tools are available', async () => {
     vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
     vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(true);
+    musicStore.musicPlaylist = [{} as never];
+    const { wrapper } = await mountNativeDrawer();
+    await wrapper.get('.tools-toggle').trigger('click');
+    const links = wrapper.findAll('.tools-list a').filter(link => link.isVisible());
+    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/dev-tools', '/nexus']);
+  });
+
+  it('leaves the developer tools out of the list while their flag is off', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(false);
     musicStore.musicPlaylist = [{} as never];
     const { wrapper } = await mountNativeDrawer();
     await wrapper.get('.tools-toggle').trigger('click');
@@ -196,6 +208,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     await nextTick();
     expect(tools.get('a[href="/media-player"]').isVisible()).toBe(false);
     expect(tools.get('a[href="/pool-operator"]').isVisible()).toBe(false);
+    expect(tools.get('a[href="/dev-tools"]').isVisible()).toBe(false);
   });
 
   it('updates the reserved width when resizing between laptop and desktop', async () => {

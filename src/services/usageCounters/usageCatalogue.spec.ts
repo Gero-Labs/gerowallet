@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import fixtureJson from './catalogue.fixture.json';
 import {
-  COHORT, ERROR_CODES, FEATURE_KEYS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES, USAGE_VERSION,
+  COHORT, ERROR_CODES, FEATURE_KEYS, SOURCE_TYPES, USAGE_BROWSERS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SOURCES, USAGE_SURFACES,
+  USAGE_SYSTEMS, USAGE_VERSION,
   networkClass, toUsageWire, usageTypeSubjects,
   type UsageContext, type UsageEventInput,
 } from './usageCatalogue';
 
-const ctx: UsageContext = { surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0' };
+const ctx: UsageContext = { surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0', browser: 'chrome', os: 'windows' };
 const bad = (event: unknown, c: unknown = ctx, cohort?: string) =>
   toUsageWire(event as UsageEventInput, c as UsageContext, cohort);
 
@@ -14,6 +15,7 @@ describe('toUsageWire', () => {
   it('accepts feature_open with a listed key', () => {
     expect(toUsageWire({ type: 'feature_open', subject: 'swap' }, ctx)).toEqual({
       type: 'feature_open', subject: 'swap', surface: 'dashboard', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'en-US',
+      browser: 'chrome', os: 'windows',
     });
   });
 
@@ -53,6 +55,34 @@ describe('toUsageWire', () => {
     const open = toUsageWire({ type: 'feature_open', subject: 'send' }, ctx, '2026-W50');
     expect(open).not.toBeNull();
     expect(open).not.toHaveProperty('cohort');
+  });
+
+  it('keeps the source only on a feature open and done, and drops an event whose source is not listed', () => {
+    const from = { ...ctx, source: 'menu' as const };
+    expect(toUsageWire({ type: 'feature_open', subject: 'help_open' }, from)?.source).toBe('menu');
+    expect(toUsageWire({ type: 'feature_done', subject: 'send' }, from)?.source).toBe('menu');
+    for (const event of [{ type: 'error', subject: 'other' }, { type: 'installed' }, { type: 'onboarding_start' }, { type: 'wallet_ready', subject: 'create' }] as UsageEventInput[]) {
+      const wire = toUsageWire(event, from);
+      expect(wire).not.toBeNull();
+      expect(wire).not.toHaveProperty('source');
+    }
+    expect(toUsageWire({ type: 'active_day' }, from, 'pre')).not.toHaveProperty('source');
+    // No source known (the worker): the field is left off, never sent empty.
+    expect(toUsageWire({ type: 'feature_open', subject: 'send' }, ctx)).not.toHaveProperty('source');
+    expect(bad({ type: 'feature_open', subject: 'send' }, { ...ctx, source: 'notification' })).toBeNull();
+    expect(bad({ type: 'feature_open', subject: 'send' }, { ...ctx, source: '/help/articles/backup' })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, source: 'https://dapp.example' })).toBeNull();
+  });
+
+  it('carries the browser and system family on every type and drops anything outside the lists', () => {
+    for (const browser of USAGE_BROWSERS) expect(toUsageWire({ type: 'installed' }, { ...ctx, browser })?.browser).toBe(browser);
+    for (const os of USAGE_SYSTEMS) expect(toUsageWire({ type: 'installed' }, { ...ctx, os })?.os).toBe(os);
+    expect(toUsageWire({ type: 'active_day' }, ctx, 'pre')).toMatchObject({ browser: 'chrome', os: 'windows' });
+    expect(bad({ type: 'installed' }, { ...ctx, browser: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, browser: 'Chrome' })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, browser: undefined })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, os: 'Windows 11' })).toBeNull();
+    expect(bad({ type: 'installed' }, { ...ctx, os: undefined })).toBeNull();
   });
 
   it('rejects a subject on a subjectless type', () => {
@@ -97,6 +127,10 @@ describe('catalogue', () => {
       chains: [...USAGE_CHAINS].sort(),
       networks: [...USAGE_NETWORKS].sort(),
       locales: [...USAGE_LOCALES].sort(),
+      sources: [...USAGE_SOURCES].sort(),
+      sourceTypes: [...SOURCE_TYPES].sort(),
+      browsers: [...USAGE_BROWSERS].sort(),
+      systems: [...USAGE_SYSTEMS].sort(),
       versionPattern: USAGE_VERSION.source,
       cohortPattern: COHORT.source,
     });
