@@ -8320,7 +8320,7 @@ export default {
   "walletConnect.error.uriExpired": "この接続リンクは期限切れです。dAppから新しいQRコードまたはリンクを取得してください。",
   "walletConnect.error.uriUsed": "この接続リンクはすでに使用されています。dAppから新しいQRコードまたはリンクを取得してください。",
   "walletConnect.sessionExpired": "セッションの期限が切れました",
-  "walletConnect.block.noSupportedNetwork": "Geroが対応するネットワークがありません。アプリでCardanoまたはBitcoinを選べる場合は、選択してやり直してください。",
+  "walletConnect.block.noSupportedNetwork": "Geroが対応するネットワークがありません。アプリでCardanoを選べる場合は、選択してやり直してください。",
   "walletConnect.block.multipleRequired": "アプリは複数のネットワーク（{chains}）への同時接続を要求しています。Geroは一度に1つのネットワークに接続できます。可能であればアプリで1つだけ選択してください。",
   "walletConnect.block.unsupportedCapability": "アプリはGeroが対応していない機能を要求しています。別の接続方法があるかアプリで確認してください。",
   "walletConnect.missingFeatures": "未対応の機能",

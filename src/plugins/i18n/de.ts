@@ -7711,7 +7711,7 @@ export default {
   'walletConnect.sessionExpired': 'Sitzung abgelaufen',
   'walletConnect.sessionProposal': 'Verbindungsanfrage',
   'walletConnect.sessions': 'WalletConnect-Sitzungen',
-  'walletConnect.block.noSupportedNetwork': 'Gero unterstützt keines der angebotenen Netzwerke. Wähle in der App nach Möglichkeit Cardano oder Bitcoin und versuche es erneut.',
+  'walletConnect.block.noSupportedNetwork': 'Gero unterstützt keines der angebotenen Netzwerke. Wähle in der App nach Möglichkeit Cardano und versuche es erneut.',
   'walletConnect.block.multipleRequired': 'Die App erfordert {chains} gleichzeitig. Gero verbindet nur ein Netzwerk auf einmal. Wähle in der App nach Möglichkeit nur eines aus.',
   'walletConnect.block.unsupportedCapability': 'Die App benötigt eine Funktion, die Gero nicht unterstützt. Prüfe, ob die App eine andere Verbindungsmöglichkeit bietet.',
   'walletConnect.missingFeatures': 'Nicht unterstützte Funktionen',
