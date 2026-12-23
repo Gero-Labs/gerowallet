@@ -3,8 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageTypes } from '@/models/MessageTypes';
 import AgentProposals from './AgentProposals.vue';
+import us from '@/plugins/i18n/us';
+import de from '@/plugins/i18n/de';
+import es from '@/plugins/i18n/es';
+import jp from '@/plugins/i18n/jp';
 
-const env = vi.hoisted(() => ({ proposals: vi.fn(), message: vi.fn(), contacts: {} as Record<string, { name: string; address: string }> }));
+const env = vi.hoisted(() => ({ proposals: vi.fn(), message: vi.fn(), settings: vi.fn(), contacts: {} as Record<string, { name: string; address: string }> }));
+vi.mock('@/services/notify/notifyStorage', () => ({ requestSettingsTabOnLoad: env.settings }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.message } }));
 vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ proposals: env.proposals }) }));
 vi.mock('@/stores/walletStore', () => ({
@@ -182,4 +187,131 @@ it('lists what became of earlier requests, with the transaction id once one was 
   expect(text).toContain('agentWallet.proposals.uncertainHelp');
   expect(text).toContain('ab'.repeat(32));
   expect(button('miniGero.approve')).toBeUndefined();
+});
+
+// "Ask me on": where an assistant's payment request asks for approval. The worker tells the page
+// the setting only while the approval route is on (`route`), and decides everything itself.
+const route = (changes: Record<string, unknown> = {}) => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', ...changes });
+const radios = () => page.findAll('[data-test="proposal-route"] [role="radio"]');
+const radio = (mode: string) => page.get(`[data-test="ask-on-${mode}"]`);
+const checked = () => radios().filter(option => option.attributes('aria-checked') === 'true').map(option => option.attributes('data-test'));
+const disabled = () => radios().filter(option => option.attributes('disabled') !== undefined).map(option => option.attributes('data-test'));
+
+it('draws no setting while the approval route is off, and the buttons read as before', async () => {
+  await show();
+  expect(page.find('[data-test="proposal-route"]').exists()).toBe(false);
+  expect(button('agentWallet.proposals.approvePhone')).toBeDefined();
+  expect(button('agentWallet.route.sendToPhone')).toBeUndefined();
+});
+
+it('shows the mode in force with one line that says what it does, and saves the owner\'s choice', async () => {
+  await show(listed({ route: route() }));
+  expect(radios().map(option => option.text())).toEqual([
+    'agentWallet.route.auto', 'agentWallet.route.computer', 'agentWallet.route.phone', 'agentWallet.route.both',
+  ]);
+  expect(checked()).toEqual(['ask-on-auto']);
+  expect(disabled()).toEqual([]);
+  expect(page.get('[data-test="proposal-route-help"]').text()).toBe('agentWallet.route.help.auto {"seconds":20}');
+  env.proposals.mockResolvedValue(listed({ route: route({ mode: 'phone', chosen: 'phone' }) }));
+  await radio('phone').trigger('click');
+  await flushPromises();
+  expect(env.proposals).toHaveBeenCalledWith(7, 'askOn', { mode: 'phone' });
+  expect(checked()).toEqual(['ask-on-phone']);
+  expect(page.get('[data-test="proposal-route-help"]').text()).toBe('agentWallet.route.help.phone');
+});
+
+it('has a line for every mode', async () => {
+  for (const mode of ['computer', 'phone', 'both']) {
+    await show(listed({ route: route({ mode, chosen: mode }) }));
+    expect(page.get('[data-test="proposal-route-help"]').text()).toBe(`agentWallet.route.help.${mode}`);
+    page.unmount();
+  }
+});
+
+it('disables what cannot work with no phone paired, says why, and opens Remote signing', async () => {
+  await show(listed({ route: route({ mode: 'computer', phone: 'none' }), phone: { available: false, required: false, unknown: false } }));
+  expect(checked()).toEqual(['ask-on-computer']);
+  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-phone', 'ask-on-both']);
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.route.noPhone');
+  await page.get('[data-test="proposal-route-pair"]').trigger('click');
+  expect(env.settings).toHaveBeenCalledWith({ tab: 'security' });
+  // A disabled mode saves nothing.
+  await radio('phone').trigger('click');
+  await flushPromises();
+  expect(env.proposals.mock.calls.some(call => call[1] === 'askOn')).toBe(false);
+});
+
+it('says so when the phone\'s app is too old to show the request, and offers no pairing for it', async () => {
+  await show(listed({ route: route({ mode: 'computer', chosen: 'phone', phone: 'old' }) }));
+  expect(checked()).toEqual(['ask-on-computer']);
+  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-phone', 'ask-on-both']);
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.route.oldPhone');
+  expect(page.find('[data-test="proposal-route-pair"]').exists()).toBe(false);
+});
+
+it('says why only the phone is asked when the owner\'s policy leaves this computer out, or cannot be read', async () => {
+  await show(listed({ route: route({ mode: 'phone', chosen: 'computer', computer: 'policy' }), phone: { available: true, required: true, unknown: false } }));
+  expect(checked()).toEqual(['ask-on-phone']);
+  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-computer', 'ask-on-both']);
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('crossDevice.settings.policyRequireHint');
+  page.unmount();
+  await show(listed({ route: route({ mode: 'phone', computer: 'policy_unknown' }), phone: { available: true, required: true, unknown: true } }));
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.proposals.policyUnknown');
+  page.unmount();
+  await show(listed({ route: route({ mode: 'phone', computer: 'wallet' }), password: false }));
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.proposals.needsPhone');
+});
+
+it('shows no reason while both devices can be asked', async () => {
+  await show(listed({ route: route() }));
+  expect(page.get('[data-test="proposal-route-reason"]').text()).toBe('');
+});
+
+it('offers "Send to my phone" for a request that waits here, and "Approve here instead" for one that went to the phone', async () => {
+  const names = () => page.findAll('[data-test="proposal-p1"] button').map(b => b.text());
+  await show(listed({ route: route() }));
+  expect(names()).toEqual(['miniGero.reject', 'agentWallet.route.sendToPhone', 'miniGero.approve']);
+  await button('agentWallet.route.sendToPhone')!.trigger('click');
+  await flushPromises();
+  expect(env.proposals).toHaveBeenCalledWith(7, 'phone', { proposalId: 'p1', reviewId: 'r1' });
+  page.unmount();
+
+  // On the phone now: the page says where it is, and the same three buttons stay in their places.
+  await show(listed({ route: route({ mode: 'phone', chosen: 'phone' }), proposals: [{ ...open, phone: 'waiting' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneWaiting');
+  expect(names()).toEqual(['miniGero.reject', 'agentWallet.route.sendToPhone', 'agentWallet.route.approveHere']);
+  expect(button('agentWallet.route.sendToPhone')!.attributes('disabled')).toBeDefined();
+  // Approving here instead opens the same review as always.
+  await button('agentWallet.route.approveHere')!.trigger('click');
+  expect(page.find('input[type=password]').exists()).toBe(true);
+  page.unmount();
+
+  // The phone did not answer: it can be sent again, and "Approve" reads as usual.
+  await show(listed({ route: route(), proposals: [{ ...open, phone: 'no_answer' }] }));
+  expect(names()).toEqual(['miniGero.reject', 'agentWallet.route.sendToPhone', 'miniGero.approve']);
+  expect(button('agentWallet.route.sendToPhone')!.attributes('disabled')).toBeUndefined();
+});
+
+it('keeps the setting usable when saving it fails, and says so', async () => {
+  await show(listed({ route: route() }));
+  env.proposals.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NOT_AVAILABLE' }));
+  await radio('both').trigger('click');
+  await flushPromises();
+  expect(page.text()).toContain('common.somethingWentWrong');
+  expect(checked()).toEqual(['ask-on-auto']);
+});
+
+it('has the setting\'s texts in all four languages, each in its own words', () => {
+  const english = us as Record<string, string>;
+  const keys = Object.keys(english).filter(key => key.startsWith('agentWallet.route.'));
+  expect(keys).toHaveLength(13);
+  // "Computer" is the German word too.
+  const same = new Set(['de:agentWallet.route.computer']);
+  for (const [code, language] of [['de', de], ['es', es], ['jp', jp]] as [string, Record<string, string>][]) {
+    for (const key of keys) {
+      expect(language[key], `${code} ${key}`).toBeTruthy();
+      if (!same.has(`${code}:${key}`)) expect(language[key], `${code} ${key}`).not.toBe(english[key]);
+    }
+    expect(language['agentWallet.route.help.auto']).toContain('{seconds}');
+  }
 });

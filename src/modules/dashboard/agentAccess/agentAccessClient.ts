@@ -9,7 +9,8 @@ import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
-import type { ProposalLimits, ProposalView } from '@/chrome/agentBridge/proposals';
+import type { ProposalLimits, ProposalView, RouteView } from '@/chrome/agentBridge/proposals';
+import type { AskMode } from '@/chrome/agentBridge/route';
 
 /** What the worker answers to every proposal action of the owner (`proposals.ts` `owner`). */
 export interface ProposalsState {
@@ -25,6 +26,8 @@ export interface ProposalsState {
   limitsUnreadable: boolean;
   /** `required`: the spending password is not offered. `unknown`: because the wallet's signing settings could not be read. */
   phone: { available: boolean; required: boolean; unknown: boolean };
+  /** The setting "Ask me on", while the approval route is on; absent or null while it is off. */
+  route?: RouteView | null;
 }
 
 export interface AgentAccessStatus {
@@ -69,8 +72,8 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge' | 'limit',
       fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string; limit?: string | null } = {}) =>
       call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
-    proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits',
-      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits } = {}) =>
+    proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits' | 'askOn',
+      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits; mode?: AskMode | null } = {}) =>
       call<ProposalsState>('AGENT_PROPOSALS', { walletId, action, ...fields }),
     status: () => call<AgentAccessStatus>('AGENT_STATUS'),
     setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),

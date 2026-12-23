@@ -9,9 +9,37 @@
     <v-progress-linear v-if="!state && !error" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
+      <!-- Where a request asks for approval: the owner's own setting, kept and applied by the worker.
+           Drawn only while the worker tells one (the approval route is on). -->
+      <div v-if="state.route" class="route glass-tier pa-4" data-test="proposal-route">
+        <div class="route-head">
+          <h3 class="t-body-lg">{{ t('agentWallet.route.title') }}</h3>
+          <GSegmented
+            :model-value="state.route.mode"
+            :options="modes"
+            :ariaLabel="t('agentWallet.route.title')"
+            @update:model-value="setMode"
+          />
+        </div>
+        <!-- One line for what the mode in force does, with room for the longest, so the panel keeps its height. -->
+        <p class="t-caption route-help" data-test="proposal-route-help">{{ modeHelp }}</p>
+        <!-- Why a mode cannot be chosen. Empty while both devices can be asked. -->
+        <div class="t-caption route-reason" :role="routeReason ? 'status' : undefined">
+          <span data-test="proposal-route-reason">{{ routeReason }}</span>
+          <v-btn
+            v-if="state.route.phone === 'none'"
+            variant="text"
+            size="small"
+            color="primary"
+            data-test="proposal-route-pair"
+            @click="openRemoteSigning"
+          >{{ t('crossDevice.settings.title') }}</v-btn>
+        </div>
+      </div>
       <GNote v-if="!state.supported" tone="info">{{ t('agentWallet.proposals.unsupported') }}</GNote>
-      <!-- A PassKey wallet approves on the phone only: with none paired, say how to get there. -->
-      <GNote v-else-if="!state.password && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
+      <!-- A PassKey wallet approves on the phone only: with none paired, say how to get there. With
+           the setting drawn, its own line says so. -->
+      <GNote v-else-if="!state.route && !state.password && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
       <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
@@ -37,8 +65,13 @@
         <GNote v-if="item.phone" :tone="item.phone === 'waiting' ? 'info' : 'warning'" role="status">
           {{ t(phoneText[item.phone]) }}
         </GNote>
-        <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
-        <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
+        <!-- With the setting drawn, its own line says why this computer is left out. -->
+        <template v-if="!state.route">
+          <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
+          <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
+        </template>
+        <!-- The same buttons in the same places whatever device the request is on: only their words
+             say which way it can be handed over. -->
         <div class="d-flex justify-end flex-wrap ga-2">
           <GButton tier="destructive" :disabled="busy" @click="act('reject', item)">{{ t('miniGero.reject') }}</GButton>
           <GButton
@@ -46,10 +79,10 @@
             :disabled="busy || item.phone === 'waiting'"
             @click="act('phone', item)"
           >
-            <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t('agentWallet.proposals.approvePhone') }}
+            <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t(state.route ? 'agentWallet.route.sendToPhone' : 'agentWallet.proposals.approvePhone') }}
           </GButton>
           <GButton v-if="state.supported && state.password && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
-            {{ t('miniGero.approve') }}
+            {{ t(state.route && item.phone === 'waiting' ? 'agentWallet.route.approveHere' : 'miniGero.approve') }}
           </GButton>
         </div>
       </article>
@@ -165,12 +198,16 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { AGENT_ROUTE_AUTO_PUSH_MS } from '@/chrome/agentBridge/config';
 import type { PhoneNote, ProposalLimits, ProposalState, ProposalView } from '@/chrome/agentBridge/proposals';
+import { ASK_MODES, type AskMode } from '@/chrome/agentBridge/route';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
+import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
+import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
@@ -232,6 +269,49 @@ function remaining(expiresAt: number): string {
 function contactLine(address: string): string {
   const contact = Object.values(walletStore.contacts ?? {}).find(entry => entry?.address === address);
   return contact ? t('agentWallet.proposals.contact', { name: contact.name }) : t('agentWallet.proposals.noContact');
+}
+
+// "Ask me on". The worker tells the mode in force and which of the two devices can be asked; a
+// mode that needs a device that cannot be asked is not offered.
+const modes = computed<GSegmentedOption<AskMode>[]>(() => {
+  const route = state.value?.route;
+  if (!route) return [];
+  const computer = route.computer === 'ok';
+  const phone = route.phone === 'ok';
+  const offered: Record<AskMode, boolean> = { auto: computer && phone, computer, phone, both: computer && phone };
+  return ASK_MODES.map(mode => ({ value: mode, label: t(`agentWallet.route.${mode}`), disabled: !offered[mode], dataTest: `ask-on-${mode}` }));
+});
+const modeHelp = computed(() => {
+  const mode = state.value?.route?.mode;
+  if (!mode) return '';
+  return mode === 'auto' ? t('agentWallet.route.help.auto', { seconds: AGENT_ROUTE_AUTO_PUSH_MS / 1000 }) : t(`agentWallet.route.help.${mode}`);
+});
+/** Why a device cannot be asked: this computer's reason first, since it is the one the owner is at. */
+const routeReason = computed(() => {
+  const route = state.value?.route;
+  if (!route) return '';
+  if (route.computer === 'policy') return t('crossDevice.settings.policyRequireHint');
+  if (route.computer === 'policy_unknown') return t('agentWallet.proposals.policyUnknown');
+  if (route.computer === 'wallet') return t('agentWallet.proposals.needsPhone');
+  if (route.phone === 'none') return t('agentWallet.route.noPhone');
+  if (route.phone === 'old') return t('agentWallet.route.oldPhone');
+  return '';
+});
+/** Settings, on the Security tab, where Remote signing pairs a phone. */
+function openRemoteSigning() {
+  void requestSettingsTabOnLoad({ tab: 'security' });
+}
+async function setMode(mode: AskMode) {
+  if (busy.value || !state.value?.route || mode === state.value.route.mode) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    apply(await client.proposals(props.walletId, 'askOn', { mode }));
+  } catch {
+    error.value = 'common.somethingWentWrong';
+  } finally {
+    busy.value = false;
+  }
 }
 
 function close() {
@@ -375,6 +455,30 @@ article,
   display: grid;
   gap: var(--g-s-4);
   min-width: 0;
+}
+.route {
+  display: grid;
+  gap: var(--g-s-2);
+  min-width: 0;
+}
+.route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--g-s-3);
+}
+/* Room for two lines: the longest text (Auto) wraps, and the panel must not grow when it is chosen. */
+.route-help {
+  min-height: 2.8em;
+  margin: 0;
+}
+.route-reason {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--g-s-2);
+  color: var(--g-text-2);
 }
 dl {
   display: grid;

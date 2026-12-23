@@ -140,7 +140,7 @@
                   :payments="onCheckoutNetwork"
                   :proposals="proposalsOffered"
                   :phone="status.phoneApproval === true"
-                  :phone-shows="status.phoneShowsRequests === true"
+                  :routed="status.naming === true"
                   :busy="!!busy"
                   :can-grant="canGrant(app)"
                   @change="(scope, on) => setScope(app, scope, on)"
