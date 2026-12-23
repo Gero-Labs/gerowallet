@@ -12,9 +12,9 @@ import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { debugLog } from '@/utils/debug';
 import {
   COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_BROWSERS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
-  USAGE_SYSTEMS,
+  USAGE_SYSTEMS, USAGE_TRAFFIC,
   type UsageBrowser, type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageSystem,
-  type UsageWireEvent,
+  type UsageTraffic, type UsageWireEvent,
 } from './usageCatalogue';
 import { duePings, isoWeekLabel, type UsagePeriods } from './usageWeeks';
 import { usageAllowed, usageEndpoint } from './usageSwitch';
@@ -42,7 +42,7 @@ export interface UsageState {
   pending?: PendingEvent[];
   privacySignal?: boolean;
   /** The last page report's chain, network class and language: the context of an error the worker counts. */
-  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale; browser?: UsageBrowser; os?: UsageSystem };
+  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale; browser?: UsageBrowser; os?: UsageSystem; traffic?: UsageTraffic };
 }
 
 /** What a wallet page says when it opens. Every field is checked again here. */
@@ -54,6 +54,8 @@ export interface PageOpenedReport {
   browser: UsageBrowser;
   os: UsageSystem;
   privacySignal: boolean;
+  /** Present for a test run only: the page read it off the browser, which the worker cannot. */
+  traffic?: UsageTraffic;
 }
 
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
@@ -67,9 +69,12 @@ export function readPageReport(raw: unknown): PageOpenedReport | null {
   if (!oneOf(USAGE_CHAINS, r['chain']) || !oneOf(USAGE_NETWORKS, r['network']) || !oneOf(USAGE_LOCALES, r['locale'])) return null;
   if (!oneOf(USAGE_BROWSERS, r['browser']) || !oneOf(USAGE_SYSTEMS, r['os'])) return null;
   if (typeof r['privacySignal'] !== 'boolean') return null;
+  // A mark the worker does not know refuses the whole report: taken without it, a test run would count as a person.
+  if (r['traffic'] !== undefined && !oneOf(USAGE_TRAFFIC, r['traffic'])) return null;
   return {
     surface: r['surface'] as PageSurface, chain: r['chain'], network: r['network'], locale: r['locale'],
     browser: r['browser'], os: r['os'], privacySignal: r['privacySignal'],
+    ...(r['traffic'] !== undefined ? { traffic: r['traffic'] } : {}),
   };
 }
 
@@ -143,12 +148,16 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   // or a page without the signal, never backfills what happened while counting was off.
   await setPrivate(USAGE_STATE_KEY, {
     ...state, cohort, privacySignal: report.privacySignal, pending: [], last: next,
-    context: { chain: report.chain, network: report.network, locale: report.locale, browser: report.browser, os: report.os },
+    context: {
+      chain: report.chain, network: report.network, locale: report.locale, browser: report.browser, os: report.os,
+      ...(report.traffic ? { traffic: report.traffic } : {}),
+    },
   } satisfies UsageState);
   if (!allowed) return;
   const ctx: UsageContext = {
     surface: 'worker', chain: report.chain, network: report.network, locale: report.locale,
     version: chrome.runtime.getManifest().version, browser: report.browser, os: report.os,
+    ...(report.traffic ? { traffic: report.traffic } : {}),
   };
   const events: UsageEventInput[] = [...(state.pending ?? []), ...pings.map((type) => ({ type }))];
   send(events.flatMap((event) => toUsageWire(event, ctx, cohort) ?? []));
@@ -221,6 +230,7 @@ async function errorNow(code: unknown): Promise<void> {
     version: chrome.runtime.getManifest().version,
     browser: oneOf(USAGE_BROWSERS, context.browser) ? context.browser : usageBrowser(),
     os: oneOf(USAGE_SYSTEMS, context.os) ? context.os : usageSystem(),
+    ...(oneOf(USAGE_TRAFFIC, context.traffic) ? { traffic: context.traffic } : {}),
   });
   if (wire) send([wire]);
 }

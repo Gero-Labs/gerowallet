@@ -41,23 +41,24 @@ async function imageLoaded(locator) {
 const scrollsSideways = page => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
 /**
- * Chromium arguments for a Help scenario: the built extension, and two flags that belong together.
+ * Chromium arguments for a Help scenario: the built extension, and no way out to the network.
  *
- * The wallet counts nothing in a browser a test tool drives (`navigator.webdriver`, usageSwitch.ts), and these
- * scenarios check what the Help counters send, so the first flag hides the automation mark. With the counters
- * on, the service worker reports this fresh profile as a new install, and only the scenario's route stands
- * between that request and the real backend (Playwright 1.61 routes a worker's requests; not every version
- * does). The second flag makes every host name unresolvable, so nothing a scenario does can leave the machine
- * whatever the route sees. Requests the route answers never get as far as a lookup.
+ * A scenario runs a production build that names the real backend, in a fresh profile. The wallet sends its last
+ * queued counts in the moment a page closes or reloads, and a route does not see a request sent then: that is
+ * how these scenarios once put Help Center opens into the live figures. `--host-resolver-rules` makes every
+ * host name unresolvable, so nothing a scenario does can leave the machine whatever the route sees. Requests
+ * the route answers never get as far as a lookup.
+ *
+ * Nothing here hides that a test tool drives the browser (no `AutomationControlled`, no `ignoreDefaultArgs`).
+ * `navigator.webdriver` is how the wallet knows a test run and marks every count it sends with
+ * `traffic: 'test'`, which the backend keeps out of the product figures. `anonymousEvents()` checks the mark,
+ * and `src/services/usageCounters/testHarnesses.spec.ts` fails for a harness that hides it.
  */
 function launchArgs(extension) {
-  return [
-    `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    '--disable-blink-features=AutomationControlled', '--host-resolver-rules=MAP * ~NOTFOUND',
-  ];
+  return [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`, '--host-resolver-rules=MAP * ~NOTFOUND'];
 }
 
-const EVENT_KEYS = ['type', 'surface', 'locale', 'chain', 'subject'];
+const EVENT_KEYS = ['type', 'surface', 'locale', 'chain', 'subject', 'traffic'];
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 
 /**
@@ -75,8 +76,9 @@ async function acceptHelpEvents(route, bodies) {
 
 /**
  * Checks the recorded bodies carry counters only: `{ events: [...] }` batches of 1-25 events whose keys are
- * type/surface/locale/chain/subject, and none of the `forbidden` values (ids, addresses, typed text) anywhere.
- * Returns the flattened events.
+ * type/surface/locale/chain/subject/traffic, and none of the `forbidden` values (ids, addresses, typed text)
+ * anywhere. Every event must say it is a test's (`traffic: 'test'`): that mark is what keeps this run out of
+ * the product figures. Returns the flattened events.
  */
 function anonymousEvents(assert, bodies, forbidden = []) {
   const events = bodies.flatMap(body => {
@@ -89,6 +91,7 @@ function anonymousEvents(assert, bodies, forbidden = []) {
     assert.ok(Object.keys(event).every(key => EVENT_KEYS.includes(key)), `Unexpected keys in ${JSON.stringify(event)}`);
     for (const key of ['type', 'surface', 'locale', 'chain']) assert.equal(typeof event[key], 'string', `${key} in ${JSON.stringify(event)}`);
     assert.ok(!('subject' in event) || typeof event.subject === 'string', `subject in ${JSON.stringify(event)}`);
+    assert.equal(event.traffic, 'test', `A test run must mark its counts: ${JSON.stringify(event)}`);
   }
   const text = bodies.join('\n').toLowerCase();
   for (const value of forbidden) assert.ok(!text.includes(String(value).toLowerCase()), `Usage events must not contain "${value}"`);

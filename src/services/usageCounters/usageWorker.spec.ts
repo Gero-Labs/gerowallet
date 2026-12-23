@@ -206,7 +206,7 @@ describe('usageWorker', () => {
     for (const bad of [
       report({ surface: 'worker' }), report({ chain: 'ethereum' }), report({ network: 'preprod' }),
       report({ locale: 'fr-FR' }), report({ browser: 'Mozilla/5.0' }), report({ browser: undefined }), report({ os: 'Windows 11' }),
-      report({ os: undefined }), report({ privacySignal: 'no' }), report({ privacySignal: undefined }), null, 'x',
+      report({ os: undefined }), report({ traffic: 'qa' }), report({ traffic: true }), report({ traffic: '' }), report({ privacySignal: 'no' }), report({ privacySignal: undefined }), null, 'x',
     ]) await usageWorker.pageOpened(bad);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(state()).toEqual({ cohort: '2026-W50', pending: [{ type: 'installed' }] });
@@ -404,6 +404,29 @@ describe('usageWorker', () => {
       fetchMock.mockClear();
       await usageWorker.error('sync_stalled');
       expect(sent()).toEqual([{ type: 'error', subject: 'sync_stalled', surface: 'worker', chain: 'midnight', network: 'testnet', version: '2.9.0', locale: 'de-DE', browser: 'chrome', os: 'windows' }]);
+    });
+
+    it('marks every count of a test run: the install, the active pings, a funnel step and an error', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.pageOpened(report({ traffic: 'test' }));
+      await usageWorker.funnel({ type: 'onboarding_start' }, report({ traffic: 'test' }));
+      await usageWorker.error('sync_stalled');
+      expect(sent().map((e) => [e['type'], e['traffic']])).toEqual([
+        ['installed', 'test'], ['active_day', 'test'], ['active_week', 'test'], ['active_month', 'test'],
+        ['onboarding_start', 'test'], ['error', 'test'],
+      ]);
+    });
+
+    it('stops marking once a person\'s page reports: the mark follows the last page, like the privacy signal', async () => {
+      const { usageWorker } = await load();
+      await usageWorker.noteInstall('install');
+      await usageWorker.pageOpened(report({ traffic: 'test' }));
+      await usageWorker.pageOpened(report());
+      fetchMock.mockClear();
+      await usageWorker.error('sync_stalled');
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0]).not.toHaveProperty('traffic');
     });
 
     it('maps an unknown code to other', async () => {

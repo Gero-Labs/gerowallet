@@ -2,7 +2,7 @@ import i18n from '@/plugins/i18n';
 import { helpLocale } from '@/api/help.api';
 import { debugLog } from '@/utils/debug';
 import { createBeaconQueue } from '@/services/usageCounters/beaconQueue';
-import { pageMayNotCount, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
+import { browserPrivacySignal, usageAllowed, usageEndpoint, usageTraffic } from '@/services/usageCounters/usageSwitch';
 import type { HelpChain } from './helpContent';
 
 /**
@@ -14,7 +14,7 @@ import type { HelpChain } from './helpContent';
  *
  * Fire and forget: nothing here throws, retries, persists or logs to the console, and a failure never
  * reaches the person using the wallet. Nothing is sent at all when the browser signals Do Not Track
- * or Global Privacy Control, when a test tool drives the browser, when no backend is configured, outside a browser page, or whenever the
+ * or Global Privacy Control, when no backend is configured, outside a browser page, or whenever the
  * shared usage gate (`usageAllowed()`) says no: the user's "Share anonymous usage counts" switch, the
  * remote kill switch, or a build that is not production.
  */
@@ -66,7 +66,7 @@ const SUBJECTS = new Map<string, ReadonlySet<string> | RegExp | null>([
   ['welcome_open', new Set(WELCOME_OPEN)], ['welcome_open_full', null],
 ]);
 
-interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string }
+interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string; traffic?: 'test' }
 
 // article_view counts once per surface and article for as long as the page lives.
 const viewed = new Set<string>();
@@ -88,6 +88,8 @@ function toWire(event: HelpEvent): WireEvent | null {
   const chain = (CHAINS as readonly string[]).includes(event.chain ?? 'all') ? event.chain ?? 'all' : 'all';
   const wire: WireEvent = { type: event.type, surface: event.surface, locale: helpLocale(i18n.locale) as HelpEventLocale, chain };
   if (rule !== null) wire.subject = subject as string;
+  // A test run says so (usageSwitch.ts `usageTraffic`), and the backend does not count a marked event.
+  if (usageTraffic()) wire.traffic = usageTraffic();
   return wire;
 }
 
@@ -99,7 +101,7 @@ export function flushHelpEvents(): void {
 /** Counts one anonymous Help Center event. Never throws and never waits for the network. */
 export function trackHelp(event: HelpEvent): void {
   try {
-    if (!available() || pageMayNotCount() || !endpoint()) return;
+    if (!available() || browserPrivacySignal() || !endpoint()) return;
     const wire = toWire(event);
     if (!wire) return;
     if (wire.type === 'article_view') {

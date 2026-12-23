@@ -23,6 +23,12 @@ export const USAGE_SOURCES = ['direct', 'menu', 'search', 'link', 'history'] as 
 export const USAGE_BROWSERS = ['chrome', 'brave', 'edge', 'opera', 'other'] as const;
 /** The operating system family. */
 export const USAGE_SYSTEMS = ['windows', 'macos', 'linux', 'chromeos', 'android', 'other'] as const;
+/**
+ * What an event says about itself when it does not come from a person using the wallet: `test` for a run of the
+ * wallet's own tests (`usageTraffic()`). Left off every other event. The backend stores a marked event apart
+ * and no product report reads it.
+ */
+export const USAGE_TRAFFIC = ['test'] as const;
 /** The only types that say how their screen was reached; the backend refuses a source on any other. */
 export const SOURCE_TYPES = ['feature_open', 'feature_done'] as const;
 
@@ -33,6 +39,7 @@ export type UsageLocale = (typeof USAGE_LOCALES)[number];
 export type UsageSource = (typeof USAGE_SOURCES)[number];
 export type UsageBrowser = (typeof USAGE_BROWSERS)[number];
 export type UsageSystem = (typeof USAGE_SYSTEMS)[number];
+export type UsageTraffic = (typeof USAGE_TRAFFIC)[number];
 
 export const FEATURE_KEYS = [
   'send', 'receive', 'swap', 'stake_delegate', 'governance_vote', 'nft_list', 'nft_buy', 'vault_create', 'vault_sign',
@@ -93,6 +100,8 @@ export interface UsageContext {
   os: UsageSystem;
   /** Pages only; kept on a feature's open and done and left off everything else. */
   source?: UsageSource;
+  /** Set for a test run and for nothing else; kept on every type. */
+  traffic?: UsageTraffic;
 }
 
 export interface UsageWireEvent {
@@ -106,6 +115,7 @@ export interface UsageWireEvent {
   browser: UsageBrowser;
   os: UsageSystem;
   source?: UsageSource;
+  traffic?: UsageTraffic;
   cohort?: string;
 }
 
@@ -131,6 +141,7 @@ const SOURCE_SET: ReadonlySet<string> = new Set(USAGE_SOURCES);
 const BROWSER_SET: ReadonlySet<string> = new Set(USAGE_BROWSERS);
 const SYSTEM_SET: ReadonlySet<string> = new Set(USAGE_SYSTEMS);
 const SOURCE_TYPE_SET: ReadonlySet<string> = new Set(SOURCE_TYPES);
+const TRAFFIC_SET: ReadonlySet<string> = new Set(USAGE_TRAFFIC);
 
 /** Every type with its allowed subjects (sorted), `null` for none. Serialised into `catalogue.fixture.json`. */
 export function usageTypeSubjects(): Record<string, string[] | null> {
@@ -165,12 +176,15 @@ export function toUsageWire(event: UsageEventInput, ctx: UsageContext, cohort?: 
     || !LOCALE_SET.has(ctx.locale) || typeof ctx.version !== 'string' || !USAGE_VERSION.test(ctx.version)) return null;
   if (!BROWSER_SET.has(ctx.browser) || !SYSTEM_SET.has(ctx.os)) return null;
   if (ctx.source !== undefined && !SOURCE_SET.has(ctx.source)) return null;
+  // A mark that is not a known one is dropped with its event: sent without it, a test run would count as a person.
+  if (ctx.traffic !== undefined && !TRAFFIC_SET.has(ctx.traffic)) return null;
   const wire: UsageWireEvent = {
     type: event.type,
     ...(allowed === null ? {} : { subject: subject as string }),
     surface: ctx.surface, chain: ctx.chain, network: ctx.network, version: ctx.version, locale: ctx.locale,
     browser: ctx.browser, os: ctx.os,
     ...(ctx.source !== undefined && SOURCE_TYPE_SET.has(event.type) ? { source: ctx.source } : {}),
+    ...(ctx.traffic !== undefined ? { traffic: ctx.traffic } : {}),
   };
   if (ACTIVE_SET.has(event.type)) {
     if (typeof cohort !== 'string' || !COHORT.test(cohort)) return null;
