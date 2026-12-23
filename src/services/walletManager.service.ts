@@ -43,7 +43,7 @@ import { mintPairingNonce, consumePairingNonce, peekPairingNonce } from '@/servi
 import { buildPairingQrPayload, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
 import { isDeviceChallenge, type DeviceRegisterProof, type PairConfirm } from '@/services/crossDevice/protocol';
 import { createRegistrationSession, type RegistrationSession } from '@/services/crossDevice/registrationSession';
-import { relayRefusalOf, settledRegistration, REGISTRATION_WAIT_MS, type RelayRefusal } from '@/services/crossDevice/relayRegistration';
+import { relayRefusalAfterWait, REGISTRATION_WAIT_MS, type RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import { computeNeedsProof, isProofEligibleStakeAddress, wireNetworkOf, type XdevWallet } from '@/services/crossDevice/sessionBinding';
 import {
   defaultRemoteSigningSettings,
@@ -1725,7 +1725,8 @@ export class WalletManager {
   async getRelayRefusal(): Promise<RelayRefusal | null> {
     const registration = this.crossDevice?.registration;
     if (!registration) return null;
-    return relayRefusalOf(await settledRegistration(registration, REGISTRATION_WAIT_MS));
+    // An ack that never came: register again on this socket, as the signing service does.
+    return relayRefusalAfterWait(registration, REGISTRATION_WAIT_MS, () => this.xdevSession.register({ force: true }));
   }
 
   // ---- QR pairing (scan-to-pair) -------------------------------------------
@@ -2065,6 +2066,8 @@ export class WalletManager {
       // stale_challenge -> re-register through the per-challenge dedupe.
       onRegisterRejected: () => { this.xdevProofRejected = true; },
       onStaleChallenge: () => this.xdevSession.onStaleChallenge(),
+      // The registration or its ack was lost: the same challenge signs it again.
+      onRegistrationStalled: () => this.xdevSession.register({ force: true }),
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
       ...createLocalProverServingOptions(profile, {
         isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),

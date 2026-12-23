@@ -155,6 +155,10 @@ export function bootstrapCrossDeviceSigning(opts: {
   // §5.5 ack, sessionStatus stale_challenge: a SUBSCRIBE raced our frame. The
   // caller re-registers through its dedupe (at most once per challenge).
   onStaleChallenge?: () => void;
+  // A signed DEVICE_REGISTER got no ack at all by the time a relay frame wanted to
+  // go out (the frame or its ack was lost). The caller registers again through its
+  // registration session; nothing else would on this socket.
+  onRegistrationStalled?: () => void;
   // QR pairing: a verified inbound PAIR_CONFIRM (already frame-sig-checked by the
   // service). The caller (walletManager) does the nonce consume + proof verify + pin.
   onPairConfirm?: (frame: PairConfirm) => void;
@@ -252,6 +256,10 @@ export function bootstrapCrossDeviceSigning(opts: {
     onPairConfirm: opts.onPairConfirm,
     log: (m) => debugLog('🔗 xdev-wake:', m),
     registration,
+    onRegistrationStalled: () => {
+      debugLog('⚠️ xdev DEVICE_REGISTER got no ack: registering again');
+      opts.onRegistrationStalled?.();
+    },
   });
 
   // NOTE: DEVICE_REGISTER is NOT sent here. At bootstrap time the socket is not yet

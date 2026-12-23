@@ -237,7 +237,7 @@
           <!-- no code: no valid proof (prompt to re-enable), or the relay has not registered this browser yet -->
           <div v-else-if="qrState === 'error'">
             <v-icon color="error" size="40">mdi-alert-circle-outline</v-icon>
-            <p class="rs-hint mt-3" data-test="pair-qr-error">{{ qrRefusal === 'not_registered' ? $t('crossDevice.requestNotRegistered') : $t('crossDevice.pair.noProof') }}</p>
+            <p class="rs-hint mt-3" data-test="pair-qr-error">{{ $t(qrErrorKey) }}</p>
           </div>
 
           <!-- waiting: show the QR + a live "waiting for your phone" state -->
@@ -544,6 +544,12 @@ const qrState = ref<QrState>('loading');
 // Why no code is shown, when the worker gave a reason: the relay does not count this
 // browser's session, so a phone that scanned a code could not reach it.
 const qrRefusal = ref<RelayRefusal | null>(null);
+// Two things the user can do. `needs_proof` (the relay refused this browser's proof)
+// and no cached proof at all are the same one: authorize again. Only a browser the
+// relay has not registered yet has its own text: try again.
+const qrErrorKey = computed(() => (qrRefusal.value === 'not_registered'
+  ? 'crossDevice.requestNotRegistered'
+  : 'crossDevice.pair.noProof'));
 const qrPayload = ref<PairingQrPayload | null>(null);
 const pairedResult = ref<PairedResult | null>(null);
 const qrContainer = ref<HTMLElement | null>(null);

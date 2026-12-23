@@ -31,6 +31,7 @@ function bridge(opts: {
   challenge?: DeviceChallenge | null;
   onRegisterRejected?: () => void;
   onStaleChallenge?: () => void;
+  onRegistrationStalled?: () => void;
 } = {}) {
   const handles = bootstrapCrossDeviceSigning({
     label: 'Gero Extension',
@@ -41,6 +42,7 @@ function bridge(opts: {
     getChallenge: () => opts.challenge ?? null,
     onRegisterRejected: opts.onRegisterRejected,
     onStaleChallenge: opts.onStaleChallenge,
+    onRegistrationStalled: opts.onRegistrationStalled,
   });
   if (!handles) throw new Error('bridge not built');
   return handles;
@@ -229,6 +231,23 @@ describe('relay registration: what the bridge knows, and what the signing servic
     expect(result).toEqual({ decision: 'rejected', reason: 'not_registered' });
     expect(signRequests()).toHaveLength(0);
     b.dispose();
+  });
+
+  it('a signed frame the relay never answers: the request fails closed and the bridge asks for a fresh registration', async () => {
+    vi.useFakeTimers();
+    try {
+      const stalled = vi.fn();
+      const b = bridge({ challenge: CHALLENGE, onRegistrationStalled: stalled });
+      b.register();
+      const pending = b.signing.requestSignature({ unsignedCbor: '84a4', ttlMs: 60_000 });
+      await vi.advanceTimersByTimeAsync(3000); // REGISTRATION_WAIT_MS
+      await expect(pending).resolves.toEqual({ decision: 'rejected', reason: 'not_registered' });
+      expect(signRequests()).toHaveLength(0);
+      expect(stalled).toHaveBeenCalledTimes(1);
+      b.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a new socket forgets what the previous one was told', () => {

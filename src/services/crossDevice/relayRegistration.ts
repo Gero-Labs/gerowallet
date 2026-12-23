@@ -135,3 +135,25 @@ export function settledRegistration(source: RelayRegistrationSource, waitMs: num
     });
   });
 }
+
+/**
+ * Why a relay frame must not be sent now, after a short wait for an ack in flight.
+ *
+ * `onStalled` is called when that ack never came: the frame or its ack was lost (a
+ * relay drops frames over its message rate, a send can fail). Nothing else sends the
+ * registration again on the same socket, so the caller registers again there. This
+ * attempt still fails; the next one finds the answer.
+ *
+ * Staying `pending` here, and not falling back to `unknown`, is deliberate. A relay
+ * that challenged this socket answers every registration, so no answer means the
+ * relay has none from us, and sending anyway is the silent wait this exists to prevent.
+ */
+export async function relayRefusalAfterWait(
+  source: RelayRegistrationSource,
+  waitMs: number,
+  onStalled?: () => void,
+): Promise<RelayRefusal | null> {
+  const status = await settledRegistration(source, waitMs);
+  if (status === 'pending') onStalled?.();
+  return relayRefusalOf(status);
+}

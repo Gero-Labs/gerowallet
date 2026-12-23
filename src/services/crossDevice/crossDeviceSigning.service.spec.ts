@@ -610,7 +610,7 @@ describe('crossDeviceSigning trusted-device gates', () => {
 // registration it did not accept, and answers nothing. Without this gate the
 // request waits out its whole ttl and ends in "expired".
 describe('crossDeviceSigning relay registration gate', () => {
-  function mkGated(initial: RelayRegistration, extra: { registrationWaitMs?: number } = {}) {
+  function mkGated(initial: RelayRegistration, extra: { registrationWaitMs?: number; onRegistrationStalled?: () => void } = {}) {
     const registration = createRelayRegistration();
     if (initial === 'pending') registration.onRegisterSent();
     else if (initial === 'registered') registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: true });
@@ -683,6 +683,33 @@ describe('crossDeviceSigning relay registration gate', () => {
     const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
     expect(result).toEqual({ decision: 'rejected', reason: 'not_registered' });
     expect(sent).toEqual([]);
+    service.dispose();
+  });
+
+  // The frame or its ack was lost. Nothing else re-sends the registration on this socket, so
+  // without this "try again" would fail the same way until the next reconnect.
+  it('an ack that never came asks for a fresh registration, so the next attempt can work', async () => {
+    const stalled = vi.fn();
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 40, onRegistrationStalled: stalled });
+    const first = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    expect(first.reason).toBe('not_registered');
+    expect(stalled).toHaveBeenCalledTimes(1);
+
+    registration.onRegisterSent(); // what the caller does on onRegistrationStalled
+    registration.onAck({ type: 'DEVICE_REGISTER_ACK', deviceId: requesterId, registered: true });
+    const second = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60 });
+    expect(sent.map((m) => m.type)).toEqual(['SIGN_REQUEST']);
+    expect(second.reason).toBe('expired');
+    expect(stalled).toHaveBeenCalledTimes(1);
+    service.dispose();
+  });
+
+  it.each(['needs_proof', 'refused'] as const)('%s was answered, not stalled: no fresh registration is asked for', async (status) => {
+    const stalled = vi.fn();
+    const { service } = mkGated(status, { onRegistrationStalled: stalled });
+    await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60_000 });
+    await service.sendPairAck(phoneId, 'n1');
+    expect(stalled).not.toHaveBeenCalled();
     service.dispose();
   });
 

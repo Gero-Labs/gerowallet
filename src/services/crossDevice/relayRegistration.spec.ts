@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   createRelayRegistration,
+  relayRefusalAfterWait,
   relayRefusalOf,
   settledRegistration,
   type RelayRegistration,
@@ -177,5 +178,43 @@ describe('settledRegistration: wait briefly for an ack that is in flight', () =>
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(settled).resolves.toBe('pending');
+  });
+});
+
+// A frame or its ack can be lost (the relay drops frames over its message rate, a send can
+// fail). Nothing else sends the registration again on that socket, so the sender asks for one.
+describe('relayRefusalAfterWait: the refusal, and a fresh registration when the ack never came', () => {
+  it('an ack that never came: still refuses, and asks once for a fresh registration', async () => {
+    vi.useFakeTimers();
+    const r = createRelayRegistration();
+    r.onRegisterSent();
+    const stalled = vi.fn();
+    const refusal = relayRefusalAfterWait(r, 3000, stalled);
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(refusal).resolves.toBe('not_registered');
+    expect(stalled).toHaveBeenCalledTimes(1);
+  });
+
+  it('the ack arrives in time: no fresh registration is asked for', async () => {
+    vi.useFakeTimers();
+    const r = createRelayRegistration();
+    r.onRegisterSent();
+    const stalled = vi.fn();
+    const refusal = relayRefusalAfterWait(r, 3000, stalled);
+    r.onAck(VERIFIED);
+    await expect(refusal).resolves.toBeNull();
+    expect(stalled).not.toHaveBeenCalled();
+  });
+
+  it('an answered refusal is not a stall: registering again would get the same answer', async () => {
+    const stalled = vi.fn();
+    const needsProof = createRelayRegistration();
+    needsProof.onAck(ack({ proofStatus: 'absent', registered: false }));
+    await expect(relayRefusalAfterWait(needsProof, 3000, stalled)).resolves.toBe('needs_proof');
+    const refused = createRelayRegistration();
+    refused.onAck(ack({ registered: false }));
+    await expect(relayRefusalAfterWait(refused, 3000, stalled)).resolves.toBe('not_registered');
+    await expect(relayRefusalAfterWait(createRelayRegistration(), 3000, stalled)).resolves.toBeNull();
+    expect(stalled).not.toHaveBeenCalled();
   });
 });

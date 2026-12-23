@@ -16,7 +16,7 @@ import { parseCrossDeviceMessage, type CrossDeviceMessage, type SignRequest, typ
 import { signMessage, verifyMessage } from './envelope';
 import { createRequest, applyResponse, type MachineState } from './signRequestMachine';
 import {
-  relayRefusalOf, settledRegistration, REGISTRATION_WAIT_MS,
+  relayRefusalAfterWait, REGISTRATION_WAIT_MS,
   type RelayRefusal, type RelayRegistrationSource,
 } from './relayRegistration';
 
@@ -64,6 +64,12 @@ export interface CrossDeviceDeps {
   registration?: RelayRegistrationSource;
   /** How long a frame waits for a registration ack that is in flight. */
   registrationWaitMs?: number;
+  /**
+   * That ack never came (the registration or its ack was lost). The frame is not
+   * sent; the caller registers again on this socket so the next attempt can work.
+   * Never called for a registration the relay answered with a refusal.
+   */
+  onRegistrationStalled?: () => void;
 }
 
 export interface SignDecision {
@@ -128,7 +134,7 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   /** Why a relay frame must not be sent now (after a short wait for an ack in flight), or null. */
   async function relayRefusal(): Promise<RelayRefusal | null> {
     if (!registration) return null;
-    return relayRefusalOf(await settledRegistration(registration, registrationWaitMs));
+    return relayRefusalAfterWait(registration, registrationWaitMs, deps.onRegistrationStalled);
   }
 
   let machine: MachineState = { byId: {}, seen: [] };
