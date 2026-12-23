@@ -831,8 +831,10 @@ export class WalletManager {
         onRollback: async (data: WsSyncMessage) => {
           debugLog('Rollback received:', data);
           const rollbackToSlot = data['rollbackToSlot'];
+          const rollbackToHeight = data['rollbackToHeight'];
           if (typeof rollbackToSlot === 'number') {
-            await walletBg.syncService.handleRollback(rollbackToSlot);
+            await walletBg.syncService.handleRollback(rollbackToSlot,
+              typeof rollbackToHeight === 'number' ? rollbackToHeight : undefined);
           }
         },
         onForceResync: async () => {
