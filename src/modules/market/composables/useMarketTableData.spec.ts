@@ -6,15 +6,18 @@ const api = vi.hoisted(() => ({
   getCurrencyRate: vi.fn(),
   getRecentSwaps: vi.fn(),
 }));
+const marketApi = vi.hoisted(() => ({ getCandles: vi.fn() }));
 const wallet = vi.hoisted(() => ({ loggedWallet: { chain: 'Cardano', network: 'Mainnet' } as { chain: string; network: string } | null }));
 
 vi.mock('@/api/market-terminal-api', () => ({ default: api }));
+vi.mock('@/api/market-api', () => ({ default: marketApi }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: wallet }));
 
 import {
   EXTRAS_MIN_INTERVAL_MS,
   FLOWS_LIMIT,
   LARGEST_TRADE_MIN_ADA,
+  adaSparkline,
   currencyRateOrNull,
   flowOf,
   refreshMarketTableExtras,
@@ -46,6 +49,7 @@ function allUnavailable() {
 describe('useMarketTableData', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    marketApi.getCandles.mockResolvedValue([]);
     wallet.loggedWallet = { chain: 'Cardano', network: 'Mainnet' };
     resetMarketTableExtras();
   });
@@ -65,6 +69,26 @@ describe('useMarketTableData', () => {
     expect(flowsReady.value).toBe(true);
     expect(inflows.value.map(f => f.assetId)).toEqual(['a']);
     expect(largeTrades.value.map(s => s.assetId)).toEqual(['b', 'a']);
+  });
+
+  it('reads ADA\'s 7-day line from its own USD candles, and keeps it through a failure', async () => {
+    allUnavailable();
+    marketApi.getCandles.mockResolvedValue([{ close: 0.12 }, { close: null }, { close: 0.13 }]);
+    const now = 1_798_000_000_000;
+    await expect(refreshMarketTableExtras(now)).resolves.toBe(true);
+    expect(marketApi.getCandles).toHaveBeenCalledWith('lovelace', '4H', '1797395200', '1798000000', 'usd');
+    expect(adaSparkline()).toEqual([0.12, 0.13]);
+
+    marketApi.getCandles.mockRejectedValue(new Error('502'));
+    await refreshMarketTableExtras(now + EXTRAS_MIN_INTERVAL_MS);
+    expect(adaSparkline()).toEqual([0.12, 0.13]);
+    marketApi.getCandles.mockResolvedValue([]);
+    await refreshMarketTableExtras(now + 2 * EXTRAS_MIN_INTERVAL_MS);
+    expect(adaSparkline()).toEqual([0.12, 0.13]);
+
+    wallet.loggedWallet = { chain: 'Cardano', network: 'Preprod' };
+    await refreshMarketTableExtras(now + 3 * EXTRAS_MIN_INTERVAL_MS);
+    expect(adaSparkline()).toEqual([]);
   });
 
   it('asks again only after the minimum interval', async () => {

@@ -9,6 +9,7 @@ const marketApi = vi.hoisted(() => ({
   getSparklines: vi.fn(),
   getSnekFunTokens: vi.fn(),
   getSoladaTokens: vi.fn(),
+  getCandles: vi.fn(),
 }));
 const terminalApi = vi.hoisted(() => ({
   getRsi: vi.fn(),
@@ -69,6 +70,7 @@ describe('useMarketData: market-table fields', () => {
     marketApi.getSparklines.mockResolvedValue({ data: {} });
     marketApi.getSnekFunTokens.mockResolvedValue([]);
     marketApi.getSoladaTokens.mockResolvedValue([]);
+    marketApi.getCandles.mockResolvedValue([]);
     terminalApi.getRsi.mockResolvedValue(unavailable);
     terminalApi.getFlows.mockResolvedValue(unavailable);
     terminalApi.getCurrencyRate.mockResolvedValue(unavailable);
@@ -99,6 +101,18 @@ describe('useMarketData: market-table fields', () => {
     expect(native.change7d).toBeNull();
     expect(native.change30d).toBeNull();
     expect(native.change24h).toBe(1.5);
+  });
+
+  it('draws ADA\'s 7-day line, which the sparkline feed does not carry, and keeps it on the next poll', async () => {
+    marketApi.getCandles.mockResolvedValue([{ close: 0.5 }, { close: 0.6 }]);
+    const { fetchAllTokens, allTokens, cleanup } = useMarketData();
+    const native = () => allTokens.value.find(t => t.isNative)!;
+    await fetchAllTokens(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(native().sparkline).toEqual([0.5, 0.6]);
+    await fetchAllTokens(true);
+    expect(native().sparkline).toEqual([0.5, 0.6]);
+    cleanup();
   });
 
   it('adds nothing to rows while every new route is unavailable', async () => {
