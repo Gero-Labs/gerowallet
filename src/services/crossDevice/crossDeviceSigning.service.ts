@@ -164,6 +164,10 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       const msg = await sign();
       if (opts.cancelled?.()) return 'cancelled';
       if (!msg) return 'sign_failed';
+      // `unknown` is sent on purpose, also when the socket was replaced while the envelope
+      // was signed. It is what a relay that never reports registration shows at all times,
+      // and a new socket shows it too until the relay has challenged it: that first moment
+      // cannot be told apart from such a relay, so it is the one gap this does not close.
       const status = registration ? registration.status() : 'unknown';
       if (status === 'pending') continue; // registered anew while signing: wait for that ack, sign afresh
       const late = relayRefusalOf(status);
