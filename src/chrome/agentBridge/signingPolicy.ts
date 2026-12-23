@@ -3,23 +3,34 @@
  * connector reads it. Under that rule a send is approved on the owner's phone, so nothing in the
  * connector may sign on this computer: today that is the x402 checkout, which cannot ask a phone.
  *
- * The worker says how to read the rule once, at start (`background.ts`), from the wallet manager's
- * own settings of the open wallet. A page is never asked. Anything but a plain "no" counts as
- * required: before the worker has set the reader, when the reader throws, and for any other answer.
+ * The worker says how to read the rule once, at start (`background.ts`), from the wallet manager
+ * (`trustedDeviceRuleForSend`). A page is never asked. There are three answers, and only a plain
+ * 'not_required' lets anything sign here. 'unknown' holds as 'required' does: before the worker
+ * has set the reader, when the reader throws or answers anything else, and whenever the wallet
+ * manager has not read the open wallet's settings (the settings loader answers the disabled
+ * defaults after a failed read, which must not pass for "the owner set no rule").
  * It does not depend on the remote signing flag: that flag is read from storage a content script
  * can write, and the owner's rule must not be switched off from there.
  */
-let read: () => unknown = () => true;
+export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
 
-export function setTrustedDevicePolicy(reader: () => boolean): void {
+let read: () => unknown = () => 'unknown';
+
+export function setTrustedDevicePolicy(reader: () => TrustedDeviceRule): void {
   read = reader;
 }
 
-/** Whether the open wallet's owner requires a trusted device to approve a send. */
-export function trustedDeviceRequired(): boolean {
+/** The open wallet's rule for a send, or 'unknown' when it cannot be told. */
+export function trustedDeviceRule(): TrustedDeviceRule {
   try {
-    return read() !== false;
+    const rule = read();
+    return rule === 'required' || rule === 'not_required' ? rule : 'unknown';
   } catch {
-    return true;
+    return 'unknown';
   }
+}
+
+/** Whether signing on this computer must be held: the rule is on, or it is not known. */
+export function trustedDeviceRequired(): boolean {
+  return trustedDeviceRule() !== 'not_required';
 }

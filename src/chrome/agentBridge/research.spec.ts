@@ -52,7 +52,7 @@ beforeEach(async () => {
   // The synced tip: a block of twenty seconds ago.
   stores.network.tip = { slot: 120_000_000, time: Date.now() - 20_000 };
   // The owner's signing policy is "ask each time" unless a test says otherwise.
-  setTrustedDevicePolicy(() => false);
+  setTrustedDevicePolicy(() => 'not_required');
   guard.mockReset();
   for (const [key] of await records()) await removePrivate(key);
   vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
@@ -217,18 +217,20 @@ describe('owner-only x402 checkout', () => {
   // From a review of this change: with "Require a trusted device" on, checkout still signed on
   // this computer after the password. Checkout cannot ask a phone, so it pays nothing then.
   it('builds no payment and releases no proof while the wallet requires a trusted device', async () => {
-    let required = true;
-    setTrustedDevicePolicy(() => required);
+    let rule: 'required' | 'not_required' = 'required';
+    setTrustedDevicePolicy(() => rule);
     const service = createResearch(guard);
     // The offer can be looked at; there is nothing to approve, and the page is told why.
-    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true });
+    expect(await service.owner(inspect)).toMatchObject({
+      offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: false,
+    });
 
     // The rule is turned on after a payment was reviewed: that payment is not sent either.
-    required = false;
+    rule = 'not_required';
     const reviewed = await service.owner(inspect) as Checkout;
     expect(reviewed).toMatchObject({ trustedDeviceRequired: false });
     expect(reviewed.draft).toBeTruthy();
-    required = true;
+    rule = 'required';
     expect(await service.owner({ walletId, action: 'checkout' })).toMatchObject({ draft: null, trustedDeviceRequired: true });
     const pay = { walletId, action: 'redeem', witnesses, txId: reviewed.draft!.txId, reviewId: reviewed.draft!.reviewId };
     await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
@@ -237,10 +239,35 @@ describe('owner-only x402 checkout', () => {
     expect(await records()).toHaveLength(0);
   });
 
-  it('pays nothing when the signing policy cannot be read', async () => {
-    setTrustedDevicePolicy(() => { throw new Error('settings not loaded'); });
+  // From a recheck of this change: the settings loader answers the disabled defaults when its read
+  // fails, and the first version of this guard took those as leave to sign on this computer.
+  it.each([
+    ['is not known', () => 'unknown'],
+    ['cannot be read', () => { throw new Error('settings not loaded'); }],
+    ['comes back as a boolean, as the first version of the reader gave it', () => false],
+  ])('builds no payment while the wallet\'s signing policy %s, and says that is the reason', async (_what, reader) => {
+    setTrustedDevicePolicy(reader as never);
     const service = createResearch(guard);
-    expect(await service.owner(inspect)).toMatchObject({ draft: null, trustedDeviceRequired: true });
+    expect(await service.owner(inspect)).toMatchObject({
+      offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: true,
+    });
+  });
+
+  // From the same recheck: the rule was read when the proof was prepared, then the receipt was
+  // reserved and the wallet checked once more, and a rule turned on in that wait still let the
+  // proof go out.
+  it.each([
+    ['the owner turns the trusted-device rule on', () => setTrustedDevicePolicy(() => 'required')],
+    ['the signing policy stops being known', () => setTrustedDevicePolicy(() => 'unknown')],
+    ['the payment\'s last valid slot passes', () => { stores.network.tip = { slot: 120_010_000, time: Date.now() }; }],
+  ])('sends no proof when %s between the reservation and the send, and keeps no reservation', async (_what, change) => {
+    const { service, pay } = await review();
+    // The approval's first check passes; the change comes during its last one.
+    guard.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { change(); });
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // One look at the offer, no paid request, and the reservation is taken back.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await records()).toHaveLength(0);
   });
 
   it('counts the validity from the synced tip once: the reviewed payment stays the same when the tip moves on', async () => {

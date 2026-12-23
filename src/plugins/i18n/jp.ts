@@ -6017,6 +6017,7 @@ export default {
   "agentWallet.disclosure": "サービスと受取先を確認してください。サービスは署名済み取引を受け取り、応答が届かない場合でも送信できます。",
   "agentWallet.cannotPay": "支払いには同期済みのパスワードウォレット、最低支払額、手数料とお釣りをまかなえるADAのみの入力が1件必要です。",
   "agentWallet.trustedDeviceRequired": "このウォレットでは支払いを利用できません。送信には信頼できるデバイスでの承認が必要ですが、ここでの支払いはまだスマートフォンに承認を依頼できません。",
+  "agentWallet.signingPolicyUnknown": "現在、支払いを利用できません。Geroがこのウォレットの署名ポリシーを読み込めませんでした。ログアウトしてウォレットを開き直してから、もう一度お試しください。",
   "agentWallet.expired": "オファーの期限が切れました。キャンセルして再確認してください。",
   "agentWallet.approve": "確認して署名",
   "agentWallet.pay": "{currency}で支払う",

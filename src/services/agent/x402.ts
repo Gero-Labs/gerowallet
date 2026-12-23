@@ -87,6 +87,8 @@ export interface Checkout {
    * cannot ask a phone, so the worker builds no payment and the page offers nothing to approve.
    */
   trustedDeviceRequired?: boolean;
+  /** With `trustedDeviceRequired`: payment is held because that rule could not be read, not because it is on. */
+  signingPolicyUnknown?: boolean;
 }
 
 // Only the person operating the wallet can supply a resource. Do not follow a redirect

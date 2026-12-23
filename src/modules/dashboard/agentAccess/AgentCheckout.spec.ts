@@ -286,3 +286,18 @@ it('holds the same line for a payment it loaded before the rule was turned on', 
     remoteSigningStore.state.loaded = before.loaded;
   }
 });
+
+it('says the signing policy could not be read, not that a trusted device is required, when that is why payment is off', async () => {
+  env.checkout.mockReset().mockResolvedValue({ ...pending, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: true });
+  const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
+  try {
+    await flushPromises();
+    expect(page.text()).toContain('agentWallet.signingPolicyUnknown');
+    expect(page.text()).not.toContain('agentWallet.trustedDeviceRequired');
+    expect(page.text()).not.toContain('agentWallet.cannotPay');
+    expect(page.findAll('button').some(b => b.text().includes('agentWallet.approve'))).toBe(false);
+    expect(env.message).not.toHaveBeenCalled();
+  } finally {
+    page.unmount();
+  }
+});

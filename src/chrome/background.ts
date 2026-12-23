@@ -107,7 +107,6 @@ import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
 import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
 import { setTrustedDevicePolicy } from '@/chrome/agentBridge/signingPolicy';
-import { requiresRemoteForSend } from '@/services/crossDevice/crossDeviceTrust';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -3431,8 +3430,8 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
 startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
 // The connector signs nothing on this computer while the owner requires a trusted device for a
-// send. Read from the wallet manager's own settings of the open wallet, never from a page.
-setTrustedDevicePolicy(() => requiresRemoteForSend(walletManager.getRemoteSigningSettings()));
+// send, or while that rule is not reliably known. Asked of the wallet manager, never of a page.
+setTrustedDevicePolicy(() => walletManager.trustedDeviceRuleForSend());
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more

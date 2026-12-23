@@ -6,7 +6,9 @@
     </div>
     <p class="t-body-sm">{{ t('agentWallet.pilot') }}</p>
     <!-- The owner's "Require a trusted device" rule: checkout cannot ask a phone, so it pays nothing. -->
-    <GNote v-if="trustedDeviceRequired" tone="info" icon="mdi-cellphone-lock">{{ t('agentWallet.trustedDeviceRequired') }}</GNote>
+    <GNote v-if="trustedDeviceRequired" tone="info" icon="mdi-cellphone-lock">
+      {{ t(state?.signingPolicyUnknown ? 'agentWallet.signingPolicyUnknown' : 'agentWallet.trustedDeviceRequired') }}
+    </GNote>
     <div v-if="canEditLimit" class="limit">
       <form class="request" data-test="agent-limit" @submit.prevent="saveLimit">
         <v-text-field v-model="limit" :label="t('agentWallet.limit')" :placeholder="t('agentWallet.noLimit')" :suffix="ticker"

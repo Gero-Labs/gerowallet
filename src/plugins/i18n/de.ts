@@ -6692,6 +6692,7 @@ export default {
   'agentWallet.disclosure': 'Prüfe Dienst und Empfänger. Der Dienst erhält deine signierte Transaktion und kann sie auch ohne Antwort übermitteln.',
   'agentWallet.cannotPay': 'Erforderlich sind eine synchronisierte Passwort-Wallet, der Mindestbetrag und ein reiner ADA-Eingang mit genug Guthaben für Gebühren und Wechselgeld.',
   'agentWallet.trustedDeviceRequired': 'Zahlung ist für diese Wallet aus. Sendungen müssen auf einem vertrauenswürdigen Gerät bestätigt werden, und eine Zahlung von hier kann noch nicht zur Bestätigung an dein Telefon gesendet werden.',
+  'agentWallet.signingPolicyUnknown': 'Zahlung ist vorerst aus. Gero konnte die Signier-Richtlinie dieser Wallet nicht lesen. Melde dich ab, öffne die Wallet erneut und versuche es noch einmal.',
   'agentWallet.expired': 'Angebot abgelaufen. Breche ab und prüfe erneut.',
   'agentWallet.approve': 'Prüfen und signieren',
   'agentWallet.pay': 'Mit {currency} bezahlen',

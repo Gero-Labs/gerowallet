@@ -12,7 +12,7 @@ import {
 import { comparison, compareMarket, marketAssets } from './market';
 import { purchaseKey, purchaseLimitKey, removeCheckoutRecords } from './walletRecords';
 import { AgentSettingsError } from './settings';
-import { trustedDeviceRequired } from './signingPolicy';
+import { trustedDeviceRequired, trustedDeviceRule } from './signingPolicy';
 import type { AgentResponseBody } from './protocol';
 
 type Review = { walletId: number; challenge: Challenge; draft: Checkout['draft'] };
@@ -98,12 +98,14 @@ export function createResearch(guard: Guard) {
     const limit = await limitOf(id);
     const review = active(id);
     const offer = review?.challenge;
-    // Under the owner's trusted-device rule there is nothing to approve here, and the page says why.
-    const held = trustedDeviceRequired();
+    // Under the owner's trusted-device rule, or while that rule is not known, there is nothing
+    // to approve here, and the page says which of the two it is.
+    const rule = trustedDeviceRule();
+    const held = rule !== 'not_required';
     return {
       limit: limit?.toString() ?? null,
       offer: offer ? { network: offer.network, url: offer.url, payTo: offer.payTo, amount: offer.amount, expiresAt: offer.expiresAt } : null,
-      draft: held ? null : review?.draft ?? null, receipt, trustedDeviceRequired: held,
+      draft: held ? null : review?.draft ?? null, receipt, trustedDeviceRequired: held, signingPolicyUnknown: rule === 'unknown',
     };
   }
 
@@ -138,8 +140,9 @@ export function createResearch(guard: Guard) {
 
   function prepare(challenge: Challenge, limit: bigint | null) {
     // The owner's "Require a trusted device" rule: a send is approved on their phone, and checkout
-    // signs on this computer. So nothing is built, and `redeem` (which prepares the payment once
-    // more, before any proof exists) releases nothing, while the rule is on or cannot be read.
+    // signs on this computer. So nothing is built, and `redeem` (which prepares the payment
+    // again before the proof exists, and once more right before it leaves) releases nothing,
+    // while the rule is on or is not known.
     if (trustedDeviceRequired()) return null;
     const wallet = walletStore.loggedWallet;
     // An offer is paid by the wallet it was read for, on the network it was read for.
@@ -240,7 +243,11 @@ export function createResearch(guard: Guard) {
       await setPrivate(key(walletId), pending);
       try {
         await guard(walletId);
-        if (active(walletId) !== review || challenge.expiresAt <= Date.now() + 5000) throw new AgentSettingsError('EXPIRED');
+        // The last look, with nothing awaited between it and the send: the reservation and the
+        // check above took a moment, and the owner's rule, the wallet or the chain's slot may
+        // have changed in it. Preparing the payment again asks all of them.
+        if (active(walletId) !== review || challenge.expiresAt <= Date.now() + 5000
+          || prepare(challenge, limit)?.txId !== draft.txId) throw new AgentSettingsError('EXPIRED');
       } catch (error) {
         // No proof has left the wallet yet.
         await replacePending(walletId, pending, prior);
