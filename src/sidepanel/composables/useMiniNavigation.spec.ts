@@ -13,6 +13,10 @@ vi.mock('./useChainContext', () => ({
   }),
 }));
 
+vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { chain: 'Cardano', network: 'Mainnet' } } }));
+vi.mock('@/modules/earn/earnAvailability', () => ({ earnAvailable: () => !chain.isSolana }));
+vi.mock('@/modules/earn/useEarnActions', () => ({ useEarnActions: () => ({ count: computed(() => 2) }) }));
+
 import { useMiniNavigation } from './useMiniNavigation';
 
 const names = () => useMiniNavigation().navTabs.value.map((tab) => tab.name);
@@ -28,6 +32,11 @@ describe('useMiniNavigation', () => {
   });
 
   it('keeps the Cardano tabs for Cardano', () => {
-    expect(names()).toEqual(['home', 'staking', 'swap', 'market', 'activity', 'feed']);
+    expect(names()).toEqual(['home', 'earn', 'swap', 'market', 'activity', 'feed']);
+  });
+
+  it('puts what there is to claim or do on Earn, which stays current on the Staking page', () => {
+    const earn = useMiniNavigation().navTabs.value.find((tab) => tab.name === 'earn');
+    expect(earn).toMatchObject({ route: '/earn', count: 2, within: ['/staking'] });
   });
 });

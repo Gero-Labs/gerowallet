@@ -68,7 +68,7 @@ const isCardanoBg = computed(() => bgImage.value === assets.cardanoBg);
 // Tab order for directional slide (the center slot is a sheet action, not a route)
 const tabOrder: Record<string, number> = {
   '/': 0,
-  '/staking': 1,
+  '/earn': 1,
   '/market': 2,
   '/activity': 3,
   '/feed': 4,

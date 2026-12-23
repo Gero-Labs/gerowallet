@@ -1,5 +1,7 @@
 import { Cardano } from '@cardano-sdk/core';
+import { isCardanoTx } from '@/models/transaction.types';
 import { WalletType } from '@/models/types';
+import type { WalletStore } from '@/stores/walletStore';
 
 /**
  * Whether the wallet's signer needs separate Conway stake certificates instead of the
@@ -84,3 +86,13 @@ export const VOTE_DELEGATION_CERTIFICATES: ReadonlySet<string> = new Set([
   Cardano.CertificateType.StakeVoteDelegation,
   Cardano.CertificateType.StakeVoteRegistrationDelegation,
 ]);
+
+/** Whether a stake-pool delegation was sent and is not confirmed yet (a pending transaction carries its certificate). */
+export function hasPendingPoolDelegation(transactions: WalletStore['transactions'] | null | undefined): boolean {
+  return (transactions ?? []).some(
+    (tx) =>
+      tx.pending &&
+      isCardanoTx(tx) &&
+      (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTIFICATES.has(c.__typename)),
+  );
+}

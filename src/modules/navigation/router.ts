@@ -52,7 +52,7 @@ const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue'
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
 const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator.vue'));
-// The Earn page: RealFi and FluidTokens lending as tabs (`?tab=`). The route keeps its
+// The Earn page: a hub of cards (Staking and Cashback open their own pages, the others a `?tab=`). The route keeps its
 // `/realfi` path and name so existing links and the usage counters stay valid.
 const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
@@ -70,7 +70,7 @@ const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/vie
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
-import { earnAvailable, earnFlagsAllOff } from '@/modules/earn/earnAvailability';
+import { earnAvailable } from '@/modules/earn/earnAvailability';
 import {
   GEROVAULT_CREATE_ROUTE,
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
@@ -577,11 +577,6 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
       // Pool Operator dashboard gated by feature flag
       return !featureFlagsStore.isPoolOperatorEnabled();
 
-    case 'realfi':
-      // Earn ships dark — every product on it moves value, so each is enabled
-      // deliberately via gero-sync. Under maintenance only while all are off.
-      return earnFlagsAllOff();
-
     case 'governance':
     case 'governanceMe':
     case 'governanceActions':
@@ -714,11 +709,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // live values (not a hard false) so gero-sync can turn it on without a release;
       // falsy => redirect to '/'. (Same pattern as copilotFeed below.)
       poolOperator: (c, n) => networks.resolveStakingSupport(c, n) && featureFlagsStore.isPoolOperatorEnabled(),
-      // RealFi Earn — network support (Cardano preprod only today) AND the master
-      // flag, same AND-the-flag shape as poolOperator above. Both are live reads so
-      // gero-sync can turn it on without a release; falsy => redirect to '/', which
-      // also closes the direct-URL gap for a mainnet wallet visiting #/realfi.
-      // FluidTokens lending joins it (earnAvailability.ts): either product opens the page.
+      // Earn: open wherever one of its products is (earnAvailability.ts), staking and cashback by
+      // network, the others by their live flags too. Matches the drawer item.
       realfi: (c, n) => earnAvailable(c, n),
       // Copilot feed — closes the cold-refresh window before flags init. Returns
       // the live flag (not a hard false) so the maintenance case can turn it ON

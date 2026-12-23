@@ -206,12 +206,17 @@ describe('GeroVault routes', () => {
 });
 
 describe('production sidepanel router gates', () => {
-  it('retains staking network checks and the feed feature gate', async () => {
+  it('retains the Earn and staking network checks and the feed feature gate', async () => {
     router = (await import('@/sidepanel/router')).default;
     state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'mainnet' };
     await router.push('/activity');
     expect(router.currentRoute.value.name).toBe('activity');
+    await router.push('/earn');
+    expect(router.currentRoute.value.name).toBe('earn');
     state.supported = false;
+    await router.push('/activity');
+    await router.push('/earn');
+    expect(router.currentRoute.value.name).toBe('home');
     await router.push('/staking');
     expect(router.currentRoute.value.name).toBe('home');
     state.enabled = false;

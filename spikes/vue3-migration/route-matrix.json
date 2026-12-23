@@ -785,6 +785,18 @@
         }
       ]
     },
+    "sidepanel:/earn": {
+      "checks": [
+        {
+          "kind": "unit",
+          "ref": "src/sidepanel/pages/EarnPage.spec.ts"
+        },
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        }
+      ]
+    },
     "sidepanel:/staking": {
       "checks": [
         {

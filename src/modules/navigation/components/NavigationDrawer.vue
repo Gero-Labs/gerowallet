@@ -60,7 +60,7 @@
               prepend-gap="11"
               :tabindex="item.soon || item.loading || item.underMaintenance ? -1 : 0"
               :aria-current="activePage === item.link ? 'page' : undefined"
-              :active="section.tools || item.link === GOVERNANCE_HOME ? activePage === item.link : undefined"
+              :active="section.tools || item.link === GOVERNANCE_HOME || item.link === EARN_HOME ? activePage === item.link : undefined"
               @mouseenter="prefetchItem(item)"
               @focusin="prefetchItem(item)"
               @pointerdown="prefetchItem(item)"
@@ -93,7 +93,7 @@
                   {{ item.title }}
                 </v-list-item-title>
               </div>
-              <template #append v-if="(item.link === '/media-player' && musicPlaylist?.length > 0) || item.loading || item.underMaintenance || item.new">
+              <template #append v-if="(item.link === '/media-player' && musicPlaylist?.length > 0) || item.loading || item.underMaintenance || item.new || item.count">
                 <!-- Mini Player Button for Media Player item -->
                 <v-tooltip v-if="item.link === '/media-player' && musicPlaylist?.length > 0" location="end" >
                   <template v-slot:activator="{ props: activatorProps }">
@@ -119,6 +119,14 @@
                   color="warning"
                   style="margin-left: 1px; margin-bottom: 1px; scale: 0.9"
                 ><v-icon color="warning" size="x-small" class="mr-1">mdi-hammer-screwdriver</v-icon> {{ $t('common.maintenance') }}</v-chip>
+                <span
+                  v-else-if="item.count"
+                  class="nav-count t-caption g-num"
+                  role="img"
+                  :aria-label="$t('earn.hub.badge', { n: item.count })"
+                  :title="$t('earn.hub.badge', { n: item.count })"
+                  data-test="nav-count"
+                >{{ item.count }}</span>
                 <v-chip
                   v-else-if="item.new"
                   class="my-2 px-2"
@@ -279,7 +287,6 @@ import MusicStoreModule from '@/stores/musicStore'
 import { midnightStore } from '@/stores/midnightStore'
 import assts from '@/utils/assets'
 import changeLog from '@/plugins/changeLog'
-import { Cardano } from '@cardano-sdk/core'
 import { walletStore } from '@/stores/walletStore';
 import governanceAlertsStore from '@/stores/governanceAlertsStore';
 import { geroStore } from '@/stores/geroStore';
@@ -315,6 +322,8 @@ interface NavigationItem {
   loading?: boolean;
   /** Brand spotlight item (Nexus): colored icon, animated gradient border. */
   special?: boolean;
+  /** Things to claim or do on the page: a number at the end of the row, none at 0. */
+  count?: number;
   /** Amber delegation-health dot on Governance. */
   alertDot?: boolean;
 }
@@ -425,19 +434,10 @@ const governanceEnabled = computed(
     featureFlagsStore.isGovernanceEnabled(),
 );
 
-const items = computed((): NavigationItemUnion[] => {
-  let isStakingEnabled = false;
-  // Only parse the address on Cardano
-  if (loggedWallet.value?.baseAddress && loggedWallet.value?.chain === Blockchain.CARDANO) {
-    isStakingEnabled = Cardano.Address.fromBech32(loggedWallet.value.baseAddress).getType() !==
-      Cardano.AddressType.EnterpriseScript
-  }
-  // Chains without delegated staking never show the page.
-  isStakingEnabled = isStakingEnabled &&
-    networks.resolveStakingSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
+const { count: earnCount, refreshIfOld: refreshEarn } = useEarnActions();
 
+const items = computed((): NavigationItemUnion[] => {
   const isClaimRewardsEnabled = false;
-  const isCashbackEnabled = networks.resolveCashbackSupport(loggedWallet.value?.chain, loggedWallet.value?.network);
   const isReferralEnabled = false;
 
   const activity: NavigationLinkItem[] = [
@@ -446,11 +446,10 @@ const items = computed((): NavigationItemUnion[] => {
     // Midnight P2P swap: a Midnight wallet on a swap network only (midnightSwapConfig.ts), as the route guard.
     { title: t('midnight.swap.title'), icon: 'mdi-swap-horizontal', link: '/midnight-swap', enabled: isMidnight.value && isMidnightSwapNetwork(loggedWallet.value?.network) },
     { title: t('navigation.midnightProofServer'), icon: 'mdi-server-security', link: '/proof-server', enabled: isMidnight.value },
-    { title: t('navigation.staking'), icon: assts.coinsStacked, link: '/staking', enabled: isStakingEnabled },
-    // Earn (RealFi, FluidTokens lending) — yield products, so it sits beside Staking.
-    // Mirrors the router's `realfi` guard exactly (`earnAvailable`). Keep the two in
-    // step: an item visible here that the guard redirects away from is worse than none.
-    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: '/realfi', enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network) },
+    // Earn holds Staking, Cashback and the yield products, so none of them has a row of its own.
+    // Mirrors the router's `realfi` guard (`earnAvailable`): an item visible here that the guard
+    // redirects away from is worse than none. The count is what there is to claim or do there.
+    { title: t('navigation.realfi'), icon: 'mdi-sprout-outline', link: EARN_HOME, enabled: earnAvailable(loggedWallet.value?.chain, loggedWallet.value?.network, loggedWallet.value?.baseAddress ?? null), count: earnCount.value },
   ];
 
   const wallets: NavigationLinkItem[] = [
@@ -473,7 +472,6 @@ const items = computed((): NavigationItemUnion[] => {
       loading: loadingFFs.value
     },
     { title: t('navigation.claimRewards'), icon: assts.infinity, link: '/claim-rewards', enabled: isClaimRewardsEnabled },
-    { title: t('navigation.cashback'), icon: assts.cashback, link: '/cashback', enabled: isCashbackEnabled },
     { title: t('navigation.referral'), icon: assts.usersPlus, link: '/referral', enabled: isReferralEnabled },
   ];
 
@@ -564,7 +562,13 @@ const path = computed(() => router.currentRoute.value.path);
 const activeTool = computed(() => toolItems.value.find(item =>
   item.enabled && (path.value === item.link || path.value.startsWith(item.link + '/')),
 )?.link);
-const activePage = computed(() => isGovernanceRoute(path.value) ? GOVERNANCE_HOME : activeTool.value ?? path.value);
+const activePage = computed(() => {
+  if (isGovernanceRoute(path.value)) return GOVERNANCE_HOME;
+  if (isEarnRoute(path.value)) return EARN_HOME;
+  return activeTool.value ?? path.value;
+});
+// Leaving an Earn page: a claim made there takes its item off the count.
+watch(path, (_to, from) => { if (from && isEarnRoute(from)) refreshEarn(); });
 
 // A deep link opens the group for that visit without overwriting the user's preference.
 const toolsPreference = useLocalStorage('gero.navigation.toolsOpen', false, { writeDefaults: false });
@@ -814,6 +818,8 @@ onMounted(() => {
 import { onUnmounted } from 'vue'
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import { earnAvailable } from '@/modules/earn/earnAvailability';
+import { EARN_HOME, isEarnRoute } from '@/modules/earn/earnNav';
+import { useEarnActions } from '@/modules/earn/useEarnActions';
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', handleVisibilityChange)
   window.removeEventListener('security-settings-updated', handleSecuritySettingsUpdate)
@@ -1076,6 +1082,16 @@ onUnmounted(() => {
       opacity: 0 !important;
     }
   }
+}
+
+.nav-count {
+  min-width: 20px;
+  padding: 0 var(--g-s-1);
+  border-radius: var(--g-r-pill);
+  background: var(--g-accent);
+  color: var(--g-on-accent);
+  line-height: 20px;
+  text-align: center;
 }
 
 .menuItem.v-list-item--link {

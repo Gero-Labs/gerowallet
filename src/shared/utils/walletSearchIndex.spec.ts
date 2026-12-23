@@ -263,6 +263,7 @@ describe('chain isolation', () => {
       expect(preprod).not.toContain(route);
     }
     expect(preprod).toContain('/staking');
+    expect(preprod).toContain('/realfi');
   });
 
   it('a "staking" search on Bitcoin finds nothing, never Cardano staking', () => {
