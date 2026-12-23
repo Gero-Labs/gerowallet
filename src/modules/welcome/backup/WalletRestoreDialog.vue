@@ -77,7 +77,11 @@
                   }}<template v-if="item.accounts.length"> · {{ accountList(item) }}</template></span
                 >
                 <span v-if="item.noPhrase" class="t-caption">{{ t('walletBackup.noPhrase') }}</span>
-                <span v-if="item.issue" class="t-caption">{{
+                <span v-if="item.issue === 'hardware' && item.hardware" class="t-caption" data-test="hardware-pair">
+                  <v-icon size="16" aria-hidden="true">mdi-usb</v-icon>
+                  {{ t('walletImport.hardwarePair', { device: item.hardware }) }}
+                </span>
+                <span v-else-if="item.issue" class="t-caption">{{
                   t(
                     item.issue === 'repeated'
                       ? 'reconnect.duplicate'
@@ -274,7 +278,8 @@ import { WALLET_BACKUP_LIMIT } from '@/shared/utils/walletBackup';
 import { getAllWallets } from '@/db/gero-db';
 import GeroStore from '@/stores/geroStore';
 import type { DeviceRead } from './hardware';
-import networks from '@/utils/networks';
+import networks, { type NetworkInfo } from '@/utils/networks';
+import { networkAvailable } from '@/shared/utils/walletAvailability';
 import { beginWalletRestore, type EternlProtection, type RestoreChoice } from './restore';
 import { EternlUnlockError } from '../eternl/softwareSeal';
 import { isSetupSpendingPassword } from '@/shared/utils/spendingPasswordRule';
@@ -284,7 +289,7 @@ const StepConnect = defineAsyncComponent(() => import('../components/WalletOnboa
 const connector = ref<{ connect: () => Promise<void>; scanning?: boolean }>();
 const attempt = ref(0);
 type Stage = 'file' | 'pick' | 'verify' | 'review' | 'done';
-const emit = defineEmits<{ close: []; done: [] }>();
+const emit = defineEmits<{ close: []; done: []; pair: [network: NetworkInfo] }>();
 const { t } = useTranslation();
 function accountList(item: RestoreChoice) {
   return item.accounts
@@ -296,11 +301,22 @@ const file = shallowRef<File>();
 const choices = shallowRef<RestoreChoice[]>([]);
 const ids = ref<number[]>([]);
 const available = computed(() => choices.value.filter(item => !item.issue));
+// Nothing in the file can be imported, but it lists a hardware wallet Gero could not check from
+// the file: the way forward is the normal pairing screen, on that wallet's network.
+const pairNetwork = computed(() => {
+  if (available.value.length) return undefined;
+  for (const item of choices.value) {
+    if (!item.hardware || (item.issue !== 'hardware' && item.issue !== 'unavailable')) continue;
+    const network = networks.resolveNetwork(item.chain, item.network);
+    if (network?.supportedHardware && networkAvailable(network)) return network;
+  }
+  return undefined;
+});
 const emptyReason = computed(() => {
   const rows = choices.value;
   if (rows.length && rows.every(item => item.issue === 'duplicate'))
     return rows.length === 1 ? 'walletImport.singleDuplicate' : 'walletImport.allDuplicates';
-  return 'walletImport.none';
+  return pairNetwork.value ? 'walletImport.pairInstead' : 'walletImport.none';
 });
 const selected = computed(() =>
   available.value
@@ -346,13 +362,14 @@ const action = computed(() => {
   if (stage.value === 'review') return t('walletImport.save', { count: selected.value.length });
   if (stage.value === 'verify')
     return t(current.value?.passkey ? 'walletImport.passkeyButton' : 'walletImport.verifyButton');
+  if (stage.value === 'pick' && pairNetwork.value) return t('welcome.pairHardwareWallet');
   return t(stage.value === 'file' ? 'walletImport.unlock' : 'common.continue');
 });
 const disabled = computed(
   () =>
     busy.value ||
     (stage.value === 'file' && (!file.value || !filled.value)) ||
-    (stage.value === 'pick' && !selected.value.length) ||
+    (stage.value === 'pick' && !selected.value.length && !pairNetwork.value) ||
     (stage.value === 'verify' &&
       (current.value?.hardware
         ? !connector.value || !!connector.value.scanning
@@ -470,6 +487,12 @@ function eternlFailure(failure: unknown): string {
 async function advance() {
   if (disabled.value || signal.aborted) return;
   if (stage.value === 'done') return emit('done');
+  if (stage.value === 'pick' && pairNetwork.value) {
+    // Leave the import (nothing from the file is kept) and open the pairing screen.
+    const network = pairNetwork.value;
+    dispose();
+    return emit('pair', network);
+  }
   busy.value = true;
   error.value = '';
   try {

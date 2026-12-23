@@ -18,7 +18,7 @@
     <p v-if="interrupted" class="t-body-sm mb-3" role="status">{{ $t('walletImport.interrupted') }}</p>
     <ImportSourceDialog v-if="showSources && !walletStore.isLocked" @close="showSources = false" @choose="openArchive(true)" />
     <WalletRestoreDialog v-if="showArchive && !walletStore.isLocked"
-      :eternl="archiveFromEternl" @close="closeArchive"
+      :eternl="archiveFromEternl" @close="closeArchive" @pair="pairFromArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
     <NetworkSelector :network="localNetwork" :dev-mode="devMode" @change="onNetworkChange" />
@@ -240,6 +240,15 @@ const onContinue = (): void => {
   if (funnelStep) trackFunnel({ type: funnelStep });
   emit('select', selectedMethod.value);
 };
+
+/** A backup listed a hardware wallet it could not add: leave the import and pair the device on that wallet's network. */
+function pairFromArchive(network: NetworkInfo): void {
+  closeArchive();
+  if (walletStore.isLocked || !network.supportedHardware) return;
+  onNetworkChange(network);
+  selectedMethod.value = 'pair';
+  onContinue();
+}
 
 // ── Dev-only watch wallet ────────────────────────────────────────────────
 // Read-only wallet from a user-supplied base address — for inspecting what a

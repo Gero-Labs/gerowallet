@@ -94,6 +94,46 @@ describe('Wallet restore dialog', () => {
     await openFile();
     expect(ui.get('[data-test="hardware-beta"]').text()).toBe('reconnect.beta');
   });
+  describe('a hardware wallet the file cannot add', () => {
+    const device = { index: 0, name: 'L3-Ada', chain: 'Cardano', network: 'Mainnet', accounts: [], issue: 'hardware', hardware: 'Ledger' };
+    it('names the device and, with nothing else to import, turns the dead end into pairing on its network', async () => {
+      open.mockResolvedValueOnce({ choices: [device, { ...device, index: 1, name: 'Old', hardware: undefined, issue: 'duplicate' }] });
+      await openFile();
+      expect(ui.get('[data-test="hardware-pair"]').text()).toBe('walletImport.hardwarePair Ledger');
+      expect(ui.text()).not.toContain('walletImport.unsupported');
+      expect(ui.get('aside').text()).toBe('walletImport.pairInstead');
+      expect(ui.findAll('.restore-choice:disabled')).toHaveLength(2);
+      const button = ui.get('.restore-next');
+      expect(button.text()).toBe('welcome.pairHardwareWallet');
+      expect(button.attributes('disabled')).toBeUndefined();
+      await next();
+      expect(ui.emitted('pair')).toEqual([[expect.objectContaining({ blockchain: 'Cardano', network: 'Mainnet', supportedHardware: true })]]);
+      // Leaving for the pairing screen ends the import: nothing from the file stays in use.
+      expect(open.mock.calls[0][2].aborted).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+    });
+    it('keeps Continue for the wallets that can be imported, and only labels the device', async () => {
+      open.mockResolvedValueOnce({
+        choices: [{ index: 0, name: 'Trip', chain: 'Cardano', network: 'Mainnet', accounts: [{ name: '', index: 0 }], passkey: true }, { ...device, index: 1 }],
+        verify,
+        save,
+      });
+      await openFile();
+      expect(ui.get('[data-test="hardware-pair"]').text()).toBe('walletImport.hardwarePair Ledger');
+      expect(ui.text()).not.toContain('walletImport.pairInstead');
+      expect(ui.get('.restore-next').text()).toBe('common.continue');
+      await next();
+      expect(stage()).toBe('verify');
+      expect(ui.emitted('pair')).toBeUndefined();
+    });
+    it('offers no pairing where the wallet\'s network cannot pair a device', async () => {
+      open.mockResolvedValueOnce({ choices: [{ ...device, chain: 'Midnight' }] });
+      await openFile();
+      expect(ui.get('aside').text()).toBe('walletImport.none');
+      expect(ui.get('.restore-next').text()).toBe('common.continue');
+      expect(ui.get('.restore-next').attributes('disabled')).toBeDefined();
+    });
+  });
   it('counts only eligible choices, displays account names and supports Back and Cancel', async () => {
     await openFile();
     expect(stage()).toBe('pick');

@@ -396,16 +396,19 @@ function simulatedDevice() {
   return { publicKey: accounts[0].publicKey, keys: accounts[0].keys, accounts, btSupported: false };
 }
 
-function fromEternl(signType = 'ledger', badPath = false) {
+function fromEternl(signType = 'ledger', badPath = false, extraAccounts: object[] = []) {
   const networkId = 'mainnet';
-  const accountList = ledgerRows()
-    .reverse()
-    .map(w => ({
-      signType,
-      id: String(w.id),
-      path: [1852, 1815, w.accountIndex],
-      pub: w.publicKey,
-    }));
+  const accountList = [
+    ...ledgerRows()
+      .reverse()
+      .map(w => ({
+        signType,
+        id: String(w.id),
+        path: [1852, 1815, w.accountIndex],
+        pub: w.publicKey,
+      })),
+    ...extraAccounts.map((extra, i) => ({ signType, id: 'extra-' + i, pub: 'not read', ...extra })),
+  ];
   const entry = {
     wallet: { signType, networkId, accountList },
     settings: { networkId, name: 'My device' },
@@ -525,8 +528,46 @@ describe('Hardware wallet restoration with simulated devices', () => {
     expect(Object.values(await getAllWallets())).toHaveLength(3);
     expect(await reminderRows()).toBe(0);
   });
-  it('refuses mismatched Eternl paths and unsupported networks, groups and device derivations', async () => {
-    expect((await open(fromEternl('ledger', true))).choices[0].issue).toBe('unsupported');
+  it('lists an Eternl device wallet it cannot check as that device, to pair directly, and keeps nothing of it', async () => {
+    // Mismatched paths between the two account lists, and an account under a script.
+    const refused = [
+      [fromEternl('ledger', true), WalletType.Ledger],
+      [fromEternl('trezor', false, [{ path: [1852, 1815, 3], paymentScript: {} }]), WalletType.Trezor],
+    ] as const;
+    for (const [file, device] of refused) {
+      const r = await open(file);
+      expect(r.choices[0]).toMatchObject({
+        name: 'My device',
+        issue: 'hardware',
+        hardware: device,
+        chain: Blockchain.CARDANO,
+        network: Network.MAINNET,
+        accounts: [],
+      });
+      expect(JSON.stringify(r.choices[0])).not.toMatch(/xpub/);
+      expect(() => r.reconnect(0, simulatedDevice())).toThrow();
+      await expect(r.verify(0, password)).rejects.toThrow();
+      await expect(r.save([0])).rejects.toThrow();
+      expect(await getAllWallets()).toEqual({});
+    }
+  });
+  it('leaves an Eternl device wallet\'s 1854 multisig account out and reconnects its 1852 accounts', async () => {
+    const r = await open(fromEternl('ledger', false, [{ path: [1854, 1815, 0] }]));
+    expect(r.choices[0]).toMatchObject({
+      hardware: WalletType.Ledger,
+      issue: undefined,
+      accounts: [{ index: 0 }, { index: 7, name: 'Travel' }],
+    });
+    r.reconnect(0, simulatedDevice());
+    await r.save([0]);
+    const saved = Object.values<Wallet>(await getAllWallets());
+    expect(saved.map(w => w.accountIndex)).toEqual([0, 7]);
+    expect(saved.every(w => w.type === WalletType.Ledger)).toBe(true);
+    // Only a multisig account is passed over: one multisig and one scripted account still refuse the wallet.
+    const mixed = await open(fromEternl('ledger', false, [{ path: [1854, 1815, 0] }, { path: [1852, 1815, 3], stakeScript: {} }]));
+    expect(mixed.choices[0]).toMatchObject({ issue: 'hardware', hardware: WalletType.Ledger, accounts: [] });
+  });
+  it('refuses unsupported networks, groups and device derivations', async () => {
     const rows = ledgerRows();
     expect((await open(pack([{ ...rows[0], network: Network.PREVIEW }]))).choices[0].issue).toBe('unavailable');
     const r = await open(pack(rows.map(w => ({ ...w, type: WalletType.Trezor, trezorDerivationType: 1 }))));
