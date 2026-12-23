@@ -1313,9 +1313,8 @@
 
         <div class="action-buttons">
           <v-btn variant="outlined" rounded @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
-          <!-- The consent gate is gone, the CAPABILITY gate stays: required chains
-               the active wallet does not serve, or no chain of its own, mean we
-               genuinely cannot honour the session (proposalChains.ts). -->
+          <!-- The consent gate is gone, the CAPABILITY gate stays: an unsupported
+               chain means we genuinely cannot honour the session. -->
           <v-btn
             class="geroButton" rounded variant="flat"
             :disabled="!wcAssessment.canApprove"
@@ -4403,7 +4402,6 @@ const wcProposal = computed(() =>
 );
 const wcPeerName = computed(() => wcProposal.value?.proposer?.metadata?.name || 'Unknown dApp');
 const wcPeerUrl = computed(() => wcProposal.value?.proposer?.metadata?.url || '');
-// Same rule as the popup and the worker (proposalChains.ts).
 const wcAssessment = computed(() => assessProposal(wcProposal.value, loggedWallet.value));
 const wcBlockMessage = computed(() => (wcProposal.value ? proposalBlockMessage(wcAssessment.value) : null));
 

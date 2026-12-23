@@ -32,7 +32,6 @@ class WalletConnectService {
   private walletKit: WalletKitInstance | null = null;
   private initMutex = new Mutex();
   private _initialized = false;
-  /** Why the last initialize() left no WalletKit: pair() reports it instead of a generic error. */
   private _initError: WcErrorCode | null = null;
 
   // Callbacks set by background.ts to handle events
@@ -87,7 +86,6 @@ class WalletConnectService {
         const count = Object.keys(sessions).length;
         console.log(`✅ WalletConnect: Initialized (${count} active session${count !== 1 ? 's' : ''})`);
       } catch (error) {
-        // The name only: an SDK or relay message can echo the project ID.
         console.error('❌ WalletConnect: Initialization failed:', error instanceof Error ? error.name : typeof error);
         this.walletKit = null;
         this._initialized = false;
@@ -125,7 +123,6 @@ class WalletConnectService {
 
   // ---- Pairing ----
 
-  /** Throws a WcError only: an SDK message can carry the URI, whose symKey opens the pairing. */
   async pair(uri: string): Promise<void> {
     if (!this.walletKit) throw new WcError(this._initError ?? WC_ERROR.INIT_FAILED);
     try {
@@ -148,11 +145,7 @@ class WalletConnectService {
     const caip2 = resolveCAIP2Chain(chain, network);
     if (!caip2) throw new Error(`Unsupported chain: ${chain} ${network}`);
 
-    // The same rule the approval screens apply (proposalChains.ts), held here too so
-    // that no caller can approve a proposal whose required chains this wallet does
-    // not serve, or one that names none of its chain at all.
-    // Typed as a record by id, but WalletKit returns signClient.proposal.getAll(), an
-    // array: look the proposal up by its id, which works for either shape.
+    // Typed as a record by id, but WalletKit returns an array: find the proposal by id.
     const proposal = Object.values(this.walletKit.getPendingSessionProposals()).find(p => p.id === id);
     if (!proposal) throw new Error('Unknown session proposal');
     const verdict = assessProposal(proposal, { chain, network });

@@ -6378,9 +6378,7 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
           await wcService.rejectSession(proposalData.id, 'No wallet logged in');
           return;
         }
-        // Checked again against the wallet active NOW (it can change while the prompt
-        // is open), not only by the prompt: every required chain must be this
-        // wallet's, and one requested chain must be (proposalChains.ts).
+        // Re-checked here: the active wallet can change while the prompt is open.
         const verdict = assessProposal(proposalData, loggedWallet);
         if (!verdict.canApprove) {
           console.log('🔗 WC proposal refused:', verdict.reason);
@@ -6677,7 +6675,6 @@ app.addToOptions(MessageTypes.WC_PAIR, async (request, sendResponse) => {
     await walletConnectService.pair(request.data.uri);
     sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
-    // A fixed code, never the SDK's text: it can carry the pairing URI (wcErrors.ts).
     sendResponse({ id: request.id, data: { success: false, error: wcErrorCode(error) }, target: TARGET, sender: SENDER.extension });
   }
 });

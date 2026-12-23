@@ -138,7 +138,6 @@ const pair = async () => {
       emit('paired');
       close();
     } else {
-      // The worker answers a fixed code (or 'locked'); anything else reads as a plain failure.
       errorMessage.value = t(pairErrorKey(response.data?.error));
     }
   } catch {

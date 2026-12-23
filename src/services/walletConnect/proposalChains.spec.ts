@@ -41,7 +41,6 @@ describe('assessProposal: details', () => {
   });
 
   it('never lets an optional entry hide a required one under the same key', () => {
-    // The old spread merge kept only the optional cip34 entry: preprod, not mainnet.
     const result = assessProposal({ requiredNamespaces: { cip34: ns(CARDANO_MAINNET) }, optionalNamespaces: { cip34: ns(CARDANO_PREPROD) } }, PREPROD);
     expect(result.canApprove).toBe(false);
     expect(result.reason).toBe('REQUIRED_OTHER_CHAIN');

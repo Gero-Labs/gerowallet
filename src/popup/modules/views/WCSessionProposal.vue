@@ -89,8 +89,6 @@ const peerName = computed(() => proposalData.value?.proposer?.metadata?.name || 
 const peerUrl = computed(() => proposalData.value?.proposer?.metadata?.url || '');
 const peerIcon = computed(() => proposalData.value?.proposer?.metadata?.icons?.[0] || '');
 
-// One rule for every surface and the worker (proposalChains.ts): required chains must
-// be the active wallet's, and one requested chain must be. Other chains show as not connected.
 const assessment = computed(() => assessProposal(proposalData.value, loggedWallet.value));
 const blockMessage = computed(() => (proposalData.value ? proposalBlockMessage(assessment.value) : null));
 

@@ -72,8 +72,6 @@ describe('walletConnectService.approveSession', () => {
   const MAINNET = 'cip34:1-764824073';
   const ADDR = 'addr1qexample';
 
-  // WalletKit types getPendingSessionProposals() as a record by id, but at runtime it
-  // returns signClient.proposal.getAll(): an array of proposals that each carry an id.
   async function serviceWith(proposals: unknown[]) {
     vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
     const approve = vi.fn().mockResolvedValue({ topic: 't' });
