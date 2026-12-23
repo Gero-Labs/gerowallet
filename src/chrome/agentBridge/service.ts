@@ -254,8 +254,13 @@ const proposals = createProposals({
     if (!wallet || wallet.isLocked || unservedReason(wallet) || !facts) return null;
     return { id: wallet.id, key: wallet.key, ...facts };
   },
-  // Asked again when an answer comes back: the connector on, the pairing still there and allowed.
-  pairingAllowed: async id => (await enabled()) && (await pairings.get(id))?.scopes.propose === true,
+  // Asked again before a request leaves for the phone and before signed bytes leave: the connector
+  // on, the pairing still there and allowed to propose, and whether it holds the phone permission.
+  pairingNow: async (id) => {
+    if (!(await enabled())) return null;
+    const scopes = (await pairings.get(id))?.scopes;
+    return scopes?.propose === true ? { phone: scopes.phone === true } : null;
+  },
   ...proposalStoreDeps(),
   sign: (txCbor, password) => proposalExternals ? proposalExternals.sign(txCbor, password) : notStarted(),
   submit: signed => proposalExternals ? proposalExternals.submit(signed) : notStarted(),

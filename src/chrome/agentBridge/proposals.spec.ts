@@ -28,7 +28,9 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const funds = options.funds ?? 10_000_000n;
   const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0 };
   const kv = memoryKv();
-  const state = { now: T0, flag: true, allowed: true, wallet: { ...WALLET, networkId: 0, supported: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  // `phone`: whether the pairing holds the phone permission NOW. `through`: the slot the wallet's
+  // history is complete through (null: unknown), which is what lets an unseen payment be called failed.
+  const state = { now: T0, flag: true, allowed: true, phone: true, through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -64,14 +66,16 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     newId: () => `id-${++state.ids}`,
     flagOn: async () => state.flag,
     wallet: () => state.wallet,
-    pairingAllowed: async () => state.allowed,
+    pairingNow: async () => state.allowed ? { phone: state.phone } : null,
     funds: () => ({ ownAddresses: new Set([own]), ownInputs: new Map([[`${'ab'.repeat(32)}#0`, { address: own, coins: funds }]]), lovelace: funds }),
     minLovelace: () => 1_000_000n,
     validUntil: () => SLOT,
+    feeRule: () => ({ perByte: 44n, constant: 155_381n }),
     build,
     sign,
     submit,
     confirmed: txId => state.confirmed.has(txId),
+    historyThrough: () => state.through,
     notify,
     phone: { available: () => true, required: () => false, request: phoneRequest, ...options.phone },
   };
@@ -350,7 +354,7 @@ describe('the owner approves with the spending password', () => {
     expect(t.submit).not.toHaveBeenCalled();
   });
 
-  it('never sends twice: a lost answer is uncertain until the chain shows it or its validity ends', async () => {
+  it('never sends twice: a lost answer is uncertain until the chain shows it, or a history complete past its validity does not', async () => {
     const t = await setup();
     const id = await t.proposed();
     t.submit.mockRejectedValueOnce(new Error('network'));
@@ -362,7 +366,16 @@ describe('the owner approves with the spending password', () => {
     expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_PENDING' });
     expect(t.submit).toHaveBeenCalledTimes(1);
 
+    // Its validity is over by the clock. That alone proves nothing: the wallet's history must be
+    // complete past the last slot the payment could have entered, and not show it.
     t.state.now = T0 + AGENT_PROPOSAL_VALIDITY_MS + 11 * 60_000;
+    expect(await t.status(id)).toMatchObject({ status: 'uncertain' });
+    t.state.through = SLOT;
+    expect(await t.status(id)).toMatchObject({ status: 'uncertain' });
+    t.state.through = SLOT + 1;
+    t.state.wallet = { ...t.state.wallet!, syncing: true };
+    expect(await t.status(id)).toMatchObject({ status: 'uncertain' });
+    t.state.wallet = { ...t.state.wallet!, syncing: false };
     expect(await t.status(id)).toMatchObject({ status: 'failed' });
     // Seen on chain after all: the chain decides.
     t.state.confirmed.add(uncertain.txId);
@@ -588,5 +601,190 @@ describe('whose proposals', () => {
     expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId, password: 'correct' }))).toBe('NOT_AVAILABLE');
     expect(await codeOf(owner(t, { action: 'phone', proposalId: id, reviewId }))).toBe('NOT_AVAILABLE');
     expect(await codeOf(owner(t, { action: 'reject', proposalId: id }))).toBe('ok');
+  });
+});
+
+describe('payment authorization and settlement across asynchronous operations', () => {
+  const approve = async (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' });
+  const capAtTwo = (t: Awaited<ReturnType<typeof setup>>) =>
+    owner(t, { action: 'limits', limits: { perPayment: null, perDay: '2000000', recipients: [] } });
+
+  it('keeps the allowance reserved when status is checked mid-sync', async () => {
+    const t = await setup();
+    await capAtTwo(t);
+    const id = await t.proposed();
+    t.submit.mockRejectedValueOnce(new Error('response lost'));
+    await approve(t, id);
+    const first = await t.status(id) as { status: string; txId: string };
+    expect(first.status).toBe('uncertain');
+    t.state.now += 26 * 60_000;
+    t.state.wallet!.syncing = true;
+    const seen = await t.status(id);
+    t.state.wallet!.syncing = false;
+    const second = await t.propose({ to: OTHER, amount: '2000000' });
+    t.state.confirmed.add(first.txId);
+    expect(await t.status(id)).toMatchObject({ status: 'confirmed' });
+    expect.soft(seen).toMatchObject({ status: 'uncertain' });
+    expect.soft(second.ok).toBe(false);
+  });
+
+  it('keeps the allowance reserved for 24 hours after approval', async () => {
+    const t = await setup();
+    await capAtTwo(t);
+    const id = await t.proposed();
+    t.state.now += 9 * 60_000;
+    await approve(t, id);
+    const tx = await t.status(id) as { txId: string };
+    t.state.confirmed.add(tx.txId);
+    t.state.now += (24 * 60 - 8) * 60_000;
+    expect(await t.status(id)).toMatchObject({ status: 'confirmed' });
+    expect(await t.propose({ to: OTHER, amount: '2000000' })).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+  });
+
+  it('checks the proposal flag again after password signing', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    t.sign.mockImplementationOnce(async bytes => {
+      t.state.flag = false;
+      return t.witness(bytes);
+    });
+    await codeOf(approve(t, id));
+    expect(t.submit).not.toHaveBeenCalled();
+  });
+
+  it('honors the saved recipient rule when approving an outstanding request', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [OTHER] } });
+    await codeOf(approve(t, id));
+    expect(t.submit).not.toHaveBeenCalled();
+  });
+
+  it('tells an assistant that a payment is being sent, without its id, until the network answered', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    let poll: unknown;
+    t.submit.mockImplementationOnce(async (signed) => {
+      poll = await t.status(id);
+      return Serialization.Transaction.fromCbor(HexBlob(signed)).getId() as string;
+    });
+    await approve(t, id);
+    expect(poll).toEqual({ proposalId: id, status: 'submitting' });
+    expect(await t.status(id)).toMatchObject({ status: 'submitted', txId: expect.any(String) });
+  });
+
+  it('uses no password approval once the owner\'s policy leaves only a trusted device', async () => {
+    let required = false;
+    const t = await setup({ phone: { required: () => required } });
+    const id = await t.proposed();
+    t.sign.mockImplementationOnce(async (bytes) => {
+      required = true;
+      return t.witness(bytes);
+    });
+    expect(await codeOf(approve(t, id))).toBe('PHONE_REQUIRED');
+    expect(t.submit).not.toHaveBeenCalled();
+    // Still open: the owner can approve it on the phone.
+    expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+  });
+
+  it('uses no approval for a pairing that lost the permission while the password was checked', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    t.sign.mockImplementationOnce(async (bytes) => {
+      t.state.allowed = false;
+      return t.witness(bytes);
+    });
+    expect(await codeOf(approve(t, id))).toBe('EXPIRED');
+    expect(t.submit).not.toHaveBeenCalled();
+    t.state.allowed = true;
+    expect(await t.status(id)).toMatchObject({ status: 'rejected' });
+  });
+
+  it('reads the limits again in the step that lets a payment leave', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    // Changed under the open request by another way than the owner's save (which ends it at once).
+    t.kv.data.set(`agentAccess:proposalLimits:${WALLET.id}`, { perPayment: '1999999', perDay: null, recipients: [] });
+    expect(await codeOf(approve(t, id))).toBe('EXPIRED');
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(await t.status(id)).toMatchObject({ status: 'rejected' });
+
+    // And limits that cannot be read refuse an approval as they refuse a request.
+    const u = await setup();
+    const open = await u.proposed();
+    u.kv.data.set(`agentAccess:proposalLimits:${WALLET.id}`, { perPayment: 'lots' });
+    expect(await codeOf(approve(u, open))).toBe('EXPIRED');
+    expect(u.submit).not.toHaveBeenCalled();
+  });
+
+  it('ends an open request the newly saved limits refuse, and counts one that fits only once', async () => {
+    const t = await setup();
+    const older = await t.proposed();
+    t.state.now += 1000;
+    const newer = await t.proposed(undefined, other(1));
+    // Each fits the day alone, the two together do not: the older one stays.
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: '2000000', recipients: [] } });
+    expect(await t.status(newer, other(1))).toMatchObject({ status: 'rejected' });
+    expect(await t.status(older)).toMatchObject({ status: 'awaiting_approval' });
+    // Its own amount is the whole day's limit, and is not counted against itself.
+    expect(await codeOf(approve(t, older))).toBe('ok');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks in Gero, not on the phone, when the phone permission was taken away while the payment was built', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
+    t.build.mockImplementationOnce(async (to, lovelace, slot) => {
+      t.state.phone = false;
+      return t.cborFor(to, lovelace, slot);
+    });
+    const id = await t.proposed(undefined, { ...PAIRING, phone: true });
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify).toHaveBeenCalledWith(id);
+    expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+  });
+
+  it('does not read another wallet\'s history into a wallet\'s payments', async () => {
+    const t = await setup();
+    // One payment whose answer was lost, and one request waiting on the phone.
+    const lost = await t.proposed();
+    t.submit.mockRejectedValueOnce(new Error('response lost'));
+    await approve(t, lost);
+    let answer: (value: PhoneAnswer) => void = () => undefined;
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => {
+      answer = resolve;
+    }));
+    const waiting = await t.proposed(undefined, other(1));
+    await owner(t, { action: 'phone', proposalId: waiting, reviewId: await t.reviewOf(waiting) });
+    await t.flush();
+    // Another wallet is opened, far ahead in slots, long after the payment's validity.
+    const mine = t.state.wallet!;
+    t.state.wallet = { ...mine, id: 8, key: 'ee'.repeat(32) };
+    t.state.through = SLOT + 100_000;
+    t.state.now += AGENT_PROPOSAL_VALIDITY_MS + 11 * 60_000;
+    // The phone's late answer writes the first wallet's records while the other one is open.
+    answer({ decision: 'rejected', reason: 'expired' });
+    await t.flush();
+    const stored = t.kv.data.get(`agentAccess:proposals:${WALLET.id}`) as Array<{ id: string; state: string }>;
+    expect(stored.find(r => r.id === lost)?.state).toBe('uncertain');
+    // Back in its own wallet, whose history is not past its validity yet, it is still unresolved.
+    t.state.wallet = mine;
+    t.state.through = SLOT;
+    expect(await t.status(lost)).toMatchObject({ status: 'uncertain' });
+  });
+
+  it('does not report a successful submission while a send is still in progress', async () => {
+    const t = await setup();
+    const id = await t.proposed();
+    let poll: unknown;
+    t.submit.mockImplementationOnce(async () => {
+      poll = await t.status(id);
+      throw new Error('submission unavailable');
+    });
+    await approve(t, id);
+    expect(await t.status(id)).toMatchObject({ status: 'uncertain' });
+    expect(poll).not.toMatchObject({ status: 'submitted' });
   });
 });

@@ -24,7 +24,7 @@ import { assetMapOf } from '@/shared/utils/txIntentGuard';
 import type { ProposalDeps } from './proposals';
 import type { OwnInput } from './proposalVerify';
 
-type StoreDeps = Pick<ProposalDeps, 'funds' | 'minLovelace' | 'validUntil' | 'build' | 'confirmed'>;
+type StoreDeps = Pick<ProposalDeps, 'funds' | 'minLovelace' | 'validUntil' | 'feeRule' | 'build' | 'confirmed' | 'historyThrough'>;
 
 /** The wallet's outputs a payment may spend: none a pending transaction already spends. */
 function spendable(): Cardano.Utxo[] {
@@ -86,6 +86,14 @@ export function proposalStoreDeps(): StoreDeps {
       return slotAfter(tip as Parameters<typeof slotAfter>[0], AGENT_PROPOSAL_VALIDITY_MS);
     },
 
+    feeRule() {
+      const params = networkStore.epochParams as { minFeeCoefficient?: unknown; minFeeConstant?: unknown } | null;
+      const perByte = Number(params?.minFeeCoefficient);
+      const constant = Number(params?.minFeeConstant);
+      if (!Number.isSafeInteger(perByte) || !Number.isSafeInteger(constant) || perByte <= 0 || constant < 0) return null;
+      return { perByte: BigInt(perByte), constant: BigInt(constant) };
+    },
+
     async build(to, lovelace, validUntilSlot, signal) {
       const wallet = walletStore.loggedWallet;
       if (!wallet?.baseAddress) throw new Error('No wallet to build for');
@@ -113,6 +121,14 @@ export function proposalStoreDeps(): StoreDeps {
 
     confirmed(txId) {
       return (walletStore.transactions ?? []).some(tx => tx?.tx_hash === txId && !tx.pending && Number(tx.block_height) > 0);
+    },
+
+    // The tip the worker holds is the block this wallet's sync last applied, with its
+    // transactions (`sync.service.ts` `setSync`), or its stored checkpoint after a login: the
+    // history is complete through it, and says nothing about any later slot.
+    historyThrough() {
+      const slot = (networkStore.tip as { slot?: unknown } | null)?.slot;
+      return typeof slot === 'number' && Number.isFinite(slot) ? slot : null;
     },
   };
 }

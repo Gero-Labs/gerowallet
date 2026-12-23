@@ -4,13 +4,16 @@
  * An assistant passes a recipient and an amount. Nexus builds the transaction, as for Send, and
  * nothing it returns is trusted: `verifyProposedPayment` accepts exactly one payment of the coin
  * to that address from the wallet's own inputs, change back to the wallet, the validity end the
- * worker asked for, and nothing else. Three things are checked beyond the decoded fields: the
+ * worker asked for, and nothing else. Four things are checked beyond the decoded fields: the
  * body's and the witness set's own keys are read from the bytes (a decoder may skip a key it does
  * not know, and a later era may add one that moves value), the wallet's common refusals apply
  * (`txVerifyCommon.ts`), and the inputs must equal the outputs and the fee to the lovelace and the
- * token, so nothing can leave by a way the screen does not show. That is also the only shape both phone apps show for
- * approval (their approver refuses a certificate, a withdrawal, a mint, collateral, a vote, a
- * datum or script on an output, and an input they do not hold).
+ * token, so nothing can leave by a way the screen does not show, and the fee must cover the
+ * transaction as it will be sent, with one signature for each key that spends (a builder sizes
+ * the fee for a fixed number of signatures, so inputs on more addresses than that would make a
+ * payment the owner approves and the network then refuses). That is also the only shape both
+ * phone apps show for approval (their approver refuses a certificate, a withdrawal, a mint,
+ * collateral, a vote, a datum or script on an output, and an input they do not hold).
  *
  * `requiredSignatures` reads an answer's witness set, from the wallet's own signer or from the
  * phone: it keeps only the signatures by the keys of the spent inputs, each checked against this
@@ -83,6 +86,8 @@ export interface PaymentExpectation {
   validUntilSlot: number;
   /** The network id of the wallet's network, from its registry. */
   networkId: number;
+  /** The network's fee rule, from its own parameters: lovelace per byte of the transaction, and the constant. */
+  minFee: { perByte: bigint; constant: bigint };
 }
 
 export interface VerifiedPayment {
@@ -228,7 +233,24 @@ export function verifyProposedPayment(txCbor: string, expected: PaymentExpectati
   }
   const units = new Set([...tokensIn.keys(), ...tokensOut.keys()]);
   if (coinsIn !== coinsOut || [...units].some(unit => (tokensIn.get(unit) ?? 0n) !== (tokensOut.get(unit) ?? 0n))) fail('balance');
+
+  // The fee the network asks for the transaction as it will be sent: its size with a signature by
+  // every key that spends, which is exactly what `assembleSigned` makes of it.
+  let signedBytes: number;
+  try {
+    signedBytes = assembleSigned(txCbor, placeholderSignatures(signers.size)).length / 2;
+  } catch {
+    return fail('unreadable');
+  }
+  if (fee < expected.minFee.constant + expected.minFee.perByte * BigInt(signedBytes)) fail('feeTooSmall');
   return { txId: String(transaction.getId()), fee, signers };
+}
+
+/** `count` signatures of the right sizes by distinct keys, to measure a transaction with: they sign nothing. */
+function placeholderSignatures(count: number): Map<string, string> {
+  const signatures = new Map<string, string>();
+  for (let i = 0; i < count; i++) signatures.set(i.toString(16).padStart(64, '0'), '0'.repeat(128));
+  return signatures;
 }
 
 function bytesOf(hex: string): Uint8Array {

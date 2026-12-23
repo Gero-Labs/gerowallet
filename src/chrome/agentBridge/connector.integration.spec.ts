@@ -132,7 +132,7 @@ it('lets an assistant propose a payment only behind its own flag and permission,
     utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
     collateral: null,
   });
-  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310 } });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
   const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => ({
     tx_hash: '',
     tx_cbor: Serialization.Transaction.fromCore({
@@ -686,3 +686,62 @@ it('allows enabling in the open Settings row when the worker flag comes back on'
     visibility.mockRestore();
   }
 }, 7000);
+
+it('honors a phone permission withdrawn during a build through the real settings handler', async () => {
+  const phone = { available: () => true, required: () => false, request: vi.fn(async () => ({ decision: 'rejected' as const })) };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone },
+  });
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
+  const { id, call } = await pair();
+  const revoke = async () => settings('AGENT_SET_SCOPES', { id, scopes: { phone: false } });
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => {
+    await revoke();
+    return {
+      tx_hash: '',
+      tx_cbor: Serialization.Transaction.fromCore({
+        id: Cardano.TransactionId('0'.repeat(64)),
+        body: {
+          inputs: [{ txId: input.txId, index: 0 }],
+          outputs: [
+            { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+            { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+          ],
+          fee: 200_000n,
+          validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+        },
+        witness: { signatures: new Map() },
+      }).toCbor(),
+    };
+  });
+  try {
+    expect(await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_PROPOSALS', {
+      walletId: 7, action: 'limits', limits: { perDay: null, perPayment: null, recipients: [recipient] },
+    })).toMatchObject({ success: true });
+    await call('propose_send', { to: recipient, amount: '2000000' });
+    expect(build).toHaveBeenCalled();
+    const after = await fixture.link.pairings.get(id);
+    expect(after?.scopes.phone).toBe(false);
+    expect(after?.scopes.propose).toBe(true);
+    await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' });
+
+    expect(phone.request).not.toHaveBeenCalled();
+  } finally {
+    build.mockRestore();
+    await removePrivate('agentAccess:proposals:7');
+    await removePrivate('agentAccess:proposalLimits:7');
+  }
+});

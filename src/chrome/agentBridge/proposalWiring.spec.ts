@@ -112,6 +112,26 @@ describe('what proposals read from the wallet', () => {
     await expect(proposalStoreDeps().build(RECIPIENT, 2_000_000n, 1960, new AbortController().signal)).rejects.toThrow();
   });
 
+  it('reads the fee rule from the network\'s parameters, and knows none without them', () => {
+    expect(proposalStoreDeps().feeRule()).toBeNull();
+    stores.network['epochParams'] = { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 };
+    expect(proposalStoreDeps().feeRule()).toEqual({ perByte: 44n, constant: 155_381n });
+    stores.network['epochParams'] = { minFeeCoefficient: 0, minFeeConstant: 155381 };
+    expect(proposalStoreDeps().feeRule()).toBeNull();
+    stores.network['epochParams'] = null;
+    expect(proposalStoreDeps().feeRule()).toBeNull();
+  });
+
+  it('knows the wallet\'s history through the block its sync last applied, and no further', () => {
+    const { historyThrough } = proposalStoreDeps();
+    expect(historyThrough()).toBe(1000);
+    // A tip of a chain that counts no slots, or none at all, says nothing.
+    stores.network['tip'] = { chain: 'BITCOIN', height: 900_000 };
+    expect(historyThrough()).toBeNull();
+    stores.network['tip'] = null;
+    expect(historyThrough()).toBeNull();
+  });
+
   it('calls a transaction confirmed only when the wallet\'s history shows it in a block', () => {
     stores.wallet['transactions'] = [
       { tx_hash: 'in', pending: false, block_height: 10 },

@@ -20,6 +20,8 @@ const keyOf = async (byte: number) => {
 
 const recipient = enterprise('01'.repeat(28));
 const SLOT = 1000;
+/** A network's fee rule: lovelace per byte, and the constant. */
+const FEE_RULE = { perByte: 44n, constant: 155_381n };
 
 async function fixture() {
   const first = await keyOf(1);
@@ -41,6 +43,7 @@ async function fixture() {
     ]),
     validUntilSlot: SLOT,
     networkId: 0,
+    minFee: FEE_RULE,
   };
   const body = (changes: Partial<Cardano.TxBody> = {}): Cardano.TxBody => ({
     inputs,
@@ -224,5 +227,65 @@ describe('signatures', () => {
     const parsed = Serialization.Transaction.fromCbor(HexBlob(signed));
     expect(parsed.getId()).toBe(txId);
     expect(parsed.toCore().witness.signatures.size).toBe(2);
+  });
+});
+
+/** What the network asks for a transaction of this many bytes. */
+const minimum = (bytes: number) => FEE_RULE.constant + FEE_RULE.perByte * BigInt(bytes);
+// Nexus 1bb15354 sizes a transfer's fee for two fixed witnesses and an 80-byte margin.
+const BUILDER_WITNESS_BUDGET = 2 * (128 + 34) + 80;
+
+/** A payment from `count` inputs, each at its own key's address, with change to the first. */
+async function spread(count: number) {
+  const keys = await Promise.all(Array.from({ length: count }, (_, i) => keyOf(i + 1)));
+  const addresses = keys.map(k => enterprise(k.hash));
+  const inputs = keys.map((_, i) => ({ txId: Cardano.TransactionId(String(i + 1).repeat(64)), index: 0 }));
+  const expected: PaymentExpectation = {
+    to: recipient, lovelace: 1_500_000n, networkId: 0, validUntilSlot: SLOT, minFee: FEE_RULE,
+    ownAddresses: new Set(addresses),
+    ownInputs: new Map(inputs.map((x, i) => [String(x.txId) + '#0', { address: addresses[i], coins: 10_000_000n }])),
+  };
+  const build = (fee: bigint) => Serialization.Transaction.fromCore({
+    id: Cardano.TransactionId('0'.repeat(64)),
+    body: {
+      inputs, fee, validityInterval: { invalidHereafter: Cardano.Slot(SLOT) },
+      outputs: [
+        { address: Cardano.PaymentAddress(recipient), value: { coins: expected.lovelace } },
+        { address: Cardano.PaymentAddress(addresses[0]), value: { coins: BigInt(count) * 10_000_000n - expected.lovelace - fee } },
+      ],
+    },
+    witness: { signatures: new Map() },
+  }).toCbor();
+  /** The fee the builder would set: for the unsigned bytes and its fixed budget for signatures. */
+  const sizedByBuilder = () => build(minimum(build(200_000n).length / 2 + BUILDER_WITNESS_BUDGET));
+  const signedBytes = async (cbor: string) => assembleSigned(
+    cbor, await requiredSignatures(cbor, await witnessSet(cbor, keys), new Set(keys.map(key => key.hash))),
+  ).length / 2;
+  return { keys, expected, build, sizedByBuilder, signedBytes };
+}
+
+describe('the fee covers the transaction as it will be sent', () => {
+  it('refuses a fee that does not cover the signed size when a transfer needs five independent payment keys', async () => {
+    const { keys, expected, build, sizedByBuilder, signedBytes } = await spread(5);
+    const short = sizedByBuilder();
+    expect(BigInt(Serialization.Transaction.fromCbor(HexBlob(short)).toCore().body.fee)).toBeLessThan(minimum(await signedBytes(short)));
+    expect(() => verifyProposedPayment(short, expected)).toThrow(/feeTooSmall/);
+
+    // With a fee for the size it will really have, it is accepted, and the fee covers it.
+    const cbor = build(minimum(await signedBytes(short)));
+    const verified = verifyProposedPayment(cbor, expected);
+    const signatures = await requiredSignatures(cbor, await witnessSet(cbor, keys), verified.signers);
+    expect(signatures.size).toBe(5);
+    expect(verified.fee).toBeGreaterThanOrEqual(minimum(assembleSigned(cbor, signatures).length / 2));
+  });
+
+  it('accepts the fee a builder sizes for two signatures while three keys or fewer spend, and refuses it from four', async () => {
+    for (const count of [1, 2, 3]) {
+      const { expected, sizedByBuilder, signedBytes } = await spread(count);
+      const cbor = sizedByBuilder();
+      expect(verifyProposedPayment(cbor, expected).fee, String(count)).toBeGreaterThanOrEqual(minimum(await signedBytes(cbor)));
+    }
+    const four = await spread(4);
+    expect(() => verifyProposedPayment(four.sizedByBuilder(), four.expected)).toThrow(/feeTooSmall/);
   });
 });

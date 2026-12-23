@@ -19,13 +19,20 @@
  *   - One open proposal per pairing, and a wait after one was refused, left unanswered or
  *     approved, and after the owner's limits refused one: an assistant can neither keep asking
  *     nor search for a limit, and it learns nothing that bounds a balance it may not read.
- *   - What was allowed when a request was made is asked again when its answer comes back: an
- *     approval is used only while the wallet is open, the flags and the switch are on and the
- *     pairing still may propose. Locking the wallet, switching the connector off or taking the
- *     permission away ends the open requests.
- *   - A proposal is stored as leaving (`submitting`) before signed bytes go anywhere. A submission
- *     whose answer was lost is `uncertain` and is never sent again: only the chain settles it (seen
- *     in the wallet's history, or its validity over).
+ *   - What was allowed when a request was made is asked again in the step that lets signed bytes
+ *     leave (`finish`), for the password's approval as for the phone's: the wallet open, the flags
+ *     and the switch on, the pairing still allowed to propose, the owner's signing policy, and
+ *     their limits as they are then. Locking the wallet, switching the connector off, taking the
+ *     permission away or saving limits that refuse an open request ends it.
+ *   - The 24 hours of the daily limit run from a payment's approval, not from when it was asked
+ *     for, and a payment counts until it is KNOWN to have sent nothing.
+ *   - A proposal is stored as leaving (`submitting`) before signed bytes go anywhere, and an
+ *     assistant is told `submitting`, not sent, until the network answered. A submission whose
+ *     answer was lost is `uncertain` and is never sent again: only the chain settles it. Seen in
+ *     the wallet's history it is confirmed. It has failed only when that history is complete past
+ *     the last slot the transaction could have entered and does not show it; a history still
+ *     behind (a sync under way, a wallet opened after a while) proves nothing, and until it does
+ *     the payment stays unresolved and stays counted.
  *   - With the `phone` permission a request for an address on the owner's list of allowed
  *     recipients goes to their paired phone as soon as it is built. The phone decodes and shows
  *     the transaction itself, but it shortens the address and cannot say that an assistant asked,
@@ -121,24 +128,34 @@ export interface ProposalDeps {
   /** The logged wallet when it is unlocked and served by the connector, else null. */
   wallet: () => ProposalWallet | null;
   /**
-   * Whether this pairing may still propose: the connector is on (its flag and the owner's switch),
-   * the pairing exists and holds the permission. Asked again when an answer comes back.
+   * The pairing's payment permissions as they are NOW; null when it may no longer propose (the
+   * connector is off by its flag or the owner's switch, the pairing is gone or lost the
+   * permission). Asked right before a request leaves for the phone and right before signed bytes
+   * may leave. It may wait on the pairing store's own write queue, so it is never awaited inside
+   * this module's store step.
    */
-  pairingAllowed: (pairingId: string) => Promise<boolean>;
+  pairingNow: (pairingId: string) => Promise<{ phone: boolean } | null>;
   /** What the wallet can spend now: its own addresses, its spendable outputs with their values, their sum. */
   funds: () => { ownAddresses: ReadonlySet<string>; ownInputs: ReadonlyMap<string, OwnInput>; lovelace: bigint } | null;
   /** The least an output to this address must hold, by the network's parameters; null if unknown. */
   minLovelace: (to: string) => bigint | null;
   /** The last slot a transaction built now should be valid in; null when the tip is unknown. */
   validUntil: () => number | null;
+  /** The network's fee rule, from its own parameters; null while they are unknown. */
+  feeRule: () => { perByte: bigint; constant: bigint } | null;
   /** Has Nexus build the payment. Throws; an error with `code: 'INSUFFICIENT_FUNDS'` says so. */
   build: (to: string, lovelace: bigint, validUntilSlot: number, signal: AbortSignal) => Promise<string>;
   /** The wallet's own signer, with the spending password. Throws on a wrong password. */
   sign: (txCbor: string, password: string) => Promise<string>;
   /** Sends a signed transaction. Resolves with its id. */
   submit: (signedCbor: string) => Promise<string>;
-  /** Whether the wallet's history shows this transaction in a block. */
+  /** Whether the open wallet's history shows this transaction in a block. */
   confirmed: (txId: string) => boolean;
+  /**
+   * The slot through which the open wallet's history is complete: the block its sync last
+   * applied. Null when unknown.
+   */
+  historyThrough: () => number | null;
   /** Opens Gero's window on the proposal. Must not throw. */
   notify: (proposalId: string) => void;
   phone: {
@@ -154,14 +171,17 @@ const OPEN: readonly ProposalState[] = ['awaiting', 'submitting', 'uncertain'];
 /** Counted against the 24 hour limit: everything not known to have sent nothing. */
 const COUNTED: readonly ProposalState[] = ['awaiting', 'submitting', 'submitted', 'confirmed', 'uncertain'];
 const DAY_MS = 24 * 60 * 60_000;
-/** How long past its validity an unseen transaction is waited for: the history can lag the chain. */
+/** How long past its validity an unseen transaction is waited for at least: the history can lag the chain. */
 const UNSEEN_GRACE_MS = 10 * 60_000;
+/** When a row counts against the 24 hours: from its approval once approved, until then from when it was asked for. */
+const countedAt = (record: ProposalRecord): number => record.approvedAt ?? record.createdAt;
 /** A phone's reasons that mean it could not show this transaction (out of step, or unreadable). */
 const PHONE_CANNOT_SHOW: readonly string[] = ['unsupported_tx', 'decode_failed', 'network_mismatch', 'wallet_unsynced'];
 
 const STATUS: Readonly<Record<ProposalState, string>> = {
   awaiting: 'awaiting_approval',
-  submitting: 'submitted',
+  // Approved, and its bytes are on their way: not sent as far as anyone knows yet.
+  submitting: 'submitting',
   submitted: 'submitted',
   confirmed: 'confirmed',
   rejected: 'rejected',
@@ -228,8 +248,14 @@ export function createProposals(deps: ProposalDeps) {
   // more guess. Cleared when the owner saves their limits: that is their answer, not a guess.
   const turnedAway = new Map<string, number>();
 
-  /** Moves records on by the clock and the chain. Returns whether any changed. */
-  function settle(records: ProposalRecord[]): boolean {
+  /**
+   * Moves records on by the clock and, where `chain` is given, by the chain. `chain` is the OPEN
+   * wallet's view of it (`through`: the slot its history is complete through, null while unknown
+   * or while it syncs), and null when these records belong to a wallet that is not the open one
+   * (a request's answer can come back after a switch): another wallet's history says nothing
+   * about them. Returns whether any changed.
+   */
+  function settle(records: ProposalRecord[], chain: { through: number | null } | null): boolean {
     const now = deps.now();
     let changed = false;
     for (const record of records) {
@@ -245,11 +271,15 @@ export function createProposals(deps: ProposalDeps) {
         // Signed bytes may have left before the worker stopped.
         record.state = 'uncertain';
       }
-      if (['submitted', 'uncertain', 'failed'].includes(record.state)) {
+      if (chain && ['submitted', 'uncertain', 'failed'].includes(record.state)) {
         if (deps.confirmed(record.txId)) {
           record.state = 'confirmed';
           record.settledAt = now;
-        } else if (record.state !== 'failed' && now > record.validUntilAt + UNSEEN_GRACE_MS) {
+        } else if (record.state !== 'failed' && now > record.validUntilAt + UNSEEN_GRACE_MS
+          && chain.through !== null && chain.through > record.validUntilSlot) {
+          // Absent from a history that is complete past the last slot it could have entered: it
+          // never will be there. An empty history alone is no such proof: until the wallet has
+          // caught up the payment stays unresolved, and counted against the owner's limit.
           record.state = 'failed';
           record.settledAt = now;
         }
@@ -260,13 +290,14 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
-   * What is kept: everything still open, everything of the last 24 hours (the owner's daily limit
-   * is counted over it, so it is never cut short), and older rows up to `AGENT_PROPOSAL_HISTORY`.
+   * What is kept: everything still open, everything of the last 24 hours by the time it counts
+   * from (`countedAt`: the owner's daily limit is counted over it, so it is never cut short), and
+   * older rows up to `AGENT_PROPOSAL_HISTORY`.
    */
   function trimmed(records: ProposalRecord[]): ProposalRecord[] {
     const now = deps.now();
     const sorted = [...records].sort((a, b) => b.createdAt - a.createdAt);
-    const kept = sorted.filter(r => OPEN.includes(r.state) || r.state === 'submitted' || now - r.createdAt < DAY_MS);
+    const kept = sorted.filter(r => OPEN.includes(r.state) || r.state === 'submitted' || now - countedAt(r) < DAY_MS);
     const older = sorted.filter(r => !kept.includes(r)).slice(0, Math.max(0, AGENT_PROPOSAL_HISTORY - kept.length));
     return [...kept, ...older].sort((a, b) => b.createdAt - a.createdAt);
   }
@@ -282,7 +313,8 @@ export function createProposals(deps: ProposalDeps) {
       // Taken before anything below changes the rows it was read into.
       const before = stored === undefined ? '[]' : JSON.stringify(stored);
       const records = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.walletId === wallet.id && r.walletKey === wallet.key);
-      settle(records);
+      const open = openWallet(wallet);
+      settle(records, open ? { through: open.syncing ? null : deps.historyThrough() } : null);
       const result = await work(records);
       const next = trimmed(records);
       if (JSON.stringify(next) !== before) await deps.kv.set(proposalsKey(wallet.id), next);
@@ -305,23 +337,73 @@ export function createProposals(deps: ProposalDeps) {
     return wallet && wallet.id === ref.id && wallet.key === ref.key ? wallet : null;
   }
 
-  /** Puts the signatures on, stores the proposal as leaving, submits. Never submits twice. */
-  async function finish(wallet: WalletRef, proposalId: string, reviewId: string, signatures: Map<string, string>): Promise<void> {
+  /**
+   * Whether the owner's limits refuse one payment, beside the wallet's other rows. `others` must
+   * not hold the payment itself, so an open request is counted once.
+   */
+  function overLimit(limits: ProposalLimits, to: string, lovelace: bigint, others: ProposalRecord[]): boolean {
+    if (limits.perPayment !== null && lovelace > BigInt(limits.perPayment)) return true;
+    if (limits.recipients.length > 0 && !limits.recipients.includes(to)) return true;
+    if (limits.perDay === null) return false;
+    const now = deps.now();
+    const day = others.filter(r => COUNTED.includes(r.state) && now - countedAt(r) < DAY_MS).reduce((sum, r) => sum + BigInt(r.amount), 0n);
+    return day + lovelace > BigInt(limits.perDay);
+  }
+
+  /** Ends a request found in the step that reads it: what it was allowed by is gone. */
+  function over(record: ProposalRecord): void {
+    record.state = 'rejected';
+    record.settledAt = deps.now();
+    delete record.phone;
+  }
+
+  /**
+   * Puts the signatures on, stores the proposal as leaving, submits. Never submits twice.
+   *
+   * This is the one step that lets signed bytes leave, so everything that allowed the request is
+   * asked here once more, whoever approved: signing took a while (a password typed, or minutes on
+   * a phone), and in it the proposals flag, the pairing, the owner's signing policy or their
+   * limits may have changed. `by` is how the owner approved: a password approval is not used
+   * while their policy leaves only a trusted device. Resolves with null when the payment left,
+   * else with why it did not (the codes a Gero page is told).
+   */
+  async function finish(wallet: WalletRef, record: ProposalRecord, signatures: Map<string, string>, by: 'password' | 'phone'): Promise<string | null> {
     // Held before it is stored as leaving and until its outcome is stored: a read in between sees
     // `submitting` with its submission under way, and does not call it uncertain.
-    hold(proposalId);
+    hold(record.id);
     try {
+      // Asked outside the store step (see `pairingNow`), immediately before it.
+      const pairing = await deps.pairingNow(record.pairingId);
       let signed = '';
-      const leaving = await update(wallet, (records) => {
-        const record = records.find(r => r.id === proposalId);
-        if (!record || record.state !== 'awaiting' || record.reviewId !== reviewId) return false;
-        signed = assembleSigned(record.txCbor, signatures);
-        record.state = 'submitting';
-        record.approvedAt = deps.now();
-        delete record.phone;
-        return true;
+      const stop = await update(wallet, async (records) => {
+        const found = records.find(r => r.id === record.id);
+        if (!found || found.state !== 'awaiting' || found.reviewId !== record.reviewId) return 'EXPIRED';
+        const open = openWallet(wallet);
+        if (!open) return 'WRONG_WALLET';
+        if (!(await deps.flagOn())) return 'NOT_AVAILABLE';
+        if (!open.supported) return 'WALLET_NOT_SUPPORTED';
+        if (by === 'password' && deps.phone.required()) return 'PHONE_REQUIRED';
+        // A pairing that may no longer propose, or limits that now refuse this payment (or cannot
+        // be read): the request is over, and the approval is not used.
+        let refused = !pairing;
+        if (!refused) {
+          try {
+            refused = overLimit(await limitsOf(open), found.to, BigInt(found.amount), records.filter(r => r !== found));
+          } catch {
+            refused = true;
+          }
+        }
+        if (refused) {
+          over(found);
+          return 'EXPIRED';
+        }
+        signed = assembleSigned(found.txCbor, signatures);
+        found.state = 'submitting';
+        found.approvedAt = deps.now();
+        delete found.phone;
+        return null;
       });
-      if (!leaving) throw new AgentSettingsError('EXPIRED');
+      if (stop) return stop;
       let next: ProposalState = 'uncertain';
       try {
         await deps.submit(signed);
@@ -330,40 +412,48 @@ export function createProposals(deps: ProposalDeps) {
         // Even a refusal can follow a broadcast: only the chain settles it.
       }
       await update(wallet, (records) => {
-        const record = records.find(r => r.id === proposalId);
-        if (record?.state === 'submitting') record.state = next;
+        const found = records.find(r => r.id === record.id);
+        if (found?.state === 'submitting') found.state = next;
       }).catch(() => undefined);
+      return null;
     } finally {
-      release(proposalId);
+      release(record.id);
     }
-  }
-
-  /** The flag, the open wallet and the pairing's right to propose, as they are now. */
-  async function stillAllowed(wallet: WalletRef, pairingId: string): Promise<boolean> {
-    return (await deps.flagOn()) && !!openWallet(wallet) && (await deps.pairingAllowed(pairingId));
   }
 
   /** Ends one open proposal: what it was allowed by is gone. */
   function end(wallet: WalletRef, proposalId: string): Promise<void> {
     return update(wallet, (records) => {
       const found = records.find(r => r.id === proposalId);
-      if (!found || found.state !== 'awaiting') return;
-      found.state = 'rejected';
-      found.settledAt = deps.now();
-      delete found.phone;
+      if (found?.state === 'awaiting') over(found);
     });
   }
 
   /**
    * One request to the phone for an open proposal. Resolves when the phone answered or did not.
-   * `direct`: sent as soon as the proposal was built, with no window on the computer. If such a
-   * request brings no usable answer the window opens after all, so the owner is not left with a
-   * proposal nobody told them about; a request they started in Gero needs no second window.
+   * `directFor` names the pairing of a request sent as soon as the proposal was built, with no
+   * window on the computer. That is allowed only while the pairing holds the phone permission
+   * NOW: building took a moment, and an owner who took the permission away in it gets the request
+   * in Gero, in full, as they asked. If a direct request brings no usable answer the window opens
+   * after all, so the owner is not left with a proposal nobody told them about; a request they
+   * started in Gero needs no second window.
    */
-  async function askPhone(wallet: WalletRef, proposalId: string, direct = false): Promise<void> {
+  async function askPhone(wallet: WalletRef, proposalId: string, directFor?: string): Promise<void> {
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
+    const direct = directFor !== undefined;
     try {
+      if (directFor !== undefined) {
+        const current = await deps.pairingNow(directFor);
+        if (!current) {
+          await end(wallet, proposalId);
+          return;
+        }
+        if (!current.phone) {
+          deps.notify(proposalId);
+          return;
+        }
+      }
       const record = await update(wallet, (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return null;
@@ -389,26 +479,18 @@ export function createProposals(deps: ProposalDeps) {
         // No usable answer.
       }
       if (signatures) {
-        // The answer took a while. An approval is used only for what is still allowed now.
-        if (!(await stillAllowed(wallet, record.pairingId))) {
-          await end(wallet, proposalId);
-          return;
-        }
-        try {
-          await finish(wallet, proposalId, record.reviewId, signatures);
-          return;
-        } catch {
-          // Answered meanwhile in Gero, or expired: the phone's approval is not used.
-          return;
-        }
+        // The answer took a while. `finish` uses an approval only for what is still allowed now;
+        // one it does not use (answered meanwhile in Gero, expired, or no longer allowed) ends
+        // the request if it is still open.
+        const stop = await finish(wallet, record, signatures, 'phone').catch(() => 'EXPIRED');
+        if (stop && stop !== 'EXPIRED') await end(wallet, proposalId);
+        return;
       }
       const stillOpen = await update(wallet, (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return false;
         if (refused) {
-          found.state = 'rejected';
-          found.settledAt = deps.now();
-          delete found.phone;
+          over(found);
           return false;
         }
         if (note) found.phone = note;
@@ -455,12 +537,7 @@ export function createProposals(deps: ProposalDeps) {
       } catch {
         return turnAway('OWNER_LIMIT');
       }
-      if (limits.perPayment !== null && lovelace > BigInt(limits.perPayment)) return turnAway('OWNER_LIMIT');
-      if (limits.recipients.length > 0 && !limits.recipients.includes(to)) return turnAway('OWNER_LIMIT');
-      if (limits.perDay !== null) {
-        const day = records.filter(r => COUNTED.includes(r.state) && now - r.createdAt < DAY_MS).reduce((sum, r) => sum + BigInt(r.amount), 0n);
-        if (day + lovelace > BigInt(limits.perDay)) return turnAway('OWNER_LIMIT');
-      }
+      if (overLimit(limits, to, lovelace, records)) return turnAway('OWNER_LIMIT');
       listed = limits.recipients.includes(to);
       return null;
     };
@@ -472,7 +549,8 @@ export function createProposals(deps: ProposalDeps) {
 
     const funds = deps.funds();
     const validUntilSlot = deps.validUntil();
-    if (wallet.syncing || !funds || validUntilSlot === null) return fail('BUILD_FAILED');
+    const feeRule = deps.feeRule();
+    if (wallet.syncing || !funds || validUntilSlot === null || !feeRule) return fail('BUILD_FAILED');
     const least = deps.minLovelace(to);
     if (least === null) return fail('BUILD_FAILED');
     if (lovelace < least) return fail('AMOUNT_TOO_SMALL');
@@ -498,6 +576,7 @@ export function createProposals(deps: ProposalDeps) {
     try {
       verified = verifyProposedPayment(txCbor, {
         to, lovelace, ownAddresses: funds.ownAddresses, ownInputs: funds.ownInputs, validUntilSlot, networkId: wallet.networkId,
+        minFee: feeRule,
       });
     } catch {
       return fail('BUILD_FAILED');
@@ -522,7 +601,8 @@ export function createProposals(deps: ProposalDeps) {
 
     // Straight to the phone only for an address the owner listed. The phone shortens the address
     // and cannot say an assistant asked, so one the assistant chose is shown in Gero first.
-    if (pairing.phone && listed && deps.phone.available()) void askPhone(wallet, record.id, true).catch(() => undefined);
+    // `pairing.phone` is what held when the request came in: `askPhone` asks what holds now.
+    if (pairing.phone && listed && deps.phone.available()) void askPhone(wallet, record.id, pairing.id).catch(() => undefined);
     else deps.notify(record.id);
     return { ok: true, result: { proposalId: record.id, status: STATUS.awaiting, expiresInSeconds: AGENT_PROPOSAL_TTL_MS / 1000 } };
   }
@@ -535,7 +615,8 @@ export function createProposals(deps: ProposalDeps) {
     if (!wallet) return fail('WALLET_NOT_ALLOWED');
     const record = (await load(wallet)).find(r => r.id === args['proposalId'] && r.pairingId === pairing.id);
     if (!record) return fail('NO_PROPOSAL');
-    const sent = ['submitting', 'submitted', 'confirmed', 'uncertain', 'failed'].includes(record.state);
+    // Its id is told once the network answered or the answer was lost, not while it is being sent.
+    const sent = ['submitted', 'confirmed', 'uncertain', 'failed'].includes(record.state);
     return { ok: true, result: { proposalId: record.id, status: STATUS[record.state], ...(sent ? { txId: record.txId } : {}) } };
   }
 
@@ -572,6 +653,14 @@ export function createProposals(deps: ProposalDeps) {
       if (limits.perPayment === null && limits.perDay === null && limits.recipients.length === 0) await deps.kv.remove(proposalLimitsKey(wallet.id));
       else await deps.kv.set(proposalLimitsKey(wallet.id), limits);
       turnedAway.clear();
+      // An open request the new limits refuse is over: the owner's later word wins over a review
+      // they have not answered, on the computer or on the phone. Newest first, so that of several
+      // that pass the day's limit only apart, the oldest stay.
+      await update(wallet, (records) => {
+        for (const record of [...records].sort((a, b) => b.createdAt - a.createdAt)) {
+          if (record.state === 'awaiting' && overLimit(limits, record.to, BigInt(record.amount), records.filter(r => r !== record))) over(record);
+        }
+      });
       return listed();
     }
 
@@ -583,9 +672,7 @@ export function createProposals(deps: ProposalDeps) {
       await update(wallet, (records) => {
         const record = records.find(r => r.id === proposalId);
         if (!record || record.state !== 'awaiting') throw new AgentSettingsError('EXPIRED');
-        record.state = 'rejected';
-        record.settledAt = deps.now();
-        delete record.phone;
+        over(record);
       });
       return listed();
     }
@@ -596,7 +683,7 @@ export function createProposals(deps: ProposalDeps) {
     const record = (await load(wallet)).find(r => r.id === proposalId);
     if (!record || record.state !== 'awaiting' || record.reviewId !== data['reviewId']) throw new AgentSettingsError('EXPIRED');
     // A request of a pairing that may no longer propose is over, whoever asks to approve it.
-    if (!(await deps.pairingAllowed(record.pairingId))) {
+    if (!(await deps.pairingNow(record.pairingId))) {
       await end(wallet, proposalId);
       throw new AgentSettingsError('EXPIRED');
     }
@@ -621,12 +708,12 @@ export function createProposals(deps: ProposalDeps) {
       } catch {
         throw new AgentSettingsError('SIGN_FAILED');
       }
-      // Signing took a moment: the wallet must still be the one the proposal is for.
-      if (!openWallet(wallet)) throw new AgentSettingsError('WRONG_WALLET');
     } finally {
       release(proposalId);
     }
-    await finish(wallet, proposalId, record.reviewId, signatures);
+    // Signing took a moment: `finish` asks again what allows this payment, as it is now.
+    const stop = await finish(wallet, record, signatures, 'password');
+    if (stop) throw new AgentSettingsError(stop);
     return listed();
   }
 
@@ -645,9 +732,7 @@ export function createProposals(deps: ProposalDeps) {
         let changed = false;
         for (const record of records) {
           if (record.state !== 'awaiting' || !which(record)) continue;
-          record.state = 'rejected';
-          record.settledAt = deps.now();
-          delete record.phone;
+          over(record);
           changed = true;
         }
         if (changed) await deps.kv.set(key, records);
