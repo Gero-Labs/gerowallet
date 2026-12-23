@@ -408,3 +408,32 @@ test('loads the flags once a retry gets them after a failed first fetch', async 
 test('exposes isGeroDropsEnabled, defaulting to false', () => {
   expect(featureFlagsStore.isGeroDropsEnabled()).toBe(false);
 });
+
+test('exposes isFestiveLookEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isFestiveLookEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isFestiveLookEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isFestiveLookEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});

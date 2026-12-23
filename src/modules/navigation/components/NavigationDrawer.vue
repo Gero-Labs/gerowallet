@@ -8,7 +8,7 @@
   >
     <template #prepend>
       <div class="drawer-brand">
-        <img :src="navLogo" width="30" height="30" alt="logo" />
+        <FestiveLogo><img :src="navLogo" width="30" height="30" alt="logo" /></FestiveLogo>
         <span class="brand-name">Gero<span>Wallet</span></span>
         <v-btn class="version-button" color="warning" variant="text" size="small" @click="changeLogRef.setEnabled(true)">
           {{ `v${version}` }}<span class="ml-1" v-if="isBeta">(Beta)</span>
@@ -279,6 +279,7 @@ import { isPublicRoute } from '@/modules/navigation/helpAccess';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, computed, watch, onMounted, nextTick, getCurrentInstance, toRefs, useId } from 'vue'
 import { useLocalStorage } from '@vueuse/core';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import { drawerWidth } from '@/modules/navigation/drawerSize';
 import { useDisplay, useTheme } from 'vuetify';
 import networks from '@/utils/networks'

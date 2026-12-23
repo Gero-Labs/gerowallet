@@ -1,7 +1,7 @@
 <template>
   <div class="wallet-selector" :class="{ 'wallet-selector--compact': compact }">
     <div v-if="!compact" class="selector-header">
-      <img :src="geroLogo" :alt="$t('common.geroLogo')" class="gero-logo" />
+      <FestiveLogo><img :src="geroLogo" :alt="$t('common.geroLogo')" class="gero-logo" /></FestiveLogo>
     </div>
     <div v-if="errorMessage" class="wallet-selector-error mb-2" role="alert">
       <v-icon size="14" color="error" class="mr-1">mdi-alert-circle-outline</v-icon>
@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import type { Wallet } from '@/models/types';
 import assets from '@/utils/assets';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import WalletLibrary from '@/shared/components/WalletLibrary/WalletLibrary.vue';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 

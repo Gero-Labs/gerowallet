@@ -7,7 +7,9 @@
   <div class="onb-hero glass-panel">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
-        <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        <FestiveLogo stacked>
+          <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        </FestiveLogo>
         <i18n-t
           v-if="i18n.locale === 'jp'"
           keypath="welcome.welcomeWithBrand"
@@ -65,6 +67,7 @@
 <script setup lang="ts">
 import IsoMultichainScene from './IsoMultichainScene.vue';
 import IsoFeatureScene from './IsoFeatureScene.vue';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import { geroDashboard } from '@/utils/assets';
 import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
