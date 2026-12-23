@@ -34,7 +34,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   // `marked`: the approval route is on and the phone says it shows a request in full, so a request
   // to it says who asked (`name`: what the owner called the paired app).
   // `route`: the approval route's flag. `presence`: whether the owner is at the computer.
-  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -987,6 +987,156 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
     await broken.flush();
     expect(broken.notify.mock.calls).toEqual([[other]]);
     expect(broken.phoneRequest).not.toHaveBeenCalled();
+  });
+});
+
+// A PassKey wallet has no spending password. Its key is opened by a PassKey prompt in a Gero page,
+// so the page signs: it is handed the bytes the worker stored, and hands back a witness set, which
+// the worker checks exactly as it checks the phone's.
+describe('a PassKey wallet approves on this computer (the approval route)', () => {
+  async function passkey(mode: AskMode = 'computer', options: Parameters<typeof setup>[0] = {}) {
+    const t = await setup(options);
+    t.state.route = true;
+    t.state.marked = true;
+    t.state.wallet = { ...t.state.wallet!, password: false, passkey: true };
+    await owner(t, { action: 'askOn', mode });
+    return t;
+  }
+  const stored = (t: Awaited<ReturnType<typeof setup>>) => (t.kv.data.get('agentAccess:proposals:7') as Array<{ txCbor: string; state: string }>)[0];
+  const bytes = async (t: Awaited<ReturnType<typeof setup>>, id: string) => owner(t, { action: 'transaction', proposalId: id, reviewId: await t.reviewOf(id) }) as Promise<{ txCbor: string }>;
+  const hand = async (t: Awaited<ReturnType<typeof setup>>, id: string, witnessSetCbor: unknown) =>
+    codeOf(owner(t, { action: 'witness', proposalId: id, reviewId: await t.reviewOf(id), witnessSetCbor }));
+  /** A witness set by some other key over these bytes. */
+  async function foreignWitness(txCbor: string): Promise<string> {
+    const secret = new Uint8Array(32).fill(9);
+    const pub = hex(await ed25519.getPublicKeyAsync(secret));
+    const id = unhex(Serialization.Transaction.fromCbor(HexBlob(txCbor)).getId());
+    return Serialization.TransactionWitnessSet.fromCore({ signatures: new Map([[pub, hex(await ed25519.signAsync(id, secret))]]) } as unknown as Cardano.Witness).toCbor();
+  }
+
+  it('takes a request with no phone paired, and asks on this computer', async () => {
+    const t = await passkey('computer', { phone: { available: () => false } });
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    const listed = await t.list() as unknown as { passkey: boolean; password: boolean; route: unknown };
+    expect(listed).toMatchObject({ passkey: true, password: false, route: { mode: 'computer', computer: 'ok', phone: 'none' } });
+  });
+
+  it('still takes none without the approval route when no phone can be asked, and tells the page no PassKey approval', async () => {
+    const t = await passkey('computer', { phone: { available: () => false } });
+    t.state.route = false;
+    expect(await t.propose()).toEqual({ ok: false, code: 'WALLET_NOT_SUPPORTED' });
+    expect(await t.list()).toMatchObject({ passkey: false });
+  });
+
+  it('hands the page the stored bytes of its open request, under the review that is on screen and nothing else', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    expect(await bytes(t, id)).toEqual({ txCbor: stored(t).txCbor });
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: id, reviewId: 'another' }))).toBe('EXPIRED');
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: 'nope', reviewId: 'r' }))).toBe('EXPIRED');
+    // Not with the route off, not for a wallet the spending password opens, not against the owner's policy.
+    t.state.route = false;
+    expect(await codeOf(bytes(t, id))).toBe('NOT_AVAILABLE');
+    t.state.route = true;
+    t.state.wallet = { ...t.state.wallet!, password: true, passkey: false };
+    expect(await codeOf(bytes(t, id))).toBe('WALLET_NOT_SUPPORTED');
+    for (const [rule, code] of [['required', 'PHONE_REQUIRED'], ['unknown', 'POLICY_UNKNOWN']] as const) {
+      const held = await passkey('computer', { phone: { rule: async () => rule } });
+      const other = await held.proposed();
+      expect(await codeOf(bytes(held, other))).toBe(code);
+    }
+    // A request that is over hands out nothing.
+    await owner(t, { action: 'reject', proposalId: id });
+    t.state.wallet = { ...t.state.wallet!, password: false, passkey: true };
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: id, reviewId: 'id-2' }))).toBe('EXPIRED');
+  });
+
+  it('takes the page\'s signatures as it takes the phone\'s, and submits once', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    const { txCbor } = await bytes(t, id);
+    // The page's signer may add the stake key's signature, as the phone does: it is dropped.
+    expect(await hand(t, id, await t.witness(txCbor, true))).toBe('ok');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    const signed = Serialization.Transaction.fromCbor(HexBlob(t.submit.mock.calls[0][0]));
+    expect(signed.toCore().witness.signatures.size).toBe(1);
+    expect(String(signed.getId())).toBe(String(Serialization.Transaction.fromCbor(HexBlob(txCbor)).getId()));
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+    // The password signer was never asked, and a second hand-in finds the request over.
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(await codeOf(owner(t, { action: 'witness', proposalId: id, reviewId: 'id-2', witnessSetCbor: await t.witness(txCbor) }))).toBe('EXPIRED');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses no witness set that does not sign the stored transaction with this wallet\'s keys', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    const { txCbor } = await bytes(t, id);
+    // Signatures over another payment: the page cannot change what is sent.
+    expect(await hand(t, id, await t.witness(t.cborFor(OTHER, 2_000_000n, SLOT)))).toBe('SIGN_FAILED');
+    // By a key that is not this wallet's.
+    expect(await hand(t, id, await foreignWitness(txCbor))).toBe('SIGN_FAILED');
+    // No signature at all, and things that are no witness set.
+    expect(await hand(t, id, Serialization.TransactionWitnessSet.fromCore({ signatures: new Map() } as unknown as Cardano.Witness).toCbor())).toBe('SIGN_FAILED');
+    expect(await hand(t, id, 'a0zz')).toBe('BAD_REQUEST');
+    expect(await hand(t, id, '')).toBe('BAD_REQUEST');
+    expect(await hand(t, id, 7)).toBe('BAD_REQUEST');
+    expect(await hand(t, id, 'ab'.repeat(20_000))).toBe('BAD_REQUEST');
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(stored(t).state).toBe('awaiting');
+    // The right one still works afterwards.
+    expect(await hand(t, id, await t.witness(txCbor))).toBe('ok');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses no approval once the owner\'s policy leaves only the phone, the pairing may no longer ask, or the limits refuse it', async () => {
+    let rule: 'not_required' | 'required' = 'not_required';
+    const policy = await passkey('computer', { phone: { rule: async () => rule } });
+    const first = await policy.proposed();
+    const { txCbor } = await bytes(policy, first);
+    rule = 'required';
+    expect(await hand(policy, first, await policy.witness(txCbor))).toBe('PHONE_REQUIRED');
+    expect(policy.submit).not.toHaveBeenCalled();
+
+    const gone = await passkey();
+    const second = await gone.proposed();
+    const handed = await bytes(gone, second);
+    gone.state.allowed = false;
+    expect(await hand(gone, second, await gone.witness(handed.txCbor))).toBe('EXPIRED');
+    expect(gone.submit).not.toHaveBeenCalled();
+    expect(await gone.status(second)).toMatchObject({ status: 'rejected' });
+
+    const limited = await passkey();
+    const third = await limited.proposed();
+    const kept = await bytes(limited, third);
+    const reviewId = await limited.reviewOf(third);
+    await limited.kv.set('agentAccess:proposalLimits:7', { perPayment: '1000000', perDay: null, recipients: [] });
+    expect(await codeOf(owner(limited, { action: 'witness', proposalId: third, reviewId, witnessSetCbor: await limited.witness(kept.txCbor) }))).toBe('EXPIRED');
+    expect(limited.submit).not.toHaveBeenCalled();
+  });
+
+  it('Both: the PassKey approval here and the phone\'s sign once, whichever comes first', async () => {
+    const t = await passkey('both');
+    let answer: (value: PhoneAnswer) => void = () => undefined;
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => { answer = resolve; }));
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    const { txCbor } = await bytes(t, id);
+    expect(await hand(t, id, await t.witness(txCbor))).toBe('ok');
+    answer({ decision: 'approved', witnessSetCbor: await t.witness(txCbor, true) });
+    await t.flush();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('never reaches the password signer, whatever a page sends as a password', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('WALLET_NOT_SUPPORTED');
+    expect(t.sign).not.toHaveBeenCalled();
   });
 });
 

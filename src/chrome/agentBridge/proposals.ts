@@ -7,7 +7,8 @@
  *     recipient and an amount, never transaction bytes, and answer an id and a status. Neither can
  *     sign or submit: the signer and the submitter are used only below.
  *   - `owner` is what a Gero page reaches (`AGENT_PROPOSALS`, extension pages only): list, approve
- *     with the spending password, ask the paired phone, reject, set limits.
+ *     with the spending password, ask the paired phone, reject, set limits, choose where requests
+ *     ask, and, for a PassKey wallet, fetch a request's stored bytes and hand back its signatures.
  *
  * Rules:
  *   - Nothing an assistant says is shown or signed. The transaction is built by Nexus as Send's
@@ -53,6 +54,13 @@
  *     Auto's step to the phone survives a worker restart; it is sent to the phone by itself at
  *     most once. A signing policy that leaves only the phone wins over the setting, and one that
  *     cannot be read lets this computer approve nothing.
+ *   - A PassKey wallet has no spending password: its key is opened by a PassKey prompt in a Gero
+ *     page. With the approval route on it approves on this computer too. The page is handed the
+ *     bytes stored for the request (`transaction`), signs them with the wallet's ordinary signer,
+ *     and hands back a witness set (`witness`). This module never sees key material, and takes
+ *     that witness set exactly as it takes the phone's: only signatures by the request's own keys
+ *     over the stored transaction count (`requiredSignatures`), and `finish` asks everything
+ *     again. Whatever a page signs instead is not used.
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
@@ -158,6 +166,11 @@ export interface ProposalWallet extends WalletRef {
    * PassKey wallet, which has none: only the owner's phone approves, and it signs with its own copy.
    */
   password: boolean;
+  /**
+   * Whether a PassKey prompt in a Gero page opens its key (a PassKey wallet). With the approval
+   * route on, such a wallet approves on this computer through the page (`transaction`, `witness`).
+   */
+  passkey: boolean;
   syncing: boolean;
 }
 
@@ -273,6 +286,8 @@ const DAY_MS = 24 * 60 * 60_000;
 const UNSEEN_GRACE_MS = 10 * 60_000;
 /** When a row counts against the 24 hours: from its approval once approved, until then from when it was asked for. */
 const countedAt = (record: ProposalRecord): number => record.approvedAt ?? record.createdAt;
+/** The most a witness set a page hands back may be, in hex characters: far above any plain payment's. */
+const MAX_WITNESS_HEX = 16_384;
 /** A phone's reasons that mean it could not show this transaction (out of step, or unreadable). */
 const PHONE_CANNOT_SHOW: readonly string[] = ['unsupported_tx', 'decode_failed', 'network_mismatch', 'wallet_unsynced'];
 
@@ -456,8 +471,11 @@ export function createProposals(deps: ProposalDeps) {
   /** Why the spending password may not approve under a rule that is not `not_required`. */
   const policyStop = (rule: TrustedDeviceRule): string => (rule === 'required' ? 'PHONE_REQUIRED' : 'POLICY_UNKNOWN');
 
-  /** Whether this computer can approve for the wallet at all: its key opens here. */
-  const approvesHere = (wallet: ProposalWallet): boolean => wallet.password;
+  /**
+   * Whether this computer can approve for the wallet at all: its key opens here, with the
+   * spending password, or (approval route on) with a PassKey prompt in a Gero page.
+   */
+  const approvesHere = (wallet: ProposalWallet, routed: boolean): boolean => wallet.password || (routed && wallet.passkey);
 
   /** The owner's choice of where requests ask; null while they have not chosen, or the entry is no mode. */
   async function chosenMode(walletId: number): Promise<AskMode | null> {
@@ -469,7 +487,8 @@ export function createProposals(deps: ProposalDeps) {
   async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone'>> {
     const rule = await ruleOf(wallet.id);
     return {
-      computer: !approvesHere(wallet) ? 'wallet' : rule === 'required' ? 'policy' : rule === 'unknown' ? 'policy_unknown' : 'ok',
+      // Asked only while the approval route is on.
+      computer: !approvesHere(wallet, true) ? 'wallet' : rule === 'required' ? 'policy' : rule === 'unknown' ? 'policy_unknown' : 'ok',
       phone: !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok',
     };
   }
@@ -716,11 +735,11 @@ export function createProposals(deps: ProposalDeps) {
     if (lovelace === null || typeof args['to'] !== 'string') return fail('BAD_REQUEST');
     const wallet = openWallet(ref);
     if (!wallet) return fail('WALLET_NOT_ALLOWED');
-    // A wallet this computer cannot approve for is approved for on the phone only: with no phone
-    // to ask, nothing could approve the request, so none is taken.
-    if (!wallet.supported || (!approvesHere(wallet) && !deps.phone.available())) return fail('WALLET_NOT_SUPPORTED');
     // Whether the owner's setting decides where this request asks, read once for the request.
     const routed = await deps.routeOn().catch(() => false);
+    // A wallet this computer cannot approve for is approved for on the phone only: with no phone
+    // to ask, nothing could approve the request, so none is taken.
+    if (!wallet.supported || (!approvesHere(wallet, routed) && !deps.phone.available())) return fail('WALLET_NOT_SUPPORTED');
     const to = payableAddress(args['to'], wallet.networkId);
     if (!to) return fail('BAD_RECIPIENT');
 
@@ -861,9 +880,13 @@ export function createProposals(deps: ProposalDeps) {
         limitsUnreadable = true;
       }
       // The setting, while the approval route is on; null while it is off, and the page draws none.
-      const routeNow = (await deps.routeOn().catch(() => false)) ? await routeView(wallet!) : null;
+      const routed = await deps.routeOn().catch(() => false);
+      const routeNow = routed ? await routeView(wallet!) : null;
       return {
-        flag, supported: wallet!.supported, password: wallet!.password, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable,
+        flag, supported: wallet!.supported, password: wallet!.password,
+        // Whether the page may offer a PassKey approval here: a PassKey wallet, and the route on.
+        passkey: routed && wallet!.passkey,
+        proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable,
         phone: await phone(), route: routeNow,
       };
     }
@@ -919,7 +942,7 @@ export function createProposals(deps: ProposalDeps) {
       return listed();
     }
 
-    if (action !== 'approve' && action !== 'phone') throw new AgentSettingsError('BAD_REQUEST');
+    if (action !== 'approve' && action !== 'phone' && action !== 'transaction' && action !== 'witness') throw new AgentSettingsError('BAD_REQUEST');
     if (!flag) throw new AgentSettingsError('NOT_AVAILABLE');
     if (!wallet.supported) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     const record = (await load(wallet)).find(r => r.id === proposalId);
@@ -938,8 +961,45 @@ export function createProposals(deps: ProposalDeps) {
       return listed();
     }
 
+    // A PassKey wallet's approval on this computer. The page signs, because the PassKey prompt
+    // that opens the key runs in a page: it fetches the bytes stored for this review
+    // (`transaction`), has the wallet's ordinary signer sign them, and hands the witness set back
+    // (`witness`). Neither message carries key material. What comes back is taken exactly as the
+    // phone's answer is: only signatures by this request's own keys over the STORED transaction
+    // count, so a page that signed anything else has approved nothing, and `finish` asks once
+    // more what allows the payment. Only with the approval route on, for a PassKey wallet, and
+    // never against a policy that leaves only the phone or cannot be read.
+    if (action === 'transaction' || action === 'witness') {
+      if (!(await deps.routeOn().catch(() => false))) throw new AgentSettingsError('NOT_AVAILABLE');
+      if (!wallet.passkey) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
+      const allowed = await ruleOf(wallet.id);
+      if (allowed !== 'not_required') throw new AgentSettingsError(policyStop(allowed));
+      // The bytes are no secret (they go on chain), and the page is already shown what they pay.
+      if (action === 'transaction') return { txCbor: record.txCbor };
+      const witness = data['witnessSetCbor'];
+      if (typeof witness !== 'string' || witness.length === 0 || witness.length > MAX_WITNESS_HEX || !/^(?:[0-9a-f]{2})+$/i.test(witness)) {
+        throw new AgentSettingsError('BAD_REQUEST');
+      }
+      if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');
+      hold(proposalId);
+      let handed: Map<string, string>;
+      try {
+        try {
+          handed = await requiredSignatures(record.txCbor, witness, new Set(record.signers));
+        } catch {
+          throw new AgentSettingsError('SIGN_FAILED');
+        }
+      } finally {
+        release(proposalId);
+      }
+      const held = await finish(wallet, record, handed, 'computer');
+      if (held) throw new AgentSettingsError(held);
+      return listed();
+    }
+
     // No spending password opens this wallet's key (a PassKey wallet): whatever a page sends as
-    // one, the signer is not asked. Its requests are approved on the phone.
+    // one, the signer is not asked. Its requests are approved on the phone, or here with a
+    // PassKey prompt (above).
     if (!wallet.password) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     // Before the password is even asked of the signer: a rule that cannot be read holds it back
     // like one that requires a trusted device.

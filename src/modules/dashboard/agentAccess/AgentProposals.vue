@@ -81,7 +81,7 @@
           >
             <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t(state.route ? 'agentWallet.route.sendToPhone' : 'agentWallet.proposals.approvePhone') }}
           </GButton>
-          <GButton v-if="state.supported && state.password && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
+          <GButton v-if="state.supported && (state.password || state.passkey) && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
             {{ t(state.route && item.phone === 'waiting' ? 'agentWallet.route.approveHere' : 'miniGero.approve') }}
           </GButton>
         </div>
@@ -176,6 +176,7 @@
         <span class="g-mono">{{ review.to }}</span>
         <span class="t-caption">{{ contactLine(review.to) }}</span>
         <v-text-field
+          v-if="state?.password"
           v-model="password"
           type="password"
           variant="outlined"
@@ -185,11 +186,14 @@
           :disabled="busy"
         />
         <GNote v-if="dialogError" role="alert" tone="error">{{ t(dialogError) }}</GNote>
-        <div class="d-flex justify-end ga-2">
+        <div class="d-flex justify-end align-center ga-2">
           <GButton :disabled="busy" @click="close">{{ t('common.cancel') }}</GButton>
-          <GButton tier="primary" :loading="busy" :disabled="!password" @click="approve">
+          <GButton v-if="state?.password" tier="primary" :loading="busy" :disabled="!password" @click="approve">
             {{ t('agentWallet.proposals.approveTitle') }}
           </GButton>
+          <!-- A PassKey wallet has no spending password: its PassKey prompt opens the key here, in
+               the page, and is the approval. It takes the place of the button above. -->
+          <PassKeyAuthButton v-else :block="false" :disabled="busy" @success="approveWithPassKey" @error="passKeyFailed" />
         </div>
       </v-card-text>
     </BaseDialog>
@@ -207,6 +211,7 @@ import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
+import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -378,6 +383,41 @@ async function approve() {
   } finally {
     busy.value = false;
   }
+}
+
+/**
+ * A PassKey wallet's approval. The prompt has opened the key, here in the page. The page asks the
+ * worker for the bytes it stored for the review on screen, has the wallet's ordinary signer sign
+ * exactly those, and hands the signatures back. The proposals message never carries the key, and
+ * the worker uses only signatures by this request's own keys over the transaction it stored.
+ */
+async function approveWithPassKey(keyBytes: Uint8Array) {
+  const item = review.value;
+  try {
+    if (busy.value || !item) return;
+    busy.value = true;
+    dialogError.value = '';
+    const { txCbor } = await client.proposalBytes(props.walletId, { proposalId: item.id, reviewId: item.reviewId });
+    const signed = await Messaging.sendToBackgroundFromOptions({
+      method: MessageTypes.SIGN_TX,
+      data: {
+        txCbor, partialSign: false, utxos: walletStore.utxos, addresses: walletStore.keys, mergeWitnesses: false,
+        password: '', privateKeyBytes: Array.from(keyBytes),
+      },
+    }) as { data?: { witnesses?: string; error?: string } } | undefined;
+    if (signed?.data?.error || !signed?.data?.witnesses) throw Object.assign(new Error('sign'), { code: 'SIGN_FAILED' });
+    apply(await client.proposals(props.walletId, 'witness', { proposalId: item.id, reviewId: item.reviewId, witnessSetCbor: signed.data.witnesses }));
+    close();
+  } catch (caught) {
+    dialogError.value = failures[(caught as { code?: string } | null)?.code ?? ''] ?? 'common.somethingWentWrong';
+  } finally {
+    keyBytes.fill(0);
+    busy.value = false;
+  }
+}
+/** The PassKey prompt failed or was dismissed: nothing was signed. */
+function passKeyFailed() {
+  dialogError.value = 'agentWallet.proposals.signFailed';
 }
 
 // The limits are the owner's own, kept by the worker: none is built in.

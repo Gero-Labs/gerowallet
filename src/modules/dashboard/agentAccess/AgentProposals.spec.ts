@@ -8,12 +8,29 @@ import de from '@/plugins/i18n/de';
 import es from '@/plugins/i18n/es';
 import jp from '@/plugins/i18n/jp';
 
-const env = vi.hoisted(() => ({ proposals: vi.fn(), message: vi.fn(), settings: vi.fn(), contacts: {} as Record<string, { name: string; address: string }> }));
+const env = vi.hoisted(() => ({
+  proposals: vi.fn(), proposalBytes: vi.fn(), message: vi.fn(), settings: vi.fn(), contacts: {} as Record<string, { name: string; address: string }>,
+  // The key bytes the PassKey prompt last handed the page, to see that the page wipes them.
+  key: null as Uint8Array | null, passKeyFails: false,
+}));
+// The PassKey prompt itself (WebAuthn) cannot run here: a button that hands over key bytes, or fails.
+vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: {
+  props: { disabled: Boolean, block: Boolean },
+  emits: ['success', 'error'],
+  methods: {
+    press(this: { $emit: (event: string, value: unknown) => void }) {
+      if (env.passKeyFails) { this.$emit('error', new Error('cancelled')); return; }
+      env.key = new Uint8Array([1, 2, 3, 4]);
+      this.$emit('success', env.key);
+    },
+  },
+  template: '<button type="button" class="passkey" :disabled="disabled" @click="press">security.authenticateWithPassKey</button>',
+} }));
 vi.mock('@/services/notify/notifyStorage', () => ({ requestSettingsTabOnLoad: env.settings }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.message } }));
-vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ proposals: env.proposals }) }));
+vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ proposals: env.proposals, proposalBytes: env.proposalBytes }) }));
 vi.mock('@/stores/walletStore', () => ({
-  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, get contacts() { return env.contacts; } },
+  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: { payment: [] }, get contacts() { return env.contacts; } },
 }));
 vi.mock('@/utils/networks', () => ({
   default: { resolveCurrencyTicker: () => 'tTEST', resolveNetwork: () => ({ title: 'Test network' }) },
@@ -45,6 +62,9 @@ async function show(state = listed()) {
 const button = (key: string) => page.findAll('button').find(b => b.text().includes(key));
 
 beforeEach(() => {
+  env.proposalBytes.mockReset();
+  env.key = null;
+  env.passKeyFails = false;
   env.proposals.mockReset();
   env.message.mockReset().mockResolvedValue({ data: { success: true } });
   env.contacts = {};
@@ -314,4 +334,99 @@ it('has the setting\'s texts in all four languages, each in its own words', () =
     }
     expect(language['agentWallet.route.help.auto']).toContain('{seconds}');
   }
+});
+
+// A PassKey wallet has no spending password. With the approval route on it approves here with a
+// PassKey prompt: the page signs the bytes the worker stored and hands the signatures back.
+const passkeyWallet = (changes: Record<string, unknown> = {}) => listed({ password: false, passkey: true, route: route({ mode: 'computer', chosen: 'computer' }), ...changes });
+const signTx = () => env.message.mock.calls.filter(call => call[0].method === MessageTypes.SIGN_TX);
+async function openPassKeyReview(state = passkeyWallet()) {
+  await show(state);
+  await button('miniGero.approve')!.trigger('click');
+}
+
+it('lets a PassKey wallet approve here: the page signs the bytes the worker stored and hands the signatures back', async () => {
+  await openPassKeyReview();
+  // No password is asked: the PassKey prompt is the approval.
+  expect(page.find('input[type=password]').exists()).toBe(false);
+  expect(button('agentWallet.proposals.approveTitle')).toBeUndefined();
+  env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
+  env.message.mockResolvedValueOnce({ data: { witnesses: 'a100' } });
+  env.proposals.mockResolvedValue(passkeyWallet({ proposals: [{ ...open, state: 'submitted' }] }));
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  // The bytes of the review that is on screen, from the worker.
+  expect(env.proposalBytes).toHaveBeenCalledWith(7, { proposalId: 'p1', reviewId: 'r1' });
+  // Signed by the wallet's ordinary signer, with the key the prompt opened.
+  expect(signTx()).toHaveLength(1);
+  expect(signTx()[0][0].data).toMatchObject({ txCbor: 'aa00', partialSign: false, mergeWitnesses: false, privateKeyBytes: [1, 2, 3, 4] });
+  // Handed back as signatures. No key goes to the proposals message, and no password check is made.
+  expect(env.proposals).toHaveBeenCalledWith(7, 'witness', { proposalId: 'p1', reviewId: 'r1', witnessSetCbor: 'a100' });
+  expect(JSON.stringify(env.proposals.mock.calls)).not.toContain('privateKeyBytes');
+  expect(env.message.mock.calls.some(call => call[0].method === MessageTypes.VERIFY_SPENDING_PASSWORD)).toBe(false);
+  // The key bytes are wiped, and the dialog is gone.
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+  expect(page.find('.passkey').exists()).toBe(false);
+  expect(page.text()).toContain('agentWallet.proposals.state.submitted');
+});
+
+it('hands nothing back when the signer refuses, wipes the key, and says so', async () => {
+  await openPassKeyReview();
+  env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
+  env.message.mockResolvedValueOnce({ data: { error: 'refused' } });
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(env.proposals.mock.calls.some(call => call[1] === 'witness')).toBe(false);
+  expect(page.text()).toContain('agentWallet.proposals.signFailed');
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+  // The dialog stays, for another try.
+  expect(page.find('.passkey').exists()).toBe(true);
+});
+
+it('signs nothing when the worker hands out no bytes, and shows its reason', async () => {
+  await openPassKeyReview();
+  env.proposalBytes.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'PHONE_REQUIRED' }));
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(signTx()).toHaveLength(0);
+  expect(env.proposals.mock.calls.some(call => call[1] === 'witness')).toBe(false);
+  expect(page.text()).toContain('crossDevice.settings.policyRequireHint');
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+});
+
+it('shows the worker\'s refusal of the signatures, and keeps the request on screen', async () => {
+  await openPassKeyReview();
+  env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
+  env.message.mockResolvedValueOnce({ data: { witnesses: 'a100' } });
+  env.proposals.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'SIGN_FAILED' }));
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(page.text()).toContain('agentWallet.proposals.signFailed');
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+});
+
+it('says so when the PassKey prompt fails or is dismissed, and asks the worker for nothing', async () => {
+  await openPassKeyReview();
+  env.passKeyFails = true;
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(env.proposalBytes).not.toHaveBeenCalled();
+  expect(signTx()).toHaveLength(0);
+  expect(page.text()).toContain('agentWallet.proposals.signFailed');
+});
+
+it('offers a PassKey wallet no approval here while the worker tells none, and none against a policy that requires the phone', async () => {
+  await show(listed({ password: false }));
+  expect(button('miniGero.approve')).toBeUndefined();
+  page.unmount();
+  await show(passkeyWallet({ phone: { available: true, required: true, unknown: false } }));
+  expect(button('miniGero.approve')).toBeUndefined();
+  expect(button('agentWallet.route.sendToPhone')).toBeDefined();
+});
+
+it('keeps the password wallet\'s review as it is: a password field and no PassKey prompt', async () => {
+  await show(listed({ route: route() }));
+  await button('miniGero.approve')!.trigger('click');
+  expect(page.find('input[type=password]').exists()).toBe(true);
+  expect(page.find('.passkey').exists()).toBe(false);
 });

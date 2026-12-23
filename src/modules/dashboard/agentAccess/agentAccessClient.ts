@@ -18,8 +18,10 @@ export interface ProposalsState {
   flag: boolean;
   /** Whether a request can be approved for the open wallet at all (a software wallet). */
   supported: boolean;
-  /** Whether the spending password can approve. False for a PassKey wallet: only the phone approves. */
+  /** Whether the spending password can approve. False for a PassKey wallet, which has none. */
   password: boolean;
+  /** A PassKey wallet may approve here with a PassKey prompt (the approval route is on). */
+  passkey?: boolean;
   proposals: ProposalView[];
   /** The owner's limits. Null with `limitsUnreadable`: a stored entry that cannot be read. */
   limits: ProposalLimits | null;
@@ -72,9 +74,12 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     checkout: (walletId: number, action: 'checkout' | 'inspect' | 'cancel' | 'redeem' | 'acknowledge' | 'limit',
       fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string; limit?: string | null } = {}) =>
       call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
-    proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits' | 'askOn',
-      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits; mode?: AskMode | null } = {}) =>
+    proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits' | 'askOn' | 'witness',
+      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits; mode?: AskMode | null; witnessSetCbor?: string } = {}) =>
       call<ProposalsState>('AGENT_PROPOSALS', { walletId, action, ...fields }),
+    /** The bytes the worker stored for a PassKey wallet's open request, for the page to sign with a PassKey prompt. */
+    proposalBytes: (walletId: number, fields: { proposalId: string; reviewId: string }) =>
+      call<{ txCbor: string }>('AGENT_PROPOSALS', { walletId, action: 'transaction', ...fields }),
     status: () => call<AgentAccessStatus>('AGENT_STATUS'),
     setEnabled: (enabled: boolean) => call<{ enabled: boolean }>('AGENT_SET_ENABLED', { enabled }),
     pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),
