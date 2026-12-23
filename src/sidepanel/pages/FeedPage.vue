@@ -21,7 +21,7 @@
       <div v-if="items.length === 0" class="feed-page__empty">
         {{ $t('copilot.feed.empty') }}
       </div>
-      <ul v-else class="feed-page__list">
+      <ul v-else class="feed-page__list table-frost">
         <li v-for="item in items" :key="item.id" class="feed-page__item">
           <span class="feed-page__time">{{ formatTime(item.ts) }}</span>
           <p class="feed-page__text">{{ $t(item.textKey, item.params) }}</p>
@@ -102,6 +102,7 @@ export default defineComponent({
 }
 
 .feed-page__list {
+  border-radius: var(--g-r-card);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -111,7 +112,7 @@ export default defineComponent({
 }
 
 .feed-page__item {
-  @include g-glass-tier(false);
+  @include g-card-edge(false);
   padding: 10px 12px;
   border-radius: var(--g-r-in);
 }

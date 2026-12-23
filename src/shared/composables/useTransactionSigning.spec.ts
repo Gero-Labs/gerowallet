@@ -17,7 +17,7 @@ vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: mocks.send } }));
 vi.mock('@/services/usageCounters/trackUsage', () => ({ trackUsage: vi.fn() }));
 vi.mock('@/chrome/cardanoJsSdkCbor', () => ({ serializeCardanoJsSdkTx: (tx: unknown) => JSON.stringify(tx) }));
-vi.mock('@cardano-sdk/core', () => ({ Serialization: { TransactionWitnessSet: { fromCore: () => ({ toCbor: () => 'witness' }) }, Transaction: { fromCbor: vi.fn() } } }));
+vi.mock('@cardano-sdk/core', () => ({ Serialization: { TxCBOR: (s: string) => s, TransactionWitnessSet: { fromCore: () => ({ toCbor: () => 'witness' }) }, Transaction: { fromCbor: vi.fn() } } }));
 vi.mock('@/shared/utils/ledger', () => ({ default: { txToLedger: mocks.ledger, ledgerErrorHandling: vi.fn() } }));
 vi.mock('@/shared/utils/trezorDispatch', () => ({ dispatchTrezor: vi.fn() }));
 vi.mock('@/shared/utils/keystone', () => ({ createKeystoneSignRequest: mocks.createQr, parseSignature: mocks.parseQr,
@@ -74,6 +74,27 @@ afterEach(() => {
 });
 
 describe('transaction approval under asynchronous validation and authentication', () => {
+  it('signs imported bytes unchanged and returns witnesses even with auto-submit enabled', async () => {
+    const tx = { ...txValue(), id: 'approved', isValid: true } as Cardano.Tx;
+    const onWitnesses = vi.fn();
+    vi.mocked(Serialization.Transaction.fromCbor).mockReturnValueOnce({
+      getId: () => tx.id, isValid: () => true, toCore: () => tx, toCbor: () => 'original',
+    } as unknown as Serialization.Transaction);
+    const scope = effectScope();
+    scopes.push(scope);
+    const signing = scope.run(() => useTransactionSigning({
+      tx: ref(tx), successMessageKey: 'success', imported: { cbor: 'original', onWitnesses },
+    }))!;
+    signing.spendingPassword.value = 'test';
+    await signing.handleSign();
+    expect(mocks.send).toHaveBeenCalledWith(expect.objectContaining({
+      method: MessageTypes.SIGN_TX, data: expect.objectContaining({ txCbor: 'original' }),
+    }));
+    expect(onWitnesses).toHaveBeenCalledWith('witness');
+    expect(signing.spendingPassword.value).toBe('');
+    await signing.submitTx();
+    expect(methods()).not.toContain(MessageTypes.SUBMIT_TX);
+  });
   it('binds Keystone scans to the generated request, including after a new transaction is approved', async () => {
     walletStore.loggedWallet.type = WalletType.Keystone;
     walletStore.loggedWallet['xfp'] = 'synthetic-fingerprint';

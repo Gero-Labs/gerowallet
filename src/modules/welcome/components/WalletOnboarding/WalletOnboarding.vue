@@ -1,7 +1,7 @@
 <template>
   <div class="onboarding-wrapper">
     <!-- Single content card — only the active step is rendered -->
-    <v-card class="liquid-glass transparent-override onboarding-content" flat>
+    <v-card class="glass-panel onboarding-content" flat>
       <div v-if="!previewOpen" class="content-header">
         <div class="content-header-row">
           <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>
@@ -579,13 +579,6 @@ onUnmounted(() => {
 }
 
 /* CONTENT */
-/* Translucent card: let the animated network background show through the glass.
-   Higher specificity + !important to beat the global `.v-card.liquid-glass`
-   background; the blur/saturate backdrop is inherited from `.liquid-glass`. */
-.v-card.onboarding-content {
-  background: rgb(from var(--g-raised) r g b / 0.78) !important;
-}
-
 .onboarding-content {
   width: 100%;
   min-width: 0;

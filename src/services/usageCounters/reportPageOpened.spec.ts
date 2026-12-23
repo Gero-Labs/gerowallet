@@ -21,13 +21,19 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('reportPageOpened', () => {
+  it('tells the worker not to count when a test tool drives the browser', () => {
+    vi.stubGlobal('navigator', { webdriver: true });
+    reportPageOpened();
+    expect((h.send.mock.calls[0]![0] as { data: { privacySignal: boolean } }).data.privacySignal).toBe(true);
+  });
+
   it('sends the closed-list context and the browser privacy signal, nothing else', () => {
     setUsageSurface('popup');
     vi.stubGlobal('navigator', { doNotTrack: '1' });
     reportPageOpened();
     expect(h.send).toHaveBeenCalledWith({
       method: 'USAGE_PAGE_OPENED',
-      data: { surface: 'popup', chain: 'midnight', network: 'testnet', locale: 'es-ES', privacySignal: true },
+      data: { surface: 'popup', chain: 'midnight', network: 'testnet', locale: 'es-ES', browser: 'other', os: 'other', privacySignal: true },
     });
   });
 

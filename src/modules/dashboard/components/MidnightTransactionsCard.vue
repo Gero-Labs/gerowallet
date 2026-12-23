@@ -4,7 +4,7 @@
        data source (midnightStore.transactions) and tx-type semantics differ. -->
   <v-card
     variant="outlined"
-    class="fill-height d-flex flex-column glass-panel recent-tx-card"
+    class="fill-height d-flex flex-column glass-panel table-frost recent-tx-card"
     data-pending-list
   >
     <div class="recent-tx-header flex-grow-0">

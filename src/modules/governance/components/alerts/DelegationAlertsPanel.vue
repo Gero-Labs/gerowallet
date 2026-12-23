@@ -370,14 +370,12 @@ onMounted(() => {
    there. A small column card is the shape the column actually has, and it is
    width-independent: the same card works at 360px in the popup. */
 .delegation-alerts__strip {
-  @include g-glass-tier(false);
+  @include g-glass-panel;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--g-s-2);
   padding: var(--g-s-4);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-in);
 }
 /* The lead is the flex item, not the sentence: the shield travels with the
    words it belongs to at every width. */

@@ -18,7 +18,7 @@ vi.mock('vue-router', async importOriginal => {
 vi.mock('@/stores/walletStore', () => ({ default: { state: state.wallet }, walletStore: state.wallet }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = { state: { isInitialized: true }, ...Object.fromEntries([
-    'GeroCard', 'GoMining', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess',
+    'GeroCard', 'GoMining', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess', 'DeveloperTools',
   ].map(key => [`is${key}Enabled`, () => state.enabled])) };
   return { default: flags, featureFlagsStore: flags };
 });
@@ -44,6 +44,26 @@ beforeEach(async () => {
 });
 
 describe('production options router guards', () => {
+  it('keeps developer tools closed, by direct URL too, while their flag is off', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'Preview' };
+    state.enabled = false;
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/');
+  });
+  it('offers developer tools only to an unlocked Cardano wallet', async () => {
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/welcome');
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'Mainnet' };
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/');
+    state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'Preview' };
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.name).toBe('devTools');
+    await router.push('/');
+    state.wallet.isLocked = true;
+    await router.push('/dev-tools');
+    expect(router.currentRoute.value.path).toBe('/welcome');
+  });
   it('preserves the full requested route through authentication and accepts public help while locked', async () => {
     await router.push('/transactions?tab=utxos&tx=abc');
     expect(router.currentRoute.value.path).toBe('/welcome');

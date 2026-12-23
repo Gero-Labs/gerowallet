@@ -1,7 +1,5 @@
-/* Page cards and table containers are solid. Keep the existing panel
-   and tier class names for callers, including the liquid-glass aliases.
-   Glass belongs on controls, the app frame and floating UI. Mirror the
-   shared rules in _glass.scss when an SFC uses a mixin instead of a class.
+/* Page cards and tables share one frosted backdrop per outer panel.
+   The legacy liquid-glass aliases use the same material.
 
    Vuetify and App.vue set .v-card backgrounds, borders and radii. The
    .v-card variants below take precedence over those defaults. */
@@ -79,12 +77,27 @@
   box-shadow: var(--g-glass-popover-light), var(--g-shadow-menu) !important;
 }
 
-/* Material 4. Flat cards, table containers and page sections. */
+/* Material 4. Inherited values let a card rendered by a child component
+   adapt to its surroundings. The SCSS panel mixin consumes these too. */
+:root {
+  --g-panel-fill: var(--g-panel-frost);
+  --g-panel-filter: blur(20px) saturate(1.8);
+}
+
+/* Reset below a surface, including teleported dialog and menu content.
+   Applying the reset to children leaves the outer panel's own blur intact. */
+:where(.glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact,
+       .table-frost, .glass-tier, .glass-overlay, .liquid-glass-dialog,
+       .glass-popover, .v-overlay__content) > * {
+  --g-panel-fill: var(--g-surface);
+  --g-panel-filter: none;
+}
+
 .glass-panel,
 .liquid-glass,
 .liquid-glass-subtle,
 .liquid-glass-compact {
-  background: var(--g-surface);
+  background: var(--g-panel-fill);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-card);
   box-shadow: none;
@@ -94,10 +107,25 @@
 .v-card.liquid-glass,
 .v-card.liquid-glass-subtle,
 .v-card.liquid-glass-compact {
-  background: var(--g-surface) !important;
+  background: var(--g-panel-fill) !important;
   border: 1px solid var(--g-hairline-1) !important;
   border-radius: var(--g-r-card) !important;
   box-shadow: none;
+}
+
+/* A table can supply its own edges and radius. */
+.table-frost,
+.v-card.table-frost {
+  background: var(--g-panel-fill) !important;
+}
+
+.glass-panel,
+.liquid-glass,
+.liquid-glass-subtle,
+.liquid-glass-compact,
+.table-frost {
+  backdrop-filter: var(--g-panel-filter);
+  -webkit-backdrop-filter: var(--g-panel-filter);
 }
 
 /* Material 5. Floating notifications. */
@@ -209,12 +237,21 @@
   .glass-overlay, .liquid-glass-dialog,
   .v-card.liquid-glass-dialog { background: var(--g-glass-solid) !important; }
   .glass-popover, .v-card.glass-popover { background: var(--g-glass-solid) !important; }
+  :root {
+    --g-panel-fill: var(--g-surface);
+    --g-panel-filter: none;
+  }
   .glass-liquid { background: var(--g-raised); }
   .v-card.glass-liquid { background: var(--g-raised) !important; }
 }
 
-/* User preference: no transparency */
-@media (prefers-reduced-transparency: reduce) {
+/* Both preferences need opaque surfaces without blur. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root {
+    --g-panel-fill: var(--g-overlay);
+    --g-panel-filter: none;
+  }
+
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-liquid,
@@ -229,13 +266,11 @@
   }
 }
 
-/* Increase the border contrast on solid cards, including Vuetify variants. */
+/* Increased contrast also strengthens card edges. */
 @media (prefers-contrast: more) {
   .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-tier,
-  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier {
-    border-color: var(--g-hairline-3) !important;
-  }
-
+  .v-card.glass-panel, .v-card.liquid-glass, .v-card.liquid-glass-subtle, .v-card.liquid-glass-compact, .v-card.glass-tier,
+  .table-frost, .v-card.table-frost,
   .glass-chrome, .liquid-glass-nav-drawer,
   .glass-overlay, .liquid-glass-dialog,
   .glass-popover, .glass-liquid,
@@ -244,9 +279,6 @@
   .v-card.liquid-glass-dialog,
   .v-card.glass-popover,
   .v-card.glass-liquid {
-    background: var(--g-overlay) !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
     border-color: var(--g-hairline-3) !important;
   }
 }

@@ -284,6 +284,54 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     expect(view.text()).not.toContain('temporary-example');
   });
 
+  // One button at the bottom that only said "Copied" did not say what it had copied, and the two
+  // commands had no copy control at all. Each thing to copy carries its own.
+  it('gives the code and each command its own copy control, and none at the bottom of the dialog', async () => {
+    const written: string[] = [];
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { written.push(value); } } });
+    try {
+      env.pair.mockResolvedValueOnce({ code: 'temporary-example', pairing: { id: 'aabbccdd' } });
+      const view = await render(status(), true);
+      await pairButton(view)!.trigger('click');
+      await flushPromises();
+      // Each control has its own id, so nothing here depends on the order the rows are drawn in.
+      const ids = () => view.findAll('[data-test^="agent-copy-"]').map(copy => copy.attributes('data-test')).sort();
+      const press = async (id: string): Promise<string | undefined> => {
+        await view.get(`[data-test="${id}"]`).trigger('click');
+        await flushPromises();
+        return written.at(-1);
+      };
+      const choose = async (name: string) => {
+        await view.findAll('.agent-access-app').find(app => app.text() === name)!.trigger('click');
+      };
+
+      // Claude Desktop installs a file: the code is the only thing to copy.
+      expect(ids()).toEqual(['agent-copy-code']);
+
+      await choose('Claude Code');
+      expect(ids()).toEqual(['agent-copy-add', 'agent-copy-code', 'agent-copy-pair']);
+      expect(await press('agent-copy-code')).toBe('temporary-example');
+      expect(await press('agent-copy-pair')).toBe('npx -y @gerowallet/agent-bridge pair');
+      expect(await press('agent-copy-add')).toMatch(/^claude mcp add gero -- (cmd \/c )?npx -y @gerowallet\/agent-bridge$/);
+      // Each control sits in the box of the thing it copies.
+      expect(view.find('.agent-access-code [data-test="agent-copy-code"]').exists()).toBe(true);
+      expect(view.findAll('.agent-access-command [data-test^="agent-copy-"]')).toHaveLength(2);
+
+      await choose('settings.agentAccess.pairAppOther');
+      expect(ids()).toEqual(['agent-copy-add', 'agent-copy-code', 'agent-copy-pair']);
+      expect(await press('agent-copy-add')).toBe('npx -y @gerowallet/agent-bridge');
+
+      // The footer is the way out, nothing else.
+      expect(view.findAll('.v-card-actions button').map(button => button.text())).toEqual(['common.done']);
+      // The code and the commands still read as before.
+      expect(view.get('.agent-access-code').text()).toBe('temporary-example');
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('confirms removal and sends exactly the selected pairing ID', async () => {
     const view = await render(status(), true);
     await view.findAll('button').find(b => b.text() === 'common.remove')!.trigger('click');

@@ -247,9 +247,11 @@ describe('drepRegister: the cache', () => {
 
 describe('drepRegister: the projection', () => {
   it('keeps every field the directory reads', () => {
-    const projected = projectRecord(record(7));
+    const projected = projectRecord({ ...record(7), live_power: '9000000', live_power_epoch: 650 });
 
     expect(projected).toMatchObject({
+      live_power: '9000000',
+      live_power_epoch: 650,
       drep_id: 'drep_7',
       hex: credential(7),
       has_script: false,
@@ -266,8 +268,7 @@ describe('drepRegister: the projection', () => {
       meta_url: null,
       block_time: 1_700_000_007,
     });
-    // `epochInflow` reads these two; the COUNT survives as the array length.
-    expect(projected?.delegators?.[0]).toEqual({ epoch_no: 650, amount: '42' });
+    // Only the COUNT of delegators is read; it survives as the array length.
     expect(projected?.delegators).toHaveLength(1);
     expect(projected?.metadata).toBeTruthy();
   });

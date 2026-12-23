@@ -113,6 +113,27 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     expect(entry.attributes('aria-current')).toBeUndefined();
   });
 
+  it('separates visible groups and drops empty groups when the wallet changes', async () => {
+    vi.spyOn(featureFlagsStore, 'isCopilotEnabled').mockReturnValue(false);
+    vi.spyOn(featureFlagsStore, 'isGovernanceEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isRealFiEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isVaultsEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isAgentAccessEnabled').mockReturnValue(true);
+    const { wrapper } = await mountNativeDrawer();
+    const layout = () => wrapper.get('.drawer-links').findAll('.menuItem, .drawer-divider, .tools-toggle')
+      .filter(row => row.isVisible())
+      .map(row => row.classes().includes('drawer-divider') ? '|' : row.attributes('href') ?? 'tools');
+
+    // No transactions or staking address. Earn is the first visible item in its group.
+    expect(layout()).toEqual([
+      '/', '|', '/realfi', '|', '/vaults', '/agentic-wallet', '|', '/card', '/cashback', '|', '/governance/me', '|', 'tools',
+    ]);
+
+    walletStore.loggedWallet = { ...walletStore.loggedWallet, chain: 'Solana', network: 'Devnet' } as never;
+    await nextTick();
+    expect(layout()).toEqual(['/', '|', 'tools']);
+  });
+
   it('remembers explicit expansion and restores the collapsed state after Escape', async () => {
     const { wrapper } = await mountNativeDrawer();
     const trigger = wrapper.get('.tools-toggle');
@@ -134,6 +155,18 @@ describe('NavigationDrawer with native Vuetify injections', () => {
   it('keeps Help Center first and Nexus last when all tools are available', async () => {
     vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
     vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(true);
+    musicStore.musicPlaylist = [{} as never];
+    const { wrapper } = await mountNativeDrawer();
+    await wrapper.get('.tools-toggle').trigger('click');
+    const links = wrapper.findAll('.tools-list a').filter(link => link.isVisible());
+    expect(links.map(link => link.attributes('href'))).toEqual(['/help', '/media-player', '/pool-operator', '/dev-tools', '/nexus']);
+  });
+
+  it('leaves the developer tools out of the list while their flag is off', async () => {
+    vi.spyOn(featureFlagsStore, 'isHelpCenterEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isPoolOperatorEnabled').mockReturnValue(true);
+    vi.spyOn(featureFlagsStore, 'isDeveloperToolsEnabled').mockReturnValue(false);
     musicStore.musicPlaylist = [{} as never];
     const { wrapper } = await mountNativeDrawer();
     await wrapper.get('.tools-toggle').trigger('click');
@@ -175,6 +208,7 @@ describe('NavigationDrawer with native Vuetify injections', () => {
     await nextTick();
     expect(tools.get('a[href="/media-player"]').isVisible()).toBe(false);
     expect(tools.get('a[href="/pool-operator"]').isVisible()).toBe(false);
+    expect(tools.get('a[href="/dev-tools"]').isVisible()).toBe(false);
   });
 
   it('updates the reserved width when resizing between laptop and desktop', async () => {

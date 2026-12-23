@@ -13,15 +13,12 @@
   @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     background: $solid #{$i};
   }
-  @media (prefers-reduced-transparency: reduce) {
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     background: var(--g-overlay) #{$i};
     backdrop-filter: none #{$i};
     -webkit-backdrop-filter: none #{$i};
   }
   @media (prefers-contrast: more) {
-    background: var(--g-overlay) #{$i};
-    backdrop-filter: none #{$i};
-    -webkit-backdrop-filter: none #{$i};
     border-color: var(--g-hairline-3) #{$i};
   }
 }
@@ -35,7 +32,7 @@
   --g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));
 }
 
-// Page cards, tables and nested tiles use solid fills in both themes.
+// Primary cards and nested tiles share the same edge.
 @mixin g-card-edge($important) {
   $i: if($important, '!important', '');
   border: 1px solid var(--g-hairline-1) #{$i};
@@ -45,17 +42,30 @@
   }
 }
 
-// Material 4. The legacy mixin name matches .glass-panel.
+// Do not stack blurs on panels inside a card, drawer or sheet.
+@mixin g-flat-panels {
+  --g-panel-fill: var(--g-surface);
+  --g-panel-filter: none;
+}
+
+// Material 4. The shared properties include the theme and accessibility
+// fallbacks in liquid-glass.css. Descendants inherit a flat surface.
 @mixin g-glass-panel($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-surface) #{$i};
+  background: var(--g-panel-fill) #{$i};
+  backdrop-filter: var(--g-panel-filter);
+  -webkit-backdrop-filter: var(--g-panel-filter);
   border-radius: var(--g-r-card);
   @include g-nest(var(--g-r-card), var(--g-s-4));
   @include g-card-edge($important);
+  > * {
+    @include g-flat-panels;
+  }
 }
 
 // Material 6. Nested cards follow the parent radius.
 @mixin g-glass-tier($important: false) {
+  @include g-flat-panels;
   $i: if($important, '!important', '');
   background: var(--g-raised) #{$i};
   border-radius: var(--g-r-in);
@@ -77,6 +87,7 @@
 // Material 2: overlay — sheets and dialog cards that float above the page
 // (side-panel bottom sheets, ad-hoc v-dialog cards). Mirror of .glass-overlay.
 @mixin g-glass-overlay($important: false) {
+  @include g-flat-panels;
   $i: if($important, '!important', '');
   background:
     var(--g-glass-overlay-sheen),

@@ -40,6 +40,23 @@ async function imageLoaded(locator) {
 /** True when the page can be scrolled sideways at the current viewport width. */
 const scrollsSideways = page => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 
+/**
+ * Chromium arguments for a Help scenario: the built extension, and two flags that belong together.
+ *
+ * The wallet counts nothing in a browser a test tool drives (`navigator.webdriver`, usageSwitch.ts), and these
+ * scenarios check what the Help counters send, so the first flag hides the automation mark. With the counters
+ * on, the service worker reports this fresh profile as a new install, and only the scenario's route stands
+ * between that request and the real backend (Playwright 1.61 routes a worker's requests; not every version
+ * does). The second flag makes every host name unresolvable, so nothing a scenario does can leave the machine
+ * whatever the route sees. Requests the route answers never get as far as a lookup.
+ */
+function launchArgs(extension) {
+  return [
+    `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+    '--disable-blink-features=AutomationControlled', '--host-resolver-rules=MAP * ~NOTFOUND',
+  ];
+}
+
 const EVENT_KEYS = ['type', 'surface', 'locale', 'chain', 'subject'];
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 
@@ -78,4 +95,4 @@ function anonymousEvents(assert, bodies, forbidden = []) {
   return events;
 }
 
-module.exports = { fitShot, imageLoaded, scrollsSideways, acceptHelpEvents, anonymousEvents };
+module.exports = { fitShot, imageLoaded, scrollsSideways, acceptHelpEvents, anonymousEvents, launchArgs };

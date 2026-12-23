@@ -36,7 +36,7 @@
         </p>
       </section>
 
-      <section class="glass-panel vault-assets__card" :aria-label="$t('gerovault.assets.holdings')">
+      <section class="glass-panel table-frost vault-assets__card" :aria-label="$t('gerovault.assets.holdings')">
         <div class="vault-assets__tools">
           <div class="vault-assets__seg" role="tablist" :aria-label="$t('gerovault.assets.holdings')">
             <button

@@ -1,5 +1,5 @@
 <template>
-  <v-card flat class="transparent spo-setup pa-4">
+  <div class="spo-setup pa-4">
     <!-- Hero intro -->
     <div class="setup-hero">
       <div class="hero-badge">
@@ -11,22 +11,22 @@
 
     <!-- Feature highlights -->
     <div class="features-grid">
-      <div class="feature-card c-cyan">
+      <div class="feature-card glass-panel c-cyan">
         <div class="feature-tile"><v-icon size="22" color="var(--g-accent)">mdi-chart-bar</v-icon></div>
         <div class="feature-title">{{ $t('poolOperator.featureDashboard') }}</div>
         <div class="feature-desc">{{ $t('poolOperator.featureDashboardDesc') }}</div>
       </div>
-      <div class="feature-card c-green">
+      <div class="feature-card glass-panel c-green">
         <div class="feature-tile"><v-icon size="22" color="success">mdi-server</v-icon></div>
         <div class="feature-title">{{ $t('poolOperator.featureMonitor') }}</div>
         <div class="feature-desc">{{ $t('poolOperator.featureMonitorDesc') }}</div>
       </div>
-      <div class="feature-card c-violet">
+      <div class="feature-card glass-panel c-violet">
         <div class="feature-tile"><v-icon size="22" color="var(--g-info)">mdi-calendar-clock</v-icon></div>
         <div class="feature-title">{{ $t('poolOperator.featureSchedule') }}</div>
         <div class="feature-desc">{{ $t('poolOperator.featureScheduleDesc') }}</div>
       </div>
-      <div class="feature-card c-red">
+      <div class="feature-card glass-panel c-red">
         <div class="feature-tile"><v-icon size="22" color="error">mdi-key-change</v-icon></div>
         <div class="feature-title">{{ $t('poolOperator.featureKes') }}</div>
         <div class="feature-desc">{{ $t('poolOperator.featureKesDesc') }}</div>
@@ -40,7 +40,7 @@
       <p class="get-started-desc">{{ $t('poolOperator.readyToStartDesc') }}</p>
     </div>
 
-    <div class="import-cta c-cyan" @click="showWizard = true">
+    <div class="import-cta glass-panel c-cyan" @click="showWizard = true">
       <div class="feature-tile"><v-icon size="26" color="var(--g-accent)">mdi-file-key-outline</v-icon></div>
       <div class="import-cta-body">
         <h4 class="import-cta-title">{{ $t('poolOperator.beginSetup') }}</h4>
@@ -50,7 +50,7 @@
     </div>
 
     <SetupWizardDialog v-model="showWizard" @configured="onConfigured" />
-  </v-card>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -124,11 +124,8 @@ function onConfigured() {
 }
 
 .feature-card {
-  @include g-glass-tier(false);
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-in);
   padding: 14px;
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -217,10 +214,8 @@ function onConfigured() {
   align-items: center;
   gap: 16px;
   padding: 14px 18px;
-  border-radius: var(--g-r-card);
   cursor: pointer;
-  background: var(--g-raised);
-  border: 1px solid rgba(45,240,247,0.28);
+  border-color: rgba(45,240,247,0.28);
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
