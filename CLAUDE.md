@@ -131,6 +131,7 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 - **Non-blocking connection** — don't block wallet login waiting for sync
 - Use async-mutex for sync/tip processing
 - Message contract invariants: `SYNC_CHECK_OK` / `CATCH_UP_COMPLETE`
+- **Credential range is per wallet, not per worker.** A SUBSCRIBE answer naming a key address past the range grows it in one step (`expandCredentialsIfNeeded`) and it is stored (`cardanoCredentialRange` config row, `loadCredentialRange()` at login). When the SUBSCRIBE set changed, the wallet re-subscribes from its cursor and owes the added addresses' history (`cardanoHistoryBackfill`): one replay from block 0 (`websocket.service.backfillHistory()`) held in memory and applied on its answer, the cursor kept at the tip meanwhile, cleared only once stored, retried with back-off (15 min doubling to 24 h). Up to 2.8.4 the range lived in worker memory: every worker start grew it again and re-subscribed from block 0 (gero-sync OOM, 2026-12-20)
 
 ## PRF (PassKey) Wallets
 - Core encryption via WebAuthn PRF extension (hardware-backed)

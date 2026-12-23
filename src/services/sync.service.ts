@@ -300,9 +300,10 @@ export class SyncService {
       if (syncObject.rewards) {
         promises.push(this.walletBg.setAccountRewards(syncObject.rewards));
       }
-      if (!historyCommitted && syncObject.transactions) {
-        promises.push(this.walletBg.setAccountTransactions(syncObject.transactions));
-      }
+      const historyWrite = !historyCommitted && syncObject.transactions
+        ? this.walletBg.setAccountTransactions(syncObject.transactions)
+        : undefined;
+      if (historyWrite) promises.push(historyWrite);
       if (syncObject.epoch_params) {
         promises.push(this.walletBg.setEpochParams(syncObject.epoch_params));
       }
@@ -313,15 +314,32 @@ export class SyncService {
       if (syncObject.addresses && Array.isArray(syncObject.addresses) && syncObject.addresses.length > 0) {
         promises.push(this.syncKeys(syncObject.addresses));
       }
-      // Check if server addresses exceed our credential range — resubscribe if needed
+      // Every answer to a SUBSCRIBE names the wallet's used addresses. One past the credential
+      // range grows it, once and for good: the range is stored, so later worker starts
+      // subscribe with it from the outset instead of growing and re-subscribing again.
       if (syncObject.addresses && Array.isArray(syncObject.addresses)) {
         const expanded = this.walletBg.expandCredentialsIfNeeded(syncObject.addresses);
         if (expanded) {
-          debugLog(`🔄 Resubscribing with expanded credentials (${expanded.length})`);
           // The payment keys the CIP-113 addresses are built from grew with the range.
-          webSocketService.resubscribe(0, expanded, this.walletBg.programmableSubscriptionAddresses());
+          const programmable = this.walletBg.programmableSubscriptionAddresses();
+          const changed = webSocketService.subscriptionDiffers(expanded, programmable);
+          // The added addresses' history comes only from a replay from block 0: owed, and
+          // asked for once this set's answer is in (below), so a worker that dies first
+          // still asks on a later start.
+          await this.walletBg.saveCredentialRange(changed);
           notifyHooks.credentialsChanged(); // the push registration's credential set grew too (§8.2 step 4)
-          return; // resubscribe will trigger a new catch-up with the full credential set
+          if (changed) {
+            debugLog(`🔄 Resubscribing with expanded credentials (${expanded.length})`);
+            // From the same cursor: gero-sync answers with the grown set's UTxOs and the gap.
+            webSocketService.resubscribe(webSocketService.getLastSyncedBlock(), expanded, programmable);
+            return;
+          }
+        }
+        // The answer to a back-fill (historyBackfill) and a rebuild's (historyCommitted) start none.
+        if (!historyCommitted && !syncObject.historyBackfill && this.walletBg.historyBackfillDue() &&
+            webSocketService.backfillHistory()) {
+          // Counted as its SUBSCRIBE goes out: a worker killed mid-replay has used this try.
+          await this.walletBg.noteHistoryBackfillStarted();
         }
       }
       // Apply server-provided UTxOs — set on store, resolve assets, persist to DB
@@ -332,6 +350,10 @@ export class SyncService {
       }
       if (promises.length > 0) {
         await Promise.all(promises);
+      }
+      // Empty replays need no write. Keep the retry marker if storage failed.
+      if (syncObject.historyBackfill === true && (!historyWrite || await historyWrite)) {
+        await this.walletBg.completeHistoryBackfill();
       }
       // Fallback for unregistered stake addresses: gero-sync sends either `account:
       // null` OR a zero-filled account object (controlled_amount "0") until the stake

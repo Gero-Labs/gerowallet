@@ -674,7 +674,10 @@ export class WalletManager {
       const promises2 = [];
       promises2.push(
         walletBg.loadAssets(),
-        walletBg.loadEpochParams()
+        walletBg.loadEpochParams(),
+        // The key range an earlier worker grew to: the UTxO partition below and the SUBSCRIBE
+        // read it. Without it every worker start grew it again and re-read the whole history.
+        walletBg.loadCredentialRange()
       );
       if (networks.resolveStakingSupport(walletBg.chain, walletBg.network)) {
         promises2.push(

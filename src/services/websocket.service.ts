@@ -158,6 +158,13 @@ class WebSocketService {
   private syncResolve: (() => void) | null = null;
   private catchingUp = false;
   private pendingTxBatches: WsSyncMessage[] = [];
+  /**
+   * A history back-fill is running (see {@link backfillHistory}): its replay is held in
+   * `pendingTxBatches` until its answer, and the cursor stays at the tip meanwhile.
+   */
+  private backfilling = false;
+  /** Gives up on a back-fill whose answer never comes (see backfillHistory). */
+  private backfillTimer: ReturnType<typeof setTimeout> | null = null;
   /** The arm the current SUBSCRIBE made (see LoadingState.setSyncPending). */
   private syncPendingToken = 0;
   private rebuild: {
@@ -357,6 +364,10 @@ class WebSocketService {
 
     this.ws.onclose = (event: CloseEvent) => {
       this.abortRebuild('Socket closed');
+      // A replay cut short is dropped whole: nothing of it was stored and the cursor never
+      // left the tip, so the reconnect's SUBSCRIBE asks for the gap only. The back-fill stays
+      // owed in the wallet's config (WalletBg.historyBackfillDue decides when to ask again).
+      this.endBackfill();
       debugLog('WebSocket closed:', event.code, event.reason);
       LoadingState.setConnected(false);
       LoadingState.setConnecting(false);
@@ -396,7 +407,12 @@ class WebSocketService {
         return;
       }
 
-      switch (type) {
+      // A back-fill whose replay found nothing is answered with SYNC_CHECK_OK: it ends the
+      // back-fill as a CATCH_UP_COMPLETE would, applying whatever was held meanwhile. Only
+      // with a block, which becomes the cursor (one without leaves it to the timeout).
+      const backfillAnswer = this.backfilling && type === 'SYNC_CHECK_OK' && this.answersSubscribe(data) &&
+        !!data.block?.hash;
+      switch (backfillAnswer ? 'CATCH_UP_COMPLETE' : type) {
         case 'SYNC': {
           // Midnight streams carry independent transaction cursors. Deduplicating
           // by block hash drops every transaction after the first in a block;
@@ -503,7 +519,10 @@ class WebSocketService {
             // Solana's snapshot (balance, tokens, tip slot, truncation) is on CATCH_UP_COMPLETE
             // itself; a wallet with no history has no SYNC batch to carry it.
             ...Object.fromEntries(Object.entries(data).filter(([key]) => key.startsWith('solana_'))),
+            // Tells SyncService that the history a grown range owed is in once this is stored.
+            ...(this.backfilling ? { historyBackfill: true } : {}),
           };
+          this.stopBackfill();
           debugLog(`📤 Processing ${allTransactions.length} transactions + ${(data['utxos'] as unknown[])?.length || 0} UTxOs`);
           if (this.rebuild) {
             if (data['totalTransactions'] !== allTransactions.length || data['history_truncated']) {
@@ -537,6 +556,9 @@ class WebSocketService {
 
         case 'SYNC_CHECK_OK':
           debugLog('✅ SYNC_CHECK: caught up');
+          // A keep-alive during a back-fill: its tip must not become the stored cursor while
+          // the replay (and any realtime block held with it) is not stored yet.
+          if (this.backfilling) break;
           if (this.rebuild) {
             // Only a SUBSCRIBE answer can confirm an empty, from-zero history.
             // A periodic keep-alive can still arrive after pausing the timer.
@@ -744,6 +766,8 @@ class WebSocketService {
    * Used for force resync (lastSyncedBlock=0) to trigger full catch-up via gero-sync.
    */
   resubscribe(lastSyncedBlock: number, expandedCredentials?: string[], programmableAddresses?: string[]): void {
+    // A new SUBSCRIBE replaces a back-fill's: its replay will not come.
+    this.endBackfill();
     if (expandedCredentials) {
       this.credentials = expandedCredentials;
     }
@@ -817,11 +841,76 @@ class WebSocketService {
     });
   }
 
+  /**
+   * Whether these credentials and programmable addresses differ from the set the socket
+   * subscribed with. A grown credential range past the programmable-address cap, with no
+   * credential filter (CIP-113 networks), changes nothing gero-sync is asked for.
+   */
+  subscriptionDiffers(credentials: string[], programmableAddresses: string[]): boolean {
+    const same = (sent: readonly string[] | null, next: readonly string[]) =>
+      (sent ?? []).length === next.length && next.every((entry, i) => sent?.[i] === entry);
+    return !same(this.credentials, credentials)
+      || !same(this.programmableAddresses, cardanoAddressList(this.chain, programmableAddresses) ?? []);
+  }
+
+  /**
+   * Ask gero-sync for the wallet's whole history again (a SUBSCRIBE from block 0 with the
+   * current set), for the addresses a grown credential range added: gero-sync sends an
+   * address's earlier transactions only in such a replay. Nothing is replaced and nothing
+   * waits for it, unlike a rebuild. The replay is held and applied once, on its answer, marked
+   * `historyBackfill` (SyncService.setSync then clears what the wallet owes).
+   *
+   * The cursor stays at the tip meanwhile. The keep-alive SYNC_CHECK asks from there (from 0,
+   * gero-sync would read the whole history again for each one), and a socket that closes
+   * mid-replay leaves the stored cursor where it was: applying catch-up batches as they came
+   * stored each one's block, deep in history, as the cursor.
+   *
+   * Realtime blocks are held with the replay. One whose answer has not come in `timeoutMs`
+   * (a failed read on gero-sync sends none) is dropped, and the gap is asked for again from the
+   * cursor, so nothing held is lost. False when one cannot start now.
+   */
+  backfillHistory(timeoutMs = this.SYNC_PENDING_MAX_MS): boolean {
+    if (this.chain !== 'CARDANO' || !this.isConnected() || this.rebuild || this.syncResolve || this.catchingUp) {
+      return false;
+    }
+    const cursor = this.lastSyncedBlock;
+    this.resubscribe(0);
+    this.lastSyncedBlock = cursor;
+    this.catchingUp = true;
+    this.pendingTxBatches = [];
+    this.backfilling = true;
+    this.backfillTimer = setTimeout(() => {
+      this.backfillTimer = null;
+      debugLog('⏰ History back-fill unanswered; asking for the gap only');
+      if (this.backfilling) this.resubscribe(this.lastSyncedBlock);
+    }, timeoutMs);
+    return true;
+  }
+
+  /** The back-fill is over; what it held is the caller's (see {@link backfillHistory}). */
+  private stopBackfill(): void {
+    this.backfilling = false;
+    if (this.backfillTimer) {
+      clearTimeout(this.backfillTimer);
+      this.backfillTimer = null;
+    }
+  }
+
+  /** Drops a running back-fill and what it held (see {@link backfillHistory}). */
+  private endBackfill(): void {
+    if (!this.backfilling) return;
+    this.stopBackfill();
+    this.catchingUp = false;
+    this.pendingTxBatches = [];
+  }
+
   /** A manual rebuild cannot use waitForSync's partial-batch timeout fallback. */
   rebuildCardanoHistory(timeoutMs = 300000): Promise<void> {
     if (this.chain !== 'CARDANO' || !this.isConnected() || this.syncResolve || this.rebuild) {
       return Promise.reject(new Error('History subscription unavailable'));
     }
+    // A rebuild replays everything a back-fill would: it takes the back-fill's place.
+    this.endBackfill();
     const previousBlock = this.lastSyncedBlock;
     this.catchingUp = true;
     this.pendingTxBatches = [];
@@ -871,6 +960,7 @@ class WebSocketService {
    */
   waitForSync(timeoutMs = 300000): Promise<void> {
     debugLog(`⏳ Waiting for sync...`);
+    this.endBackfill();
     this.catchingUp = true;
     this.pendingTxBatches = [];
     return new Promise<void>((resolve) => {
@@ -928,6 +1018,7 @@ class WebSocketService {
     this.programmableAddresses = null;
     this.chain = null;
     this.network = null;
+    this.stopBackfill();
     this.catchingUp = false;
     this.pendingTxBatches = [];
     // Flush the block-hash dedup cache on teardown. Without this, block hashes
