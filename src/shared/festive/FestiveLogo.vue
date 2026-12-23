@@ -2,7 +2,7 @@
   <!-- Out of season, or with the flag off, the slot renders alone, so the logo and its layout are untouched. -->
   <span v-if="festive" class="festive-logo">
     <slot />
-    <img :src="santaHat" alt="" aria-hidden="true" class="festive-logo__hat" :class="{ 'festive-logo__hat--stacked': stacked }" />
+    <img :src="santaHat" alt="" aria-hidden="true" class="festive-logo__hat" />
   </span>
   <slot v-else />
 </template>
@@ -15,9 +15,6 @@
 import { computed } from 'vue';
 import santaHat from '@/assets/svg/santa-hat.svg';
 import { showFestiveLook } from './festiveSeason';
-
-// `stacked`: the slot holds gero_dashboard.svg (the mark over the wordmark), not the square mark.
-withDefaults(defineProps<{ stacked?: boolean }>(), { stacked: false });
 
 const festive = computed(() => showFestiveLook());
 </script>
@@ -37,11 +34,5 @@ const festive = computed(() => showFestiveLook());
   width: 54%;
   height: auto;
   pointer-events: none;
-}
-
-.festive-logo__hat--stacked {
-  top: -4.2%;
-  left: 57%;
-  width: 37.5%;
 }
 </style>
