@@ -48,6 +48,7 @@ export type SearchGate =
   | 'help'
   | 'copilotFeed'
   | 'poolOperator'
+  | 'devTools'
   | 'swap'
   | 'buy'
   | 'perpetuals'
@@ -76,6 +77,7 @@ export interface SearchFlags {
   isHelpCenterEnabled?(): boolean;
   isCopilotEnabled(): boolean;
   isPoolOperatorEnabled(): boolean;
+  isDeveloperToolsEnabled(): boolean;
   isGovernanceEnabled(): boolean;
   isGovernanceVotingEnabled(): boolean;
   isCrossDeviceSigningEnabled(): boolean;
@@ -150,6 +152,8 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     help: !!flags.isHelpCenterEnabled?.(),
     copilotFeed: flags.isCopilotEnabled(),
     poolOperator: !!networks.resolveStakingSupport(chain, network) && flags.isPoolOperatorEnabled(),
+    // The router guard and the drawer row: a Cardano wallet and the flag.
+    devTools: isCardanoFamily && flags.isDeveloperToolsEnabled(),
     swap: !!networks.resolveSwapSupport(chain, network),
     // Quick actions: QuickActionsBox's own conditions for the button.
     buy: !!networks.resolveBuySupported(chain, network),
@@ -238,6 +242,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/blog', titleKey: 'navigation.blog', icon: 'mdi-post-outline', requires: 'blog', keywords: ['blog', 'news', 'articles', 'nachrichten', 'artikel', 'noticias', 'artículos', 'ブログ', 'ニュース', '記事'] },
   { route: '/copilot-feed', titleKey: 'navigation.copilotFeed', icon: 'mdi-bell-outline', requires: 'copilotFeed', keywords: ['feed', 'copilot', 'news feed', 'insights', 'フィード'] },
   { route: '/pool-operator', titleKey: 'navigation.poolOperator', subtitleKey: 'navigation.developers', icon: 'mdi-server-network', requires: 'poolOperator', keywords: ['pool operator', 'spo', 'stake pool operator', 'kes', 'block producer', 'node', 'pool-betreiber', 'operador de pool', 'nodo', 'プールオペレーター', 'ステークプールオペレーター'] },
+  { route: '/dev-tools', titleKey: 'dev.title', subtitleKey: 'dev.import', icon: 'mdi-code-braces', requires: 'devTools', keywords: ['developer tools', 'cbor', 'import transaction', 'import cbor', 'sign transaction', 'witness', 'utxo', 'bech32', 'cip-30', 'hex', 'lovelace', 'transaktion importieren', 'importar transacción', 'トランザクションをインポート', '取引をインポート', '開発者'] },
   { route: '/nexus', titleKey: 'navigation.nexus', subtitleKey: 'navigation.developers', icon: 'mdi-hexagon-multiple-outline', keywords: ['nexus', 'api', 'developers', 'infrastructure', 'entwickler', 'desarrolladores', '開発者'] },
 ];
 

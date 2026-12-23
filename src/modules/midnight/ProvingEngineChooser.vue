@@ -92,7 +92,7 @@ const options = computed(() => ALL.filter((option) => (
   gap: var(--g-s-3);
   text-align: left;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-sheet);
+  border-radius: var(--g-r-in);
   padding: var(--g-s-4);
   cursor: pointer;
   transition: border-color var(--g-dur-fast) ease, background var(--g-dur-fast) ease;

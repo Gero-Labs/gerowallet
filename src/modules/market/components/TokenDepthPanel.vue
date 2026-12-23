@@ -19,17 +19,18 @@
         @update:model-value="onPool"
       />
       <v-spacer v-else />
-      <v-btn-toggle
+      <GSegmented
         :model-value="source"
-        density="compact"
-        mandatory
+        size="sm"
+        :ariaLabel="t('market.depth')"
+        :options="[
+          { value: 'simulated', label: t('marketViews.depth.sourceAmm'), dataTest: 'token-depth-source-amm' },
+          { value: 'real', label: t('marketViews.depth.sourceOrders'), dataTest: 'token-depth-source-orders' },
+        ]"
         class="token-depth-source"
         data-test="token-depth-source"
-        @update:model-value="onSource"
-      >
-        <v-btn size="x-small" value="simulated" data-test="token-depth-source-amm">{{ $t('marketViews.depth.sourceAmm') }}</v-btn>
-        <v-btn size="x-small" value="real" data-test="token-depth-source-orders">{{ $t('marketViews.depth.sourceOrders') }}</v-btn>
-      </v-btn-toggle>
+        @update:model-value="setSource"
+      />
     </div>
     <DepthChart
       :order-book="orderBook"
@@ -46,6 +47,7 @@
 </template>
 
 <script setup lang="ts">
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { computed, toRef } from 'vue';
 import DepthChart from './DepthChart.vue';
 import OrderBookTable from './OrderBookTable.vue';
@@ -77,10 +79,6 @@ const poolItems = computed(() => pools.value.map(pool => ({
 function onPool(value: unknown) {
   if (typeof value === 'string') selectPool(value);
 }
-
-function onSource(value: unknown) {
-  if (value === 'real' || value === 'simulated') setSource(value);
-}
 </script>
 
 <style scoped>
@@ -91,20 +89,15 @@ function onSource(value: unknown) {
 }
 .token-depth-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .token-depth-pool {
-  flex: 1 1 auto;
+  flex: 1 1 130px;
   min-width: 0;
 }
 .token-depth-source {
   flex-shrink: 0;
-  background: var(--g-hairline-1);
-}
-.token-depth-source :deep(.v-btn) {
-  font-size: 11px;
-  text-transform: none;
-  letter-spacing: 0;
 }
 </style>

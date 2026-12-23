@@ -16,6 +16,7 @@ import { Blockchain, Network } from '@/models/types';
 import { SolanaApi } from '@/api/solana-api';
 import { readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { formatMoney } from '@/shared/utils/format';
 import { parseRawAmount } from '@/chains/solana/solanaAmount';
 import {
   SOLANA_TOKEN_INFO_BATCH,
@@ -239,10 +240,7 @@ export function useSolanaTokenInfo() {
   /** A USD value in the wallet's chosen currency ("$1,234.56", "<$0.01"); '' when unknown. */
   function formatValue(usd: number | null): string {
     if (usd === null || !Number.isFinite(usd)) return '';
-    const symbol = getCurrencySymbol();
-    const value = convertFiat(usd);
-    if (value < 0.01) return `<${symbol}0.01`;
-    return symbol + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return formatMoney(convertFiat(usd), getCurrencySymbol(), { floor: true });
   }
 
   return { holdings, solPriceUsd, solValueUsd, totalUsd, formatValue };

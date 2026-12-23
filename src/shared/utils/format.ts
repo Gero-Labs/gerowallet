@@ -1,3 +1,4 @@
+import { amountDecimals } from '@/shared/utils/displayCurrency';
 import filters from '@/shared/utils/filters';
 
 /**
@@ -44,12 +45,12 @@ export function formatInt(value: number | null | undefined): string {
   return Math.round(value).toLocaleString('en-US');
 }
 
-/** Format a balance (always 2 decimal places, compact for large numbers) */
-export function formatBalance(value: number): string {
+/** Format a balance (compact for large numbers, 2 decimals; under 1,000 `smallDigits`, 0 for yen) */
+export function formatBalance(value: number, smallDigits: number = 2): string {
   if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B';
   if (value >= 1e6) return (value / 1e6).toFixed(2) + 'M';
   if (value >= 1e3) return (value / 1e3).toFixed(2) + 'K';
-  return value.toFixed(2);
+  return value.toFixed(smallDigits);
 }
 
 /**
@@ -116,6 +117,18 @@ export function formatUsd(value: number | string | null | undefined, opts: { sym
   if (!Number.isFinite(n)) return '—';
   const body = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return opts.symbol === false ? body : `$${body}`;
+}
+
+/**
+ * An amount already in the display currency, with its symbol (useCurrencyConverter's convertFiat
+ * and getCurrencySymbol): "$1,234.56", "¥1,235". With `floor`, an amount under the smallest shown
+ * unit reads "<$0.01" / "<¥1" instead of zero.
+ */
+export function formatMoney(amount: number, symbol: string, opts: { floor?: boolean } = {}): string {
+  const digits = amountDecimals(symbol);
+  const unit = 10 ** -digits;
+  if (opts.floor && amount < unit) return `<${symbol}${unit}`;
+  return symbol + amount.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 /** Satoshis in one bitcoin. */

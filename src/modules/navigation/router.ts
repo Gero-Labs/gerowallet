@@ -4,6 +4,8 @@ import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
 import { lazyPage } from './lazyPage';
 import HelpLayout from '@/modules/help/HelpLayout.vue';
 import { blogHelpRedirect } from './helpAccess';
+import { countHelpVisits } from '@/modules/help/helpVisits';
+import { installUsageSource } from '@/services/usageCounters/usageSource';
 const HelpCenter = lazyPage(() => import('@/modules/help/HelpCenter.vue'));
 
 // Critical layouts loaded immediately
@@ -54,6 +56,7 @@ const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator
 // `/realfi` path and name so existing links and the usage counters stay valid.
 const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
+const AgentWalletPage = lazyPage(() => import('@/modules/dashboard/agentAccess/AgentWalletPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
 const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
@@ -231,6 +234,12 @@ const routes: RouteRecordRaw[] = [
       layout: ContentLayout,
       requiresAuth: true,
     },
+  },
+  {
+    path: '/agentic-wallet',
+    name: 'agentWallet',
+    component: AgentWalletPage,
+    meta: { layout: ContentLayout, requiresAuth: true },
   },
   {
     path: '/proof-server',
@@ -718,6 +727,11 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // Proof server settings only apply to Midnight wallets (shielded-proving
       // config). Direct-URL visits from a non-Midnight wallet redirect home.
       proofServer: (c) => c === Blockchain.MIDNIGHT,
+      // Developer tools: a Cardano wallet AND the live flag (off until gero-sync says true), read
+      // here too so a direct URL or a cold refresh before the flags load cannot open the page.
+      devTools: (c) => c === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() === true,
+      // Management stays available on Cardano. Only the worker can offer a new pairing.
+      agentWallet: (c) => c === Blockchain.CARDANO && featureFlagsStore.isAgentAccessEnabled() === true,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
       midnightSwap: (c, n) => c === Blockchain.MIDNIGHT && isMidnightSwapNetwork(n),
       // GeroVault: a Cardano wallet AND the live flag, read here too so a cold refresh
@@ -739,6 +753,12 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
 
   next();
 });
+
+// Anonymous usage counters: how each screen was reached, then the Help Center's open, which carries it.
+// Being sent to the unlock screen and back is not how a screen was reached, and not a new visit to Help.
+const UNLOCK_SCREEN = ['/welcome'];
+installUsageSource(router, { passThrough: UNLOCK_SCREEN });
+countHelpVisits(router, { passThrough: UNLOCK_SCREEN });
 
 // Handle navigation errors globally (suppresses redirect errors in console)
 router.onError((error) => {

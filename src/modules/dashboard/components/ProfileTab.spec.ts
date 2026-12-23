@@ -33,6 +33,8 @@ vi.mock('@/modules/dashboard/dialogs/ProfilePictureDialog.vue', () => ({ default
 
 import ProfileTabSfc from './ProfileTab.vue';
 import { geroStore } from '@/stores/geroStore';
+import { walletStore } from '@/stores/walletStore';
+import { setWalletConfiguration } from '@/db/wallet-db';
 import WalletStore from '@/stores/walletStore';
 import GeroStore from '@/stores/geroStore';
 
@@ -55,6 +57,36 @@ async function chooseLanguage(select: ReturnType<typeof languageSelect>, iso: st
   option!.click();
   await flushPromises();
 }
+
+describe('wallet settings currency', () => {
+  const currencySelect = (wrapper: ReturnType<typeof mount>) => wrapper.findAllComponents({ name: 'VSelect' })
+    .find(select => (select.props('items') as { value?: string }[]).some(item => item.value === 'usd'))!;
+  const labels = (wrapper: ReturnType<typeof mount>) => (currencySelect(wrapper).props('items') as { text: string }[]).map(item => item.text);
+  const onChain = (chain: string) => { (walletStore.loggedWallet as unknown as { chain: string }).chain = chain; };
+
+  it('offers yen, the two dollars and plain ADA on a Cardano wallet', () => {
+    onChain('Cardano');
+
+    expect(labels(mountProfile())).toEqual(['USD ($)', 'EUR (€)', 'JPY (¥)', 'CAD (C$)', 'AUD (A$)', 'ADA (₳)']);
+  });
+
+  it.each(['Bitcoin', 'Midnight', 'Solana'])('offers no ADA on a %s wallet', (chain) => {
+    onChain(chain);
+
+    expect(labels(mountProfile())).toEqual(['USD ($)', 'EUR (€)', 'JPY (¥)', 'CAD (C$)', 'AUD (A$)']);
+  });
+
+  it('saves the chosen currency for the wallet', async () => {
+    onChain('Cardano');
+    const wrapper = mountProfile();
+    currencySelect(wrapper).vm.$emit('update:modelValue', 'jpy');
+    await flushPromises();
+
+    expect(walletStore.config.currency).toBe('jpy');
+    expect(setWalletConfiguration).toHaveBeenCalledWith(1, 'currency', 'jpy');
+    walletStore.config.currency = 'usd';
+  });
+});
 
 describe('wallet settings language selection', () => {
   beforeEach(() => {

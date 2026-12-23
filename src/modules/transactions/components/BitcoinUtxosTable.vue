@@ -2,7 +2,7 @@
   <!-- The UTxOs tab's list on a Bitcoin wallet, in the History list's design
        (TransactionsCard.vue) so the two tabs read as one page. Sync stores the
        wallet's unspent outputs in walletStore.utxos as IUnifiedUtxo records. -->
-  <v-card class="btc-utxos glass-panel fill-height d-flex flex-column" variant="outlined">
+  <v-card class="btc-utxos glass-panel table-frost fill-height d-flex flex-column" variant="outlined">
     <div class="btc-utxos__head">
       <div class="btc-utxos__title-row">
         <h2 class="btc-utxos__title t-heading">{{ $t('transactions.utxos') }}</h2>

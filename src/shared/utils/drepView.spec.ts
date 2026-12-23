@@ -6,8 +6,8 @@ import {
   drepBio,
   drepDisplayName,
   eligibleActionIdsFor,
-  epochInflow,
   powerConcentration,
+  votingPowerChange,
 } from '@/shared/utils/drepView';
 
 // A real mainnet gov action id, in both live forms.
@@ -76,50 +76,41 @@ describe('drepAnchorState', () => {
   });
 });
 
-describe('epochInflow', () => {
-  const EPOCH = 653;
+describe('votingPowerChange', () => {
+  const EPOCH = 675;
+  const row = (amount: unknown, live: unknown, epoch: unknown = EPOCH) => ({ amount, live_power: live, live_power_epoch: epoch });
 
-  it('sums only the delegations recorded in the current epoch', () => {
-    const rows = [
-      { amount: '1000000', epoch_no: EPOCH },
-      { amount: '2500000', epoch_no: EPOCH },
-      { amount: '9000000', epoch_no: EPOCH - 4 },
-    ];
-    expect(epochInflow(rows, EPOCH)).toBe(3500000n);
+  it('is what the delegators hold now minus the snapshot, in both directions', () => {
+    expect(votingPowerChange(row('0', '208753563258'), EPOCH)).toBe(208753563258n);
+    expect(votingPowerChange(row('85996109208433', '85944344760289'), EPOCH)).toBe(-51764448144n);
   });
 
-  it('refuses to report a delta when every row carries the current epoch', () => {
-    // A feed that stamps every delegator with the snapshot epoch is not telling
-    // us what arrived this epoch. Claiming the whole power as inflow would be a
-    // fabricated number, so this is null.
-    const rows = [
-      { amount: '1000000', epoch_no: EPOCH },
-      { amount: '2000000', epoch_no: EPOCH },
-    ];
-    expect(epochInflow(rows, EPOCH)).toBeNull();
+  it('counts a DRep everybody left', () => {
+    expect(votingPowerChange(row('5000000', '0'), EPOCH)).toBe(-5000000n);
   });
 
-  it('returns 0 when the epoch field varies but nothing landed this epoch', () => {
-    const rows = [
-      { amount: '1000000', epoch_no: EPOCH - 1 },
-      { amount: '2000000', epoch_no: EPOCH - 6 },
-    ];
-    expect(epochInflow(rows, EPOCH)).toBe(0n);
+  it('says nothing for no change, or one under 1 ADA', () => {
+    expect(votingPowerChange(row('5000000', '5000000'), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('5000000', '5999999'), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('5000000', '4000001'), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('5000000', '6000000'), EPOCH)).toBe(1000000n);
   });
 
-  it('is null without an epoch, without rows, or with no usable epoch field', () => {
-    expect(epochInflow([{ amount: '1', epoch_no: EPOCH }], null)).toBeNull();
-    expect(epochInflow([], EPOCH)).toBeNull();
-    expect(epochInflow(null, EPOCH)).toBeNull();
-    expect(epochInflow([{ amount: '1' }], EPOCH)).toBeNull();
+  it('never compares figures of two epochs', () => {
+    expect(votingPowerChange(row('0', '5000000', EPOCH - 1), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('0', '5000000'), null)).toBeNull();
   });
 
-  it('never goes through Number() — lovelace beyond 2^53 survives', () => {
-    const rows = [
-      { amount: '9007199254740993', epoch_no: EPOCH },
-      { amount: '1', epoch_no: EPOCH - 1 },
-    ];
-    expect(epochInflow(rows, EPOCH)).toBe(9007199254740993n);
+  it('never reads a missing or broken figure as zero', () => {
+    expect(votingPowerChange(row('5000000', null), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('5000000', undefined), EPOCH)).toBeNull();
+    expect(votingPowerChange(row('5000000', ''), EPOCH)).toBeNull();
+    expect(votingPowerChange(row(null, '5000000'), EPOCH)).toBeNull();
+    expect(votingPowerChange(null, EPOCH)).toBeNull();
+  });
+
+  it('stays exact beyond 2^53', () => {
+    expect(votingPowerChange(row('1', '9007199254740994'), EPOCH)).toBe(9007199254740993n);
   });
 });
 

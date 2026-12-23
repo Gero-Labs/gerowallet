@@ -1,8 +1,14 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import * as Vue from 'vue';
 import { nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { send } = vi.hoisted(() => ({ send: vi.fn(async () => ({ data: { success: true, result: { available: false } } })) }));
+vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: send } }));
+vi.mock('@/modules/transactions/dialogs/BitcoinSpeedUpDialog.vue', () => ({
+  default: { name: 'BitcoinSpeedUpDialog', props: ['modelValue', 'txid'], emits: ['replaced'], template: '<div class="dialog" />' },
+}));
 
 const OWN = 'bc1qownaddress0000000000000000000000000000';
 const OTHER = 'bc1qsomeoneelse000000000000000000000000000';
@@ -26,6 +32,7 @@ vi.mock('@/shared/composables/useCurrencyConverter', () => ({
 }));
 
 import BitcoinTransactionDetails from './BitcoinTransactionDetails.vue';
+import { networkStore } from '@/stores/networkStore';
 import { walletStore } from '@/stores/walletStore';
 
 const received = {
@@ -60,6 +67,7 @@ const mountDetails = (transactionInfo: unknown) =>
 describe('Bitcoin transaction details', () => {
   afterEach(() => {
     walletStore.transactions = [];
+    networkStore.tip = null;
   });
 
   it('shows the amount in BTC with all eight decimals, and its sats', () => {
@@ -84,6 +92,23 @@ describe('Bitcoin transaction details', () => {
       await nextTick();
 
       expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('counts from the live tip, not from the count stored with the transaction', async () => {
+    const wrapper = mountDetails({ ...received, confirmations: 0 });
+    try {
+      // No tip yet: confirmed, never "0 confirmations"
+      expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+      networkStore.tip = { chain: 'BITCOIN', height: 900_002, hash: '', time: 0 };
+      await nextTick();
+      expect(wrapper.find('.tx-status').text()).toContain('bitcoin.confirmationsCount#3');
+      networkStore.tip = { chain: 'BITCOIN', height: 900_016, hash: '', time: 0 };
+      await nextTick();
+      expect(wrapper.find('.tx-status').text()).toContain('transactions.confirmed');
+      expect(wrapper.text()).toContain('17');
     } finally {
       wrapper.unmount();
     }
@@ -130,5 +155,36 @@ describe('Bitcoin transaction details', () => {
       wrapper.unmount();
     }
   });
-});
 
+  describe('Speed up', () => {
+    const pendingSend = { ...received, ada: -50_000, type: 'send', pending: true, block_height: undefined, confirmations: 0 };
+    const available = (value: boolean) => send.mockResolvedValue({ data: { success: true, result: { available: value } } });
+
+    it('is offered on a pending send the worker can replace, until it is replaced', async () => {
+      available(true);
+      const wrapper = mountDetails(pendingSend);
+      try {
+        await flushPromises();
+        expect(send).toHaveBeenLastCalledWith({ method: 'BITCOIN_SPEED_UP_QUOTE', data: { txid: pendingSend.id } });
+        expect(wrapper.find('[data-test="speed-up"]').exists()).toBe(true);
+        wrapper.findComponent({ name: 'BitcoinSpeedUpDialog' }).vm.$emit('replaced', 'c'.repeat(64));
+        await nextTick();
+        expect(wrapper.find('[data-test="speed-up"]').exists()).toBe(false);
+        expect(wrapper.find('.tx-status').text()).toContain('bitcoin.speedUp.replaced');
+      } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('is not offered when the worker has no record, nor asked for about anything but a pending send', async () => {
+      available(false);
+      const wrapper = mountDetails(pendingSend);
+      await flushPromises();
+      expect(wrapper.find('[data-test="speed-up"]').exists()).toBe(false);
+      wrapper.unmount();
+      send.mockClear();
+      for (const tx of [received, { ...received, pending: true }, { ...pendingSend, pending: false }]) mountDetails(tx).unmount();
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+});

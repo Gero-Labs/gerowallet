@@ -51,9 +51,10 @@ describe('TokenDepthPanel source toggle', () => {
     api.getPoolsByToken.mockResolvedValue([pool('big', 900), pool('small', 10)]);
     const wrapper = await render();
 
-    expect(wrapper.findAll('.v-btn-toggle')).toHaveLength(1);
-    expect(wrapper.getComponent(DepthChart).find('.v-btn-toggle').exists()).toBe(false);
-    expect(wrapper.getComponent(OrderBookTable).find('.v-btn-toggle').exists()).toBe(false);
+    expect(wrapper.findAll('.v-btn-toggle, [role="radiogroup"]')).toHaveLength(1);
+    expect(wrapper.getComponent(DepthChart).find('.v-btn-toggle, [role="radiogroup"]').exists()).toBe(false);
+    expect(wrapper.getComponent(OrderBookTable).find('.v-btn-toggle, [role="radiogroup"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="token-depth-source"]').attributes('aria-label')).toBe('Depth');
     expect(wrapper.get('[data-test="token-depth-source-amm"]').text()).toBe('AMM');
     expect(wrapper.get('[data-test="token-depth-source-orders"]').text()).toBe('Orders');
     // It sits in the same row as the pool picker.

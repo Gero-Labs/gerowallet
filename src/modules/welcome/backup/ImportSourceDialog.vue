@@ -54,7 +54,6 @@ const { t } = useTranslation();
   width: 100%;
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
   color: var(--g-text-1);
   text-align: start;
   cursor: pointer;

@@ -1674,11 +1674,9 @@ onActivated(() => trackUsage({ type: 'feature_open', subject: 'realfi_open' }));
 }
 
 .realfi-empty {
+  @include g-glass-panel;
   padding: var(--g-s-6) var(--g-s-5);
   text-align: center;
-  background: var(--g-surface);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
 }
 
 .realfi-empty__body {

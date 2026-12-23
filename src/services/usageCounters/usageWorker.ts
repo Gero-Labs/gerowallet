@@ -11,11 +11,14 @@
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { debugLog } from '@/utils/debug';
 import {
-  COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
-  type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageWireEvent,
+  COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_BROWSERS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
+  USAGE_SYSTEMS,
+  type UsageBrowser, type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageSystem,
+  type UsageWireEvent,
 } from './usageCatalogue';
 import { duePings, isoWeekLabel, type UsagePeriods } from './usageWeeks';
 import { usageAllowed, usageEndpoint } from './usageSwitch';
+import { usageBrowser, usageSystem } from './usageEnvironment';
 import type { PageSurface } from './usagePageContext';
 
 export const USAGE_STATE_KEY = 'usage:state';
@@ -39,7 +42,7 @@ export interface UsageState {
   pending?: PendingEvent[];
   privacySignal?: boolean;
   /** The last page report's chain, network class and language: the context of an error the worker counts. */
-  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale };
+  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale; browser?: UsageBrowser; os?: UsageSystem };
 }
 
 /** What a wallet page says when it opens. Every field is checked again here. */
@@ -48,6 +51,8 @@ export interface PageOpenedReport {
   chain: UsageChain;
   network: UsageNetwork;
   locale: UsageLocale;
+  browser: UsageBrowser;
+  os: UsageSystem;
   privacySignal: boolean;
 }
 
@@ -60,10 +65,11 @@ export function readPageReport(raw: unknown): PageOpenedReport | null {
   const r = raw as Record<string, unknown>;
   if (r['surface'] === 'worker' || !oneOf(USAGE_SURFACES, r['surface'])) return null;
   if (!oneOf(USAGE_CHAINS, r['chain']) || !oneOf(USAGE_NETWORKS, r['network']) || !oneOf(USAGE_LOCALES, r['locale'])) return null;
+  if (!oneOf(USAGE_BROWSERS, r['browser']) || !oneOf(USAGE_SYSTEMS, r['os'])) return null;
   if (typeof r['privacySignal'] !== 'boolean') return null;
   return {
     surface: r['surface'] as PageSurface, chain: r['chain'], network: r['network'], locale: r['locale'],
-    privacySignal: r['privacySignal'],
+    browser: r['browser'], os: r['os'], privacySignal: r['privacySignal'],
   };
 }
 
@@ -137,12 +143,12 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   // or a page without the signal, never backfills what happened while counting was off.
   await setPrivate(USAGE_STATE_KEY, {
     ...state, cohort, privacySignal: report.privacySignal, pending: [], last: next,
-    context: { chain: report.chain, network: report.network, locale: report.locale },
+    context: { chain: report.chain, network: report.network, locale: report.locale, browser: report.browser, os: report.os },
   } satisfies UsageState);
   if (!allowed) return;
   const ctx: UsageContext = {
     surface: 'worker', chain: report.chain, network: report.network, locale: report.locale,
-    version: chrome.runtime.getManifest().version,
+    version: chrome.runtime.getManifest().version, browser: report.browser, os: report.os,
   };
   const events: UsageEventInput[] = [...(state.pending ?? []), ...pings.map((type) => ({ type }))];
   send(events.flatMap((event) => toUsageWire(event, ctx, cohort) ?? []));
@@ -209,9 +215,12 @@ async function errorNow(code: unknown): Promise<void> {
   if (!state || state.privacySignal !== false || !context) return;
   if (!oneOf(USAGE_CHAINS, context.chain) || !oneOf(USAGE_NETWORKS, context.network) || !oneOf(USAGE_LOCALES, context.locale)) return;
   if (!(await usageAllowed({ privacySignal: state.privacySignal }))) return;
+  // A context stored before the browser and system were reported has neither: the worker's own reading stands in.
   const wire = toUsageWire({ type: 'error', subject: errorCodeOf(code) }, {
     surface: 'worker', chain: context.chain, network: context.network, locale: context.locale,
     version: chrome.runtime.getManifest().version,
+    browser: oneOf(USAGE_BROWSERS, context.browser) ? context.browser : usageBrowser(),
+    os: oneOf(USAGE_SYSTEMS, context.os) ? context.os : usageSystem(),
   });
   if (wire) send([wire]);
 }

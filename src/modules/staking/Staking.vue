@@ -14,7 +14,13 @@
         />
       </v-col>
       <v-col cols="12" class="pa-2">
-        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel staking-pools-card">
+        <!-- For a wallet staking elsewhere. One that is not staking has the start card above,
+             which already offers Gero's pool. -->
+        <template v-if="account?.pool_id">
+          <RecommendedBothNudge class="mb-4" @submitted="followStakeChange" />
+          <RecommendedPoolNudge joint class="mb-4" @submitted="followStakeChange" />
+        </template>
+        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel table-frost staking-pools-card">
           <!-- PRO (the detailed pool table) pinned to the card's top-right corner, level
                with the title, whatever else the title row holds. -->
           <v-switch
@@ -370,6 +376,8 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import DelegateDialog from '@/modules/staking/dialogs/DelegateDialog.vue';
 import StakingCard from '@/modules/dashboard/components/StakingCard.vue';
+import RecommendedBothNudge from '@/modules/staking/components/RecommendedBothNudge.vue';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import StakingStartCard from '@/modules/staking/components/StakingStartCard.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
@@ -771,7 +779,7 @@ onBeforeUnmount(() => {
    the chain accent on hover. The label/value tone gap is the hierarchy. */
 .pool-card {
   @include g-glass-tier(true);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-1) !important;
   transition: border-color var(--g-dur-fast) ease, transform var(--g-dur-fast) ease,
     box-shadow var(--g-dur-fast) ease;

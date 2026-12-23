@@ -154,6 +154,11 @@
                   <v-img :src="assets.telegramSvg" width="24" height="24" alt="Telegram" ></v-img>
                 </v-avatar>
               </v-btn>
+              <v-btn icon variant="text" aria-label="Instagram" href="https://www.instagram.com/gerowallet.io/" target="_blank" class="mx-2">
+                <v-avatar size="36" rounded="0">
+                  <v-icon style="font-size: 30px;">mdi-instagram</v-icon>
+                </v-avatar>
+              </v-btn>
               <v-btn icon variant="text" aria-label="YouTube" href="https://www.youtube.com/@Gerowallet" target="_blank" class="mx-2">
                 <v-avatar size="36" rounded="0">
                   <v-icon style="font-size: 30px;">mdi-youtube</v-icon>

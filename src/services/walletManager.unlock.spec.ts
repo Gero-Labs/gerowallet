@@ -289,6 +289,41 @@ describe('lock', () => {
     await expect(instance.lock()).resolves.toBeUndefined();
     expect(env.state.isLocked).toBe(true);
   });
+
+  // A paired assistant's lock_wallet is checked for one wallet and arrives later: the person may
+  // have switched wallets by then, and the lock must not land on the wallet that is open now.
+  it('locks for one named wallet only while it is still the logged one', async () => {
+    const { instance } = await manager();
+    const { clearMidnightPrivateSession } = await import('@/chains/midnight/midnightPrivateSyncSession');
+    const clearSession = vi.mocked(clearMidnightPrivateSession);
+
+    env.state.loggedWallet = normal;
+    await expect(instance.lockIfLogged(10)).resolves.toBe(true);
+    expect(env.state.isLocked).toBe(true);
+
+    // Another wallet is open: nothing is locked, and nothing of its session is cleared.
+    Object.assign(env.state, { loggedWallet: other, isLocked: false });
+    clearSession.mockClear();
+    env.clearLoginShares.mockClear();
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
+    expect(clearSession).not.toHaveBeenCalled();
+
+    // The person switches while the lock's first step waits: it is checked again in the step that
+    // sets the lock.
+    env.state.loggedWallet = normal;
+    clearSession.mockImplementationOnce(async () => {
+      env.state.loggedWallet = other;
+    });
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
+    expect(env.clearLoginShares).not.toHaveBeenCalled();
+
+    // Nobody logged in.
+    env.state.loggedWallet = null;
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
+  });
 });
 
 describe('login with requireUnlock', () => {

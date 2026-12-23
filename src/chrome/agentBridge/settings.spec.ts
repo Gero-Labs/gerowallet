@@ -1,0 +1,216 @@
+import { describe, expect, it, vi } from 'vitest';
+import { AGENT_BRIDGE_MESSAGES } from '../agentBridgeMessages';
+import { CONTENT_SCRIPT_OPTIONS_METHODS, EXTENSION_PAGE_ONLY_METHODS } from '../senderTrust';
+import { createActivityLog } from './activity';
+import { createAgentBridge } from './bridge';
+import { createPairingStore } from './pairings';
+import { AgentSettingsError, createAgentSettings } from './settings';
+import { countingRandom, memoryKv, OTHER_KEY, WALLET } from './testKit';
+
+interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null }
+
+function setup(state: State = {}) {
+  const kv = memoryKv();
+  const now = () => 1;
+  const random = countingRandom();
+  const pairings = createPairingStore(kv, { now, random });
+  const activity = createActivityLog(kv, now);
+  const bridge = createAgentBridge({ pairings, activity, now, random, enabled: async () => true, wallet: () => null,
+    lock: async () => true, openUnlock: async () => ({ closed: new Promise<void>(() => undefined) }) });
+  let on = state.on ?? true;
+  const refresh = vi.fn(async () => undefined);
+  const restart = vi.fn(async () => undefined);
+  const forgetWallet = vi.fn(async (_walletId: number) => undefined);
+  const settings = createAgentSettings({
+    pairings, activity, bridge,
+    flagOn: async () => state.flag ?? true,
+    switchOn: async () => on,
+    setSwitch: async (value) => { on = value; },
+    unlockedWallet: () => (state.walletId === null ? null : { id: state.walletId ?? 7, key: state.key ?? WALLET.key, unserved: state.unserved ?? null }),
+    linkStates: () => ({}),
+    refresh, restart, forgetWallet,
+  });
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet };
+}
+
+async function code(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+    return 'none';
+  } catch (error) {
+    return error instanceof AgentSettingsError ? error.code : 'other';
+  }
+}
+
+describe('agent settings messages', () => {
+  it('are extension-page only', () => {
+    for (const method of AGENT_BRIDGE_MESSAGES) {
+      expect(EXTENSION_PAGE_ONLY_METHODS.has(method)).toBe(true);
+      expect(CONTENT_SCRIPT_OPTIONS_METHODS.has(method)).toBe(false);
+    }
+  });
+
+  it('pairs only while the flag and the switch are on and a wallet is unlocked', async () => {
+    expect(await code(setup({ flag: false }).settings.AGENT_PAIR_START({}))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_PAIR_START({}))).toBe('NOT_ENABLED');
+    expect(await code(setup({ walletId: null }).settings.AGENT_PAIR_START({}))).toBe('NO_WALLET');
+    // The network list is a rule on pairing too, not only on reads.
+    for (const unserved of ['NETWORK_NOT_ALLOWED', 'CHAIN_NOT_SUPPORTED']) {
+      const { settings, pairings } = setup({ unserved });
+      expect(await code(settings.AGENT_PAIR_START({}))).toBe(unserved);
+      expect(await pairings.list()).toEqual([]);
+    }
+    expect(await code(setup({ flag: false }).settings.AGENT_SET_ENABLED({ enabled: true }))).toBe('NOT_AVAILABLE');
+  });
+
+  // A PassKey wallet takes the highest id plus one, so the id of a deleted wallet comes back.
+  it('gives nothing more to a pairing whose wallet id now belongs to another wallet, and stops listing it', async () => {
+    const { settings, state, restart, kv } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    state.key = OTHER_KEY;
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }))).toBe('WRONG_WALLET');
+    // The wallet it was made for no longer exists under that id: the pairing is forgotten.
+    expect(await settings.AGENT_STATUS({})).toMatchObject({ walletId: 7, pairings: [] });
+    expect(restart).toHaveBeenCalledWith(pairing.id);
+    expect([...kv.data.keys()].filter(key => key.startsWith('agentPairing:'))).toEqual([]);
+  });
+
+  it("removes a deleted wallet's pairings, their logs and its payment records, whatever the switches say", async () => {
+    const { settings, pairings, activity, restart, forgetWallet } = setup({ flag: false, on: false, walletId: null });
+    const mine = await pairings.create(WALLET);
+    const other = await pairings.create({ id: 8, key: OTHER_KEY });
+    if (!mine.ok || !other.ok) throw new Error('pairing');
+    await activity.record(mine.view.id, 'get_balance', 'ok');
+    await activity.record(other.view.id, 'get_balance', 'ok');
+    expect(await settings.AGENT_WALLET_REMOVED({ walletId: 7 })).toEqual({ removed: [mine.view.id] });
+    expect((await pairings.list()).map(view => view.id)).toEqual([other.view.id]);
+    // A read finishing after deletion must not re-create the removed log.
+    await activity.record(mine.view.id, 'compare_swap_quotes', 'NOT_PAIRED');
+    expect(await activity.list(mine.view.id)).toEqual([]);
+    expect(await activity.list(other.view.id)).toHaveLength(1);
+    expect(restart).toHaveBeenCalledWith(mine.view.id);
+    expect(forgetWallet).toHaveBeenCalledWith(7);
+    // The wallet's payment records go even when no pairing named it.
+    expect(await settings.AGENT_WALLET_REMOVED({ walletId: 9 })).toEqual({ removed: [] });
+    expect(forgetWallet).toHaveBeenCalledWith(9);
+    for (const walletId of [undefined, '7', 7.5, null]) {
+      expect(await code(settings.AGENT_WALLET_REMOVED({ walletId } as never))).toBe('BAD_REQUEST');
+    }
+  });
+
+  it('shows the code once and never a key', async () => {
+    const { settings, refresh } = setup();
+    const started = await settings.AGENT_PAIR_START({}) as { code: string; pairing: { id: string } };
+    expect(started.code).toMatch(/^gero1:\d{5}:[0-9a-f]{8}:[a-z2-7]{26}$/);
+    expect(refresh).toHaveBeenCalled();
+    const status = JSON.stringify(await settings.AGENT_STATUS({}));
+    const secret = started.code.split(':').at(-1) ?? '';
+    expect(secret).toHaveLength(26);
+    expect(status).not.toContain(secret);
+    expect(status).not.toContain('keyHex');
+    expect(status).toContain(started.pairing.id);
+  });
+
+  it('removes a pairing with its activity and restarts the connection', async () => {
+    const { settings, kv, restart } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    kv.data.set(`agentActivity:${pairing.id}`, [{ at: 1, method: 'get_balance', outcome: 'ok' }]);
+    await settings.AGENT_REMOVE_PAIRING({ id: pairing.id });
+    expect([...kv.data.keys()].filter(k => k.includes(pairing.id))).toEqual([]);
+    expect(restart).toHaveBeenCalled();
+  });
+
+  it('takes only known scopes with boolean values', async () => {
+    const { settings } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { sign: true } }))).toBe('BAD_REQUEST');
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: 'yes' } }))).toBe('BAD_REQUEST');
+    expect(await settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } })).toMatchObject({ pairing: { scopes: { history: true } } });
+    expect(await code(settings.AGENT_SET_SCOPES({ id: '../x', scopes: {} }))).toBe('BAD_REQUEST');
+  });
+
+  it('gives a pairing more to read only from its own unlocked wallet, and takes away from anywhere', async () => {
+    const { settings, state, pairings } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    const scopes = async () => (await pairings.list())[0].scopes;
+
+    for (const walletId of [8, null]) {
+      state.walletId = walletId;
+      expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }))).toBe('WRONG_WALLET');
+      expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance: false, unlock: true } }))).toBe('WRONG_WALLET');
+      expect(await scopes()).toMatchObject({ history: false, unlock: false, balance: true });
+      // Naming a permission it already has gives nothing, so it is not refused.
+      expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { tokens: true, staking: false } }))).toBe('none');
+      expect(await scopes()).toMatchObject({ tokens: true, staking: false });
+    }
+
+    state.walletId = 7;
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }))).toBe('none');
+    expect(await scopes()).toMatchObject({ history: true });
+  });
+
+  it('tells the page which wallet is open and whether it can be paired', async () => {
+    expect(await setup().settings.AGENT_STATUS({})).toMatchObject({ walletId: 7, canPair: true });
+    expect(await setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_STATUS({})).toMatchObject({ walletId: 7, canPair: false });
+    expect(await setup({ walletId: null }).settings.AGENT_STATUS({})).toMatchObject({ walletId: null, canPair: false });
+  });
+
+  it('removes and narrows a pairing with the flag and the switch off', async () => {
+    const state: State = {};
+    const { settings, pairings } = setup(state);
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    state.flag = false;
+    await settings.AGENT_SET_ENABLED({ enabled: false });
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance: false } }))).toBe('none');
+    expect((await pairings.list())[0].scopes.balance).toBe(false);
+    expect(await code(settings.AGENT_REMOVE_PAIRING({ id: pairing.id }))).toBe('none');
+    expect(await pairings.list()).toEqual([]);
+  });
+
+  it('gives a pairing nothing more while the flag or the switch is off', async () => {
+    const state: State = {};
+    const { settings, pairings } = setup(state);
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    const widen = () => code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { history: true } }));
+
+    state.flag = false;
+    expect(await widen()).toBe('NOT_AVAILABLE');
+    state.flag = true;
+    await settings.AGENT_SET_ENABLED({ enabled: false });
+    expect(await widen()).toBe('NOT_ENABLED');
+    expect((await pairings.list())[0].scopes.history).toBe(false);
+    // Naming what it already has gives nothing, so it is not refused.
+    expect(await code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance: true } }))).toBe('none');
+
+    await settings.AGENT_SET_ENABLED({ enabled: true });
+    expect(await widen()).toBe('none');
+    expect((await pairings.list())[0].scopes.history).toBe(true);
+  });
+
+  it.each([
+    ['Gero has the connector off', 'NOT_AVAILABLE'],
+    ['the person has it switched off', 'NOT_ENABLED'],
+    ['another wallet is open', 'WRONG_WALLET'],
+    ['the wallet is locked', 'WRONG_WALLET'],
+  ] as const)('does not turn a permission back on beside a request taking it away while %s', async (why, refusal) => {
+    const state: State = {};
+    const { settings, pairings } = setup(state);
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    if (why === 'Gero has the connector off') state.flag = false;
+    if (why === 'the person has it switched off') await settings.AGENT_SET_ENABLED({ enabled: false });
+    if (why === 'another wallet is open') state.walletId = 8;
+    if (why === 'the wallet is locked') state.walletId = null;
+    const change = (balance: boolean) => code(settings.AGENT_SET_SCOPES({ id: pairing.id, scopes: { balance } }));
+
+    // Balance is on, so "on" alone gives nothing. Sent at the same moment as "off", it is written
+    // after it, and would give the permission back.
+    expect(await Promise.all([change(false), change(true)])).toEqual(['none', refusal]);
+    expect((await pairings.list())[0].scopes.balance).toBe(false);
+  });
+
+  it('reads the gates again when a page says the flag mirror changed', async () => {
+    const { settings, refresh } = setup();
+    expect(await settings.AGENT_REFRESH({})).toEqual({});
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});

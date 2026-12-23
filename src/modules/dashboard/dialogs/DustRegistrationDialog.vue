@@ -994,7 +994,7 @@ void props;
 
 .generation-stats {
   @include g-glass-tier(false);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
   margin-top: 8px;
 }

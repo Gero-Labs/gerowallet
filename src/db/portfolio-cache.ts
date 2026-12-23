@@ -18,27 +18,17 @@ function getResolutionForTimeframe(timeframe: string): string {
   }
 }
 
-/**
- * Transform WalletSnapshot array to PortfolioDataPoint array for a specific currency
- */
+/** Keep only reported totals in history. The chart fills missing EUR points at the current rate. */
 function snapshotsToDataPoints(
   snapshots: WalletSnapshot[],
-  currency: 'ADA' | 'USD' | 'EUR',
-  usdToEurRate: number = 1
+  field: 'totalValueAda' | 'totalValueUsd' | 'totalValueEur',
 ): PortfolioDataPoint[] {
-  return snapshots
-    .filter(s => s.timestamp > 0)
-    .map(s => {
-      const timestamp = s.timestamp * 1000; // API returns seconds, we store milliseconds
-      let value: number;
-      switch (currency) {
-        case 'ADA': value = s.totalValueAda; break;
-        case 'USD': value = s.totalValueUsd; break;
-        case 'EUR': value = s.totalValueEur ?? s.totalValueUsd * usdToEurRate; break;
-      }
-      return [timestamp, value] as PortfolioDataPoint;
-    })
-    .sort((a, b) => a[0] - b[0]);
+  const points: PortfolioDataPoint[] = [];
+  for (const snapshot of snapshots) {
+    const value = snapshot[field];
+    if (snapshot.timestamp > 0 && value != null) points.push([snapshot.timestamp * 1000, value]);
+  }
+  return points.sort((a, b) => a[0] - b[0]);
 }
 
 // TypeScript types for portfolio data points
@@ -64,8 +54,6 @@ interface PortfolioResult {
 }
 
 export class PortfolioCacheService {
-  public usdToEurRate: number = 1;
-
   /**
    * Fetch portfolio data from Market API for a given timeframe and adaOnly mode
    */
@@ -92,9 +80,9 @@ export class PortfolioCacheService {
       const snapshots = history.data;
       debugLog(`📊 loadForTimeframe: received ${snapshots.length} snapshots`);
 
-      const adaData = snapshotsToDataPoints(snapshots, 'ADA', this.usdToEurRate);
-      const usdData = snapshotsToDataPoints(snapshots, 'USD', this.usdToEurRate);
-      const eurData = snapshotsToDataPoints(snapshots, 'EUR', this.usdToEurRate);
+      const adaData = snapshotsToDataPoints(snapshots, 'totalValueAda');
+      const usdData = snapshotsToDataPoints(snapshots, 'totalValueUsd');
+      const eurData = snapshotsToDataPoints(snapshots, 'totalValueEur');
 
       return { adaData, usdData, eurData };
     } catch (error) {

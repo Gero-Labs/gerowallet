@@ -5,6 +5,9 @@ vi.mock('@/plugins/i18n', () => ({ default: h.i18n }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: { get loggedWallet() { return h.wallet; } } }));
 vi.mock('@/db/gero-db', () => ({ getConfiguration: vi.fn(async () => undefined) }));
 vi.mock('@/shared/utils/featureFlagMirror', () => ({ readFeatureFlagMirror: vi.fn(async () => ({})) }));
+// The browser and system family come from the browser itself (usageEnvironment.spec.ts covers the reading).
+// happy-dom's user agent names the machine the suite runs on, so these specs name a fixed one instead.
+vi.mock('./usageEnvironment', () => ({ usageBrowser: () => 'chrome', usageSystem: () => 'windows' }));
 
 type Mod = typeof import('./trackUsage');
 const BACKEND = 'https://backend.test';
@@ -37,7 +40,10 @@ describe('trackUsage', () => {
     setUsageSurface('sidepanel');
     trackUsage({ type: 'feature_open', subject: 'swap' });
     await advance(2000);
-    expect(sent()).toEqual([{ type: 'feature_open', subject: 'swap', surface: 'sidepanel', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'de-DE' }]);
+    expect(sent()).toEqual([{
+      type: 'feature_open', subject: 'swap', surface: 'sidepanel', chain: 'cardano', network: 'mainnet', version: '2.9.0', locale: 'de-DE',
+      browser: 'chrome', os: 'windows', source: 'direct',
+    }]);
   });
 
   it('maps testnets and a missing wallet', async () => {
@@ -63,6 +69,31 @@ describe('trackUsage', () => {
     trackUsage({ type: 'feature_open', subject: 'swap' });
     await advance(2000);
     expect(sent().map((e) => e['subject'])).toEqual(['swap', 'swap']);
+  });
+
+  it('sends nothing when a test tool drives the browser', async () => {
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => true });
+    const { trackUsage } = await load();
+    trackUsage({ type: 'feature_open', subject: 'swap' });
+    await advance(2000);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('says how the screen was reached on a feature open and done, and on nothing else', async () => {
+    const { trackUsage } = await load();
+    const { markUsageSource, installUsageSource } = await import('./usageSource');
+    const { createMemoryHistory, createRouter } = await import('vue-router');
+    const page = { render: () => null };
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: page }, { path: '/help', component: page }] });
+    installUsageSource(router);
+    await router.push('/');
+    markUsageSource('menu');
+    await router.push('/help');
+    trackUsage({ type: 'feature_open', subject: 'help_open' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    trackUsage({ type: 'error', subject: 'other' });
+    await advance(2000);
+    expect(sent().map((e) => [e['type'], e['source']])).toEqual([['feature_open', 'menu'], ['feature_done', 'menu'], ['error', undefined]]);
   });
 
   it('never throws', async () => {

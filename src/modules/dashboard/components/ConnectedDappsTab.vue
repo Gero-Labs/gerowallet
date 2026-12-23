@@ -97,35 +97,8 @@
       </v-card-text>
     </v-card>
 
-    <!-- Remove DApp dialog -->
-    <v-dialog
-      v-model="confirmRemoveDialog"
-      persistent
-      max-width="400"
-    >
-      <v-card>
-        <v-card-title>
-          {{ $t('settings.removeDappAccess') }}
-        </v-card-title>
-        <v-card-text v-if="itemToDelete">{{ $t('settings.removeDappConfirm', { domain: itemToDelete.domain }) }}</v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn
-            variant="text"
-            @click="confirmRemoveDialog = false"
-          >
-            {{ $t('common.no') }}
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="text"
-            @click="remove"
-          >
-            {{ $t('common.yes') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <!-- Asks before a dApp's access is removed (confirmRemove). -->
+    <ConfirmDialog :confirmer="confirmer" />
 
     <!-- WC Disconnect dialog -->
     <v-dialog
@@ -184,6 +157,8 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import WalletConnectPairDialog from '@/modules/walletconnect/dialogs/WalletConnectPairDialog.vue';
 import Cip45PairDialog from '@/modules/cip45/dialogs/Cip45PairDialog.vue';
+import ConfirmDialog from '@/shared/dialogs/ConfirmDialog.vue';
+import { useConfirm } from '@/shared/dialogs/useConfirm';
 import { cip45State } from '@/stores/cip45Store';
 import { cip45Service } from '@/services/cip45/cip45.service';
 import type { WCSession } from '@/services/walletConnect/types';
@@ -215,8 +190,7 @@ const cip45Enabled = computed(() => featureFlagsStore.isCip45Enabled());
 const cip45Session = computed(() => cip45State.session);
 
 // Reactive data
-const confirmRemoveDialog = ref(false);
-const itemToDelete = ref<ConnectedDapp | undefined>(undefined);
+const confirmer = useConfirm();
 const showPairDialog = ref(false);
 const confirmWcDialog = ref(false);
 const wcSessionToDisconnect = ref<WCSession | null>(null);
@@ -230,16 +204,15 @@ const headers = ref<DataTableHeader[]>([
 ]);
 
 // DApp methods
-const confirmRemove = (item: ConnectedDapp) => {
-  itemToDelete.value = item;
-  confirmRemoveDialog.value = true;
-};
-
-const remove = () => {
-  if (!itemToDelete.value) return;
-  WalletStore.disconnectDapp(loggedWallet.value.id, itemToDelete.value.id);
-  itemToDelete.value = undefined;
-  confirmRemoveDialog.value = false;
+const confirmRemove = async (item: ConnectedDapp) => {
+  const confirmed = await confirmer.confirm({
+    title: t('settings.removeDappAccess'),
+    message: t('settings.removeDappConfirm', { domain: item.domain }),
+    confirmLabel: t('common.remove'),
+    tone: 'destructive',
+  });
+  if (!confirmed) return;
+  WalletStore.disconnectDapp(loggedWallet.value.id, item.id);
 };
 
 // WC methods

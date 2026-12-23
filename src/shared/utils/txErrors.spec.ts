@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import i18n from '@/plugins/i18n';
-import { extractNexusErrorMessage, friendlyDappTxError, friendlyTxError, isCollateralError, isInsufficientAdaError, isMissingInputError, signRefusalText, shortfallLovelaceFromMessage } from './txErrors';
+import { buildFailureText, extractNexusErrorMessage, friendlyDappTxError, friendlyTxError, isCollateralError, isInsufficientAdaError, isMissingInputError, signRefusalText, shortfallLovelaceFromMessage } from './txErrors';
 import {
   MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE,
   TREZOR_GOVERNANCE_REFUSAL_MESSAGE,
@@ -142,10 +142,10 @@ describe('friendlyTxError on submit failures', () => {
     expect(signRefusalText('Device rejected synthetic test request', { marketApproval: true })).toBeUndefined();
   });
 
-  it('drops our prefix from a plain-text node rejection', () => {
+  it('leads a plain-text node rejection with what happened, and keeps the node\'s reason after it', () => {
     const raw = 'Wallet could not send the tx. Ogmios rejected tx: The withdrawal amount does not match the reward balance.';
     expect(friendlyTxError(new Error(raw)))
-      .toBe('The withdrawal amount does not match the reward balance.');
+      .toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: The withdrawal amount does not match the reward balance.');
   });
 
   it('cuts an Ogmios protocol essay to its first sentence', () => {
@@ -154,7 +154,101 @@ describe('friendlyTxError on submit failures', () => {
       + 'Yet, I can\'t pinpoint the exact issue for I do not know in which era / format you intended the transaction to be. '
       + 'The \'data\' field, therefore, contains errors for each era.';
     expect(friendlyTxError(new Error(essay)))
-      .toBe('Invalid transaction; It looks like the given transaction wasn\'t well-formed.');
+      .toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: Invalid transaction; It looks like the given transaction wasn\'t well-formed.');
+  });
+
+  it('keeps the node\'s numbers out of the reason', () => {
+    const raw = 'Wallet could not send the tx. Ogmios rejected tx: The transaction fee is too small. | data={"minimumRequiredFee":{"ada":{"lovelace":180000}},"providedFee":{"ada":{"lovelace":170000}}}';
+    const shown = friendlyTxError(new Error(raw));
+    expect(shown).toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: The transaction fee is too small.');
+    expect(shown).not.toContain('data=');
+    expect(shown).not.toContain('{');
+  });
+
+  it('leaves an error that is not a node rejection as it was', () => {
+    expect(friendlyTxError(new Error('Wrong spending password'))).toBe('Wrong spending password');
+  });
+});
+
+// A mempool refusal reaches the wallet as Ogmios's pointer ("A justification is given as
+// 'data.error'") with the node's own reason only in the data. Shown as it came, the user read a
+// sentence about a field instead of a reason (preprod, 2026-12-22: a confirmed transaction sent again).
+describe('friendlyTxError on a mempool refusal whose reason is in the data', () => {
+  const POINTER = 'The transaction couldn\'t be added to the mempool. A justification is given as \'data.error\'.';
+  const refused = (data: string) => new Error(`Wallet could not send the tx. Ogmios rejected tx: ${POINTER} | data=${data}`);
+
+  it('says the funds are not available when every input is spent, as for any other missing input', () => {
+    const raw = refused('{"error":"All inputs are spent. Transaction has probably already been included"}');
+    expect(friendlyTxError(raw)).toBe(i18n.t('errors.inputsUnavailable'));
+    expect(friendlyTxError(raw)).not.toContain('data.error');
+  });
+
+  it('gives the node\'s own reason for any other mempool refusal, not the pointer to it', () => {
+    const shown = friendlyTxError(refused('{"error":"The mempool refused the transaction for a synthetic reason"}'));
+    expect(shown).toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: The mempool refused the transaction for a synthetic reason');
+    expect(shown).not.toContain('data');
+  });
+
+  it('keeps the node\'s sentence when the data carries no reason it can read', () => {
+    const plain = 'The network didn\'t accept this transaction. Nothing was sent. Reason: ' + POINTER;
+    expect(friendlyTxError(refused('{"error":{"nested":true}}'))).toBe(plain);
+    expect(friendlyTxError(refused('not json'))).toBe(plain);
+    expect(friendlyTxError(new Error(`Ogmios rejected tx: ${POINTER}`))).toBe(plain);
+  });
+
+  it('cuts a long reason to its first sentence and shows no markup from it', () => {
+    const long = 'First sentence of the reason. ' + 'More detail that goes on. '.repeat(20);
+    expect(friendlyTxError(refused(JSON.stringify({ error: long }))))
+      .toBe('The network didn\'t accept this transaction. Nothing was sent. Reason: First sentence of the reason.');
+  });
+});
+
+describe('friendlyTxError on a transaction outside its validity interval', () => {
+  // The node's words, as a user's delegation got them on mainnet on 2026-12-21: built from a
+  // tip that was a week old, so its bound had passed before it was signed.
+  const ESSAY = 'The transaction is outside of its validity interval. It was either submitted too early or too late. '
+    + 'A transaction that has a lower validity bound can only be accepted by the ledger (and make it to the mempool) '
+    + 'if the ledger\'s current slot is greater than the specified bound. The upper bound works similarly, as a time to live. '
+    + 'The field \'data.currentSlot\' contains the current slot as known of the ledger (this may be different from the current '
+    + 'network slot if the ledger is still catching up). The field \'data.validityInterval\' is a reminder of the validity '
+    + 'interval provided with the transaction.';
+  const EXPIRED = 'The network didn\'t accept this transaction because it expired before it arrived. Nothing was sent. Try again.';
+  const NOT_YET = 'The network didn\'t accept this transaction because it isn\'t valid yet. Nothing was sent. Try again in a few minutes.';
+  const refused = (data: string) => new Error(`Wallet could not send the tx. Ogmios rejected tx: ${ESSAY} | data=${data}`);
+
+  it('says it expired, that nothing was sent, and what to do, with none of the node\'s text', () => {
+    const shown = friendlyTxError(refused('{"validityInterval":{"invalidAfter":205711209},"currentSlot":206315340}'));
+    expect(shown).toBe(EXPIRED);
+    for (const jargon of ['validity interval', 'Ogmios', 'ledger', 'slot', 'data']) expect(shown).not.toContain(jargon);
+  });
+
+  it('says "not valid yet" only when the lower bound is still ahead of the node', () => {
+    expect(friendlyTxError(refused('{"validityInterval":{"invalidBefore":206320000,"invalidAfter":206330000},"currentSlot":206315340}'))).toBe(NOT_YET);
+    // Both bounds set, and the upper one passed: expired.
+    expect(friendlyTxError(refused('{"validityInterval":{"invalidBefore":205700000,"invalidAfter":205711209},"currentSlot":206315340}'))).toBe(EXPIRED);
+  });
+
+  it('reads it as expired when the node\'s numbers did not come with it', () => {
+    expect(friendlyTxError(new Error(`Ogmios rejected tx: ${ESSAY}`))).toBe(EXPIRED);
+    expect(friendlyTxError(new Error('Ogmios rejected tx: OutsideValidityIntervalUTxO'))).toBe(EXPIRED);
+  });
+
+  it('finds it inside the JSON a proxy wrapped the refusal in', () => {
+    const wrapped = JSON.stringify({
+      status: 400,
+      data: {
+        message: 'Ogmios rejected transaction (400 BAD_REQUEST): ' + JSON.stringify({
+          error: { code: 3118, message: ESSAY, data: { validityInterval: { invalidBefore: 206320000 }, currentSlot: 206315340 } },
+        }),
+      },
+    });
+    expect(friendlyTxError(new Error(wrapped))).toBe(NOT_YET);
+  });
+
+  it('says the same on a dApp approval screen and behind a submit endpoint', () => {
+    const error = refused('{"validityInterval":{"invalidAfter":205711209},"currentSlot":206315340}');
+    expect(friendlyDappTxError(error)).toBe(EXPIRED);
+    expect(friendlyTxError(new Error(SUBMIT_API_ENDPOINT_PREFIX + error.message))).toBe(`Your submit endpoint: ${EXPIRED}`);
   });
 });
 
@@ -249,6 +343,8 @@ describe('friendlyTxError: Submit API', () => {
     const raw = `${SUBMIT_API_ENDPOINT_PREFIX}Wallet could not send the tx. Ogmios rejected tx: The withdrawal amount does not match the reward balance.`;
     expect(friendlyTxError(new Error(raw))).toContain('Your submit endpoint: ');
     expect(friendlyTxError(new Error(raw))).toContain('withdrawal amount does not match');
+    // Inside that sentence the reason stands alone: one lead, not two.
+    expect(friendlyTxError(new Error(raw))).toBe('Your submit endpoint: The withdrawal amount does not match the reward balance.');
   });
 });
 
@@ -300,6 +396,8 @@ describe('isMissingInputError', () => {
     'BadInputsUTxO',
     'Ogmios rejected tx: (BadInputsUTxO (fromList [TxIn ...]))',
     'The transaction contains unknown UTxO references as inputs',
+    // The node's mempool check when none of the inputs is in its UTxO set (Conway).
+    'Ogmios rejected tx: The transaction couldn\'t be added to the mempool. A justification is given as \'data.error\'. | data={"error":"All inputs are spent. Transaction has probably already been included"}',
   ])('recognises %s', (message) => {
     expect(isMissingInputError(message)).toBe(true);
   });
@@ -307,5 +405,22 @@ describe('isMissingInputError', () => {
   it('does not mistake other refusals for it', () => {
     expect(isMissingInputError('ValueNotConservedUTxO')).toBe(false);
     expect(isMissingInputError('OutsideValidityIntervalUTxO')).toBe(false);
+  });
+});
+
+describe('buildFailureText', () => {
+  it('uses the wallet\'s own words alone when it has them', () => {
+    expect(buildFailureText(new Error('UTxO Balance Insufficient')))
+      .toBe('Not enough ADA to complete this transaction once network fees and the minimum per-output are covered. Add a little more ADA and try again.');
+  });
+
+  it('keeps the plain lead and the reason for anything it has no words for', () => {
+    expect(buildFailureText(new Error('Epoch parameters not available')))
+      .toBe('Failed to build transaction: Epoch parameters not available');
+  });
+
+  it('never shows an empty reason', () => {
+    expect(buildFailureText(undefined)).toBe('Failed to build transaction: An unknown error occurred');
+    expect(buildFailureText(new Error(''))).toBe('Failed to build transaction: An unknown error occurred');
   });
 });

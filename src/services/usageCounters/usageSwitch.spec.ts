@@ -17,7 +17,7 @@ vi.mock('@/shared/utils/featureFlagMirror', () => ({
   readFeatureFlagMirror: vi.fn(async () => h.mirror),
 }));
 
-import { USAGE_SWITCH_KEY, killSwitchOn, switchOn, usageAllowed, usageEndpoint } from './usageSwitch';
+import { USAGE_SWITCH_KEY, automatedBrowser, killSwitchOn, pageMayNotCount, switchOn, usageAllowed, usageEndpoint } from './usageSwitch';
 
 function setNavigator(values: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(values)) {
@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.stubEnv('MODE', 'production');
   vi.stubEnv('VITE_IS_BETA', '');
   vi.stubEnv('VITE_BACKEND_URL', 'https://backend.test');
-  setNavigator({ doNotTrack: null, globalPrivacyControl: undefined });
+  setNavigator({ doNotTrack: null, globalPrivacyControl: undefined, webdriver: false });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -133,5 +133,31 @@ describe('browser privacy signals', () => {
     vi.stubGlobal('document', undefined);
     expect(await usageAllowed({ privacySignal: false })).toBe(true);
     expect(await usageAllowed({ privacySignal: true })).toBe(false);
+  });
+});
+
+describe('a browser driven by a test tool', () => {
+  it('is off: a test run of a production build is not a person using the wallet', async () => {
+    setNavigator({ webdriver: true });
+    expect(automatedBrowser()).toBe(true);
+    expect(pageMayNotCount()).toBe(true);
+    expect(await usageAllowed()).toBe(false);
+  });
+  it('only an exact true counts as automation', async () => {
+    for (const value of [false, undefined, null, 'true', 1]) {
+      setNavigator({ webdriver: value });
+      expect(automatedBrowser()).toBe(false);
+      expect(await usageAllowed()).toBe(true);
+    }
+  });
+  it('reaches the worker in the page report, like the privacy signals', async () => {
+    setNavigator({ webdriver: true });
+    // What reportPageOpened sends as `privacySignal`, and what the worker then passes back in.
+    expect(await usageAllowed({ privacySignal: pageMayNotCount() })).toBe(false);
+  });
+  it('is not automation where there is no navigator', () => {
+    vi.stubGlobal('navigator', undefined);
+    expect(automatedBrowser()).toBe(false);
+    expect(pageMayNotCount()).toBe(false);
   });
 });

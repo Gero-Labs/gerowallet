@@ -213,7 +213,6 @@ function close(): void {
   flex-direction: column;
   gap: var(--g-s-1);
   padding: var(--g-s-3);
-  border-radius: var(--g-r-control);
   border: 1px solid var(--g-hairline-1);
   .t-caption { color: var(--g-text-2); }
 }
