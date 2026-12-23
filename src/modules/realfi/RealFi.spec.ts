@@ -147,7 +147,7 @@ describe('RealFi Earn page', () => {
     });
 
     it('sends mainnet wallets to RealFi mainnet, never preprod', async () => {
-      await button(mountPage(), 'realfi.gettingStarted.eligibilityCta').trigger('click');
+      await button(mountPage(), 'realfi.start.cta').trigger('click');
       expect(openSpy).toHaveBeenCalledWith('https://app.realfi.co', '_blank', 'noopener,noreferrer');
     });
 

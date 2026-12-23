@@ -7,8 +7,8 @@
   <div class="onb-hero glass-panel">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
-        <FestiveLogo stacked>
-          <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        <FestiveLogo>
+          <img :src="geroNoText" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
         </FestiveLogo>
         <i18n-t
           v-if="i18n.locale === 'jp'"
@@ -68,7 +68,7 @@
 import IsoMultichainScene from './IsoMultichainScene.vue';
 import IsoFeatureScene from './IsoFeatureScene.vue';
 import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
-import { geroDashboard } from '@/utils/assets';
+import { geroNoText } from '@/utils/assets';
 import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
@@ -123,6 +123,8 @@ defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 .onb-hero__logo {
   width: clamp(56px, calc(28vh - 100px), 140px);
   height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
   margin-bottom: var(--g-s-1);
 }
 

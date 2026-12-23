@@ -23,7 +23,6 @@ import connectLedgerSvg from '@/assets/svg/connect_ledger.svg'
 import connectTrezorSvg from '@/assets/svg/connect_trezor.svg'
 import loadingAnimation from '@/assets/webm/loading.webm'
 import errorImage from '@/assets/img/1x1.png'
-import geroDashboard from '@/assets/svg/gero_dashboard.svg'
 import geroDashboardHorizontal from '@/assets/svg/gero_dashboard_horizontal.svg'
 import geroNoText from '@/assets/svg/gero-notext.svg'
 import geroNoTextMidnight from '@/assets/svg/gero-notext-midnight.svg'
@@ -32,8 +31,6 @@ import geroNoTextSolana from '@/assets/svg/gero-notext-solana.svg'
 import nexusLogo from '@/assets/svg/nexus.svg'
 import koiosLogo from '@/assets/svg/koios.svg'
 import blockfrostLogo from '@/assets/img/blockfrost.png'
-import geroDashboardBitcoin from '@/assets/svg/gero_dashboard_bitcoin.svg'
-import geroDashboardSolana from '@/assets/svg/gero_dashboard_solana.svg'
 import barChart from '@/assets/svg/bar-chart-07.svg'
 import coinsStacked from '@/assets/svg/coins-stacked-02.svg'
 import blog from '@/assets/svg/blog.svg'
@@ -156,7 +153,6 @@ export default {
   connectTrezorSvg,
   loadingAnimation,
   errorImage,
-  geroDashboard,
   geroDashboardHorizontal,
   geroNoText,
   geroNoTextMidnight,
@@ -296,9 +292,6 @@ export default {
 }
 
 export {
-  geroDashboardBitcoin,
-  geroDashboardSolana,
-  geroDashboard,
   geroDashboardHorizontal,
   geroNoText,
   geroNoTextMidnight,

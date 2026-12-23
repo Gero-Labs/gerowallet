@@ -3,16 +3,7 @@
     <div class="welcome-content">
       <div class="welcome-header">
         <div class="logo-container">
-          <FestiveLogo stacked>
-            <div
-              class="logo"
-              :style="{
-                backgroundImage: `url(${logo})`,
-                backgroundSize: 'contain',
-                backgroundRepeat: 'no-repeat',
-              }"
-            />
-          </FestiveLogo>
+          <FestiveLogo><img :src="logo" class="logo" :alt="$t('common.geroLogo')" /></FestiveLogo>
         </div>
       </div>
 
@@ -26,7 +17,7 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-import { geroDashboardBitcoin, geroDashboardSolana, geroDashboard } from '@/utils/assets';
+import { geroNoText, geroNoTextBitcoin, geroNoTextSolana } from '@/utils/assets';
 import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import WalletsListLogin from '@/options/modules/welcome/components/WalletsListLogin.vue';
 import { NetworkInfo } from '@/utils/networks';
@@ -47,12 +38,13 @@ const onNetworkChange = (n: NetworkInfo): void => {
 // Use the same eligibility rule as the shared wallet list.
 const { hasWallets } = useAvailableWallets();
 
-// Logo reacts to the selected network's brand colors.
+// Logo reacts to the selected network's brand colors. The mark alone: the version with the
+// wordmark has white lettering, which light mode hides.
 const logo = computed(() => {
   const bc = props.selectedNetwork?.blockchain;
-  if (bc?.includes('Bitcoin')) return geroDashboardBitcoin;
-  if (bc?.includes('Solana')) return geroDashboardSolana;
-  return geroDashboard;
+  if (bc?.includes('Bitcoin')) return geroNoTextBitcoin;
+  if (bc?.includes('Solana')) return geroNoTextSolana;
+  return geroNoText;
 });
 </script>
 <style scoped>
@@ -84,7 +76,7 @@ const logo = computed(() => {
 }
 
 .welcome-header { display: flex; flex-direction: column; align-items: center; flex: none; width: 100%; }
-.logo { width: 72px; height: 81px; }
+.logo { width: 72px; height: 72px; object-fit: contain; }
 
 .logo-container {
   margin: var(--g-s-2) 0 var(--g-s-3);
