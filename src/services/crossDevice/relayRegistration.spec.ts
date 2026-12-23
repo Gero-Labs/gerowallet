@@ -123,6 +123,20 @@ describe('relay registration: what this socket session knows about its own regis
     expect(r.status()).toBe('unknown');
   });
 
+  it('counts sockets: only a reset starts a new one', () => {
+    const r = createRelayRegistration();
+    const first = r.socket();
+    r.onRegisterSent();
+    r.onAck(VERIFIED);
+    r.onDevices(true);
+    expect(r.socket()).toBe(first);
+    r.reset();
+    expect(r.socket()).not.toBe(first);
+    const second = r.socket();
+    r.reset(); // already unknown: still a new socket
+    expect(r.socket()).not.toBe(second);
+  });
+
   it('tells listeners about changes only, and stops after unsubscribe', () => {
     const r = createRelayRegistration();
     const seen: RelayRegistration[] = [];
@@ -204,6 +218,39 @@ describe('relayRefusalAfterWait: the refusal, and a fresh registration when the 
     r.onAck(VERIFIED);
     await expect(refusal).resolves.toBeNull();
     expect(stalled).not.toHaveBeenCalled();
+  });
+
+  // The old socket's ack will never come, and the new socket has said nothing yet. "unknown"
+  // here must not read as "a relay that does not report": this relay did, a moment ago.
+  it('a new socket during the wait: refuses, and asks for nothing (the new socket registers itself)', async () => {
+    vi.useFakeTimers();
+    const r = createRelayRegistration();
+    r.onRegisterSent();
+    const stalled = vi.fn();
+    const refusal = relayRefusalAfterWait(r, 3000, stalled);
+    r.reset();
+    await expect(refusal).resolves.toBe('not_registered');
+    expect(stalled).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a new socket during the wait refuses even if it is already registered again by then', async () => {
+    vi.useFakeTimers();
+    const r = createRelayRegistration();
+    r.onRegisterSent();
+    const refusal = relayRefusalAfterWait(r, 3000);
+    r.reset();
+    r.onRegisterSent();
+    r.onAck(VERIFIED);
+    await expect(refusal).resolves.toBe('not_registered'); // this wait is over; the next one asks the new socket
+    await expect(relayRefusalAfterWait(r, 3000)).resolves.toBeNull();
+  });
+
+  it('with nothing in flight a new socket is not a wait: a relay that never reports sends as before', async () => {
+    const r = createRelayRegistration();
+    r.reset();
+    r.reset();
+    await expect(relayRefusalAfterWait(r, 3000)).resolves.toBeNull();
   });
 
   it('an answered refusal is not a stall: registering again would get the same answer', async () => {

@@ -31,6 +31,11 @@ export type RelayRefusal = 'needs_proof' | 'not_registered';
 /** The read side: what the signing service and the settings handlers consult. */
 export interface RelayRegistrationSource {
   status(): RelayRegistration;
+  /**
+   * Which socket the status is about: a number that changes on every `reset()`.
+   * A wait that began on one socket says nothing about the next.
+   */
+  socket(): number;
   /** Called on every change of status. Returns the unsubscribe. */
   onChange(cb: (status: RelayRegistration) => void): () => void;
 }
@@ -47,6 +52,7 @@ export interface RelayRegistrationTracker extends RelayRegistrationSource {
 
 export function createRelayRegistration(): RelayRegistrationTracker {
   let status: RelayRegistration = 'unknown';
+  let socket = 0;
   const listeners = new Set<(status: RelayRegistration) => void>();
 
   function set(next: RelayRegistration): void {
@@ -57,6 +63,7 @@ export function createRelayRegistration(): RelayRegistrationTracker {
 
   return {
     status: () => status,
+    socket: () => socket,
 
     onChange(cb) {
       listeners.add(cb);
@@ -97,6 +104,9 @@ export function createRelayRegistration(): RelayRegistrationTracker {
     },
 
     reset(): void {
+      // Counted before the listeners hear of it, so a wait that is released by this
+      // reset can tell that its socket is gone.
+      socket += 1;
       set('unknown');
     },
   };
@@ -147,13 +157,23 @@ export function settledRegistration(source: RelayRegistrationSource, waitMs: num
  * Staying `pending` here, and not falling back to `unknown`, is deliberate. A relay
  * that challenged this socket answers every registration, so no answer means the
  * relay has none from us, and sending anyway is the silent wait this exists to prevent.
+ *
+ * A new socket during the wait ends it as `not_registered`. The reset puts the
+ * status at `unknown`, which normally means "a relay that does not report", but
+ * this relay reported a moment ago: the old socket's ack will never come and the
+ * new socket has said nothing yet. The next attempt is judged by the new socket
+ * alone, and that socket registers by itself when the relay challenges it, so
+ * `onStalled` is not called. With nothing in flight there is no wait, and a relay
+ * that never reports registration sends exactly as before.
  */
 export async function relayRefusalAfterWait(
   source: RelayRegistrationSource,
   waitMs: number,
   onStalled?: () => void,
 ): Promise<RelayRefusal | null> {
+  const socket = source.socket();
   const status = await settledRegistration(source, waitMs);
+  if (source.socket() !== socket) return 'not_registered';
   if (status === 'pending') onStalled?.();
   return relayRefusalOf(status);
 }

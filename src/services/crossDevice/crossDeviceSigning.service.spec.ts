@@ -630,6 +630,36 @@ describe('crossDeviceSigning relay registration gate', () => {
     return { registration, sent, service };
   }
 
+  it('does not release an in-flight request on socket reset without a new ack', async () => {
+    const { registration, sent, service } = mkGated('pending', { registrationWaitMs: 100 });
+    try {
+      const decision = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 150 });
+      registration.reset();
+      registration.onRegisterSent();
+      registration.onAck({ type: 'DEVICE_REGISTER_ACK', registered: false, proofStatus: 'absent', deviceId: requesterId });
+      const result = await decision;
+      expect.soft(sent).toHaveLength(0);
+      expect.soft(result.reason).not.toBe('expired');
+    } finally {
+      service.dispose();
+    }
+  });
+
+  it('honors a restriction arriving during envelope signing', async () => {
+    const { registration, sent, service } = mkGated('registered');
+    try {
+      const decision = service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 150 });
+      // Let the first registration check resolve before asynchronous signing finishes.
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      registration.onDevices(true);
+      const result = await decision;
+      expect.soft(sent).toHaveLength(0);
+      expect.soft(result.reason).toBe('not_registered');
+    } finally {
+      service.dispose();
+    }
+  });
+
   it.each(['unknown', 'registered'] as const)('%s: the request goes out exactly as before', async (status) => {
     const { sent, service } = mkGated(status);
     const result = await service.requestSignature({ unsignedCbor: '84a4', to: approverId, ttlMs: 60 });
