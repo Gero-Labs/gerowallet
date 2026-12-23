@@ -4,7 +4,7 @@ import { HexBlob } from '@cardano-sdk/util';
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
 import { AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS } from './config';
-import { createProposals, type PhoneAnswer, type ProposalDeps } from './proposals';
+import { createPhoneOrigin, createProposals, type PhoneAnswer, type ProposalDeps } from './proposals';
 import { AgentSettingsError } from './settings';
 import { memoryKv, WALLET } from './testKit';
 
@@ -30,7 +30,9 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const kv = memoryKv();
   // `phone`: whether the pairing holds the phone permission NOW. `through`: the slot the wallet's
   // history is complete through (null: unknown), which is what lets an unseen payment be called failed.
-  const state = { now: T0, flag: true, allowed: true, phone: true, through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  // `marked`: the approval route is on and the phone says it shows a request in full, so a request
+  // to it says who asked (`name`: what the owner called the paired app).
+  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -59,7 +61,8 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   });
   const submit = vi.fn(async (signed: string) => Serialization.Transaction.fromCbor(HexBlob(signed)).getId() as string);
   const notify = vi.fn();
-  const phoneRequest = vi.fn(async (txCbor: string): Promise<PhoneAnswer> => ({ decision: 'approved', witnessSetCbor: await witness(txCbor, true) }));
+  const phoneRequest = vi.fn(async (txCbor: string, _origin: unknown): Promise<PhoneAnswer> => ({ decision: 'approved', witnessSetCbor: await witness(txCbor, true) }));
+  const origin = vi.fn(async (_pairingId: string, proposalId: string) => (state.marked ? { kind: 'agent' as const, name: state.name, requestId: proposalId } : null));
   const deps: ProposalDeps = {
     kv,
     now: () => state.now,
@@ -77,7 +80,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     confirmed: txId => state.confirmed.has(txId),
     historyThrough: () => state.through,
     notify,
-    phone: { available: () => true, rule: async () => 'not_required', request: phoneRequest, ...options.phone },
+    phone: { available: () => true, rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
   };
   const proposals = createProposals(deps);
   const propose = (args: unknown = { to: RECIPIENT, amount: '2000000' }, pairing = PAIRING) => proposals.propose(pairing, WALLET, args);
@@ -99,7 +102,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const flush = async () => {
     for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, own, cborFor, flush, witness };
+  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, origin, own, cborFor, flush, witness };
 }
 
 const owner = (t: Awaited<ReturnType<typeof setup>>, data: Record<string, unknown>) => t.proposals.owner({ walletId: WALLET.id, ...data });
@@ -608,6 +611,147 @@ describe('the owner approves on the phone', () => {
     await t.flush();
     expect(t.phoneRequest).not.toHaveBeenCalled();
     expect(t.notify).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a phone that shows the request in full (the approval route)', () => {
+  const ALLOWED = { ...PAIRING, phone: true };
+
+  it('without it, an address the owner did not list opens Gero, and a request they start there goes out plain', async () => {
+    const t = await setup();
+    const id = await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
+  });
+
+  it('with it, an address the assistant chose goes straight to the phone, saying who asked', async () => {
+    const t = await setup();
+    t.state.marked = true;
+    const id = await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: id });
+    // The mark was asked for this pairing and this request.
+    expect(t.origin).toHaveBeenLastCalledWith(ALLOWED.id, id);
+    expect(await t.status(id, ALLOWED)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('with it, a request for a listed address and one the owner starts in Gero say who asked too', async () => {
+    const listed = await setup();
+    listed.state.marked = true;
+    await owner(listed, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
+    const first = await listed.proposed(undefined, ALLOWED);
+    await listed.flush();
+    expect(listed.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: first });
+
+    // No phone permission: the request waits in Gero, and "Approve on my phone" there is marked.
+    const started = await setup();
+    started.state.marked = true;
+    const id = await started.proposed();
+    await started.flush();
+    expect(started.phoneRequest).not.toHaveBeenCalled();
+    expect(started.notify.mock.calls).toEqual([[id]]);
+    await owner(started, { action: 'phone', proposalId: id, reviewId: await started.reviewOf(id) });
+    await started.flush();
+    expect(started.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: id });
+  });
+
+  it('still needs the phone permission and a phone to ask: without either the request opens in Gero', async () => {
+    const noPermission = await setup();
+    noPermission.state.marked = true;
+    await noPermission.proposed();
+    await noPermission.flush();
+    expect(noPermission.phoneRequest).not.toHaveBeenCalled();
+    expect(noPermission.notify).toHaveBeenCalledTimes(1);
+
+    const noPhone = await setup({ phone: { available: () => false } });
+    noPhone.state.marked = true;
+    await noPhone.proposed(undefined, ALLOWED);
+    await noPhone.flush();
+    expect(noPhone.phoneRequest).not.toHaveBeenCalled();
+    expect(noPhone.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens Gero instead when the phone can no longer be told who asked by the time the request would leave', async () => {
+    const t = await setup();
+    t.state.marked = true;
+    // Marked when the payment was built; not any more when the request is about to leave.
+    t.origin.mockImplementationOnce(async (_pairingId, proposalId) => ({ kind: 'agent' as const, name: 'Claude Desktop', requestId: proposalId }))
+      .mockImplementationOnce(async () => null);
+    const id = await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting' });
+    expect((await t.list()).proposals[0]).not.toHaveProperty('phone');
+  });
+
+  it('a listed address still goes straight to the phone, plain, when it cannot be told who asked', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
+    await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
+  });
+
+  it('a reader of the mark that fails marks nothing: Gero opens, and a request started there goes out plain', async () => {
+    const t = await setup({ phone: { origin: async () => { throw new Error('store closed'); } } });
+    const id = await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
+  });
+
+  it('opens Gero after all when the marked request brought no usable answer (a phone that said yes and cannot)', async () => {
+    const t = await setup();
+    t.state.marked = true;
+    t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason: 'expired' });
+    const id = await t.proposed(undefined, ALLOWED);
+    await t.flush();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting', phone: 'no_answer' });
+  });
+});
+
+describe('who a request to the phone says asked', () => {
+  const reader = (over: Partial<Parameters<typeof createPhoneOrigin>[0]> = {}) => {
+    const pairingName = vi.fn(async (_id: string): Promise<string | null | undefined> => 'Claude Desktop');
+    const origin = createPhoneOrigin({ routeOn: async () => true, phoneShows: () => true, pairingName, ...over });
+    return { origin, pairingName };
+  };
+
+  it('is the name the owner gave the paired app, and the request it made', async () => {
+    expect(await reader().origin('0a0b0c0d', 'p-1')).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: 'p-1' });
+  });
+
+  it('is an empty name for an app the owner never named: the phone then says an AI app asked', async () => {
+    expect(await reader({ pairingName: async () => null }).origin('0a0b0c0d', 'p-1')).toEqual({ kind: 'agent', name: '', requestId: 'p-1' });
+  });
+
+  it('is nothing while the approval route is off, and the pairing is not even read', async () => {
+    const t = reader({ routeOn: async () => false });
+    expect(await t.origin('0a0b0c0d', 'p-1')).toBeNull();
+    expect(t.pairingName).not.toHaveBeenCalled();
+  });
+
+  it('is nothing for a phone that did not say it shows such a request, or a pairing that is gone', async () => {
+    expect(await reader({ phoneShows: () => false }).origin('0a0b0c0d', 'p-1')).toBeNull();
+    expect(await reader({ pairingName: async () => undefined }).origin('0a0b0c0d', 'p-1')).toBeNull();
+  });
+
+  it('is nothing for a request id or a name a phone would refuse', async () => {
+    expect(await reader().origin('0a0b0c0d', 'not|an|id')).toBeNull();
+    expect(await reader({ pairingName: async () => 'x'.repeat(161) }).origin('0a0b0c0d', 'p-1')).toBeNull();
   });
 });
 

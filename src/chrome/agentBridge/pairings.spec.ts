@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
-import { createPairingStore } from './pairings';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_NAME_MAX, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
+import { createPairingStore, pairingName } from './pairings';
 import { countingRandom, freely, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
 /**
@@ -205,5 +205,91 @@ describe('pairing store writes', () => {
     const [record] = await Promise.all([pairings.get(id), pairings.markUsed(id)]);
     expect(record).toBeNull();
     expect([...kv.data.keys()]).toEqual([]);
+  });
+});
+
+describe('the name an owner gives a paired app', () => {
+  it('is stored as typed, trimmed and with runs of white space as one space', () => {
+    expect(pairingName('Claude Desktop')).toBe('Claude Desktop');
+    expect(pairingName('  Claude \t Desktop \n')).toBe('Claude Desktop');
+    expect(pairingName('')).toBe('');
+    expect(pairingName('   ')).toBe('');
+  });
+
+  it('loses what could restyle the line it is shown in, on the computer or on the phone', () => {
+    // A line break becomes a space; direction overrides and zero-width characters go.
+    expect(pairingName('Claude\nApproved by Gero')).toBe('Claude Approved by Gero');
+    expect(pairingName('Chrome\u202Eexe')).toBe('Chromeexe');
+    expect(pairingName('\u2067Gero\u2069')).toBe('Gero');
+    expect(pairingName('a\u200Bb\u2060c')).toBe('abc');
+    // A lone surrogate is no character.
+    expect(pairingName('ab\uD83Ecd')).toBe('abcd');
+    // Nothing visible left is no name.
+    expect(pairingName('\u200B\u2060')).toBe('');
+  });
+
+  it('is normalised (NFC), so the same name is the same bytes on every device', () => {
+    expect(pairingName('Bu\u0308ro')).toBe('B\u00FCro');
+  });
+
+  it('is counted in characters, and refused past the limit or when it is no string', () => {
+    expect(pairingName('x'.repeat(AGENT_PAIRING_NAME_MAX))).toBe('x'.repeat(AGENT_PAIRING_NAME_MAX));
+    expect(pairingName('x'.repeat(AGENT_PAIRING_NAME_MAX + 1))).toBeNull();
+    // An emoji is one character, and the longest name still fits a request's 160 bytes.
+    const robots = '\u{1F916}'.repeat(AGENT_PAIRING_NAME_MAX);
+    expect(pairingName(robots)).toBe(robots);
+    expect(new TextEncoder().encode(robots).length).toBeLessThanOrEqual(160);
+    expect(pairingName(7)).toBeNull();
+    expect(pairingName(undefined)).toBeNull();
+    expect(pairingName('x'.repeat(10_000))).toBeNull();
+  });
+
+  it('a new pairing has none, and a view tells a page the name and never the key', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    expect((await pairings.list())[0].name).toBeNull();
+    const view = await pairings.setName(id, 'Claude Desktop');
+    expect(view?.name).toBe('Claude Desktop');
+    expect((await pairings.get(id))?.name).toBe('Claude Desktop');
+    expect(JSON.stringify(await pairings.list())).not.toContain('keyHex');
+  });
+
+  it('an empty name takes the name away again', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    await pairings.setName(id, 'Claude Desktop');
+    expect((await pairings.setName(id, ''))?.name).toBeNull();
+    expect('name' in ([...kv.data.values()][0] as Record<string, unknown>)).toBe(false);
+  });
+
+  it('answers nothing for a removed pairing, and writes nothing', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    await pairings.remove(id);
+    expect(await pairings.setName(id, 'Claude Desktop')).toBeNull();
+    expect(kv.data.size).toBe(0);
+  });
+
+  it('keeps the name through a permission change and a usage time, and both of two writes made at once', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    await Promise.all([pairings.setName(id, 'Claude Desktop'), pairings.setScopes(id, { history: true }, async () => undefined), pairings.markUsed(id)]);
+    const record = await pairings.get(id);
+    expect(record?.name).toBe('Claude Desktop');
+    expect(record?.scopes.history).toBe(true);
+    expect(record?.usedAt).not.toBeNull();
+  });
+
+  it('a row stored before pairings had names still loads, and one with a name that is no name loads without it', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    const row = [...kv.data.values()][0] as Record<string, unknown>;
+    expect('name' in row).toBe(false);
+    expect((await pairings.get(id))?.name).toBeUndefined();
+    row['name'] = 'x'.repeat(AGENT_PAIRING_NAME_MAX + 1);
+    expect(await pairings.get(id)).not.toBeNull();
+    expect((await pairings.list())[0].name).toBeNull();
+    row['name'] = 7;
+    expect(await pairings.get(id)).toBeNull();
   });
 });

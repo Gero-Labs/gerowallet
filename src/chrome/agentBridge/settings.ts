@@ -9,7 +9,7 @@ import type { AgentBridge } from './bridge';
 import networks from '@/utils/networks';
 import { MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
 import type { LinkState } from './link';
-import { namesWallet, type PairingStore } from './pairings';
+import { namesWallet, pairingName, type PairingStore } from './pairings';
 import { isPairingId } from './protocol';
 
 export interface AgentSettingsDeps {
@@ -41,6 +41,10 @@ export interface AgentSettingsDeps {
   proposalsFlagOn?: () => Promise<boolean>;
   /** Whether a phone can be asked for the open wallet: remote signing on and a signing device paired. */
   phoneAvailable?: () => boolean;
+  /** The approval route's flag (`AGENT_ROUTE_FLAG`). Off, a pairing is not named. */
+  routeFlagOn?: () => Promise<boolean>;
+  /** Whether every paired signing phone of the open wallet said it shows a request that says who asked. */
+  phoneShowsRequests?: () => boolean;
   /** Drops what else the connector keeps under a wallet id (payment records, the lock note). */
   forgetWallet?: (walletId: number) => Promise<void>;
 }
@@ -51,7 +55,7 @@ export class AgentSettingsError extends Error {
   }
 }
 
-type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; walletId?: unknown };
+type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; walletId?: unknown; name?: unknown };
 
 function pairingIdOf(data: Data): string {
   if (!isPairingId(data.id)) throw new AgentSettingsError('BAD_REQUEST');
@@ -76,8 +80,9 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       // A pairing made for this id under another identity is for a wallet that is gone (a deleted
       // wallet's id comes back): it is forgotten, never shown as this wallet's.
       if (wallet) await ended(await deps.pairings.removeForWallet(wallet.id, wallet.key));
-      const [flag, enabled, pairings] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list()]);
+      const [flag, enabled, pairings, route] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list(), deps.routeFlagOn?.() ?? false]);
       const states = deps.linkStates();
+      const phoneApproval = !!wallet && deps.phoneAvailable?.() === true;
       return {
         flag,
         enabled,
@@ -86,12 +91,18 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         // Whether a pairing can be made for it (its chain and network are served).
         canPair: !!wallet && wallet.unserved === null,
         connected: Object.values(states).includes('connected'),
-        pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
+        // A name is shown and used only while the approval route is on: off, every page reads as before it.
+        pairings: pairings.map(pairing => ({ ...pairing, name: route ? pairing.name : null, link: states[pairing.id] ?? 'waiting' })),
         // The networks the registry says are served, for the page's sentence about them.
         networks: networks.agentAccessNetworks(),
         bridge: { min: MIN_BRIDGE_VERSION, recommended: RECOMMENDED_BRIDGE_VERSION },
         // Whether the phone request can be offered for the open wallet (the worker checks again).
-        phoneApproval: !!wallet && deps.phoneAvailable?.() === true,
+        phoneApproval,
+        // The approval route is on: a paired app can be named.
+        naming: route === true,
+        // And the open wallet's phone says it shows a request in full (who asked, the whole address),
+        // so a request for any address may go straight to it. The worker decides again per request.
+        phoneShowsRequests: route === true && phoneApproval && deps.phoneShowsRequests?.() === true,
       };
     },
 
@@ -177,6 +188,21 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       // A payment permission taken away ends what the pairing asked under it: a request already
       // on the phone is not approved after the owner said the pairing may no longer ask.
       if (asked['propose'] === false || asked['phone'] === false) await deps.cancelProposals?.(id);
+      return { pairing: view };
+    },
+
+    /**
+     * The owner names a paired app, or takes its name away (empty). Only a Gero page sends this:
+     * an assistant can neither set its own name nor read it, and the name is what a request on the
+     * owner's phone says asked for a payment. Any listed pairing, like Remove: a name gives nothing.
+     */
+    async AGENT_SET_NAME(data) {
+      const id = pairingIdOf(data);
+      if ((await deps.routeFlagOn?.()) !== true) throw new AgentSettingsError('NOT_AVAILABLE');
+      const name = pairingName(data.name);
+      if (name === null) throw new AgentSettingsError('BAD_NAME');
+      const view = await deps.pairings.setName(id, name);
+      if (!view) throw new AgentSettingsError('BAD_REQUEST');
       return { pairing: view };
     },
 

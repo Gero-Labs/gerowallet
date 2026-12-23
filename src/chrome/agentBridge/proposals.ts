@@ -35,9 +35,14 @@
  *     the payment stays unresolved and stays counted.
  *   - With the `phone` permission a request for an address on the owner's list of allowed
  *     recipients goes to their paired phone as soon as it is built. The phone decodes and shows
- *     the transaction itself, but it shortens the address and cannot say that an assistant asked,
- *     so an address the assistant chose freely is shown in Gero first, in full. The setting's
- *     text tells the owner so.
+ *     the transaction itself, but the plain request shortens the address on one of the phone apps
+ *     and cannot say that an assistant asked, so an address the assistant chose freely is shown
+ *     in Gero first, in full. The setting's text tells the owner so.
+ *   - Where the request can say who asked (`phone.origin`: the approval route is on, and every
+ *     paired signing phone said it verifies and shows such a request, with the address whole and
+ *     the name the owner gave the paired app), it does, and then an address the owner did not
+ *     list may go straight to the phone too. The mark is asked for again right before a request
+ *     leaves: if it is gone by then, an unlisted address opens in Gero after all.
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
@@ -45,6 +50,7 @@ import {
 } from './config';
 import type { AgentKv, WalletRef } from './pairings';
 import type { AgentErrorCode, AgentResponseBody } from './protocol';
+import { isSignOrigin, type SignOrigin } from '@/services/crossDevice/protocol';
 import { assembleSigned, type OwnInput, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
 import { AgentSettingsError } from './settings';
 import { proposalLimitsKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords } from './walletRecords';
@@ -178,7 +184,39 @@ export interface ProposalDeps {
      * module's store step.
      */
     rule: (walletId: number) => Promise<TrustedDeviceRule>;
-    request: (unsignedCbor: string) => Promise<PhoneAnswer>;
+    /**
+     * Who asked, as a request to the phone may say it now (`createPhoneOrigin`), or null when
+     * the request must go as the plain one: the approval route is off, or a paired signing phone
+     * did not say it shows a request that says who asked. It may read the pairing store, so it
+     * is never awaited inside this module's store step.
+     */
+    origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
+    /** One request to the phone. With an `origin` it is the marked request, else today's. */
+    request: (unsignedCbor: string, origin: SignOrigin | null) => Promise<PhoneAnswer>;
+  };
+}
+
+/**
+ * Builds `ProposalDeps['phone'].origin`: who a request to the phone says asked, or null.
+ *   - `routeOn`: the approval route's flag (`AGENT_ROUTE_FLAG`).
+ *   - `phoneShows`: every paired signing phone of the open wallet said it verifies and shows a
+ *     request that says who asked. A phone that did not would drop it.
+ *   - `pairingName`: the name the owner gave the pairing; null when they gave none, undefined
+ *     when the pairing is gone.
+ * The name is the owner's own, never anything an assistant said. Without one the name is empty,
+ * and the phone says an AI app asked. Anything a phone would refuse (`isSignOrigin`) is null.
+ */
+export function createPhoneOrigin(deps: {
+  routeOn: () => Promise<boolean>;
+  phoneShows: () => boolean;
+  pairingName: (pairingId: string) => Promise<string | null | undefined>;
+}): ProposalDeps['phone']['origin'] {
+  return async (pairingId, proposalId) => {
+    if ((await deps.routeOn()) !== true || deps.phoneShows() !== true) return null;
+    const name = await deps.pairingName(pairingId);
+    if (name === undefined) return null;
+    const origin = { kind: 'agent', name: name ?? '', requestId: proposalId };
+    return isSignOrigin(origin) ? origin : null;
   };
 }
 
@@ -445,6 +483,12 @@ export function createProposals(deps: ProposalDeps) {
     }
   }
 
+  /** Who a request to the phone may say asked, now. A reader that fails marks nothing. */
+  const originOf = (pairingId: string, proposalId: string): Promise<SignOrigin | null> => deps.phone.origin(pairingId, proposalId).then(
+    origin => origin ?? null,
+    () => null,
+  );
+
   /** Ends one open proposal: what it was allowed by is gone. */
   function end(wallet: WalletRef, proposalId: string): Promise<void> {
     return update(wallet, (records) => {
@@ -454,21 +498,25 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
-   * One request to the phone for an open proposal. Resolves when the phone answered or did not.
-   * `directFor` names the pairing of a request sent as soon as the proposal was built, with no
-   * window on the computer. That is allowed only while the pairing holds the phone permission
-   * NOW: building took a moment, and an owner who took the permission away in it gets the request
-   * in Gero, in full, as they asked. If a direct request brings no usable answer the window opens
-   * after all, so the owner is not left with a proposal nobody told them about; a request they
-   * started in Gero needs no second window.
+   * One request to the phone for an open proposal of `pairingId`. Resolves when the phone
+   * answered or did not. `direct` is given for a request sent as soon as the proposal was built,
+   * with no window on the computer. That is allowed only while the pairing holds the phone
+   * permission NOW: building took a moment, and an owner who took the permission away in it gets
+   * the request in Gero, in full, as they asked. If a direct request brings no usable answer the
+   * window opens after all, so the owner is not left with a proposal nobody told them about; a
+   * request they started in Gero needs no second window.
+   *
+   * The request says who asked whenever it can (`phone.origin`), asked right before it leaves.
+   * `direct.listed` is whether the owner listed the address: one they did not list goes straight
+   * to the phone only with that mark, because only then does the phone show it in full. If the
+   * mark is gone by now (the phone's pin changed, the flag went off), Gero's window opens instead.
    */
-  async function askPhone(wallet: WalletRef, proposalId: string, directFor?: string): Promise<void> {
+  async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, direct?: { listed: boolean }): Promise<void> {
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
-    const direct = directFor !== undefined;
     try {
-      if (directFor !== undefined) {
-        const current = await deps.pairingNow(directFor);
+      if (direct) {
+        const current = await deps.pairingNow(pairingId);
         if (!current) {
           await end(wallet, proposalId);
           return;
@@ -477,6 +525,11 @@ export function createProposals(deps: ProposalDeps) {
           deps.notify(proposalId);
           return;
         }
+      }
+      const origin = await originOf(pairingId, proposalId);
+      if (direct && !direct.listed && !origin) {
+        deps.notify(proposalId);
+        return;
       }
       const record = await update(wallet, (records) => {
         const found = records.find(r => r.id === proposalId);
@@ -489,7 +542,7 @@ export function createProposals(deps: ProposalDeps) {
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
-        const answer = await deps.phone.request(record.txCbor);
+        const answer = await deps.phone.request(record.txCbor, origin);
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -625,10 +678,14 @@ export function createProposals(deps: ProposalDeps) {
     });
     if (late) return fail(late);
 
-    // Straight to the phone only for an address the owner listed. The phone shortens the address
-    // and cannot say an assistant asked, so one the assistant chose is shown in Gero first.
-    // `pairing.phone` is what held when the request came in: `askPhone` asks what holds now.
-    if (pairing.phone && listed && deps.phone.available()) void askPhone(wallet, record.id, pairing.id).catch(() => undefined);
+    // Straight to the phone for an address the owner listed, and for any address when the request
+    // can say who asked (`phone.origin`): the phone then shows the address whole and names the
+    // paired app. The plain request shortens the address and cannot say an assistant asked, so
+    // without the mark an address the assistant chose is shown in Gero first.
+    // `pairing.phone` is what held when the request came in: `askPhone` asks what holds now, and
+    // asks for the mark again.
+    const straight = pairing.phone && deps.phone.available() && (listed || (await originOf(pairing.id, record.id)) !== null);
+    if (straight) void askPhone(wallet, record.id, pairing.id, { listed }).catch(() => undefined);
     else deps.notify(record.id);
     return { ok: true, result: { proposalId: record.id, status: STATUS.awaiting, expiresInSeconds: AGENT_PROPOSAL_TTL_MS / 1000 } };
   }
@@ -722,7 +779,7 @@ export function createProposals(deps: ProposalDeps) {
       if (!deps.phone.available()) throw new AgentSettingsError('PHONE_UNAVAILABLE');
       if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');
       // Not awaited: the phone may take minutes, and the page reads the list meanwhile.
-      void askPhone(wallet, proposalId).catch(() => undefined);
+      void askPhone(wallet, proposalId, record.pairingId).catch(() => undefined);
       return listed();
     }
 

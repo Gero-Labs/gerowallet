@@ -28,6 +28,22 @@ export const AGENT_ACCESS_FLAG = 'isAgentAccessEnabled';
  */
 export const AGENT_PROPOSALS_FLAG = 'isAgentProposalsEnabled';
 
+/**
+ * The flag of the approval route (docs/superpowers/specs/2026-12-23-agent-approval-route-design.md):
+ * where an assistant's payment request asks for the owner's approval. Read from the same
+ * private-store mirror, beside the two flags above. Default off, and off the connector behaves
+ * exactly as without it. Its first part: a paired app has a name the owner gave it, and a request
+ * sent to a phone that understands it says who asked (`SignOrigin`), so the phone shows it in full
+ * and the request need not open on the computer first.
+ */
+export const AGENT_ROUTE_FLAG = 'isAgentApprovalRouteEnabled';
+
+/**
+ * The most characters the name of a paired app may have. Forty characters are at most 160 bytes,
+ * what a request may carry (`SIGN_ORIGIN_NAME_MAX_BYTES`), and what both phone apps show uncut.
+ */
+export const AGENT_PAIRING_NAME_MAX = 40;
+
 /** How long a proposal waits for the owner. Past it, it reads as expired. */
 export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
 /**

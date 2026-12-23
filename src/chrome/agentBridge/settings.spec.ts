@@ -7,7 +7,10 @@ import { createPairingStore } from './pairings';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { countingRandom, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
-interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null; proposalsFlag?: boolean; phone?: boolean }
+interface State {
+  flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null; proposalsFlag?: boolean; phone?: boolean;
+  routeFlag?: boolean; phoneShows?: boolean;
+}
 
 function setup(state: State = {}) {
   const kv = memoryKv();
@@ -28,6 +31,8 @@ function setup(state: State = {}) {
     proposals, cancelProposals, cancelAllProposals,
     proposalsFlagOn: async () => state.proposalsFlag ?? true,
     phoneAvailable: () => state.phone ?? true,
+    routeFlagOn: async () => state.routeFlag ?? true,
+    phoneShowsRequests: () => state.phoneShows ?? false,
     pairings, activity, bridge,
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
@@ -272,6 +277,42 @@ describe('agent settings messages', () => {
     expect(cancelProposals).toHaveBeenCalledTimes(2);
     await settings.AGENT_SET_ENABLED({ enabled: false });
     expect(cancelAllProposals).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a pairing for its owner, and takes the name away again', async () => {
+    const { settings } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string; name: string | null } };
+    expect(pairing.name).toBeNull();
+    const named = await settings.AGENT_SET_NAME({ id: pairing.id, name: '  Claude\nDesktop ' }) as { pairing: { name: string | null } };
+    expect(named.pairing.name).toBe('Claude Desktop');
+    const status = await settings.AGENT_STATUS({}) as { pairings: { name: string | null }[] };
+    expect(status.pairings[0].name).toBe('Claude Desktop');
+    const cleared = await settings.AGENT_SET_NAME({ id: pairing.id, name: '' }) as { pairing: { name: string | null } };
+    expect(cleared.pairing.name).toBeNull();
+  });
+
+  it('refuses a name that is none, a pairing that is none, and any naming while its flag is off', async () => {
+    const { settings, state } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 'x'.repeat(41) }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 7 }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: 'nope', name: 'x' }))).toBe('BAD_REQUEST');
+    expect(await code(settings.AGENT_SET_NAME({ id: 'deadbeef', name: 'x' }))).toBe('BAD_REQUEST');
+    state.routeFlag = false;
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 'Claude Desktop' }))).toBe('NOT_AVAILABLE');
+    expect((await settings.AGENT_STATUS({}) as { pairings: { name: string | null }[] }).pairings[0].name).toBeNull();
+  });
+
+  it('tells the page whether names are offered and whether the phone shows a request in full', async () => {
+    type Status = { naming: boolean; phoneShowsRequests: boolean };
+    expect(await setup().settings.AGENT_STATUS({})).toMatchObject({ naming: true, phoneShowsRequests: false });
+    expect(await setup({ phoneShows: true }).settings.AGENT_STATUS({})).toMatchObject({ naming: true, phoneShowsRequests: true });
+    // Its flag off: neither, whatever the phone says.
+    expect(await setup({ routeFlag: false, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ naming: false, phoneShowsRequests: false });
+    // No phone to ask, or no wallet open: the phone shows nothing.
+    expect(await setup({ phone: false, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ phoneShowsRequests: false });
+    expect(await setup({ walletId: null, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ phoneShowsRequests: false });
   });
 
   it('reads the gates again when a page says the flag mirror changed', async () => {

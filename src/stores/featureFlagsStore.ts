@@ -143,6 +143,11 @@ export interface FeatureFlags {
   // Its own flag beside isAgentAccessEnabled, and both must be on. Default OFF. The worker reads it
   // from the private-store mirror: off, it builds nothing and approves nothing.
   isAgentProposalsEnabled: boolean;
+  // The approval route of the AI assistant connector (agentBridge/config.ts AGENT_ROUTE_FLAG): where
+  // an assistant's payment request asks for the owner's approval. Default OFF, and off the connector
+  // behaves exactly as without it. Only the worker reads it, from the private-store mirror; pages are
+  // told what follows from it in AGENT_STATUS (`naming`, `phoneShowsRequests`).
+  isAgentApprovalRouteEnabled: boolean;
   // Midnight proofs in the browser on several processor threads: a multi-threaded build of the
   // same zkir prover (midnightZkirThreads.ts), used when the browser can run it and its files
   // match their pins, else the standard build. Also offers "In this browser" under Proof server →
@@ -295,6 +300,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isGeroProverEnabled: false,
     isAgentAccessEnabled: false,
     isAgentProposalsEnabled: false,
+    isAgentApprovalRouteEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
@@ -448,6 +454,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isAgentAccessEnabled = featureFlagService.getFlag('isAgentAccessEnabled', false);
     // Proposals ship DARK (default false): only an exact true turns them on.
     featureFlagsState.flags.isAgentProposalsEnabled = (featureFlagService.getFlag('isAgentProposalsEnabled', false) as unknown) === true;
+    // The approval route ships DARK (default false): only an exact true turns it on.
+    featureFlagsState.flags.isAgentApprovalRouteEnabled = (featureFlagService.getFlag('isAgentApprovalRouteEnabled', false) as unknown) === true;
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
     featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
@@ -627,6 +635,11 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isAgentProposalsEnabled', (newValue) => {
       featureFlagsState.flags['isAgentProposalsEnabled'] = newValue === true;
       // The worker reads this flag from the mirror: a live "off" must reach it at once.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isAgentApprovalRouteEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentApprovalRouteEnabled'] = newValue === true;
+      // Only the worker reads this flag, and only from the mirror: a live "off" must reach it at once.
       persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
@@ -1012,6 +1025,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * The approval route of the AI assistant connector. Ships DARK (default false). The worker
+   * decides by its own copy (the private-store mirror) and tells pages what follows in AGENT_STATUS.
+   */
+  isAgentApprovalRouteEnabled(): boolean {
+    return featureFlagsState.flags.isAgentApprovalRouteEnabled === true;
+  },
+
+  /**
    * Prove in the browser on several processor threads, and offer "In this
    * browser" as a way to prove on this computer. Ships DARK (default false);
    * see the flag's declaration.
@@ -1221,6 +1242,7 @@ export const featureFlagsStore = {
     isGeroProverEnabled: false,
     isAgentAccessEnabled: false,
     isAgentProposalsEnabled: false,
+    isAgentApprovalRouteEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,

@@ -6,7 +6,7 @@
  * derived MAC key, never the secret the person copied. The worker manages pairings and sends
  * only key-free views to pages. Wallet deletion also removes these rows directly.
  */
-import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_NAME_MAX, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { AGENT_PORT_MAX, AGENT_PORT_MIN, deriveMacKey, isAgentPort, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
 import { isWalletBinding } from './walletBinding';
 import { PAIRING_PREFIX, pairingKeysForWallet } from './walletRecords';
@@ -68,6 +68,30 @@ export interface PairingRecord {
    */
   walletKey: string;
   scopes: AgentScopes;
+  /**
+   * The name the OWNER gave this app (`pairingName`), absent until they give one. An assistant
+   * never sets it and is never told it. It is what a payment request shown on the owner's phone
+   * says asked for it, so it is only ever written from a Gero page (`AGENT_SET_NAME`).
+   */
+  name?: string;
+}
+
+/**
+ * A name as it is stored and sent: normalised (NFC), a line break or other control character as a
+ * space, format characters (direction overrides, zero-width ones), private-use and unassigned
+ * characters and lone surrogates removed, runs of white space as one space, trimmed. So the same
+ * name is the same bytes on every device, and nothing in it can restyle the line it is shown in.
+ * Null when it is no string or longer than `AGENT_PAIRING_NAME_MAX` characters; empty is no name.
+ */
+export function pairingName(raw: unknown): string | null {
+  // The cap on what is looked at: a name is short, and this is typed by a person.
+  if (typeof raw !== 'string' || raw.length > AGENT_PAIRING_NAME_MAX * 8) return null;
+  const name = raw.normalize('NFC')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\p{Cf}\p{Co}\p{Cs}\p{Cn}]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  return [...name].length <= AGENT_PAIRING_NAME_MAX ? name : null;
 }
 
 /** The wallet a gate is asked about: its id and its identity digest. */
@@ -90,6 +114,8 @@ export interface PairingView {
   lastUsedAt: number | null;
   walletIds: number[];
   scopes: AgentScopes;
+  /** The name the owner gave it, or null. */
+  name: string | null;
 }
 
 export interface AgentKv {
@@ -105,7 +131,10 @@ export type CreatePairingResult =
   | { ok: false; code: 'TOO_MANY' | 'NO_WALLET' };
 
 function viewOf(record: PairingRecord): PairingView {
-  return { id: record.id, port: record.port, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt, walletIds: [...record.walletIds], scopes: { ...record.scopes } };
+  return {
+    id: record.id, port: record.port, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt,
+    walletIds: [...record.walletIds], scopes: { ...record.scopes }, name: record.name ?? null,
+  };
 }
 
 function isRecord(value: unknown): value is PairingRecord {
@@ -121,6 +150,8 @@ function isRecord(value: unknown): value is PairingRecord {
     // A row written before pairings carried the wallet's identity names no wallet: it is dropped
     // like any malformed row, and the person pairs again.
     && isWalletBinding(r.walletKey)
+    // Absent on a row written before pairings had names.
+    && (r.name === undefined || typeof r.name === 'string')
     && !!r.scopes && typeof r.scopes === 'object'
     && AGENT_SCOPE_KEYS.every((key) => {
       const value = (r.scopes as Record<string, unknown>)[key];
@@ -128,9 +159,17 @@ function isRecord(value: unknown): value is PairingRecord {
     });
 }
 
-/** A stored record with every scope present (a later scope missing from it reads as off). */
+/**
+ * A stored record with every scope present (a later scope missing from it reads as off), and with
+ * its name only if that is a name as `pairingName` writes one: anything else reads as none.
+ */
 function normalized(record: PairingRecord): PairingRecord {
-  return { ...record, lastUsedAt: record.lastUsedAt ?? null, scopes: { ...DEFAULT_SCOPES, unlock: false, ...record.scopes } };
+  const { name: stored, ...rest } = record;
+  const name = stored !== undefined && stored !== '' && pairingName(stored) === stored ? stored : undefined;
+  return {
+    ...rest, lastUsedAt: record.lastUsedAt ?? null, scopes: { ...DEFAULT_SCOPES, unlock: false, ...record.scopes },
+    ...(name === undefined ? {} : { name }),
+  };
 }
 
 /** A pairing no assistant used within its window, or for `AGENT_PAIRING_IDLE_TTL_MS` since, is dropped. */
@@ -257,6 +296,21 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
 
     remove(id: string): Promise<void> {
       return exclusive(() => kv.remove(keyOf(id)));
+    },
+
+    /**
+     * Gives a pairing the name its owner typed, or takes it away (empty). `name` is what
+     * `pairingName` answered. A row that is gone stays gone: null, and nothing is written.
+     */
+    setName(id: string, name: string): Promise<PairingView | null> {
+      return exclusive(async () => {
+        const record = await read(id);
+        if (!record) return null;
+        const { name: _old, ...rest } = record;
+        const next: PairingRecord = name === '' ? rest : { ...rest, name };
+        await kv.set(keyOf(id), next);
+        return viewOf(next);
+      });
     },
 
     /**

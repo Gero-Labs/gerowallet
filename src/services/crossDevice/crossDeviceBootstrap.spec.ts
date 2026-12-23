@@ -32,6 +32,7 @@ function bridge(opts: {
   onRegisterRejected?: () => void;
   onStaleChallenge?: () => void;
   onRegistrationStalled?: () => void;
+  onDevices?: (devices: DeviceInfo[]) => void;
 } = {}) {
   const handles = bootstrapCrossDeviceSigning({
     label: 'Gero Extension',
@@ -43,6 +44,7 @@ function bridge(opts: {
     onRegisterRejected: opts.onRegisterRejected,
     onStaleChallenge: opts.onStaleChallenge,
     onRegistrationStalled: opts.onRegistrationStalled,
+    onDevices: opts.onDevices,
   });
   if (!handles) throw new Error('bridge not built');
   return handles;
@@ -97,6 +99,26 @@ describe('DEVICES restricted (contract §5.6)', () => {
     expect(logs.some((l) => l.includes('restricted'))).toBe(true);
     b.onCrossDeviceMessage({ type: 'DEVICES', devices: [] }); // a real empty snapshot still empties it
     expect(b.getDevices()).toEqual([]);
+    b.dispose();
+  });
+});
+
+describe('onDevices: what the wallet\'s devices say they can do', () => {
+  it('hands every full snapshot to the caller with its caps, and never a restricted one', () => {
+    const seen: DeviceInfo[][] = [];
+    const b = bridge({ challenge: CHALLENGE, onDevices: (devices) => { seen.push(devices); } });
+    const phone = { ...sibling, caps: ['agent-request'] };
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [phone] });
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [], restricted: true });
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [sibling] });
+    expect(seen).toEqual([[phone], [sibling]]);
+    b.dispose();
+  });
+
+  it('a caller that throws does not stop the registry from updating', () => {
+    const b = bridge({ challenge: CHALLENGE, onDevices: () => { throw new Error('boom'); } });
+    b.onCrossDeviceMessage({ type: 'DEVICES', devices: [sibling] });
+    expect(b.getDevices().map((d) => d.deviceId)).toEqual(['ios-1']);
     b.dispose();
   });
 });

@@ -20,12 +20,12 @@ import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { createAssistantLock } from './assistantLock';
 import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
-import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PROPOSALS_FLAG, AGENT_STARTUP_WAIT_MS } from './config';
+import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PROPOSALS_FLAG, AGENT_ROUTE_FLAG, AGENT_STARTUP_WAIT_MS } from './config';
 import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { historyCheckpoint } from '@/services/historyCheckpoint';
-import { createProposals, type ProposalDeps } from './proposals';
+import { createPhoneOrigin, createProposals, type ProposalDeps } from './proposals';
 import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { createResearch } from './research';
@@ -229,7 +229,13 @@ watch([
 export interface ProposalExternals {
   sign: ProposalDeps['sign'];
   submit: ProposalDeps['submit'];
-  phone: ProposalDeps['phone'];
+  phone: Pick<ProposalDeps['phone'], 'available' | 'rule' | 'request'> & {
+    /**
+     * Every paired signing phone of the open wallet said it verifies and shows a request that
+     * says who asked (`walletManager.phoneShowsAgentRequests`). Only then is one sent.
+     */
+    showsAgentRequests: () => boolean;
+  };
 }
 let proposalExternals: ProposalExternals | null = null;
 const notStarted = (): Promise<never> => Promise.reject(new Error('agent bridge not started'));
@@ -243,6 +249,10 @@ function openProposal(proposalId: string): void {
     // No window could be opened: the proposal still waits on the page.
   }
 }
+
+/** The approval route's flag, from the mirror the pages write (`AGENT_ROUTE_FLAG`). Off unless exactly true. */
+const routeFlagOn = async (): Promise<boolean> => (await readFeatureFlagMirror())[AGENT_ROUTE_FLAG] === true;
+const phoneShowsRequests = (): boolean => proposalExternals?.phone.showsAgentRequests() === true;
 
 const proposals = createProposals({
   kv,
@@ -269,7 +279,17 @@ const proposals = createProposals({
     available: () => proposalExternals?.phone.available() === true,
     // No reader (the bridge has not been started) is no leave to sign here.
     rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
-    request: unsignedCbor => proposalExternals ? proposalExternals.phone.request(unsignedCbor) : notStarted(),
+    // Who a request to the phone says asked: only with the approval route on and a phone that
+    // shows it, and always the name the OWNER gave the pairing (empty when they gave none).
+    origin: createPhoneOrigin({
+      routeOn: routeFlagOn,
+      phoneShows: phoneShowsRequests,
+      pairingName: async (id) => {
+        const pairing = await pairings.get(id);
+        return pairing ? pairing.name ?? null : undefined;
+      },
+    }),
+    request: (unsignedCbor, origin) => proposalExternals ? proposalExternals.phone.request(unsignedCbor, origin) : notStarted(),
   },
   notify: openProposal,
 });
@@ -341,6 +361,8 @@ const settings = createAgentSettings({
   cancelAllProposals: proposals.cancelAll,
   proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
   phoneAvailable: () => proposalExternals?.phone.available() === true,
+  routeFlagOn,
+  phoneShowsRequests,
   setSwitch: (on) => {
     if (!on) research.clear();
     return setPrivate(SWITCH_KEY, on);

@@ -463,7 +463,7 @@ it('shows a card of another wallet with its ticks narrowable but not widenable',
 
 it('offers the payments tab and the two payment permissions only while proposals are on', async () => {
   // A phone can be asked: remote signing is on and a signing device is paired.
-  const phone = { available: () => true, rule: async () => 'not_required' as const, request: async () => ({ decision: 'rejected' as const }) };
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: async () => ({ decision: 'rejected' as const }), showsAgentRequests: () => false };
   startAgentBridge({
     lock: fixture.lock, sessionChecked: Promise.resolve(true),
     proposals: { sign: async () => '', submit: async () => '', phone },
@@ -689,7 +689,7 @@ it('allows enabling in the open Settings row when the worker flag comes back on'
 }, 7000);
 
 it('honors a phone permission withdrawn during a build through the real settings handler', async () => {
-  const phone = { available: () => true, rule: async () => 'not_required' as const, request: vi.fn(async () => ({ decision: 'rejected' as const })) };
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: vi.fn(async () => ({ decision: 'rejected' as const })), showsAgentRequests: () => false };
   startAgentBridge({
     lock: fixture.lock, sessionChecked: Promise.resolve(true),
     proposals: { sign: async () => '', submit: async () => '', phone },
@@ -746,3 +746,76 @@ it('honors a phone permission withdrawn during a build through the real settings
     await removePrivate('agentAccess:proposalLimits:7');
   }
 });
+
+// The approval route: with its flag on and a phone that says it shows the request in full, a
+// payment to an address the owner never listed goes straight to the phone, and the request says
+// who asked, by the name the OWNER gave the paired app through the real settings handler.
+it('sends a request for an unlisted address straight to a phone that shows it, naming the paired app', async () => {
+  const request = vi.fn(async (_cbor: string, _origin: unknown) => ({ decision: 'rejected' as const, reason: 'expired' }));
+  const shows = { value: true };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone: { available: () => true, rule: async () => 'not_required' as const, request, showsAgentRequests: () => shows.value } },
+  });
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => ({
+    tx_hash: '',
+    tx_cbor: Serialization.Transaction.fromCore({
+      id: Cardano.TransactionId('0'.repeat(64)),
+      body: {
+        inputs: [{ txId: input.txId, index: 0 }],
+        outputs: [
+          { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+          { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+        ],
+        fee: 200_000n,
+        validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+      },
+      witness: { signatures: new Map() },
+    }).toCbor(),
+  }));
+  const opened = fixture.popup.mock.calls.length;
+  try {
+    // The route's flag off: a name is not taken, and the request opens in Gero as it always did.
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
+    const first = await pair();
+    expect(await settings('AGENT_SET_SCOPES', { id: first.id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_SET_NAME', { id: first.id, name: 'Claude Desktop' })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: false, phoneShowsRequests: false } });
+    await first.call('propose_send', { to: recipient, amount: '2000000' });
+    await vi.waitFor(() => expect(fixture.popup.mock.calls.length).toBe(opened + 1));
+    expect(request).not.toHaveBeenCalled();
+
+    // On: the owner names the app, and its next request goes straight to the phone, marked.
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true, isAgentApprovalRouteEnabled: true });
+    const second = await pair();
+    expect(await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_SET_NAME', { id: second.id, name: 'Claude Desktop' })).toMatchObject({ success: true, result: { pairing: { name: 'Claude Desktop' } } });
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: true, phoneShowsRequests: true } });
+    const answer = await second.call('propose_send', { to: recipient, amount: '2000000' }) as { result?: { proposalId?: string } };
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: answer.result?.proposalId });
+    // The assistant is told neither the name nor where the request went.
+    expect(JSON.stringify(answer)).not.toContain('Claude Desktop');
+
+    // A phone that no longer says so: the status follows, whatever the flag.
+    shows.value = false;
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: true, phoneShowsRequests: false } });
+  } finally {
+    build.mockRestore();
+    await removePrivate('agentAccess:proposals:7');
+    await removePrivate('agentAccess:proposalLimits:7');
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true });
+    startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
+  }
+}, 15000);

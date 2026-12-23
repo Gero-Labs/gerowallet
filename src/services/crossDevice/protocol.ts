@@ -81,8 +81,9 @@ export interface DeviceInfo {
 export const AGENT_REQUEST_CAP = 'agent-request';
 
 /** Whether a device from the relay's snapshot names a capability. A missing or misshapen `caps` is no. */
-export function deviceHasCap(device: { caps?: unknown }, cap: string): boolean {
-  return Array.isArray(device.caps) && device.caps.includes(cap);
+export function deviceHasCap(device: object, cap: string): boolean {
+  const caps = (device as { caps?: unknown }).caps;
+  return Array.isArray(caps) && caps.includes(cap);
 }
 
 /**

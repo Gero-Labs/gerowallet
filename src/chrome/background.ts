@@ -3459,9 +3459,13 @@ startAgentBridge({
       available: () => !!walletManager.getCrossDeviceSigning() && hasPairedSigner(walletManager.getRemoteSigningSettings()),
       // Three answers, not two: settings that could not be read are no leave to sign here.
       rule: walletId => readTrustedDeviceRule(walletId, walletManager.getRemoteSigningSettings()),
+      // Whether the request may say who asked: every paired signing phone said it shows that.
+      showsAgentRequests: () => walletManager.phoneShowsAgentRequests(),
       // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
       // phone decodes and shows the transaction itself, and answers with a witness set or a no.
-      request: async (unsignedCbor) => {
+      // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);
+      // proposals pass one only for a phone that shows it. A page's own request never carries one.
+      request: async (unsignedCbor, origin) => {
         const signing = walletManager.getCrossDeviceSigning();
         if (!signing) return { decision: 'rejected', reason: 'unavailable' };
         if (dappSignRefusal(unsignedCbor)) return { decision: 'rejected', reason: 'unsupported_tx' };
@@ -3470,6 +3474,7 @@ startAgentBridge({
           stakeAddress: walletManager.getWallet()?.stakeAddress,
           ttlMs: AGENT_PROPOSAL_PHONE_TTL_MS,
           to: walletManager.getDefaultCrossDeviceTarget() || undefined,
+          ...(origin ? { origin } : {}),
         });
       },
     },

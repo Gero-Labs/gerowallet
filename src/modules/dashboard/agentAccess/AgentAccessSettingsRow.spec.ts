@@ -56,7 +56,7 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   walletId: 7,
   canPair: true,
   pairings: [{
-    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting',
+    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting', name: null,
     scopes: { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false },
   }],
   networks: ['Preprod'],
