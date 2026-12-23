@@ -144,7 +144,7 @@
                   <v-img :src="assets.xSvg" width="24" height="24" alt="x" ></v-img>
                 </v-avatar>
               </v-btn>
-              <v-btn icon variant="text" href="https://discord.gg/37bvtyvchz" target="_blank" class="mx-2">
+              <v-btn icon variant="text" href="https://discord.gg/CK9RADpAcZ" target="_blank" class="mx-2">
                 <v-avatar rounded="0">
                   <v-img :src="assets.discordSvg" width="24" height="24" alt="discord" ></v-img>
                 </v-avatar>
