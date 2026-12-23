@@ -12,7 +12,7 @@
 // The pure modules stay free of chrome/WebSocket/Date.now; this service is the
 // only place timing (ttl reject timer) lives.
 
-import { parseCrossDeviceMessage, type CrossDeviceMessage, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
+import { parseCrossDeviceMessage, type CrossDeviceMessage, type SignOrigin, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
 import { signMessage, verifyMessage } from './envelope';
 import { createRequest, applyResponse, type MachineState } from './signRequestMachine';
 import {
@@ -98,6 +98,12 @@ export interface RequestSignatureInput {
    *  (with an APNs wake if it is offline); absent => relay broadcasts. Routing
    *  hint only, not signed. */
   to?: string;
+  /**
+   * Who asked, when it was not the owner at this device (protocol.ts `SignOrigin`). Inside
+   * the signature. Send it only to a device that said it understands it (`AGENT_REQUEST_CAP`):
+   * any other drops the request. A malformed one sends nothing (`sign_failed`).
+   */
+  origin?: SignOrigin;
 }
 
 export interface CrossDeviceSigning {
@@ -386,6 +392,8 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
                   stakeAddress: input.stakeAddress,
                   unsignedCbor: input.unsignedCbor,
                   intent: input.intent,
+                  // Omitted when absent: the request is then the v1 request, byte for byte.
+                  ...(input.origin ? { origin: input.origin } : {}),
                   expiresAt,
                 },
                 identity.privKeyHex,
