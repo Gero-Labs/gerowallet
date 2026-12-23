@@ -70,11 +70,12 @@ export function readPageReport(raw: unknown): PageOpenedReport | null {
   if (!oneOf(USAGE_BROWSERS, r['browser']) || !oneOf(USAGE_SYSTEMS, r['os'])) return null;
   if (typeof r['privacySignal'] !== 'boolean') return null;
   // A mark the worker does not know refuses the whole report: taken without it, a test run would count as a person.
-  if (r['traffic'] !== undefined && !oneOf(USAGE_TRAFFIC, r['traffic'])) return null;
+  const traffic = r['traffic'];
+  if (traffic !== undefined && !oneOf(USAGE_TRAFFIC, traffic)) return null;
   return {
     surface: r['surface'] as PageSurface, chain: r['chain'], network: r['network'], locale: r['locale'],
     browser: r['browser'], os: r['os'], privacySignal: r['privacySignal'],
-    ...(r['traffic'] !== undefined ? { traffic: r['traffic'] } : {}),
+    ...(oneOf(USAGE_TRAFFIC, traffic) ? { traffic } : {}),
   };
 }
 
