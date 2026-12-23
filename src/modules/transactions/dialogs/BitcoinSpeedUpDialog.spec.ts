@@ -3,12 +3,12 @@ import * as Vue from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { send, tiers, success, deviceSign } = vi.hoisted(() => ({
-  send: vi.fn(), success: vi.fn(), deviceSign: vi.fn(),
+const { send, tiers, success, failure, deviceSign } = vi.hoisted(() => ({
+  send: vi.fn(), success: vi.fn(), failure: vi.fn(), deviceSign: vi.fn(),
   tiers: { value: { fast: 9, medium: 5, slow: 1, fallback: false } },
 }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: send } }));
-vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: success } }));
+vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: success, setError: failure } }));
 vi.mock('@/chains/bitcoin/bitcoinFeeEstimator', () => ({ getBitcoinFeeEstimatorFor: () => ({ getFeeTiers: async () => tiers.value }) }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: { chain: 'Bitcoin', network: 'Testnet', type: 'Normal' } }) }));
 vi.mock('@/stores/priceStore', () => ({ priceStore: Vue.reactive({ btcUsd: { lastPrice: 100_000 } }) }));
@@ -57,6 +57,7 @@ const sentTo = (method: string) => send.mock.calls.map(([m]) => m).filter((m) =>
 beforeEach(() => {
   send.mockReset();
   success.mockReset();
+  failure.mockReset();
   deviceSign.mockReset();
   tiers.value = { fast: 9, medium: 5, slow: 1, fallback: false };
   (walletStore.loggedWallet as unknown as { type: string }).type = 'Normal';
@@ -104,19 +105,21 @@ describe('Bitcoin speed up dialog', () => {
     await wrapper.find('.act').trigger('click');
     await flushPromises();
     expect(sentTo('BITCOIN_SPEED_UP_QUOTE')).toHaveLength(2);
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorFeeChanged');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined();
+    expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorFeeChanged');
 
     answers['BITCOIN_SPEED_UP'] = { data: { success: false, error: 'sendrawtransaction RPC error -26' } };
     await wrapper.find('.act').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorFailed');
+    expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorFailed');
   });
 
   it('offers the lowest valid fee as well when no speed can be paid', async () => {
     answers['BITCOIN_SPEED_UP_QUOTE'] = quote([{ feeRate: 2, fee: 282, addedCoin: false }, { feeRate: 9, error: 'NOT_ENOUGH' }, { feeRate: 5, error: 'NOT_ENOUGH' }]);
     const wrapper = await open();
     expect(wrapper.findAll('.speed-up__rate').map((r) => r.attributes('aria-checked'))).toEqual(['false', 'false', 'true']);
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(failure).not.toHaveBeenCalled();
   });
 
   it('shows its own text for a device failure, and nothing when the user cancelled', async () => {
@@ -126,21 +129,21 @@ describe('Bitcoin speed up dialog', () => {
     deviceSign.mockRejectedValueOnce(new Error('Popup closed'));
     await wrapper.find('.act').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorDevice');
+    expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorDevice');
     deviceSign.mockRejectedValueOnce(new DeviceSignCancelled());
     await wrapper.find('.act').trigger('click');
     await flushPromises();
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(failure).toHaveBeenCalledTimes(1);
   });
 
   it('says why when no fee can be paid, and offers a retry when the check failed', async () => {
     answers['BITCOIN_SPEED_UP_QUOTE'] = quote([{ feeRate: 2, error: 'NOT_ENOUGH' }, { feeRate: 9, error: 'NOT_ENOUGH' }]);
     let wrapper = await open();
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorNotEnough');
+    expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorNotEnough');
     expect(wrapper.find('.act').attributes('disabled')).toBeDefined();
     answers['BITCOIN_SPEED_UP_QUOTE'] = { data: { success: false, error: 'CHECK_FAILED' } };
     wrapper = await open();
-    expect(wrapper.find('[role="alert"] span').text()).toBe('bitcoin.speedUp.errorCheckFailed');
+    expect(failure).toHaveBeenLastCalledWith('bitcoin.speedUp.errorCheckFailed');
     expect(wrapper.find('.act').text()).toBe('common.retry');
   });
 
