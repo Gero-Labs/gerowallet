@@ -65,7 +65,7 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
 } }));
 vi.mock('./KeystoneSignSheet.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('./BottomSheet.vue', () => ({ default: { template: '<section><slot /><slot name="footer" /></section>' } }));
+vi.mock('./BottomSheet.vue', () => ({ default: { template: '<section><slot name="header" /><slot /><slot name="footer" /></section>' } }));
 
 import * as bitcoin from 'bitcoinjs-lib';
 import { createRequire } from 'node:module';
@@ -857,35 +857,42 @@ describe('DAppOverlay WalletConnect session proposal', () => {
     requestId: 'wc-1', method: 'wcSessionProposal',
     payload: { id: 42, proposer: { metadata: { name: 'Test dApp', url: 'https://dapp.example' } }, website: 'https://dapp.example', ...namespaces },
   });
-  const approveButton = (wrapper: View) => wrapper.findAll('button').find(entry => entry.text() === 'walletConnect.approve')!;
+  it.each(['Reject', 'Escape'])('%s declines an actionable proposal once', async how => {
+    overlay.currentRequest.value = proposal({ requiredNamespaces: { cip34: { chains: [MAINNET] } } }) as never;
+    const wrapper = render();
+    await flushPromises();
+    if (how === 'Reject') await wrapper.get('[data-test="wc-reject"]').trigger('click');
+    else wrapper.findComponent(BottomSheetStub).vm.$emit('escape');
+    await flushPromises();
+    expect(mocks.reject).toHaveBeenCalledOnce();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
 
-  it('approves on the active chain and shows the other chains as not connected', async () => {
+  it('offers only the active network and puts excluded networks in details', async () => {
     overlay.currentRequest.value = proposal({ optionalNamespaces: { eip155: { chains: ['eip155:1'] }, cip34: { chains: [MAINNET, PREPROD] } } }) as never;
     const wrapper = render();
     await flushPromises();
-    expect(wrapper.find(`[data-test="wc-chain-${MAINNET}"]`).text()).toBe('Cardano Mainnet');
-    expect(wrapper.find('[data-test="wc-chain-eip155:1"]').text()).toBe('walletConnect.chainNotConnected');
+    expect(wrapper.find('[data-test="wc-chain-cip34:1-764824073"]').text()).toBe('Cardano Mainnet');
+    expect(wrapper.get('details [data-test="wc-chain-eip155:1"]').text()).toContain('Ethereum');
+    expect(wrapper.get('details').attributes('open')).toBeUndefined();
     expect(wrapper.find('[data-test="wc-block-reason"]').exists()).toBe(false);
-    await approveButton(wrapper).trigger('click');
+    expect(wrapper.get('[data-testid="wc-verify-notice"]').text()).toContain('walletConnect.verify.unverified');
+    await wrapper.get('[data-test="wc-connect"]').trigger('click');
     expect(mocks.approve).toHaveBeenCalledWith({ approved: true, proposalId: 42 });
   });
 
-  it('keeps Approve off, with the reason, when a required chain is not served', async () => {
-    overlay.currentRequest.value = proposal({ requiredNamespaces: { eip155: { chains: ['eip155:1'] } }, optionalNamespaces: { cip34: { chains: [MAINNET] } } }) as never;
+  it.each([
+    ['requiredUnsupported', { requiredNamespaces: { eip155: { chains: ['eip155:1'] } }, optionalNamespaces: { cip34: { chains: [MAINNET] } } }],
+    ['noMatchingChain', { optionalNamespaces: { cip34: { chains: [PREPROD] } } }],
+    ['unsupportedCapability', { requiredNamespaces: { cip34: { chains: [MAINNET], methods: ['cardano_getExtensions'] } } }],
+  ] as const)('shows just the refusal action when blocked by %s', async (reason, namespaces) => {
+    overlay.currentRequest.value = proposal(namespaces) as never;
     const wrapper = render();
     await flushPromises();
-    expect(approveButton(wrapper).attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-test="wc-block-reason"]').text()).toBe('walletConnect.block.requiredUnsupported');
-  });
-
-  it('keeps Approve off when the dApp offers no chain of the active wallet', async () => {
-    WalletStore.state.loggedWallet = { ...WalletStore.state.loggedWallet, network: Network.PREPROD };
-    overlay.currentRequest.value = proposal({ optionalNamespaces: { cip34: { chains: [MAINNET] } } }) as never;
-    const wrapper = render();
-    await flushPromises();
-    expect(approveButton(wrapper).attributes('disabled')).toBeDefined();
-    expect(wrapper.find('[data-test="wc-block-reason"]').text()).toBe('walletConnect.block.noMatchingChain');
-    await approveButton(wrapper).trigger('click');
+    expect(wrapper.find('[data-test="wc-connect"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="wc-block-reason"]').text()).toBe('walletConnect.block.' + reason);
+    await wrapper.get('[data-test="wc-reject"]').trigger('click');
+    expect(mocks.reject).toHaveBeenCalledOnce();
     expect(mocks.approve).not.toHaveBeenCalled();
   });
 });

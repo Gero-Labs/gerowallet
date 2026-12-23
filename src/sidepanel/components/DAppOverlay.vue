@@ -2,10 +2,13 @@
   <BottomSheet
     :model-value="isVisible"
     variant="trust"
-    :height="(currentRequest?.method === 'enable' || currentRequest?.method === 'midnight_connect' || currentRequest?.method === 'solana_connect' || currentRequest?.method === 'wcSessionProposal') ? '70%' : '85%'"
+    :height="wcProposal ? 'min(88%, 536px)' : (currentRequest?.method === 'enable' || currentRequest?.method === 'midnight_connect' || currentRequest?.method === 'solana_connect') ? '70%' : '85%'"
     @escape="onEscapeReject"
   >
-    <div v-if="currentRequest" class="dapp-overlay">
+    <template v-if="wcProposal" #header>
+      <WcProposalIdentity :key="currentRequest.requestId" :proposal="wcProposal" />
+    </template>
+    <div v-if="currentRequest" class="dapp-overlay" :class="{ 'wc-overlay': wcProposal }">
       <!-- Queue indicator -->
       <div v-if="requestQueue.length > 0" class="queue-strip mb-2">
         <div class="queue-strip-header">
@@ -32,7 +35,7 @@
       <!-- Wallet identity: which wallet/network this request acts on. Shown
            once for every method (not duplicated per-branch below). Network
            badge only appears off mainnet, so the common case stays quiet. -->
-      <div v-if="loggedWallet" class="wallet-identity-strip mb-2">
+      <div v-if="loggedWallet && !wcProposal" class="wallet-identity-strip mb-2">
         <v-icon size="13" color="var(--g-text-a45)" class="mr-1">mdi-wallet-outline</v-icon>
         <span class="grey--text text-caption">{{ walletDisplayName(loggedWallet, geroStore.wallets) }}</span>
         <span v-if="loggedWallet.network !== Network.MAINNET" class="network-badge ml-2">{{ loggedWallet.network }}</span>
@@ -47,7 +50,7 @@
       </div>
 
       <!-- WalletConnect requests: the domain below is the peer's own claim. -->
-      <WcVerifyNotice :verification="currentRequest.payload?.wcVerify" class="mb-2" />
+      <WcVerifyNotice v-if="!wcProposal" :verification="currentRequest.payload?.wcVerify" class="mb-2" />
 
       <!-- DApp Connect -->
       <div v-if="currentRequest.method === 'enable'" class="dapp-connect">
@@ -1274,54 +1277,7 @@
         </div>
       </div>
 
-      <!-- WalletConnect: session proposal (pairing) -->
-      <div v-else-if="currentRequest.method === 'wcSessionProposal'" class="dapp-connect">
-        <div class="dapp-identity mb-4">
-          <div class="favicon-wrapper">
-            <img :src="faviconUrl" class="favicon-img" @error="onFaviconError" v-if="!faviconFailed" />
-            <v-icon v-else size="32" :color="primaryColor">mdi-link-variant</v-icon>
-          </div>
-          <div class="dapp-domain-info">
-            <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ wcPeerName }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(wcPeerUrl).sub }}</span><b class="dapp-root">{{ splitHost(wcPeerUrl).root }}</b></span>
-          </div>
-        </div>
-
-        <div v-if="splitHost(wcPeerUrl).suspicious" class="suspicious-host mb-3">
-          <v-icon size="14" color="warning" class="mr-1">mdi-alert-outline</v-icon>
-          <span class="t-caption">{{ $t('dapp.suspiciousHostname') }}</span>
-        </div>
-
-        <div class="permissions-section mb-3">
-          <p class="white--text text-body-2 font-weight-medium mb-2">{{ $t('walletConnect.requestedChains') }}</p>
-          <v-chip
-            v-for="chain in wcAssessment.chains"
-            :key="chain.id"
-            size="small" variant="outlined"
-            :color="chain.active ? primaryColor : chain.required ? 'error' : undefined"
-            class="mr-1 mb-1"
-            :data-test="`wc-chain-${chain.id}`"
-          >{{ chain.active ? chain.label : $t('walletConnect.chainNotConnected', { chain: chain.label }) }}</v-chip>
-          <div v-if="wcBlockMessage" class="decode-error text-caption mt-1" data-test="wc-block-reason">
-            {{ $t(wcBlockMessage.key, wcBlockMessage.params) }}
-          </div>
-          <div class="permission-row mt-2">
-            <v-icon size="14" class="permission-check">mdi-check</v-icon>
-            <span class="t-body-sm">{{ $t('navigation.viewAddressAndBalance') }}</span>
-          </div>
-        </div>
-
-        <div class="action-buttons">
-          <v-btn variant="outlined" rounded @click="reject()">{{ $t('walletConnect.reject') }}</v-btn>
-          <!-- The consent gate is gone, the CAPABILITY gate stays: an unsupported
-               chain means we genuinely cannot honour the session. -->
-          <v-btn
-            class="geroButton" rounded variant="flat"
-            :disabled="!wcAssessment.canApprove"
-            @click="approveWcSession"
-          >{{ $t('walletConnect.approve') }}</v-btn>
-        </div>
-      </div>
+      <WcProposalDetails v-else-if="wcProposal" :key="currentRequest.requestId" :assessment="wcAssessment" />
     </div>
 
     <!-- Keystone QR for a Solana prompt (useSolanaHardwareSigner) -->
@@ -1348,12 +1304,16 @@
       @close="onKeystoneClose"
     />
 
+    <template v-if="wcProposal" #footer>
+      <WcProposalActions :can-approve="wcAssessment.canApprove" @reject="reject()" @connect="approveWcSession" />
+    </template>
+
     <!-- Sticky footer: signTx's action buttons + TTL countdown pinned below
          the scrollable review content, so the primary action and the one
          time-critical value are never scrolled out of view on a long
          decoded transaction. Other methods (enable/signData/midnight_*) have
          short enough content that this wasn't the ergonomics problem. -->
-    <template v-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
+    <template v-else-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
       <template v-if="currentRequest.method === 'signTx'">
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <div class="action-buttons">
@@ -1536,7 +1496,10 @@ import { midnightStore } from '@/stores/midnightStore';
 import { hasMidnightProvingConsent } from '@/chains/midnight/midnightProvingConsent';
 import { walletProverFor, type WalletProver } from '@/chains/midnight/midnightProvingTarget';
 import ShieldedProvingConsentDialog from '@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue';
-import { assessProposal, proposalBlockMessage, type ProposalNamespaces } from '@/services/walletConnect/proposalChains';
+import { assessProposal, type SessionProposal } from '@/services/walletConnect/proposalChains';
+import WcProposalIdentity from '@/modules/walletconnect/components/WcProposalIdentity.vue';
+import WcProposalDetails from '@/modules/walletconnect/components/WcProposalDetails.vue';
+import WcProposalActions from '@/modules/walletconnect/components/WcProposalActions.vue';
 
 interface BackgroundResponse<T> { data: T }
 interface SignTxResponse { success: boolean; error?: string; signatures?: Array<[string, string]> }
@@ -4386,26 +4349,12 @@ function openProofServerSettings() {
 }
 
 // ── WalletConnect: session proposal (pairing) ──────────────────────────────
-// Mirrors WCSessionProposal.vue's popup fallback exactly (same fields, same
-// approve/reject payload shape) so background's onSessionProposal handler
-// doesn't need to know which surface answered it. Session *requests*
-// (signing) don't need their own pane — they reuse the signTx/signData/
-// btcSignPsbt/btcSignMessage panes above with origin metadata swapped in.
-interface WcSessionProposalPayload {
-  id: number;
-  proposer?: { metadata?: { name?: string; url?: string; icons?: string[] } };
-  requiredNamespaces?: ProposalNamespaces;
-  optionalNamespaces?: ProposalNamespaces;
-}
 const wcProposal = computed(() =>
   currentRequest.value?.method === 'wcSessionProposal'
-    ? (currentRequest.value.payload as WcSessionProposalPayload)
+    ? (currentRequest.value.payload as SessionProposal)
     : null
 );
-const wcPeerName = computed(() => wcProposal.value?.proposer?.metadata?.name || 'Unknown dApp');
-const wcPeerUrl = computed(() => wcProposal.value?.proposer?.metadata?.url || '');
 const wcAssessment = computed(() => assessProposal(wcProposal.value, loggedWallet.value));
-const wcBlockMessage = computed(() => (wcProposal.value ? proposalBlockMessage(wcAssessment.value) : null));
 
 function approveWcSession() {
   if (!wcProposal.value || !wcAssessment.value.canApprove) return;
@@ -4419,6 +4368,8 @@ function approveWcSession() {
   flex-direction: column;
   padding: 16px;
 }
+
+.dapp-overlay.wc-overlay { padding: 0; }
 
 .queue-strip {
   background: var(--g-tint-03);

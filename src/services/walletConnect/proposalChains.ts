@@ -1,4 +1,18 @@
-import { resolveCAIP2Chain, resolveGeroChain } from './chainUtils';
+import { getSupportedEvents, getSupportedMethods, resolveCAIP2Chain, resolveGeroChain } from './chainUtils';
+
+// Display names only. Support is decided exclusively by resolveGeroChain.
+const networkNames = new Map<string, string>([
+  ['eip155:1', 'Ethereum'], ['eip155:10', 'OP Mainnet'], ['eip155:56', 'BNB Smart Chain'],
+  ['eip155:100', 'Gnosis'], ['eip155:137', 'Polygon'], ['eip155:250', 'Fantom'],
+  ['eip155:324', 'ZKsync Era'], ['eip155:8453', 'Base'], ['eip155:42161', 'Arbitrum One'],
+  ['eip155:43114', 'Avalanche'], ['eip155:59144', 'Linea'], ['eip155:11155111', 'Sepolia'],
+]);
+
+export interface SessionProposal extends ProposalLike {
+  id: number;
+  proposer?: { metadata?: { name?: string; url?: string; icons?: string[] } };
+  wcVerify?: unknown;
+}
 
 export interface ProposalNamespace {
   chains?: unknown;
@@ -29,6 +43,9 @@ export interface RequestedChain {
 export type ProposalBlockReason =
   | 'NO_CHAINS'
   | 'REQUIRED_UNSUPPORTED'
+  | 'MULTIPLE_REQUIRED'
+  | 'UNSUPPORTED_CAPABILITY'
+  | 'NO_SUPPORTED_NETWORK'
   | 'NO_WALLET'
   | 'REQUIRED_OTHER_CHAIN'
   | 'NO_MATCHING_CHAIN';
@@ -36,6 +53,7 @@ export type ProposalBlockReason =
 export interface ProposalAssessment {
   chains: RequestedChain[];
   activeChain: string | null;
+  missingCapabilities: string[];
   canApprove: boolean;
   reason: ProposalBlockReason | null;
 }
@@ -75,14 +93,27 @@ export function assessProposal(
       required,
       supported: !!info,
       active: !!activeChain && id === activeChain,
-      label: info ? `${info.chain} ${info.network}` : id,
+      label: info ? `${info.chain} ${info.network}` : networkNames.get(id) ?? id,
     });
   };
 
+  const missing = new Set<string>();
+  const check = (requested: unknown, supported: string[]) => {
+    if (!Array.isArray(requested)) return;
+    for (const item of requested) {
+      if (typeof item === 'string' && !supported.includes(item)) missing.add(item);
+    }
+  };
   for (const [key, namespace] of entries(proposal?.requiredNamespaces)) {
     const chains = namespaceChains(key, namespace);
     if (chains.length === 0) add(key, true);
-    for (const chain of chains) add(chain, true);
+    for (const chain of chains) {
+      add(chain, true);
+      const info = resolveGeroChain(chain);
+      if (!info) continue;
+      check(namespace?.methods, getSupportedMethods(info.chain));
+      check(namespace?.events, getSupportedEvents(info.chain));
+    }
   }
   for (const [key, namespace] of entries(proposal?.optionalNamespaces)) {
     for (const chain of namespaceChains(key, namespace)) add(chain, false);
@@ -93,11 +124,14 @@ export function assessProposal(
   let reason: ProposalBlockReason | null = null;
   if (chains.length === 0) reason = 'NO_CHAINS';
   else if (required.some(c => !c.supported)) reason = 'REQUIRED_UNSUPPORTED';
+  else if (required.length > 1) reason = 'MULTIPLE_REQUIRED';
+  else if (missing.size) reason = 'UNSUPPORTED_CAPABILITY';
+  else if (!chains.some(c => c.supported)) reason = 'NO_SUPPORTED_NETWORK';
   else if (!activeChain) reason = 'NO_WALLET';
   else if (required.some(c => !c.active)) reason = 'REQUIRED_OTHER_CHAIN';
   else if (!chains.some(c => c.active)) reason = 'NO_MATCHING_CHAIN';
 
-  return { chains, activeChain, canApprove: reason === null, reason };
+  return { chains, activeChain, missingCapabilities: [...missing], canApprove: reason === null, reason };
 }
 
 export interface ProposalMessage {
@@ -108,14 +142,20 @@ export interface ProposalMessage {
 export function proposalBlockMessage(assessment: ProposalAssessment): ProposalMessage | null {
   const names = (list: RequestedChain[]) => list.map(c => c.label).join(', ');
   const required = assessment.chains.filter(c => c.required);
-  const active = assessment.activeChain ? resolveGeroChain(assessment.activeChain) : undefined;
-  const activeLabel = active ? `${active.chain} ${active.network}` : assessment.activeChain ?? '';
+  const offered = names(assessment.chains.filter(c => c.supported));
   switch (assessment.reason) {
     case null: return null;
     case 'NO_CHAINS': return { key: 'walletConnect.block.noChains', params: {} };
-    case 'REQUIRED_UNSUPPORTED': return { key: 'walletConnect.block.requiredUnsupported', params: { chains: names(required.filter(c => !c.supported)) } };
-    case 'NO_WALLET': return { key: 'walletConnect.block.noWallet', params: {} };
+    case 'REQUIRED_UNSUPPORTED': {
+      const unsupported = required.filter(c => !c.supported);
+      if (unsupported.some(c => c.label === c.id)) return { key: 'walletConnect.block.unknownRequired', params: {} };
+      return { key: 'walletConnect.block.requiredUnsupported', params: { chains: names(unsupported) } };
+    }
+    case 'MULTIPLE_REQUIRED': return { key: 'walletConnect.block.multipleRequired', params: { chains: names(required) } };
+    case 'UNSUPPORTED_CAPABILITY': return { key: 'walletConnect.block.unsupportedCapability', params: {} };
+    case 'NO_SUPPORTED_NETWORK': return { key: 'walletConnect.block.noSupportedNetwork', params: {} };
+    case 'NO_WALLET': return { key: 'walletConnect.block.noWallet', params: { chains: required.length ? names(required) : offered } };
     case 'REQUIRED_OTHER_CHAIN': return { key: 'walletConnect.block.requiredOtherChain', params: { chains: names(required.filter(c => !c.active)) } };
-    case 'NO_MATCHING_CHAIN': return { key: 'walletConnect.block.noMatchingChain', params: { chain: activeLabel } };
+    case 'NO_MATCHING_CHAIN': return { key: 'walletConnect.block.noMatchingChain', params: { chains: offered } };
   }
 }

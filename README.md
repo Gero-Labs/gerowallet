@@ -158,9 +158,11 @@ rg -o --no-filename 'VITE_[A-Z0-9_]+' src scripts
 
 WalletConnect needs a project ID from the Reown dashboard
 (`VITE_WALLETCONNECT_PROJECT_ID`) and the remote flag `isWalletConnectEnabled`.
-Without the ID, pairing says that WalletConnect is not set up in this version.
-Release builds read it from the repository variable of the same name
-(`scripts/write-production-env.mjs`).
+Release builds read the project ID from the repository variable of the same name
+(`scripts/write-production-env.mjs`). Without the ID, the wallet shows an
+availability notice before asking for a link or opening the camera. After
+pairing, the wallet waits for a request and reports a connection only after
+the user accepts and WalletKit opens the session.
 
 CIP-113 programmable-token display is behind two build-time gates, both of which must
 pass. Both live in

@@ -28,7 +28,7 @@ const CAIP2_TO_GERO: Record<string, GeroChainInfo> = {
 };
 
 export function resolveGeroChain(caip2Id: string): GeroChainInfo | undefined {
-  return CAIP2_TO_GERO[caip2Id];
+  return Object.prototype.hasOwnProperty.call(CAIP2_TO_GERO, caip2Id) ? CAIP2_TO_GERO[caip2Id] : undefined;
 }
 
 export function resolveCAIP2Chain(chain: string, network: string): string | undefined {
@@ -69,7 +69,6 @@ export const CARDANO_EVENTS = [
 ];
 
 export const BITCOIN_METHODS = [
-  'sendTransfer',
   'getAccountAddresses',
   'signPsbt',
   'signMessage',
