@@ -282,6 +282,13 @@ it('says why only the phone is asked when the owner\'s policy leaves this comput
   expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.proposals.needsPhone');
 });
 
+it('draws no setting for a wallet that takes no requests at all, and says that instead', async () => {
+  await show(listed({ supported: false, password: false, proposals: [], route: route({ mode: 'computer', computer: 'wallet', phone: 'none' }) }));
+  expect(page.find('[data-test="proposal-route"]').exists()).toBe(false);
+  expect(page.text()).toContain('agentWallet.proposals.unsupported');
+  expect(page.text()).not.toContain('agentWallet.proposals.needsPhone');
+});
+
 it('shows no reason while both devices can be asked', async () => {
   await show(listed({ route: route() }));
   expect(page.get('[data-test="proposal-route-reason"]').text()).toBe('');

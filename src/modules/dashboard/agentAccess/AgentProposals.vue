@@ -10,8 +10,9 @@
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
       <!-- Where a request asks for approval: the owner's own setting, kept and applied by the worker.
-           Drawn only while the worker tells one (the approval route is on). -->
-      <div v-if="state.route" class="route glass-tier pa-4" data-test="proposal-route">
+           Drawn only while the worker tells one (the approval route is on), and only for a wallet
+           that takes requests at all: the note below says so for one that does not. -->
+      <div v-if="state.route && state.supported" class="route glass-tier pa-4" data-test="proposal-route">
         <div class="route-head">
           <h3 class="t-body-lg">{{ t('agentWallet.route.title') }}</h3>
           <GSegmented
