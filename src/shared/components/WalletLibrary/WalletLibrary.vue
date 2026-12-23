@@ -79,7 +79,7 @@
             ghost-class="library-wallet--ghost" fallback-class="library-wallet--fallback"
             @start="dragging = true" @end="dragging = false" @change="reordered($event, group)">
             <template #item="{ element: wallet, index }">
-              <li class="library-wallet glass-liquid"
+              <li class="library-wallet glass-panel"
                 :data-wallet-id="wallet.id" :class="{ 'library-wallet--locked': wallet.id === lockedWalletId, 'library-wallet--group': accountsFor(wallet).length }"
                 @mouseenter="!dragging && seen(wallet)" @focusin="seen(wallet)">
                 <button type="button" class="wallet-drag" :disabled="!reorderable || !ready"
@@ -102,7 +102,7 @@
                     <span v-if="walletValues.get(wallet.id)" class="wallet-value t-body-sm g-num"
                       :title="t('walletLibrary.valuesUpdated', { time: formatRelativeTime(walletValues.get(wallet.id)!.at) })">
                       <span class="wallet-value__coins">{{ coinsText(walletValues.get(wallet.id)!) }}</span>
-                      <span class="t-caption">&asymp; {{ fiatText(walletValues.get(wallet.id)!) }}</span>
+                      <span v-if="!showsPlainAda()" class="t-caption">&asymp; {{ fiatText(walletValues.get(wallet.id)!) }}</span>
                     </span>
                     <span v-else-if="valuePending(wallet)" class="wallet-network">{{ t('walletLibrary.valueCalculating') }}</span>
                     <span v-if="displayAddress(wallet)" class="wallet-address" :class="{ 'wallet-address--match': matchedAddress(wallet) }" :title="displayAddress(wallet)">{{ shortAddress(displayAddress(wallet)) }}</span>
@@ -196,7 +196,9 @@ import { canAddAccounts, walletDisplayName } from '@/shared/utils/walletAccount'
 import type { LibraryWallet, WalletCategory, WalletSort } from '@/services/walletLibrary/model';
 import { geroStore } from '@/stores/geroStore';
 import { walletStore } from '@/stores/walletStore';
-import { formatUsd } from '@/shared/utils/format';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { formatMoney, formatUsd } from '@/shared/utils/format';
 import { formatRelativeTime } from '@/shared/utils/relativeTime';
 import { useWalletValues } from '@/shared/composables/useWalletValues';
 import { hasPortfolioValue, type WalletValue } from '@/services/walletLibrary/walletValues';
@@ -227,7 +229,11 @@ const valuePending = (wallet: LibraryWallet) => valued(wallet) && members(wallet
 const breakdown = (wallet: LibraryWallet) => valued(wallet) && accountsFor(wallet).length > 0;
 const accountRows = (wallet: LibraryWallet) => (breakdown(wallet) ? members(wallet) : accountsFor(wallet));
 const coinsText = (value: WalletValue) => `${formatUsd(value.ada, { symbol: false })} ADA`;
-const fiatText = (value: WalletValue) => (walletStore.config?.currency === 'eur' ? `€${formatUsd(value.eur, { symbol: false })}` : formatUsd(value.usd));
+// The values come in USD and EUR; the other currencies are the USD one at today's rate.
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
+const fiatText = (value: WalletValue) => (walletStore.config?.currency === 'eur'
+  ? formatMoney(value.eur, '€')
+  : formatMoney(convertFiat(value.usd), getCurrencySymbol()));
 // Existing labels with the same wording are reused; only "Custom order" is the library's own.
 const SORT_LABELS: Record<WalletSort, string> = {
   custom: 'walletLibrary.sortCustom',
@@ -329,9 +335,7 @@ function reordered(event: { added?: { element: LibraryWallet; newIndex: number }
 .group-toggle .v-icon { color: var(--g-text-2); }
 .group-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-wallets { list-style: none; padding: 0; margin: 0; }
-/* Surface (background, blur, border, radius, edge light) is the shared
-   Material 5 "liquid" glass (liquid-glass.css); only layout + the
-   accent border states live here. */
+/* The shared panel supplies the surface. Wallet states adjust the border. */
 .library-wallet { display: flex; align-items: center; gap: var(--g-s-1); min-height: 80px; margin-bottom: var(--g-s-2); padding: var(--g-s-2) var(--g-s-1); transition: border-color var(--g-dur-fast) ease; }
 .library-wallet:hover, .library-wallet:focus-within, .library-wallet--locked { border-color: var(--g-accent); }
 .library-wallet--ghost { opacity: 0.3; border-color: var(--g-accent); }

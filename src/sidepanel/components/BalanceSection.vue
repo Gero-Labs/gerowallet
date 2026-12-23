@@ -6,7 +6,7 @@
     <!-- While Midnight data is rebuilt the balance is the last one the wallet knew: greyed (.g-stale). -->
     <div class="balance-row" :class="{ 'g-stale': midnightStale }">
       <transition name="balance-fade" mode="out-in">
-        <span v-if="hideBalances" key="masked" class="balance-amount text-h5 white--text font-weight-bold" style="opacity: 0.5">$•••</span>
+        <span v-if="hideBalances" key="masked" class="balance-amount text-h5 white--text font-weight-bold" style="opacity: 0.5">{{ getCurrencySymbol() }}•••</span>
         <v-skeleton-loader v-else-if="isMidnight && midnightLoading" key="loading" type="heading" width="140" />
         <span v-else key="visible" class="balance-amount balance-amount--value text-h5 font-weight-bold">{{ formattedBalance }}</span>
       </transition>
@@ -24,7 +24,7 @@
         </span>
       </template>
       <template v-else>
-        <span v-if="adaBalance !== null">
+        <span v-if="adaBalance !== null && !showsPlainAda()">
           {{ hideBalances ? '••••••' : formattedAdaBalance }} {{ currencyTicker }}
         </span>
         <span v-if="priceChange !== null" class="ml-2">
@@ -71,6 +71,9 @@ import { useMidnightLoading } from '@/shared/composables/useMidnightLoading';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
 import { useMidnightDataFreshness } from '@/shared/composables/useMidnightDataFreshness';
 import { useNightFiat } from '@/shared/composables/useNightFiat';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { formatMoney } from '@/shared/utils/format';
 import { privateSyncPercent } from '@/chains/midnight/midnightPrivateSyncProgress';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { midnightStore } from '@/stores/midnightStore';
@@ -84,6 +87,7 @@ defineEmits<{
 
 const { t } = useTranslation();
 const { networkInfo } = useChainContext();
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 const currencyTicker = computed(() => networkInfo.value?.currencyTicker || 'ADA');
 const showBuySell = computed(() => !!networkInfo.value?.buySupport);
 const hideBalances = computed(() => walletStore.config?.hideBalances || false);
@@ -156,18 +160,15 @@ const formattedBalance = computed(() => {
     const night = formatUnits(totalNight.value, NIGHT_DIVISOR, 2);
     if (isMidnightMainnet.value && nightFiat.hasPrice.value && nightFiat.usd.value) {
       const usdVal = Number(totalNight.value) / Number(NIGHT_DIVISOR) * nightFiat.usd.value;
-      return '$' + usdVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return formatMoney(convertFiat(usdVal), getCurrencySymbol());
     }
     return `${night} ${nightTicker.value}`;
   }
+  // Plain ADA needs no price, and the total in ADA is the valuation's own.
+  if (showsPlainAda()) return formatMoney(totals.value.ada, '₳', { floor: totals.value.ada > 0 });
   const val = totals.value.usd;
   if (!nativePriceUsd.value && totals.value.ada > 0) return '—';
-  if (val === 0) return '$0.00';
-  if (val < 0.01) return '<$0.01';
-  return '$' + val.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return formatMoney(convertFiat(val), getCurrencySymbol(), { floor: val !== 0 });
 });
 
 const formattedAdaBalance = computed(() => {

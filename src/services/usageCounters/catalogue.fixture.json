@@ -112,6 +112,32 @@
     "en-US",
     "es-ES"
   ],
+  "sources": [
+    "direct",
+    "history",
+    "link",
+    "menu",
+    "search"
+  ],
+  "sourceTypes": [
+    "feature_done",
+    "feature_open"
+  ],
+  "browsers": [
+    "brave",
+    "chrome",
+    "edge",
+    "opera",
+    "other"
+  ],
+  "systems": [
+    "android",
+    "chromeos",
+    "linux",
+    "macos",
+    "other",
+    "windows"
+  ],
   "versionPattern": "^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$",
   "cohortPattern": "^(\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])|pre)$"
 }

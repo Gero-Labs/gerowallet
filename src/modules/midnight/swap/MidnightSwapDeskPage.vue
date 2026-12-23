@@ -34,7 +34,7 @@
             <SwapBanner v-if="dropError" tone="error">{{ dropError }}</SwapBanner>
           </section>
 
-          <section class="glass-panel dswap__card">
+          <section class="glass-panel table-frost dswap__card">
             <SwapYourOffers
               table
               @open="record => (statusOf = record.offerId)"
@@ -44,7 +44,7 @@
             <SwapBanner v-if="hasOpenOffer" tone="warning">{{ t('midnight.swap.spendCancelsAny') }}</SwapBanner>
           </section>
 
-          <section v-if="swap.geroListAvailable.value" class="glass-panel dswap__card">
+          <section v-if="swap.geroListAvailable.value" class="glass-panel table-frost dswap__card">
             <SwapOpenOffers table @take="offer => openTakeWith(offer)" @make="focusMake()" />
           </section>
         </div>

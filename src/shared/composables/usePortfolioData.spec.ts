@@ -6,16 +6,16 @@ import { effectScope, ref } from 'vue';
 // unmount or when a newer request (timeframe, mode, wallet) replaces the pending one.
 
 const ADDR = 'addr1qxwallet';
+const usdToEurRate = ref(1);
 const { loadForTimeframe } = vi.hoisted(() => ({ loadForTimeframe: vi.fn() }));
 
 vi.mock('@/db/portfolio-cache', () => ({
   PortfolioCacheService: class {
-    usdToEurRate = 1;
     loadForTimeframe = loadForTimeframe;
   },
 }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
-  useCurrencyConverter: () => ({ usdToEurRate: ref(1), loadExchangeRate: vi.fn() }),
+  useCurrencyConverter: () => ({ usdToEurRate, loadExchangeRate: vi.fn() }),
 }));
 
 const pendingResult = (pendingRetryAfterSeconds = 30) =>
@@ -110,10 +110,45 @@ describe('usePortfolioData: last-known series', () => {
     loadForTimeframe.mockReset();
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
+    usdToEurRate.value = 1;
     localStorage.clear();
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('fills only missing EUR totals when the rate arrives or changes after history loads', async () => {
+    usdToEurRate.value = 0;
+    const { portfolio } = await load();
+    const reported = [[1_000, 0.8], [3_000, 0]];
+    loadForTimeframe.mockResolvedValue({
+      adaData: [], usdData: [[1_000, 1], [2_000, 2], [3_000, 3], [4_000, 4]], eurData: reported,
+    });
+    await portfolio.loadForTimeframe(ADDR, '7d');
+    expect(portfolio.eurData.value).toEqual(reported);
+
+    usdToEurRate.value = 0.9;
+    expect(portfolio.eurData.value).toEqual([[1_000, 0.8], [2_000, 1.8], [3_000, 0], [4_000, 3.6]]);
+    usdToEurRate.value = 0.75;
+    expect(portfolio.eurData.value).toEqual([[1_000, 0.8], [2_000, 1.5], [3_000, 0], [4_000, 3]]);
+    expect(portfolio.latestPortfolioValues.value.eur).toBe(3);
+    expect(loadForTimeframe).toHaveBeenCalledTimes(1);
+  });
+
+  it('recalculates missing EUR totals from cached USD history when a refresh fails', async () => {
+    usdToEurRate.value = 0.9;
+    const first = await load();
+    loadForTimeframe.mockResolvedValueOnce({ adaData: [], usdData: [[1_000, 2]], eurData: [] });
+    await first.portfolio.loadForTimeframe(ADDR, '7d');
+    expect(first.portfolio.eurData.value).toEqual([[1_000, 1.8]]);
+    first.scope.stop();
+
+    vi.resetModules();
+    usdToEurRate.value = 0.75;
+    const { portfolio } = await load();
+    loadForTimeframe.mockResolvedValueOnce({ adaData: [], usdData: [], eurData: [], failed: true });
+    await portfolio.loadForTimeframe(ADDR, '7d');
+    expect(portfolio.eurData.value).toEqual([[1_000, 1.5]]);
   });
 
   it('draws the last series of this wallet and view before the server answers', async () => {

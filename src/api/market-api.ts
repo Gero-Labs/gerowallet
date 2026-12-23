@@ -252,7 +252,7 @@ export interface WalletSnapshot {
   timestamp: number;
   totalValueAda: number;
   totalValueUsd: number;
-  totalValueEur: number;
+  totalValueEur?: number | null;
   adaBalance: number;
   tokenValueAda: number;
   nftValueAda: number;

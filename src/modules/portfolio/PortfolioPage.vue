@@ -44,7 +44,7 @@
       <!-- Holdings table: same glass-panel shell + chip bar pattern as Cardano. -->
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- Filter chip bar mirrors Cardano. Holdings is the only meaningful
                  view for Midnight today; Collectibles/Market/Watchlist are
                  surfaced as disabled-state chips so the layout stays uniform. -->
@@ -113,7 +113,7 @@
 
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- The chip bar of Cardano's card: Holdings and Collectibles, the two views
                  Solana has (`?view=collectibles` opens the second, as on Cardano). -->
             <div class="filter-toolbar d-flex align-center px-3 py-1" style="gap: 6px;">
@@ -150,11 +150,15 @@
            taller BTC price chart would overflow into the ecosystem row). Let the cards
            size to content; .hero-row's align-items:stretch keeps the two equal height. -->
       <v-row no-gutters class="hero-row btc-hero-row">
-        <v-col cols="12" md="5" class="pa-2">
+        <v-col cols="12" md="5" lg="4" class="pa-2">
           <BitcoinBalanceCard />
         </v-col>
-        <v-col cols="12" md="7" class="pa-2">
+        <v-col cols="12" md="7" lg="5" class="pa-2">
           <BitcoinPriceChart />
+        </v-col>
+        <!-- Beside the chart as on Cardano; on narrower windows a row of its own -->
+        <v-col cols="12" lg="3" class="pa-2">
+          <RecentTransactionsCard />
         </v-col>
       </v-row>
       <v-row no-gutters>
@@ -227,16 +231,17 @@
           <PortfolioChart
             :chart-data="computeChartData.adaData"
             :chart-data-usd="computeChartData.usdData"
-            :chart-data-eur="computeChartData.eurData"
+            :chart-data-fiat="computeChartData.fiatData"
+            :fiat-symbol="secondFiat?.symbol"
             :ada-only-chart-data="adaOnlyChartData.adaData"
             :ada-only-chart-data-usd="adaOnlyChartData.usdData"
-            :ada-only-chart-data-eur="adaOnlyChartData.eurData"
+            :ada-only-chart-data-fiat="adaOnlyChartData.fiatData"
             :portfolio-value-ada="currentPortfolioValues.ada"
             :portfolio-value-usd="currentPortfolioValues.usd"
-            :portfolio-value-eur="currentPortfolioValues.eur"
+            :portfolio-value-fiat="currentPortfolioValues.usd * (secondFiat?.rate ?? 0)"
             :ada-only-value-ada="adaBalance"
             :ada-only-value-usd="adaBalance * nativePriceUsd"
-            :ada-only-value-eur="adaBalance * nativePriceUsd * usdToEurRate"
+            :ada-only-value-fiat="adaBalance * nativePriceUsd * (secondFiat?.rate ?? 0)"
             :loading="portfolioLoading"
             :progressive-loading="true"
             :ada-only="isCardanoNonMainnet"
@@ -257,6 +262,16 @@
         </v-col>
       </v-row>
 
+      <!-- Gero's own pool and DRep, in one closable line to a wallet that has none or delegates
+           elsewhere: the combined line when both apply, otherwise the one that does. It renders
+           nothing and takes no room for everyone else, and sits under the top row so the balance
+           and chart never move. -->
+      <template v-if="!isEmptyMainnet">
+        <RecommendedBothNudge browsable class="ma-2" />
+        <RecommendedPoolNudge joint browsable class="ma-2" />
+        <RecommendedDRepNudge joint class="ma-2" />
+      </template>
+
 
       <!-- NFTs and offers still locked at a closed marketplace: listed above the collectibles
            with a way to get them back. Only on the Collectibles view, and only when there are any. -->
@@ -269,7 +284,7 @@
       <!-- Filter Chip Bar + Table -->
       <v-row no-gutters>
         <v-col cols="12" class="pa-2">
-          <v-card flat class="glass-panel holdings-table-card">
+          <v-card flat class="glass-panel table-frost holdings-table-card">
             <!-- Filter chips + search + filter menu — single row -->
             <div ref="chipToolbarRef" class="filter-toolbar d-flex align-center px-3" style="gap: 6px; padding-top: 6px; padding-bottom: 6px;">
               <!-- Category chips (scrollable, collapse to icons at small widths) -->
@@ -543,6 +558,9 @@ import { usePortfolioData } from '@/shared/composables/usePortfolioData';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useHoldingsValuation } from '@/shared/composables/useHoldingsValuation';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
+import RecommendedBothNudge from '@/modules/staking/components/RecommendedBothNudge.vue';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
+import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
 import { useCollectibleCollections } from '@/shared/composables/useCollectibleCollections';
 import { walletStore, hasLockedLovelace } from '@/stores/walletStore';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
@@ -616,7 +634,7 @@ const {
 } = useMarketData();
 const { isWatched, watchlistCount } = useWatchlist();
 const { pnlSummary, pnlLoading, pnlPending, ensurePnl, getTokenPnl } = useWalletPnl();
-const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
+const { secondFiat, loadExchangeRate } = useCurrencyConverter();
 const { columns: columnPrefs, hasCustomColumns, toggleColumn, resetToDefaults } = useColumnPreferences();
 const { rsiReady: marketRsiReady, flowsReady: marketFlowsReady } = useMarketTableData();
 
@@ -868,9 +886,15 @@ const {
 } = useHoldingsValuation();
 
 
+/** A USD series in the second fiat at today's rate; empty while the rate is unknown, so the chart leaves it out. */
+function inSecondFiat(usdSeries: number[][]): number[][] {
+  const rate = secondFiat.value?.rate;
+  return rate ? usdSeries.map(([at, usd]) => [at, usd * rate]) : [];
+}
+
 // Build ADA-only chart data from transaction history (works for all networks)
 const adaOnlyChartData = computed(() => {
-  const empty = { adaData: [] as number[][], usdData: [] as number[][], eurData: [] as number[][] };
+  const empty = { adaData: [] as number[][], usdData: [] as number[][], fiatData: [] as number[][] };
   if (!transactions.value || transactions.value.length === 0) {
     // No synced tx history yet (common right after funding a preprod wallet):
     // seed a flat line at the current balance so the ADA value + chart still
@@ -882,33 +906,29 @@ const adaOnlyChartData = computed(() => {
       const now = currentTimestamp.value;
       const flat: number[][] = [[now - 30 * 24 * 60 * 60 * 1000, bal], [now, bal]];
       const usd = flat.map(([t, v]) => [t, v * nativePriceUsd.value]);
-      return { adaData: flat, usdData: usd, eurData: usd.map(([t, v]) => [t, v * usdToEurRate.value]) };
+      return { adaData: flat, usdData: usd, fiatData: inSecondFiat(usd) };
     }
     return empty;
   }
 
   const graphData: number[][] = [];
   const usdData: number[][] = [];
-  const eurData: number[][] = [];
   const sortedTransactions = [...transactions.value].sort((a: { tx_timestamp: number }, b: { tx_timestamp: number }) => a.tx_timestamp - b.tx_timestamp);
   const now = currentTimestamp.value;
   const oneYearAgo = now - 365 * 24 * 60 * 60 * 1000;
   const firstTxTimestamp = sortedTransactions[0].tx_timestamp * 1000;
   graphData.push([oneYearAgo, 0]);
   usdData.push([oneYearAgo, 0]);
-  eurData.push([oneYearAgo, 0]);
   if (firstTxTimestamp > oneYearAgo) {
     const weekInMs = 7 * 24 * 60 * 60 * 1000;
     let currentTime = oneYearAgo + weekInMs;
     while (currentTime < firstTxTimestamp) {
       graphData.push([currentTime, 0]);
       usdData.push([currentTime, 0]);
-      eurData.push([currentTime, 0]);
       currentTime += weekInMs;
     }
     graphData.push([firstTxTimestamp - 1000, 0]);
     usdData.push([firstTxTimestamp - 1000, 0]);
-    eurData.push([firstTxTimestamp - 1000, 0]);
   }
   let currentBalance = 0;
   sortedTransactions.forEach((tx: { ada: number; tx_timestamp: number }) => {
@@ -916,9 +936,7 @@ const adaOnlyChartData = computed(() => {
     const balanceInAda = currentBalance / 1000000;
     const timestamp = tx.tx_timestamp * 1000;
     graphData.push([timestamp, balanceInAda]);
-    const balanceInUsd = balanceInAda * nativePriceUsd.value;
-    usdData.push([timestamp, balanceInUsd]);
-    eurData.push([timestamp, balanceInUsd * usdToEurRate.value]);
+    usdData.push([timestamp, balanceInAda * nativePriceUsd.value]);
   });
   const lastTxTimestamp = sortedTransactions[sortedTransactions.length - 1].tx_timestamp * 1000;
   const lastBalance = currentBalance / 1000000;
@@ -927,22 +945,20 @@ const adaOnlyChartData = computed(() => {
     let currentTime = lastTxTimestamp + weekInMs;
     while (currentTime < now) {
       graphData.push([currentTime, lastBalance]);
-      const balanceUsd = lastBalance * nativePriceUsd.value;
-      usdData.push([currentTime, balanceUsd]);
-      eurData.push([currentTime, balanceUsd * usdToEurRate.value]);
+      usdData.push([currentTime, lastBalance * nativePriceUsd.value]);
       currentTime += weekInMs;
     }
   }
   graphData.push([now, lastBalance]);
-  const currentBalanceUsd = lastBalance * nativePriceUsd.value;
-  usdData.push([now, currentBalanceUsd]);
-  eurData.push([now, currentBalanceUsd * usdToEurRate.value]);
-  return { adaData: graphData, usdData, eurData };
+  usdData.push([now, lastBalance * nativePriceUsd.value]);
+  return { adaData: graphData, usdData, fiatData: inSecondFiat(usdData) };
 });
 
 const computeChartData = computed(() => {
   if (loggedWallet.value?.chain === Blockchain.CARDANO && loggedWallet.value?.network === Network.MAINNET) {
-    return { adaData: adaChartData.value, usdData: usdChartData.value, eurData: eurChartData.value };
+    // The backend keeps a history in ADA, USD and EUR; another fiat is the USD one at today's rate.
+    const fiatData = secondFiat.value?.code === 'eur' ? eurChartData.value : inSecondFiat(usdChartData.value);
+    return { adaData: adaChartData.value, usdData: usdChartData.value, fiatData };
   }
   // Non-mainnet: full portfolio IS ada-only (no token portfolio tracking)
   return adaOnlyChartData.value;
@@ -1571,13 +1587,9 @@ function closeDustRegistration() {
   align-items: stretch;
 }
 
-.hero-chart-col {
-  height: 210px;
-}
-
+.hero-chart-col,
 .hero-tx-col {
   height: 210px;
-  overflow: hidden;
 }
 
 /* ── Holdings table card ──────────────────────────────────────────────────────── */
@@ -1587,9 +1599,7 @@ function closeDustRegistration() {
 }
 
 .holdings-table-card :deep(.v-data-table__th) {
-  /* Transparent over the glass-panel material: a solid fill here reads as an
-     opaque slab once the card is see-through. Header tier is carried by the
-     tracked-caps text-3 type + hairline divider (headers are not sticky). */
+  /* Let the table and header share the container's frost. */
   background: transparent;
   color: var(--g-text-3) !important;
   text-transform: uppercase;

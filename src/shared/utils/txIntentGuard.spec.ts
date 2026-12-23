@@ -3,6 +3,7 @@ import { Cardano } from '@cardano-sdk/core';
 import { minAdaRequired } from '@cardano-sdk/tx-construction';
 import {
   drepRegistrationMatches,
+  drepUpdateMatches,
   DEFAULT_COINS_PER_UTXO_BYTE,
   matchIntendedOutputs,
   MAX_BUILT_TX_FEE_LOVELACE,
@@ -218,6 +219,36 @@ describe('parseDRepTarget / drepRegistrationMatches', () => {
     expect(drepRegistrationMatches({ credential: drepCred, deregister: false, anchor })(reg(drepCred, { ...anchor, url: 'https://evil.example' }))).toBe(false);
     expect(drepRegistrationMatches({ credential: drepCred, deregister: false, anchor: null })(reg(keyCred('7'), null))).toBe(false);
     expect(drepRegistrationMatches({ credential: drepCred, deregister: true })(reg(drepCred, null))).toBe(false);
+  });
+});
+
+describe('drepUpdateMatches', () => {
+  const drepCred = keyCred('5');
+  const anchor = { url: 'https://example.org/drep.json', dataHash: '6'.repeat(64) };
+  const update = (cred: Cardano.Credential, a: unknown) =>
+    [{ __typename: Cardano.CertificateType.UpdateDelegateRepresentative, dRepCredential: cred, anchor: a }] as unknown as Cardano.Certificate[];
+  const matches = drepUpdateMatches({ credential: drepCred, anchor });
+
+  it('accepts one update of the wallet’s own DRep carrying exactly the requested anchor', () => {
+    expect(matches(update(drepCred, anchor))).toBe(true);
+    expect(matches(update(drepCred, { ...anchor, dataHash: anchor.dataHash.toUpperCase() }))).toBe(true);
+  });
+
+  it('refuses any other anchor, a missing one, another DRep and any other certificate', () => {
+    expect(matches(update(drepCred, { ...anchor, url: 'https://evil.example' }))).toBe(false);
+    expect(matches(update(drepCred, { ...anchor, dataHash: '7'.repeat(64) }))).toBe(false);
+    expect(matches(update(drepCred, null))).toBe(false);
+    expect(matches(update(keyCred('7'), anchor))).toBe(false);
+    expect(matches(update({ ...drepCred, type: Cardano.CredentialType.ScriptHash }, anchor))).toBe(false);
+    expect(matches([...update(drepCred, anchor), ...update(drepCred, anchor)])).toBe(false);
+    expect(matches([])).toBe(false);
+    expect(matches([{
+      __typename: Cardano.CertificateType.RegisterDelegateRepresentative, dRepCredential: drepCred, deposit: 500_000_000n, anchor,
+    }] as unknown as Cardano.Certificate[])).toBe(false);
+  });
+
+  it('never matches when the expectation itself has half an anchor', () => {
+    expect(drepUpdateMatches({ credential: drepCred, anchor: { url: '', dataHash: '' } })(update(drepCred, { url: '', dataHash: '' }))).toBe(false);
   });
 });
 

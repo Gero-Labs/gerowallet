@@ -267,6 +267,107 @@ describe('stake account recovery and preflight', () => {
   });
 });
 
+describe('stake account after a certificate transaction', () => {
+  it('reads the account again once the submitted certificate is confirmed, so a new DRep shows', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, wallet, push, api } = setup();
+      const txRows = new Map<string, { id: string; pending: boolean }>([['tx1', { id: 'tx1', pending: true }]]);
+      Object.assign(wallet, {
+        getDb: async () => ({
+          table: () => ({
+            where: () => ({
+              anyOf: (ids: string[]) => ({ toArray: async () => ids.map(id => txRows.get(id)) }),
+            }),
+          }),
+        }),
+      });
+      // The first push runs the hourly background repair; later pushes leave it alone.
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1);
+
+      service.expectStakeAccountChange('tx1');
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1); // still pending
+
+      txRows.set('tx1', { id: 'tx1', pending: false });
+      api.getAccountInfo.mockResolvedValue({ active: true, pool_id: 'pool1existing', drep_id: 'drep1new' });
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+      expect(wallet.setAccountInfo).toHaveBeenLastCalledWith(expect.objectContaining({ drep_id: 'drep1new' }));
+
+      // A read that fails (provider still lagging) is not counted: the next one still runs.
+      api.getAccountInfo.mockRejectedValueOnce(new Error('offline'));
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(3);
+
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(4);
+
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(4); // done with tx1
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts no second attempt while a slow read for the same confirmation is still running', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, wallet, push, api } = setup();
+      Object.assign(wallet, {
+        getDb: async () => ({
+          table: () => ({
+            where: () => ({ anyOf: (ids: string[]) => ({ toArray: async () => ids.map(id => ({ id, pending: false })) }) }),
+          }),
+        }),
+      });
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(1);
+
+      service.expectStakeAccountChange('tx1');
+      let finish: (value: unknown) => void = () => {};
+      api.getAccountInfo.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+
+      // Past the 15 s gap, the slow read still running: no second attempt.
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2);
+
+      finish({ active: true, pool_id: 'pool1existing', drep_id: 'drep1new' });
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(2); // the later push did not queue a read behind it
+      // That read counted once: one more is still owed.
+      vi.advanceTimersByTime(20_000);
+      await push();
+      await flushRefresh();
+      expect(api.getAccountInfo).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('expects nothing for an enterprise address, which has no stake account', () => {
+    const { service } = setup(Blockchain.CARDANO, true);
+    service.expectStakeAccountChange('tx1');
+    expect((service as unknown as { stakeAccountExpectations: { size: number } }).stakeAccountExpectations.size).toBe(0);
+  });
+});
+
 describe('Bitcoin UTxOs from Gero Sync', () => {
   it('carry the chain and index of the wallet address they sit at, so signing uses its key', async () => {
     const wallet = {

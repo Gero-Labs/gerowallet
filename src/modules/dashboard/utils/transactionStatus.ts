@@ -1,5 +1,6 @@
 import { Cardano } from '@cardano-sdk/core';
 import { StoredTransaction, isCardanoTx } from '@/models/transaction.types';
+import { VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 
 type Translator = (key: string, params?: Record<string, unknown>) => string;
 
@@ -20,6 +21,8 @@ export const getCertificateBaseStatus = (
       return t('transactions.voteDelegation');
     case Cardano.CertificateType.VoteRegistrationDelegation:
       return t('transactions.voteRegistrationDelegation');
+    case Cardano.CertificateType.StakeVoteDelegation:
+      return t('gerovault.ledger.sign.cert.stakeVoteDelegate');
     case Cardano.CertificateType.StakeVoteRegistrationDelegation:
       return t('transactions.stakeVoteRegistration');
     case Cardano.CertificateType.UnregisterDelegateRepresentative:
@@ -28,6 +31,12 @@ export const getCertificateBaseStatus = (
       return '';
   }
 };
+
+/** "Delegating to TICKER", and the vote as well when the same certificate moved both. */
+export const poolDelegationStatuses = (certificateType: string, ticker: string, t: Translator): string[] => [
+  t('transactions.delegatingTo', { pool: ticker }),
+  ...(VOTE_DELEGATION_CERTIFICATES.has(certificateType) ? [t('transactions.voteDelegation')] : []),
+];
 
 const addFundTransferStatus = (
   item: StoredTransaction,

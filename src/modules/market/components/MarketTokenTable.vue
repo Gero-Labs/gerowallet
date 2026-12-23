@@ -153,10 +153,10 @@
         ></span>
         <v-tooltip location="top"  :open-delay="300" content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
-            <span v-bind="activatorProps"  style="font-size: 13px; white-space: nowrap; position: relative;">{{ formatPrice(item.price) }}</span>
+            <span v-bind="activatorProps"  style="font-size: 13px; white-space: nowrap; position: relative;">{{ formatPrice(convertFiat(item.price), getCurrencySymbol()) }}</span>
           </template>
-          <div>${{ (item.price ?? 0).toFixed(8) }}</div>
-          <div v-if="!item.isNative" style="opacity: 0.7">
+          <div>{{ getCurrencySymbol() }}{{ convertFiat(item.price ?? 0).toFixed(8) }}</div>
+          <div v-if="!item.isNative && !showsPlainAda()" style="opacity: 0.7">
             {{ (item.priceAda ?? 0).toFixed((item.priceAda ?? 0) < 1 ? 4 : 2) }} {{ nativeSymbol }}
           </div>
         </v-tooltip>
@@ -234,9 +234,9 @@
     <template v-slot:[`item.volume24h`]="{ item }">
       <v-tooltip location="top"  :open-delay="300" content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
-          <span v-bind="activatorProps"  style="font-size: 12px">${{ formatCompact(item.volume24h) }}</span>
+          <span v-bind="activatorProps"  style="font-size: 12px">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(item.volume24h)) }}</span>
         </template>
-        ${{ (item.volume24h ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
+        {{ getCurrencySymbol() }}{{ convertFiat(item.volume24h ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
       </v-tooltip>
     </template>
 
@@ -244,9 +244,9 @@
     <template v-slot:[`item.volume7d`]="{ item }">
       <v-tooltip location="top" v-if="item.volume7d"  :open-delay="300" content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
-          <span v-bind="activatorProps"  style="font-size: 12px">${{ formatCompact(item.volume7d) }}</span>
+          <span v-bind="activatorProps"  style="font-size: 12px">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(item.volume7d)) }}</span>
         </template>
-        ${{ (item.volume7d ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
+        {{ getCurrencySymbol() }}{{ convertFiat(item.volume7d ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
       </v-tooltip>
       <span v-else style="font-size: 12px; opacity: 0.4">—</span>
     </template>
@@ -297,9 +297,9 @@
     <template v-slot:[`item.mcap`]="{ item }">
       <v-tooltip location="top" v-if="item.mcap != null"  :open-delay="300" content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
-          <span v-bind="activatorProps"  style="font-size: 12px">${{ formatCompact(item.mcap) }}</span>
+          <span v-bind="activatorProps"  style="font-size: 12px">{{ getCurrencySymbol() }}{{ formatCompact(convertFiat(item.mcap)) }}</span>
         </template>
-        ${{ (item.mcap ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
+        {{ getCurrencySymbol() }}{{ convertFiat(item.mcap ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }}
       </v-tooltip>
       <span v-else style="font-size: 12px; opacity: 0.4">—</span>
     </template>
@@ -352,9 +352,9 @@
     <template v-slot:[`item.value`]="{ item }">
       <v-tooltip location="top" v-if="item.value"  content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
-          <span v-bind="activatorProps"  style="font-size: 12px">{{ hideBalances ? '$•••' : '$' + formatBalance(item.value) }}</span>
+          <span v-bind="activatorProps"  style="font-size: 12px">{{ getCurrencySymbol() }}{{ hideBalances ? '•••' : formatBalance(convertFiat(item.value), amountDecimals(getCurrencySymbol())) }}</span>
         </template>
-        {{ hideBalances ? '••••••' : '$' + item.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) }}
+        {{ hideBalances ? '••••••' : getCurrencySymbol() + convertFiat(item.value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) }}
       </v-tooltip>
       <span v-else style="font-size: 12px">—</span>
     </template>
@@ -366,7 +366,7 @@
         class="allocation-bar"
         height="14"
         :model-value="totalAllocation > 0 ? (item.allocation / totalAllocation) * 100 : 0"
-        color="var(--g-accent)"
+        color="var(--g-alloc-fill)"
         bg-color="var(--g-hairline-1)"
         rounded
       >
@@ -543,6 +543,8 @@ import { useMarketTableData } from '@/modules/market/composables/useMarketTableD
 import { marketColumnAvailable } from '@/modules/market/utils/marketTableColumns';
 import { rsiZone, signedAdaText } from '@/modules/market/utils/marketTableMetrics';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import { walletStore } from '@/stores/walletStore';
@@ -1036,13 +1038,6 @@ html .market-new-chip {
   border-radius: var(--g-r-control);
   min-width: 60px;
   max-width: 100px;
-}
-
-/* The percentage sits on the fill: dark keeps the chain gradient (the global
-   progress rule's default), light a pale accent so the ink label stays readable.
-   The global rule in ContentLayout reads --g-progress-fill. */
-.allocation-bar {
-  --g-progress-fill: var(--g-alloc-fill);
 }
 
 .allocation-label {

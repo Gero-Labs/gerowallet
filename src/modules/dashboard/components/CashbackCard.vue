@@ -108,13 +108,8 @@ const navigateToCashback = () => {
 }
 
 .cashback-rewards-section {
-  /* Nested tier over the glass-panel card. Keeps its own blur on purpose: it
-     sits over the decorative cardanoBg image and the blur is what keeps the
-     promo copy legible against it. */
-  background-color: var(--g-hairline-1);
-  background-image: none;
-  backdrop-filter: blur(20px) saturate(1.8);
-  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  /* Keep the rewards legible over the card artwork. */
+  background: var(--g-raised);
   position: relative;
   overflow: hidden;
   isolation: isolate;

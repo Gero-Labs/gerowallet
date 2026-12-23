@@ -3,6 +3,8 @@
     <notifications></notifications>
     <!-- Pushes that arrive while this page is focused (B8): top right, its own host. -->
     <NotifySnackbar />
+    <!-- The lens filters the `glass-lens` material bends through. -->
+    <GlassLensDefs />
 
     <!-- Pre-switch unlock: authenticate the target MPC wallet before switching to
          it, without logging out the current wallet. -->
@@ -23,6 +25,7 @@
     <!-- Wallet selection needed -->
     <template v-else-if="!hasActiveWallet">
       <PendingRequestBanner />
+      <AgentUnlockBanner />
       <WalletSelector
         :loading-wallet-id="loggingInWalletId"
         :error-message="loginError"
@@ -33,6 +36,7 @@
     <!-- Wallet locked -->
     <template v-else-if="isLocked">
       <PendingRequestBanner />
+      <AgentUnlockBanner />
       <LockScreen />
     </template>
 
@@ -108,6 +112,7 @@ import WalletSelector from './components/WalletSelector.vue';
 import LockScreen from './components/LockScreen.vue';
 import DAppOverlay from './components/DAppOverlay.vue';
 import PendingRequestBanner from './components/PendingRequestBanner.vue';
+import AgentUnlockBanner from './components/AgentUnlockBanner.vue';
 import BottomSheet from './components/BottomSheet.vue';
 import AnnouncementSheet from './components/AnnouncementSheet.vue';
 import { announcementsStore } from '@/stores/announcementsStore';
@@ -115,6 +120,7 @@ import { hub, initDappRequestHub } from './services/dappRequestHub';
 import HardwareSignPrompt from '@/shared/components/HardwareSignPrompt.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
+import GlassLensDefs from '@/shared/components/glass/GlassLensDefs.vue';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
@@ -176,6 +182,16 @@ const announcementOpen = computed(() => announcementsStore.state.openId !== null
 const proofServerNoticeOpen = ref(false);
 const route = useRoute();
 const isLocked = computed(() => walletStore.isLocked);
+
+// A window the worker opened for an AI assistant's unlock request (agentBridge/service.ts
+// `openUnlock`) has done its job once the wallet is open: it closes itself. Only on the change
+// from shut to open, and only for the exact shape of that window's parameter.
+const openedForAgentUnlock = /^[0-9a-f]{8}$/.test(new URLSearchParams(window.location.search).get('agentUnlock') ?? '');
+if (openedForAgentUnlock) {
+  watch(() => hasActiveWallet.value && !isLocked.value, (open, wasOpen) => {
+    if (open && wasOpen === false) window.close();
+  });
+}
 // No Gero Companion dock here by design: the mini panel is ~360px of
 // single-purpose surface, and a fixed FAB parked over it covered the very
 // balances, addresses and signing details the user opened the panel to read.

@@ -6,7 +6,7 @@
     :asset-name="assetName"
   />
   <div v-else class="token-flow" data-test="token-order-flow">
-    <div class="d-flex align-center mb-2">
+    <div class="d-flex align-center flex-wrap mb-2">
       <v-tooltip location="bottom" :open-delay="300" content-class="custom-tooltip">
         <template v-slot:activator="{ props: activatorProps }">
           <span class="text-caption text--secondary font-weight-medium" v-bind="activatorProps">
@@ -16,18 +16,13 @@
         <span>{{ $t('tokenInsights.orderFlowTooltip') }}</span>
       </v-tooltip>
       <v-spacer />
-      <div class="flow-windows" role="group" :aria-label="$t('tokenInsights.orderFlowWindow')">
-        <button
-          v-for="w in FLOW_WINDOWS"
-          :key="w"
-          type="button"
-          class="flow-window"
-          :class="{ active: flowWindow === w }"
-          :aria-pressed="flowWindow === w"
-          :data-test="`flow-window-${w}`"
-          @click="setWindow(w)"
-        >{{ $t(windowLabelKey(w)) }}</button>
-      </div>
+      <GSegmented
+        :model-value="flowWindow"
+        :ariaLabel="$t('tokenInsights.orderFlowWindow')"
+        :options="windowOptions"
+        size="sm"
+        @update:model-value="setWindow"
+      />
     </div>
 
     <div v-if="loading" class="d-flex justify-center py-3">
@@ -108,7 +103,9 @@
 </template>
 
 <script setup lang="ts">
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { computed } from 'vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import type { MarketWindow } from '@/api/market-terminal-api';
 import BuySellVolume from './BuySellVolume.vue';
 import { FLOW_WINDOWS, flowShares, useTokenFlows } from '@/modules/market/composables/useTokenFlows';
@@ -120,6 +117,10 @@ const props = defineProps<{
   assetName: string;
 }>();
 
+const { t } = useTranslation();
+const windowOptions = computed(() => FLOW_WINDOWS.map(value => ({
+  value, label: t(windowLabelKey(value)), dataTest: `flow-window-${value}`,
+})));
 const { currencySymbol } = useNativeCurrency();
 const assetId = computed(() => props.policyId + props.assetName);
 const { flowWindow, state, flow, loading, failed, setWindow } = useTokenFlows(assetId);
@@ -134,33 +135,8 @@ function windowLabelKey(w: MarketWindow): string {
 <style scoped>
 .token-flow {
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 12px;
-}
-
-.flow-windows {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  background: var(--g-hairline-1);
-  border-radius: 4px;
-  padding: 1px;
-}
-.flow-window {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 6px;
-  border-radius: 4px;
-  cursor: pointer;
-  color: var(--g-text-3);
-  background: transparent;
-  border: none;
-  transition: color 0.15s, background 0.15s;
-}
-.flow-window:hover { color: var(--g-text-2); }
-.flow-window.active {
-  color: var(--g-text-1);
-  background: var(--g-hairline-2);
 }
 
 /* Bar and stats: the buy-vs-sell block's look, so the flow block reads as that block grown. */

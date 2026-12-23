@@ -26,3 +26,10 @@ if (!('visualViewport' in globalThis)) {
 // Which ledger a Midnight chain runs is read from the chain (midnightChainLedger.ts)
 // and fails closed until read. Specs start from a known answer instead of a fetch.
 beforeEach(() => { useDefaultMidnightChainsForTests(); });
+
+// happy-dom says a test tool drives it (`navigator.webdriver`), and then no usage counter is sent
+// (usageSwitch.ts `automatedBrowser`). Unit tests model a person's browser; a spec about automation
+// sets the flag itself.
+beforeEach(() => {
+  if (typeof navigator !== 'undefined') Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
+});

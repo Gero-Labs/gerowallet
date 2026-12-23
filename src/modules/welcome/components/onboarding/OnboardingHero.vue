@@ -4,7 +4,7 @@
        a landing, not a login. 'storefront' (wallets exist, logged out): the
        left sign-in panel already carries logo + Welcome!, so this leads with
        the product pitch and a Get Started CTA for adding another wallet. -->
-  <div class="onb-hero glass-liquid">
+  <div class="onb-hero glass-panel">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
         <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
@@ -76,7 +76,7 @@ withDefaults(defineProps<{ variant?: 'first-run' | 'storefront'; showEternlPrevi
 defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 </script>
 <style scoped>
-/* The hero sits directly on the chain imagery: the glass-liquid material,
+/* The hero sits directly on the chain imagery with the shared frosted panel,
    rounded as a sheet like the onboarding card it swaps with. The feature
    tiles nest inside it on glass-tier. Type comes from the ramp classes in
    the markup; these rules only lay out.

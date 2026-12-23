@@ -111,6 +111,10 @@
         </v-col>
       </v-row>
       <SubmitApiSettingsRow v-if="loggedWallet?.chain === Blockchain.CARDANO" />
+      <!-- AI assistant connector (src/chrome/agentBridge/): read-only, offered to Cardano wallets
+           only. With another chain's wallet open the row still shows the pairings that exist, so
+           they can be removed from here too. -->
+      <AgentAccessSettingsRow :offer="loggedWallet?.chain === Blockchain.CARDANO" @manage="manageAgent" />
 
       <!-- Midnight proof server. Full setup/details live on their own page
            (src/modules/midnight/ProofServerPage.vue, left-nav entry) - this
@@ -192,8 +196,10 @@ import { forgetBringWalletAddress } from '@/chrome/bringAddressSharing';
 import networks from '@/utils/networks';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import SubmitApiSettingsRow from '@/modules/dashboard/components/SubmitApiSettingsRow.vue';
+import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { Blockchain, type Wallet } from '@/models/types';
@@ -208,7 +214,7 @@ import cardStore from '@/stores/modules/card';
 import { clearCachedValues } from '@/services/walletLibrary/walletValues';
 
 // Define emits
-const emit = defineEmits(['loading']);
+const emit = defineEmits(['loading', 'close']);
 
 // Get reactive store properties
 const { loggedWallet, config } = toRefs(walletStore);
@@ -220,8 +226,16 @@ const vmProxy = getCurrentInstance()!.proxy as {
 };
 const router = vmProxy.$router
 
+function manageAgent() {
+  if (loggedWallet.value?.chain !== Blockchain.CARDANO || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  emit('close');
+  router.push('/agentic-wallet');
+}
+
 // Reactive data
 const reSyncLoading = ref<boolean>(false);
+/** The connector's own settings message (`agentBridge/settings.ts`), sent as a wallet is deleted. */
+const AGENT_WALLET_REMOVED: AgentBridgeMessage = 'AGENT_WALLET_REMOVED';
 const deleteWalletDialog = ref<boolean>(false);
 const deleteWalletLoading = ref<boolean>(false);
 const cashbackPopupsDisabled = ref<boolean>(false);
@@ -418,6 +432,10 @@ const deleteWalletConfirm = async () => {
     // Midnight: drop this wallet's coin state, history and balances (PRIV-01).
     // Also BEFORE removeWallet: the background reads the address from the record.
     await Messaging.sendToBackgroundFromOptions({ method: MessageTypes.FORGET_MIDNIGHT_WALLET_DATA, data: { walletId } });
+    // AI assistant connector: its pairings, logs and payment records for this wallet go before
+    // the record does. A wallet id comes back (the next PassKey wallet takes the highest id plus
+    // one), and that wallet must find nothing of this one. Never holds the deletion up.
+    await Messaging.sendToBackgroundFromOptions({ method: AGENT_WALLET_REMOVED, data: { walletId } }).catch(() => undefined);
     // Remove wallet from geroStore (this will also delete from database)
     GeroStore.removeWallet(walletId);
   }
@@ -518,7 +536,7 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
   margin-top: 4px;
   margin-bottom: 8px;

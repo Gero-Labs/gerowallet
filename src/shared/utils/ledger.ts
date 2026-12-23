@@ -10,7 +10,7 @@ import {
 import AppBtc from '@ledgerhq/hw-app-btc';
 import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { getAppAndVersion as getBtcAppAndVersion } from '@ledgerhq/hw-app-btc/lib/getAppAndVersion';
-import { Key, Keys } from '@/models/types';
+import { Blockchain, Key, Keys, Provider } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import i18n from '@/plugins/i18n';
@@ -893,7 +893,8 @@ export default {
   ): Promise<string> {
     try {
       // Loaded here so the Cardano screens that use this module don't bundle Bitcoin's crypto.
-      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { BitcoinApi } = await import('@/api/bitcoin-api');
       const unsigned = parseBitcoinPsbt(psbt, account.network);
       const options = ledgerSignPsbtOptions(account);
       const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
@@ -901,7 +902,10 @@ export default {
 
       hardwareLoading.setText('Please Confirm Transaction on Your Ledger Device.');
 
-      const { psbt: signed } = await btc.signPsbtBuffer(unsigned.toBuffer(), options);
+      // After connecting: WebUSB and Bluetooth need the click to be recent
+      const api = new BitcoinApi({ chain: Blockchain.BITCOIN, network: account.network }, Provider.BLOCKSTREAM);
+      const full = await withPreviousTransactions(unsigned, (txid) => api.getTransactionHex(txid));
+      const { psbt: signed } = await btc.signPsbtBuffer(full.toBuffer(), options);
 
       hardwareLoading.setLoading(false);
       return mergeLedgerSignatures(unsigned, signed).toHex();

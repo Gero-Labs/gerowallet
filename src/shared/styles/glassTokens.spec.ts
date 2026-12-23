@@ -2,10 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-// The glass materials and base styles read theme tokens. Dark must render
-// pixel-identical to the pre-theme build, so each token's DARK value is pinned
-// to the exact literal it replaced. Change one here only with a dark-theme
-// design decision behind it.
+// Pin the dark palette and check the matching light theme.
 const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8');
 const tokens = read('tokens.css');
 const glassCss = read('liquid-glass.css');
@@ -24,23 +21,22 @@ const valueIn = (text: string, name: string): string | undefined =>
   (text.match(new RegExp(`^\\s*${name}:\\s*([^;]+);`, 'm')) || [])[1]?.trim();
 
 const DARK_LITERALS: Record<string, string> = {
-  '--g-glass-chrome-fill': 'rgba(0, 0, 0, 0)',
+  '--g-glass-chrome-fill': 'rgba(255, 255, 255, 0.012)',
   '--g-glass-chrome-solid': 'rgba(0, 0, 0, 0.96)',
   '--g-glass-overlay-sheen':
     'linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, rgba(255, 255, 255, 0.04) 100%)',
   '--g-glass-overlay-fill': 'rgba(18, 21, 28, 0.68)',
-  '--g-glass-overlay-highlight': 'rgba(255, 255, 255, 0.18)',
+  '--g-glass-overlay-highlight': 'rgba(255, 255, 255, 0.22)',
   '--g-glass-shade': 'rgba(255, 255, 255, 0.04)',
   '--g-glass-solid': 'rgba(18, 21, 28, 0.98)',
   '--g-glass-popover-fill': 'rgba(18, 21, 28, 0.97)',
-  '--g-glass-fill': 'rgba(0, 0, 0, 0.4)',
+  '--g-panel-frost': 'rgba(0, 0, 0, 0.4)',
+  '--g-surface': '#0C0E12',
+  '--g-raised': '#12151B',
   '--g-glass-liquid-sheen':
     'linear-gradient(135deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 45%, rgba(255, 255, 255, 0.06) 100%)',
   '--g-glass-liquid-fill': 'rgba(12, 15, 21, 0.42)',
   '--g-glass-highlight': 'rgba(255, 255, 255, 0.24)',
-  '--g-glass-fill-tier': 'rgba(18, 21, 28, 0.3)',
-  '--g-glass-fill-tier-hover': 'rgba(18, 21, 28, 0.5)',
-  '--g-glass-fill-tier-active': 'rgba(18, 21, 28, 0.62)',
   '--g-shimmer': 'rgba(255, 255, 255, 0.06)',
   '--g-scrollbar-hover': 'rgba(255, 255, 255, 0.22)',
   '--g-chip-neutral': 'rgb(85, 85, 85)',
@@ -69,7 +65,7 @@ const COVER_SITES = [
 const COLOR_LITERAL = /(?:rgba?|hsla?)\(\s*\d|#[0-9a-f]{3,8}\b/i;
 
 describe('glass and base-style theme tokens', () => {
-  it.each(Object.entries(DARK_LITERALS))('%s keeps its pre-theme dark value', (name, literal) => {
+  it.each(Object.entries(DARK_LITERALS))('%s keeps its dark value', (name, literal) => {
     expect(valueIn(darkBlock, name)).toBe(literal);
   });
 
@@ -123,10 +119,10 @@ describe('glass and base-style theme tokens', () => {
   it('class and mixin of each material read the same tokens', () => {
     // [mixin, tokens, has a class form] — the tier states exist as mixins only.
     const pairs: Array<[string, string[], boolean]> = [
-      ['g-glass-panel', ['--g-glass-fill'], true],
-      ['g-glass-tier', ['--g-glass-fill-tier'], true],
-      ['g-glass-tier-hover', ['--g-glass-fill-tier-hover'], false],
-      ['g-glass-tier-active', ['--g-glass-fill-tier-active'], false],
+      ['g-glass-panel', ['--g-panel-fill', '--g-panel-filter'], true],
+      ['g-glass-tier', ['--g-raised'], true],
+      ['g-glass-tier-hover', ['--g-overlay'], false],
+      ['g-glass-tier-active', ['--g-accent', '--g-raised'], false],
       ['g-glass-overlay', ['--g-glass-overlay-sheen', '--g-glass-overlay-fill', '--g-glass-solid'], true],
       ['g-glass-chrome', ['--g-glass-chrome-fill', '--g-glass-chrome-solid'], true],
     ];
@@ -139,5 +135,96 @@ describe('glass and base-style theme tokens', () => {
         if (hasClass) expect(glassCss, `liquid-glass.css ${name}`).toContain(`var(${name})`);
       }
     }
+  });
+});
+
+// Concentric corners: a rounded shape nested in another takes the container's radius minus the
+// gap between their edges (never below --g-r-nested-min). Containers publish it as --g-r-in;
+// nested cards and fields read it, and it is a card's radius outside any container.
+describe('card surfaces and concentric corners', () => {
+  const rule = (text: string, selector: string): string => {
+    const at = text.indexOf(`${selector} {`);
+    expect(at, selector).toBeGreaterThan(-1);
+    return text.slice(at, text.indexOf('}', at));
+  };
+  const mixin = (name: string): string => {
+    const at = glassScss.search(new RegExp(`@mixin ${name}(?=[(\\s])`));
+    expect(at, name).toBeGreaterThan(-1);
+    return glassScss.slice(at, glassScss.indexOf('\n}', at));
+  };
+
+  it('gives primary cards and tables the same frost in both themes', () => {
+    expect(valueIn(lightBlock, '--g-panel-frost')).toBe('rgba(255, 255, 255, 0.6)');
+    const root = rule(glassCss, ':root');
+    expect(root).toContain('--g-panel-fill: var(--g-panel-frost)');
+    expect(root).toContain('--g-panel-filter: blur(20px) saturate(1.8)');
+    const panels = ['.glass-panel', '.liquid-glass', '.liquid-glass-subtle', '.liquid-glass-compact'];
+    for (const prefix of ['', '.v-card']) {
+      const body = rule(glassCss, panels.map(name => prefix + name).join(',\n'));
+      expect(body).toContain('background: var(--g-panel-fill)');
+      expect(body).toContain('box-shadow: none');
+    }
+    expect(rule(glassCss, '.table-frost,\n.v-card.table-frost')).toContain('background: var(--g-panel-fill)');
+    const frost = rule(glassCss, [...panels, '.table-frost'].join(',\n'));
+    for (const body of [frost, mixin('g-glass-panel')]) {
+      expect(body).toContain('backdrop-filter: var(--g-panel-filter)');
+      expect(body).toContain('-webkit-backdrop-filter: var(--g-panel-filter)');
+      expect(body).not.toMatch(/gradient\(|box-shadow/);
+    }
+  });
+
+  it('keeps tiers flat and stops nested cards and dialogs from stacking blurs', () => {
+    for (const body of [rule(glassCss, '.glass-tier'), rule(glassCss, '.v-card.glass-tier'), mixin('g-glass-tier')]) {
+      expect(body).toContain('background: var(--g-raised)');
+      expect(body).not.toMatch(/backdrop-filter|gradient\(/);
+    }
+    const nested = rule(glassCss.slice(glassCss.indexOf(':where(.glass-panel')), ') > *');
+    for (const body of [nested, mixin('g-flat-panels')]) {
+      expect(body).toContain('--g-panel-fill: var(--g-surface)');
+      expect(body).toContain('--g-panel-filter: none');
+    }
+    expect(mixin('g-glass-panel')).toMatch(/> \*\s*\{\s*@include g-flat-panels/);
+    expect(mixin('g-glass-tier')).toContain('@include g-flat-panels');
+    expect(mixin('g-glass-overlay')).toContain('@include g-flat-panels');
+  });
+
+  it.each([
+    ['@supports not', '--g-surface'],
+    ['@media (prefers-reduced-transparency: reduce), (prefers-contrast: more)', '--g-overlay'],
+  ])('disables frost for cards and tables under %s', (condition, token) => {
+    const at = glassCss.lastIndexOf(condition);
+    expect(at).toBeGreaterThan(-1);
+    const fallback = rule(glassCss.slice(at), ':root');
+    expect(fallback).toContain(`--g-panel-fill: var(${token})`);
+    expect(fallback).toContain('--g-panel-filter: none');
+  });
+
+  it('has a floor and a card-sized default', () => {
+    expect(valueIn(darkBlock, '--g-r-nested-min')).toBe('var(--g-r-chip)');
+    expect(valueIn(darkBlock, '--g-r-in')).toBe('var(--g-r-card)');
+  });
+
+  it.each([
+    ['.glass-overlay,\n.liquid-glass-dialog', 'var(--g-r-sheet)'],
+    ['.glass-popover', 'var(--g-r-card)'],
+    ['.glass-panel,\n.liquid-glass,\n.liquid-glass-subtle,\n.liquid-glass-compact,\n.glass-liquid', 'var(--g-r-card)'],
+  ])('%s publishes its radius minus its inset', (selector, radius) => {
+    const body = rule(glassCss.slice(glassCss.indexOf('---- Concentric corners ----')), selector);
+    expect(body).toMatch(/--g-inset: var\(--g-s-\d\);/);
+    expect(body).toContain(`--g-r-in: max(var(--g-r-nested-min), calc(${radius} - var(--g-inset)));`);
+  });
+
+  it('the panel and overlay mixins publish it too, through g-nest', () => {
+    expect(mixin('g-nest')).toContain('--g-r-in: max(var(--g-r-nested-min), calc(#{$radius} - var(--g-inset)));');
+    expect(mixin('g-glass-panel')).toContain('@include g-nest(var(--g-r-card), var(--g-s-4));');
+    expect(mixin('g-glass-overlay')).toContain('@include g-nest(var(--g-r-sheet), var(--g-s-5));');
+  });
+
+  it('the tier, a nested container and fields read it', () => {
+    expect(rule(glassCss, '.glass-tier')).toContain('border-radius: var(--g-r-in);');
+    expect(rule(glassCss, '.v-card.glass-tier')).toContain('border-radius: var(--g-r-in) !important;');
+    expect(mixin('g-glass-tier')).toContain('border-radius: var(--g-r-in);');
+    expect(glassCss).toMatch(/\.glass-tier\) :is\(\.glass-panel[^{]*\{\s*--g-r-in: inherit;\s*border-radius: var\(--g-r-in\);/);
+    expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
   });
 });

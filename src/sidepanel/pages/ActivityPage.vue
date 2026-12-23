@@ -8,7 +8,7 @@
         <div class="text-body-1 white--text mt-3">{{ $t('miniGero.noTransactions') }}</div>
       </div>
       <!-- Focus lands on the list after a pending row is dismissed (MidnightPendingRowStatus.vue). -->
-      <div v-else class="tx-list" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
+      <div v-else class="tx-list table-frost" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
         <div
           v-for="tx in midnightTxs"
           :key="tx.hash"
@@ -44,7 +44,7 @@
         <v-icon size="56" color="var(--g-text-3)">mdi-history</v-icon>
         <div class="text-body-1 white--text mt-3">{{ $t('solana.noActivity') }}</div>
       </div>
-      <div v-else class="tx-list" data-test="sol-activity">
+      <div v-else class="tx-list table-frost" data-test="sol-activity">
         <a
           v-for="tx in solanaTxs"
           :key="tx.signature"
@@ -94,7 +94,7 @@
     </div>
 
     <!-- Transaction list grouped by date -->
-    <div v-else class="tx-list">
+    <div v-else class="tx-list table-frost">
       <!-- Gero Sync held back older Bitcoin history (`history_truncated`). -->
       <GNote
         v-if="bitcoinHistoryTruncated"
@@ -144,6 +144,7 @@ import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
 import MidnightPendingRowStatus from '@/modules/dashboard/components/MidnightPendingRowStatus.vue';
+import { compareNewestFirst } from '@/modules/dashboard/utils/transactionClassifier';
 import { hasPendingOutcome } from '@/shared/composables/useMidnightPendingActions';
 import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
@@ -234,8 +235,7 @@ const groupedTransactions = computed<TxGroup[]>(() => {
   const txs = walletStore.transactions;
   if (!txs || txs.length === 0) return [];
 
-  // Sort by timestamp descending
-  const sorted = [...txs].sort((a, b) => b.tx_timestamp - a.tx_timestamp);
+  const sorted = [...txs].sort(compareNewestFirst);
 
   const groups: Map<string, StoredTransaction[]> = new Map();
   const now = new Date();

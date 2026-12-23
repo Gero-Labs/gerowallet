@@ -115,7 +115,7 @@
           <span class="text-caption grey--text">{{ $t('miniGero.balance') }}</span>
           <span class="text-body-2 white--text">{{ formatDetailAmount(selectedToken) }}</span>
         </div>
-        <div class="detail-row" v-if="selectedToken.price">
+        <div class="detail-row" v-if="selectedToken.price && !(showsPlainAda() && selectedToken.unit === 'lovelace')">
           <span class="text-caption grey--text">{{ $t('miniGero.value') }}</span>
           <span class="text-body-2 white--text">{{ formatDetailValue(selectedToken) }}</span>
         </div>
@@ -158,7 +158,7 @@
             <span class="text-caption grey--text">{{ $t('miniGero.holders') }}</span>
             <span class="text-body-2 white--text">{{ marketDetail.holders.toLocaleString('en-US') }}</span>
           </div>
-          <div class="detail-row" v-if="!marketDetail.isNative && marketDetail.priceAda">
+          <div class="detail-row" v-if="!marketDetail.isNative && marketDetail.priceAda && !showsPlainAda()">
             <span class="text-caption grey--text">{{ $t('miniGero.priceInAda') }}</span>
             <span class="text-body-2 white--text">{{ formatAdaPrice(marketDetail.priceAda) }}</span>
           </div>
@@ -197,6 +197,10 @@ import QuickActions from '../components/QuickActions.vue';
 import MidnightNoticeSlot from '@/modules/dashboard/components/MidnightNoticeSlot.vue';
 import { useMidnightSendHold } from '@/shared/composables/useMidnightSendHold';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
+import { formatBalance, formatMoney } from '@/shared/utils/format';
 import FeaturedCarousel from '../components/FeaturedCarousel.vue';
 import MiniDustGauge from '../components/MiniDustGauge.vue';
 import MiniProofServerWidget from '../components/MiniProofServerWidget.vue';
@@ -215,6 +219,8 @@ import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
+
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
 const { adaLovelace } = useAdaLovelace();
@@ -348,10 +354,12 @@ const marketDetail = computed(() => {
   return getTokenByUnit(unit) || null;
 });
 
-function formatPrice(price: number): string {
-  if (!price) return '';
-  if (price < 0.001) return '<$0.001';
-  return '$' + price.toLocaleString('en-US', {
+function formatPrice(usd: number): string {
+  if (!usd) return '';
+  const symbol = getCurrencySymbol();
+  const price = convertFiat(usd);
+  if (price < 0.001) return `<${symbol}0.001`;
+  return symbol + price.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: price < 1 ? 6 : 2,
   });
@@ -377,19 +385,13 @@ function formatDetailAmount(token: HomeTokenRow): string {
 function formatDetailValue(token: HomeTokenRow): string {
   if (!token.price) return '--';
   const amount = wholeUnits(token, rowTotalQuantity(token));
-  const value = amount * token.price;
-  return '$' + value.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return formatMoney(convertFiat(amount * token.price), getCurrencySymbol());
 }
 
-function formatCompact(value: number): string {
-  if (!value) return '--';
-  if (value >= 1_000_000_000) return '$' + (value / 1_000_000_000).toFixed(2) + 'B';
-  if (value >= 1_000_000) return '$' + (value / 1_000_000).toFixed(2) + 'M';
-  if (value >= 1_000) return '$' + (value / 1_000).toFixed(2) + 'K';
-  return '$' + value.toFixed(2);
+function formatCompact(usd: number): string {
+  if (!usd) return '--';
+  const symbol = getCurrencySymbol();
+  return symbol + formatBalance(convertFiat(usd), amountDecimals(symbol));
 }
 
 function formatAdaPrice(price: number): string {

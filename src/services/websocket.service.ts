@@ -53,6 +53,29 @@ interface WsHandlers {
   onIncomplete?: (data: WsSyncMessage) => void;
   /** `ERROR`: the server refused the SUBSCRIBE. `code` is a stable token, `message` is for logs only. */
   onError?: (code: string) => void;
+  /**
+   * Bitcoin `SP_OUTPUTS` (gero-sync docs/bitcoin-wire.md, "Silent Payments"): outputs found with the
+   * wallet's scan key and the scan cursor. Untrusted: the handler checks every output.
+   */
+  onSilentPaymentOutputs?: (data: Record<string, unknown>) => void | Promise<void>;
+  /** Bitcoin `SP_STATUS`: why the silent payment scan is not (or no longer fully) running. */
+  onSilentPaymentStatus?: (status: string) => void;
+}
+
+/** The SUBSCRIBE's `silent_payments` field (gero-sync docs/bitcoin-wire.md). Holds the scan key. */
+export interface SilentPaymentSubscription {
+  scan_key: string;
+  spend_pub_key: string;
+  birthday: number;
+  scanned_to: number;
+}
+
+/** Bitcoin-only extras of a SUBSCRIBE. */
+export interface BitcoinSubscribeExtras {
+  /** Found silent payment addresses, watched with the derived set */
+  extraAddresses?: string[];
+  /** Silent payment scanning, when receiving is on */
+  silentPayments?: SilentPaymentSubscription | null;
 }
 
 /**
@@ -117,6 +140,12 @@ class WebSocketService {
   // other reward addresses than the anchor (WalletBg.programmableSubscriptionAddresses).
   // Sent only when non-empty, so every other SUBSCRIBE payload is unchanged.
   private programmableAddresses: string[] | null = null;
+  // BTC-only: found silent payment addresses, watched beside the derived set
+  private bitcoinExtraAddresses: string[] = [];
+  // BTC-only: the silent payment scan request. OX Agent: holds the scan key, a secret. It
+  // lives in this socket's memory only, goes nowhere but the SUBSCRIBE, is never logged,
+  // and is dropped by close()
+  private silentPayments: SilentPaymentSubscription | null = null;
   private chain: string | null = null;
   private network: string | null = null;
   private lastSyncedBlock: number = 0;
@@ -187,6 +216,8 @@ class WebSocketService {
     midnightLastTxId?: number | null,
     // Cardano-only, see the `programmableAddresses` field.
     programmableAddresses?: string[],
+    // Bitcoin-only: found silent payment addresses and the scan request
+    bitcoinExtras?: BitcoinSubscribeExtras,
   ): void {
     this.close();
     this.chain = chain;
@@ -197,6 +228,10 @@ class WebSocketService {
     this.credentials = credentials || null;
     this.addresses = addresses || null;
     this.programmableAddresses = cardanoAddressList(chain, programmableAddresses);
+    if (chain === 'BITCOIN') {
+      this.bitcoinExtraAddresses = [...(bitcoinExtras?.extraAddresses ?? [])];
+      this.silentPayments = bitcoinExtras?.silentPayments ?? null;
+    }
     this.midnightLastTxId = midnightLastTxId ?? null;
     this.intentionallyClosed = false;
     this.reconnectAttempt = 0;
@@ -257,9 +292,10 @@ class WebSocketService {
           chain: this.chain,
           network: this.network,
           address: this.stakeAddress, // anchor = segwit external idx 0
-          addresses: this.addresses,
+          addresses: this.bitcoinSubscribeAddresses(),
           lastSyncedBlock: this.lastSyncedBlock,
           platform: 'extension',
+          ...(this.silentPayments && { silent_payments: this.silentPayments }),
         });
       } else if (this.chain === 'SOLANA') {
         // Solana (gero-sync docs/solana-wire.md): one base58 address, and the cursor is a
@@ -557,6 +593,14 @@ class WebSocketService {
           this.handlers.onForceResync?.();
           break;
 
+        case 'SP_OUTPUTS':
+          if (this.chain === 'BITCOIN') void Promise.resolve(this.handlers.onSilentPaymentOutputs?.(data as unknown as Record<string, unknown>)).catch(() => undefined);
+          break;
+
+        case 'SP_STATUS':
+          if (this.chain === 'BITCOIN' && typeof data['status'] === 'string') this.handlers.onSilentPaymentStatus?.(data['status']);
+          break;
+
         case 'BTC_INCOMPLETE':
           // A Bitcoin read failed on the server (gero-sync docs/bitcoin-wire.md). Nothing
           // here is data: the last complete balance, coins and history stay as they are,
@@ -667,23 +711,22 @@ class WebSocketService {
 
   private startSyncCheck(): void {
     this.stopSyncCheck();
-    this.syncCheckTimer = setInterval(() => {
-      if (this.chain === 'BITCOIN') {
-        // BTC keep-alive (gero-sync docs/bitcoin-wire.md v1).
-        this.send({
-          type: 'SYNC_CHECK',
-          chain: this.chain,
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      } else {
-        this.send({
-          type: 'SYNC_CHECK',
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      }
-    }, this.SYNC_CHECK_INTERVAL);
+    this.syncCheckTimer = setInterval(() => this.sendSyncCheck(), this.SYNC_CHECK_INTERVAL);
+  }
+
+  private sendSyncCheck(): void {
+    this.send({
+      type: 'SYNC_CHECK',
+      // BTC keep-alive names its chain (gero-sync docs/bitcoin-wire.md v1)
+      ...(this.chain === 'BITCOIN' && { chain: this.chain }),
+      address: this.stakeAddress,
+      lastSyncedBlock: this.lastSyncedBlock,
+    });
+  }
+
+  /** Asks for news now instead of at the next check. Not while a catch-up has the checks paused. */
+  checkNow(): void {
+    if (this.syncCheckTimer) this.sendSyncCheck();
   }
 
   pauseSyncCheck(): void {
@@ -759,9 +802,10 @@ class WebSocketService {
         chain: this.chain,
         network: this.network,
         address: this.stakeAddress, // anchor = segwit external idx 0
-        addresses: this.addresses,
+        addresses: this.bitcoinSubscribeAddresses(),
         lastSyncedBlock,
         platform: 'extension',
+        ...(this.silentPayments && { silent_payments: this.silentPayments }),
       });
       return;
     }
@@ -952,6 +996,8 @@ class WebSocketService {
   }
 
   close(): void {
+    this.silentPayments = null;
+    this.bitcoinExtraAddresses = [];
     this.abortRebuild('Wallet disconnected');
     this.intentionallyClosed = true;
     this.stopSyncCheck();
@@ -1000,6 +1046,22 @@ class WebSocketService {
    */
   setBitcoinAddresses(addresses: string[]): void {
     if (this.chain === 'BITCOIN') this.addresses = [...addresses];
+  }
+
+  /** Replace the found silent payment addresses watched beside the derived set (next SUBSCRIBE). */
+  setBitcoinExtraAddresses(addresses: string[]): void {
+    if (this.chain === 'BITCOIN') this.bitcoinExtraAddresses = [...addresses];
+  }
+
+  /** Replace the silent payment scan request (next SUBSCRIBE); null stops asking for a scan. */
+  setSilentPayments(request: SilentPaymentSubscription | null): void {
+    if (this.chain === 'BITCOIN') this.silentPayments = request;
+  }
+
+  /** The derived set plus the found silent payment addresses, without repeats. */
+  private bitcoinSubscribeAddresses(): string[] | null {
+    if (!this.bitcoinExtraAddresses.length) return this.addresses;
+    return [...new Set([...(this.addresses ?? []), ...this.bitcoinExtraAddresses])];
   }
 
   /** Moves the cursor back to `block` (a ROLLBACK's height), never forward. */

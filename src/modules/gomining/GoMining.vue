@@ -176,7 +176,7 @@
       </div>
 
       <!-- Earnings -->
-      <section v-else-if="activeTab === 3" id="gm-panel-earnings" class="glass-panel gm-earnings" role="tabpanel" aria-labelledby="gm-tab-earnings">
+      <section v-else-if="activeTab === 3" id="gm-panel-earnings" class="glass-panel table-frost gm-earnings" role="tabpanel" aria-labelledby="gm-tab-earnings">
         <div class="gm-earnings__head">
           <span class="gm-chart__icon"><v-icon size="18">mdi-chart-line</v-icon></span>
           <span class="t-body-lg">{{ $t('gomining.earningsHistory') }}</span>

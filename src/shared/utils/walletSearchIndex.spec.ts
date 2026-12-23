@@ -140,6 +140,7 @@ describe('chain isolation', () => {
     isBlogEnabled: () => true,
     isCopilotEnabled: () => true,
     isPoolOperatorEnabled: () => true,
+    isDeveloperToolsEnabled: () => true,
     isGovernanceEnabled: () => true,
     isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true,
@@ -185,6 +186,15 @@ describe('chain isolation', () => {
       .map(entry => entry.route);
   }
 
+  it('offers the developer tools only while their flag is on', () => {
+    const off = searchGates({
+      wallet: { chain: 'Cardano', network: 'Mainnet', type: 'Normal' },
+      flags: { ...flags, isDeveloperToolsEnabled: () => false }, hasBackupState: true, playlistLength: 0,
+    });
+    expect(offeredPages(cardanoMainnet)).toContain('/dev-tools');
+    expect(offeredPages(off)).not.toContain('/dev-tools');
+  });
+
   function offeredSettings(gates: SearchGates): string[] {
     const can = canFor(gates);
     return SETTINGS_INDEX
@@ -200,10 +210,10 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning'];
+  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning', '/sign-message'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
-    '/swap', '/cashback', '/media-player', '/pool-operator',
+    '/swap', '/cashback', '/media-player', '/pool-operator', '/dev-tools',
   ];
 
   it('never offers a Midnight page outside Midnight', () => {
@@ -229,13 +239,13 @@ describe('chain isolation', () => {
     expect(offeredPages(cardanoMainnet)).toEqual([
       '/', '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/transactions',
       '/transactions?tab=utxos', '/staking', '/realfi', '/card', '/swap', '/cashback', '/blog', '/copilot-feed',
-      '/pool-operator', '/nexus',
+      '/pool-operator', '/dev-tools', '/nexus',
     ]);
     expect(offeredPages(midnightMainnet)).toEqual([
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',
     ]);
     expect(offeredPages(bitcoinMainnet)).toEqual([
-      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/blog',
+      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/sign-message', '/blog',
       '/copilot-feed', '/nexus',
     ]);
   });
@@ -309,7 +319,7 @@ describe('Midnight and DUST', () => {
   const flags: SearchFlags = {
     isBitcoinEnabled: () => true, isRealFiEnabled: () => true, isGeroCardEnabled: () => true,
     isGoMiningEnabled: () => true, isBlogEnabled: () => true, isCopilotEnabled: () => true,
-    isPoolOperatorEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
+    isPoolOperatorEnabled: () => true, isDeveloperToolsEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true, isLiveChatEnabled: () => true,
   };
   const gates = (chain: string, network: string, holdsCnight = false): SearchGates =>

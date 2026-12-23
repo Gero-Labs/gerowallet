@@ -1,0 +1,172 @@
+/**
+ * The settings requests a Gero page sends about the connector (`AGENT_BRIDGE_MESSAGES`, extension
+ * pages only). Pure over its dependencies so the rules are testable: the pairing code leaves the
+ * worker once, in the answer to AGENT_PAIR_START, and no answer carries a pairing key.
+ */
+import type { AgentBridgeMessage } from '../agentBridgeMessages';
+import type { ActivityLog } from './activity';
+import type { AgentBridge } from './bridge';
+import { AGENT_BRIDGE_NETWORKS, MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
+import type { LinkState } from './link';
+import { namesWallet, type PairingStore } from './pairings';
+import { isPairingId } from './protocol';
+
+export interface AgentSettingsDeps {
+  pairings: PairingStore;
+  activity: ActivityLog;
+  bridge: AgentBridge;
+  flagOn: () => Promise<boolean>;
+  switchOn: () => Promise<boolean>;
+  setSwitch: (on: boolean) => Promise<void>;
+  /**
+   * The logged wallet when it is unlocked, else null. `unserved` says why the connector does not
+   * answer for its chain or network (`unservedReason`), or is null when it does.
+   */
+  unlockedWallet: () => { id: number; key: string; unserved: string | null } | null;
+  /** Connection state per pairing id. */
+  linkStates: () => Record<string, LinkState>;
+  /** Opens or closes bridge connections to match the gates. */
+  refresh: () => Promise<void>;
+  /** Closes one pairing's connection (or every one) and dials again. */
+  restart: (pairingId?: string) => Promise<void>;
+  research?: (data: Record<string, unknown>) => Promise<unknown>;
+  /** Drops what else the connector keeps under a wallet id (payment records, the lock note). */
+  forgetWallet?: (walletId: number) => Promise<void>;
+}
+
+export class AgentSettingsError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; walletId?: unknown };
+
+function pairingIdOf(data: Data): string {
+  if (!isPairingId(data.id)) throw new AgentSettingsError('BAD_REQUEST');
+  return data.id;
+}
+
+export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridgeMessage, (data: Data) => Promise<unknown>> {
+  /** What follows a pairing's removal: its connection ends, then its log goes. */
+  async function ended(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      deps.bridge.forget(id);
+      // The removed pairing's connection ends now; its log goes once no frame can add to it.
+      await deps.restart(id);
+      await deps.activity.clear(id);
+    }
+  }
+
+  return {
+    async AGENT_STATUS() {
+      const wallet = deps.unlockedWallet();
+      // A pairing made for this id under another identity is for a wallet that is gone (a deleted
+      // wallet's id comes back): it is forgotten, never shown as this wallet's.
+      if (wallet) await ended(await deps.pairings.removeForWallet(wallet.id, wallet.key));
+      const [flag, enabled, pairings] = await Promise.all([deps.flagOn(), deps.switchOn(), deps.pairings.list()]);
+      const states = deps.linkStates();
+      return {
+        flag,
+        enabled,
+        // The open, unlocked wallet: only its pairings can be given more to read.
+        walletId: wallet?.id ?? null,
+        // Whether a pairing can be made for it (its chain and network are served).
+        canPair: !!wallet && wallet.unserved === null,
+        connected: Object.values(states).includes('connected'),
+        pairings: pairings.map(pairing => ({ ...pairing, link: states[pairing.id] ?? 'waiting' })),
+        networks: [...AGENT_BRIDGE_NETWORKS],
+        bridge: { min: MIN_BRIDGE_VERSION, recommended: RECOMMENDED_BRIDGE_VERSION },
+      };
+    },
+
+    async AGENT_SET_ENABLED(data) {
+      if (typeof data.enabled !== 'boolean') throw new AgentSettingsError('BAD_REQUEST');
+      if (data.enabled && !(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      await deps.setSwitch(data.enabled);
+      await deps.refresh();
+      return { enabled: data.enabled };
+    },
+
+    async AGENT_PAIR_START() {
+      if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
+      // A pairing is made only for a wallet the connector answers for: the build's network list
+      // is not only a check on reads.
+      const wallet = deps.unlockedWallet();
+      if (!wallet) throw new AgentSettingsError('NO_WALLET');
+      if (wallet.unserved) throw new AgentSettingsError(wallet.unserved);
+      const created = await deps.pairings.create({ id: wallet.id, key: wallet.key });
+      if (!created.ok) throw new AgentSettingsError(created.code);
+      await deps.refresh();
+      return { pairing: created.view, code: created.code };
+    },
+
+    // Works whatever the flag and the switch say: access can always be taken away.
+    async AGENT_REMOVE_PAIRING(data) {
+      const id = pairingIdOf(data);
+      await deps.pairings.remove(id);
+      await ended([id]);
+      return { removed: id };
+    },
+
+    /**
+     * A wallet is being deleted (sent by the deletion flow before the record goes). Everything the
+     * connector keeps for it goes too, whatever the flag and the switch say: its id comes back for
+     * the next PassKey wallet, which must find nothing of this one.
+     */
+    async AGENT_WALLET_REMOVED(data) {
+      const walletId = data.walletId;
+      if (typeof walletId !== 'number' || !Number.isSafeInteger(walletId)) throw new AgentSettingsError('BAD_REQUEST');
+      const removed = await deps.pairings.removeForWallet(walletId);
+      await ended(removed);
+      await deps.forgetWallet?.(walletId);
+      return { removed };
+    },
+
+    /**
+     * Taking a permission away works for any pairing, whatever is open and whatever the flag and
+     * the switch say. Giving one is held back like a pairing while either is off, and needs the
+     * pairing's own wallet open and unlocked: otherwise the row of another wallet, still listed
+     * after a switch, could be widened by whoever sits at the wallet that is open now.
+     *
+     * Whether a change gives anything is judged by the pairing store, in the same queued step
+     * that writes it, and these checks run there: two requests sent at the same moment (one
+     * taking a permission away, one naming it as on) are then judged one after the other, so the
+     * second cannot give back what the first took without passing them.
+     */
+    async AGENT_SET_SCOPES(data) {
+      const id = pairingIdOf(data);
+      const view = await deps.pairings.setScopes(id, data.scopes, async (pairing) => {
+        if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+        if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
+        // Read last, with nothing awaited between it and the write.
+        const wallet = deps.unlockedWallet();
+        if (!wallet || !namesWallet(pairing, wallet)) throw new AgentSettingsError('WRONG_WALLET');
+      });
+      if (!view) throw new AgentSettingsError('BAD_REQUEST');
+      return { pairing: view };
+    },
+
+    async AGENT_RESEARCH(data) {
+      if (!deps.research || !(await deps.flagOn()) || !(await deps.switchOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      const wallet = deps.unlockedWallet();
+      if (!wallet || wallet.unserved || wallet.id !== (data as Record<string, unknown>)['walletId']) throw new AgentSettingsError('WRONG_WALLET');
+      return deps.research(data);
+    },
+
+    async AGENT_ACTIVITY(data) {
+      const id = pairingIdOf(data);
+      return { entries: await deps.activity.list(id) };
+    },
+
+    /**
+     * A page wrote the flag mirror (featureFlagsStore): open or close the connections to match.
+     * It carries nothing and changes nothing by itself; the worker reads the mirror.
+     */
+    async AGENT_REFRESH() {
+      await deps.refresh();
+      return {};
+    },
+  };
+}

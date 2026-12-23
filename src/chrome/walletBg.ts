@@ -12,7 +12,10 @@ import type Dexie from 'dexie';
 import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
+import {
+  MAX_MESSAGE_BYTES, addressOutputScript, outputScriptFor, signBip137, signBip322Simple, signBitcoinMessage, signingFormatFor,
+} from '@/chains/bitcoin/bitcoinMessage';
+import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED, CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 import {
   describeSubmitFailure,
   isUnexpectedSubmitResponseError,
@@ -153,6 +156,22 @@ import { localProvingOffersFor } from '@/chains/midnight/midnightProvingFlags';
 import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
+import { deriveSilentPaymentKeys, publicKeyOf, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
+import {
+  disableSilentPayments,
+  enableSilentPayments,
+  foundSilentPaymentAddresses,
+  foundSilentPaymentTweaks,
+  readFoundSilentPayments,
+  readSilentPaymentState,
+  silentPaymentAddressOfState,
+  subscribeFieldOf,
+} from '@/chains/bitcoin/silentPaymentStore';
+import { forgetConfirmedSends } from '@/chains/bitcoin/sendRecords';
+import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsReceiveOffered } from '@/chains/bitcoin/silentPaymentFlag';
+import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
+import { getBitcoinNetwork } from '@/chains/bitcoin/bitcoinPsbtBuilder';
+import * as bitcoin from 'bitcoinjs-lib';
 import {
   assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
 } from '@/chains/midnight/midnightBuiltTxGuard';
@@ -183,6 +202,7 @@ import { asBuildStep } from '@/chains/midnight/midnightBuildFailure';
 import { midnightKeystore, schnorrHex, validateMidnightSigningSegments } from '@/chains/midnight/midnightLedger';
 import { resolveMidnightLedger } from '@/chains/midnight/midnightChainLedger';
 import { submittedTxConcernsWallet } from './submittedTxOwnership';
+import { openSeedText, type SeedSecret } from '@/shared/utils/seedSecret';
 import {
   assertNativeNightConversionSupported,
   validateShieldedTokenType,
@@ -2518,13 +2538,9 @@ export class WalletBg {
         let idx = 0;
         while (consecutiveUnused < GAP_LIMIT) {
           const addr = deriveBtcAddr(this.publicKey, this.network, this.addressType || 'segwit', chain, idx);
-          let rawUtxos: BitcoinUtxo[] = [];
-          try {
-            rawUtxos = await bitcoinApi.getUtxos(addr);
-          } catch (err) {
-            // Skip addresses that fail; don't break the whole fetch
-            console.warn(`Failed to fetch UTXOs for ${addr}:`, err);
-          }
+          // Throws when the address could not be read: skipping it would leave its coins out of
+          // the balance, so the wallet keeps the set it has instead
+          const rawUtxos: BitcoinUtxo[] = await bitcoinApi.getUtxos(addr);
 
           if (rawUtxos.length > 0) {
             consecutiveUnused = 0; // Reset gap counter on used address
@@ -2605,6 +2621,7 @@ export class WalletBg {
 
       // Update wallet store with transactions
       WalletStore.setTransactions(transactions);
+      forgetConfirmedSends(this.id, transactions);
 
       debugLog(`✅ Bitcoin transaction sync complete: ${transactions.length} transactions`);
     } catch (error) {
@@ -2700,13 +2717,14 @@ export class WalletBg {
   /**
    * An added Bitcoin account signs at its own index, so its recovery phrase (its
    * account #0's) must derive the record's xpub there: any other key would sign
-   * for addresses the wallet does not show. Account #0 records predate the check
-   * and sign as before.
+   * for addresses the wallet does not show. A wallet with a BIP-39 passphrase is
+   * checked at account #0 too, since the passphrase is part of its keys. Account #0
+   * records without one predate the check and sign as before.
    */
-  private async assertBitcoinAccount(mnemonic: string): Promise<void> {
-    if (this.accountIndex === 0) return;
+  private async assertBitcoinAccount(seed: SeedSecret): Promise<void> {
+    if (this.accountIndex === 0 && !seed.passphrase) return;
     const { deriveBitcoinAccountXpub } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    if (deriveBitcoinAccountXpub(mnemonic, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
+    if (deriveBitcoinAccountXpub(seed, this.network, this.addressType, this.accountIndex) !== this.publicKey) {
       throw new InvalidAccountIndexError('The signing key does not belong to this account');
     }
   }
@@ -2718,89 +2736,78 @@ export class WalletBg {
    * @param psbtHex PSBT in hexadecimal format
    * @param password Wallet password (for password wallets)
    * @param prfSecret PRF secret from WebAuthn (for PRF wallets)
+   * @param silentPaymentRecipients BIP-352 recipients the PSBT pays through placeholder outputs
    * @returns Signed transaction with hex and txid
    */
   async signBitcoinTransaction(
     psbtHex: string,
     password?: string,
-    prfSecret?: Uint8Array
+    prfSecret?: Uint8Array,
+    silentPaymentRecipients?: readonly SilentPaymentRecipient[],
   ): Promise<{ txHex: string; txId: string }> {
     const { signAndFinalizePsbt } = await import('@/chains/bitcoin/bitcoinSigner');
+    // Found silent payment outputs this wallet may spend, verified when they were stored
+    const silentPayments = {
+      recipients: silentPaymentRecipients,
+      found: await foundSilentPaymentTweaks(this.id),
+    };
 
     try {
       debugLog('🔐 Signing Bitcoin transaction...');
-
-      if (this.encryptionMethod === 'prf') {
-        // ============================================================================
-        // PRF WALLET - SIGN WITH PRF SECRET
-        // ============================================================================
-
-        if (!this.prfEncryptedMnemonic) {
-          throw new Error('PRF wallet has no encrypted mnemonic');
-        }
-
-        if (!prfSecret) {
-          throw new Error('PRF secret is required for PRF wallet signing');
-        }
-
-        // Decrypt mnemonic using the raw PRF output from the frontend
-        const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-        if (!this.webAuthnCredentialId) {
-          throw new Error('PRF wallet missing credential ID');
-        }
-        const mnemonic = await decryptMnemonicWithPrfOutput(
-          this.prfEncryptedMnemonic,
-          prfSecret,
-          this.webAuthnCredentialId,
-          this.secretsWalletId.toString()
-        );
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(mnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          mnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with PRF');
-        return { txHex: signedTx.hex, txId: signedTx.id };
-
-      } else {
-        // ============================================================================
-        // PASSWORD WALLET - SIGN WITH PASSWORD
-        // ============================================================================
-
-        if (!password) {
-          throw new Error('Password is required for password wallet signing');
-        }
-
-        if (!this.encryptedMnemonic) {
-          throw new Error('Password wallet has no encrypted mnemonic');
-        }
-
-        // Decrypt mnemonic with password
-        const decryptedMnemonic = await this.openMnemonicWithPassword(password);
-
-        // Sign and finalize PSBT, with this account's keys
-        await this.assertBitcoinAccount(decryptedMnemonic);
-        const signedTx = await signAndFinalizePsbt(
-          psbtHex,
-          decryptedMnemonic,
-          this.network,
-          this.addressType,
-          this.accountIndex
-        );
-
-        debugLog('✅ Bitcoin transaction signed with password');
-        return { txHex: signedTx.hex, txId: signedTx.id };
+      if (this.encryptionMethod === 'prf' && !this.webAuthnCredentialId) {
+        throw new Error('PRF wallet missing credential ID');
       }
+      // The phrase (and passphrase, if the wallet has one), opened with the PassKey output or the password
+      const seed = await this.openBitcoinSeed(password, prfSecret);
+
+      // Sign and finalize PSBT, with this account's keys
+      await this.assertBitcoinAccount(seed);
+      const signedTx = await signAndFinalizePsbt(
+        psbtHex, seed, this.network, this.addressType, this.accountIndex, silentPayments,
+      );
+
+      debugLog('✅ Bitcoin transaction signed');
+      return { txHex: signedTx.hex, txId: signedTx.id };
     } catch (error) {
       console.error('Failed to sign Bitcoin transaction:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new Error(`Transaction signing failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Payjoin (chains/bitcoin/payjoin/payjoinSend.ts): signs and finalizes only `inputIndices` of a
+   * proposal the worker already checked (`checkProposal`), with this account's keys, and answers
+   * the whole transaction. The receiver's inputs are already final and are never signed here.
+   */
+  async signBitcoinPayjoinInputs(
+    psbt: bitcoin.Psbt,
+    inputIndices: readonly number[],
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<bitcoin.Transaction> {
+    const { signPsbtWithMnemonic } = await import('@/chains/bitcoin/bitcoinSigner');
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    // A coin found by silent payment scanning is spent with its own tweak, here too
+    const found = await foundSilentPaymentTweaks(this.id);
+    const signed = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, inputIndices, { found });
+    for (const i of inputIndices) signed.finalizeInput(i);
+    // The fee is held by the Payjoin checks and the send guards, not by bitcoinjs' own rule
+    return signed.extractTransaction(true);
+  }
+
+  /**
+   * True for an output script that pays one of this wallet's watched Bitcoin addresses (the derived
+   * set, which grows with use, `bitcoinWatchDepth.ts`). An address past that set reads as foreign;
+   * for Payjoin that only matters to `receiverInputIsOurs`, and the receiver cannot sign for it.
+   */
+  isOwnBitcoinScript(script: Uint8Array): boolean {
+    try {
+      const address = bitcoin.address.fromOutputScript(Buffer.from(script), getBitcoinNetwork(this.network));
+      return Object.hasOwn(this.deriveBitcoinAddressSet().derivationMap, address);
+    } catch {
+      return false;
     }
   }
 
@@ -2954,23 +2961,11 @@ export class WalletBg {
     });
     assertPsbtSignable(review);
 
-    // Decrypt mnemonic
-    let mnemonic: string;
-    if (this.encryptionMethod === 'prf') {
-      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
-      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
-      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      mnemonic = await decryptMnemonicWithPrfOutput(
-        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
-    } else {
-      if (!password) throw new Error('Password is required for password wallet signing');
-      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-      mnemonic = await this.openMnemonicWithPassword(password);
-    }
+    // Open the phrase (and passphrase, if the wallet has one)
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
-    await this.assertBitcoinAccount(mnemonic);
-    const signedPsbt = signPsbtWithMnemonic(psbt, mnemonic, this.network, this.addressType, this.accountIndex, review.signIndices);
+    await this.assertBitcoinAccount(seed);
+    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices);
 
     const autoFinalized = Array.isArray(options) ? undefined : options?.autoFinalized;
     if (autoFinalized !== false) {
@@ -2981,6 +2976,25 @@ export class WalletBg {
       return complete ? signedPsbt.extractTransaction().toHex() : signedPsbt.toHex();
     }
     return signedPsbt.toHex();
+  }
+
+  /**
+   * The recovery phrase of a software Bitcoin wallet, with its BIP-39 passphrase if it
+   * has one (sealed with the phrase, seedSecret.ts), opened with its password or PassKey.
+   * Every Bitcoin key the worker signs with comes from what this returns.
+   */
+  private async openBitcoinSeed(password?: string, prfSecret?: Uint8Array): Promise<SeedSecret> {
+    if (this.encryptionMethod === 'prf') {
+      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
+      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
+      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
+      return openSeedText(await decryptMnemonicWithPrfOutput(
+        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
+      ));
+    }
+    if (!password) throw new Error('Password is required for password wallet signing');
+    if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
+    return openSeedText(await this.openMnemonicWithPassword(password));
   }
 
   /**
@@ -3000,112 +3014,115 @@ export class WalletBg {
   ): Promise<string> {
     const { deriveBitcoinRootKey, bitcoinAccountPath } = await import('@/chains/bitcoin/bitcoinKeyManager');
 
-    // Decrypt mnemonic
-    let mnemonic: string;
-    if (this.encryptionMethod === 'prf') {
-      if (!this.prfEncryptedMnemonic) throw new Error('PRF wallet has no encrypted mnemonic');
-      if (!prfSecret) throw new Error('PRF secret is required for PRF wallet signing');
-      const { decryptMnemonicWithPrfOutput } = await import('@/shared/utils/webauthn-prf');
-      mnemonic = await decryptMnemonicWithPrfOutput(
-        this.prfEncryptedMnemonic, prfSecret, this.webAuthnCredentialId!, this.secretsWalletId.toString()
-      );
-    } else {
-      if (!password) throw new Error('Password is required for password wallet signing');
-      if (!this.encryptedMnemonic) throw new Error('Wallet has no encrypted mnemonic');
-      mnemonic = await this.openMnemonicWithPassword(password);
-    }
+    const seed = await this.openBitcoinSeed(password, prfSecret);
 
     // Derive signing key (this account's first receiving address: m/purpose'/coinType'/account'/0/0)
-    await this.assertBitcoinAccount(mnemonic);
-    const rootKey = deriveBitcoinRootKey(mnemonic);
+    await this.assertBitcoinAccount(seed);
+    const rootKey = deriveBitcoinRootKey(seed);
     const signingKey = rootKey.derive(`${bitcoinAccountPath(this.network, this.addressType || 'segwit', this.accountIndex)}/0/0`);
     if (!signingKey.privateKey || !signingKey.publicKey) throw new Error('Failed to derive signing key');
+    const key = { privateKey: signingKey.privateKey, publicKey: signingKey.publicKey };
 
-    const privKey = Buffer.from(signingKey.privateKey);
-    const pubKey = Buffer.from(signingKey.publicKey);
-
+    // BIP-322 proves the BIP-86 output of the key on a Taproot wallet, its P2WPKH output otherwise
     if (type === 'bip322-simple') {
-      return this._signBip322Simple(message, privKey, pubKey);
+      return signBip322Simple(message, key, this.addressType === 'taproot' ? 'taproot' : 'segwit');
     }
-
-    // ECDSA: Bitcoin message signing with magic prefix
-    return this._signEcdsaMessage(message, privKey);
+    // ECDSA: the Bitcoin Core signmessage format (BIP-137, compressed key)
+    return signBip137(message, key);
   }
 
-  private async _signEcdsaMessage(message: string, privKey: Buffer): Promise<string> {
-    const ecc = await import('tiny-secp256k1');
-    const { sha256 } = await import('@noble/hashes/sha2');
-
-    const MAGIC = Buffer.from('\x18Bitcoin Signed Message:\n', 'binary');
-    const msgBuf = Buffer.from(message, 'utf8');
-    const varint = Buffer.allocUnsafe(1);
-    varint.writeUInt8(msgBuf.length);
-    const prefixed = Buffer.concat([MAGIC, varint, msgBuf]);
-    const msgHash = sha256(sha256(prefixed));
-
-    const { signature, recoveryId } = ecc.signRecoverable(msgHash, privKey);
-    const prefix = 27 + 4 + recoveryId; // 27+4 for compressed key
-    return Buffer.concat([Buffer.from([prefix]), Buffer.from(signature)]).toString('base64');
+  /**
+   * Turns on BIP-352 silent payment receiving for this account (software wallets: password or
+   * PassKey). The scan and spend keys come from the recovery phrase at m/352'/coin'/account'/1'/0
+   * and /0'/0; the worker keeps the scan key and the spend PUBLIC key, never the spend key.
+   * Payments are scanned from a few blocks below the current tip, or from a "received since"
+   * time (`sinceMs`, user decision 2b), at most 30 days back.
+   *
+   * OX Agent: held by the release flag, read from the private-store mirror: the address must not
+   * be offered before gero-sync scans for it.
+   */
+  async enableBitcoinSilentPayments(password?: string, prfSecret?: Uint8Array, sinceMs: number | null = null): Promise<{ address: string }> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    if (!(await silentPaymentsReceiveOffered())) throw new Error(SILENT_PAYMENTS_UNAVAILABLE);
+    const tip = NetworkStore.state.tip;
+    if (!isBitcoinTip(tip) || tip.height <= 0) throw new Error('The Bitcoin tip is not known yet');
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    // The phrase and passphrase, so a wallet with a passphrase derives its own scan and spend keys
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    const keys = deriveSilentPaymentKeys(deriveBitcoinRootKey(seed), this.network, this.accountIndex);
+    try {
+      const state = await enableSilentPayments(
+        this.id,
+        this.network,
+        { scan: keys.scan, spendPublicKey: publicKeyOf(keys.spend) },
+        silentPaymentBirthday(tip.height, Date.now(), sinceMs),
+      );
+      return { address: silentPaymentAddressOfState(state) };
+    } finally {
+      keys.scan.fill(0);
+      keys.spend.fill(0);
+    }
   }
 
-  private async _signBip322Simple(message: string, privKey: Buffer, pubKey: Buffer): Promise<string> {
-    const bitcoin = await import('bitcoinjs-lib');
-    const ecc = await import('tiny-secp256k1');
-    const { getBitcoinNetwork } = await import('@/chains/bitcoin/bitcoinPsbtBuilder');
-    const { taprootKeyPathSigner } = await import('@/chains/bitcoin/bitcoinSigner');
-    const { sha256 } = await import('@noble/hashes/sha2');
+  /** Turns receiving off: the scan key is deleted, the coins already found stay spendable. */
+  async disableBitcoinSilentPayments(): Promise<void> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    await disableSilentPayments(this.id);
+  }
 
-    const bitcoinNetwork = getBitcoinNetwork(this.network);
+  /** The silent payment receiving state a page may see: never a key. */
+  async bitcoinSilentPaymentStatus(): Promise<{ offered: boolean; enabled: boolean; address?: string; found: number }> {
+    const offered = this.chain === Blockchain.BITCOIN && await silentPaymentsReceiveOffered();
+    const state = this.chain === Blockchain.BITCOIN ? await readSilentPaymentState(this.id) : null;
+    const found = this.chain === Blockchain.BITCOIN ? (await readFoundSilentPayments(this.id)).length : 0;
+    if (!offered || !state || state.network !== this.network) return { offered, enabled: false, found };
+    return { offered, enabled: true, address: silentPaymentAddressOfState(state), found };
+  }
 
-    // BIP-322: tagged hash of the message
-    const tag = Buffer.from('BIP0322-signed-message', 'utf8');
-    const tagHash = sha256(tag);
-    const msgHash = Buffer.from(sha256(Buffer.concat([tagHash, tagHash, Buffer.from(message, 'utf8')])));
+  /**
+   * The Bitcoin SUBSCRIBE's silent payment extras: found addresses are always watched (their coins
+   * stay visible and spendable with the flag off); the scan is asked for only while the flag is on.
+   */
+  async silentPaymentSubscribeExtras(): Promise<BitcoinSubscribeExtras> {
+    if (this.chain !== Blockchain.BITCOIN) return {};
+    const extraAddresses = await foundSilentPaymentAddresses(this.id);
+    const state = await readSilentPaymentState(this.id);
+    const scan = !!state && state.network === this.network && await silentPaymentsReceiveOffered();
+    return { extraAddresses, silentPayments: scan && state ? subscribeFieldOf(state) : null };
+  }
 
-    // scriptPubKey of the address being proven: the BIP86 P2TR output of the signing
-    // key on a Taproot wallet, its P2WPKH output otherwise
-    const taproot = this.addressType === 'taproot';
-    const internalKey = Buffer.from(pubKey.subarray(1, 33));
-    const scriptPubKey = taproot
-      ? bitcoin.payments.p2tr({ internalPubkey: internalKey }).output!
-      : Buffer.concat([Buffer.from([0x00, 0x14]), bitcoin.crypto.hash160(pubKey)]);
+  /**
+   * Sign a message with one of this wallet's own watched addresses (the Sign and verify
+   * screen): BIP-322 simple for SegWit and Taproot, BIP-137 for legacy P2PKH. The address
+   * must be in the set the worker derives from the wallet's own account key; its path comes
+   * from there, never from the request.
+   */
+  async signBitcoinMessageWithAddress(
+    address: string,
+    message: string,
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<{ signature: string; format: 'bip322-simple' | 'bip137' }> {
+    const { derivationMap } = this.deriveBitcoinAddressSet();
+    const info = Object.prototype.hasOwnProperty.call(derivationMap, address) ? derivationMap[address] : undefined;
+    if (!info) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    const { bitcoinAddressPath } = await import('@/chains/bitcoin/bitcoinPaths');
+    if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
 
-    // Build virtual to_spend tx to compute its txid
-    const toSpendTx = new bitcoin.Transaction();
-    toSpendTx.version = 0;
-    toSpendTx.addInput(Buffer.alloc(32, 0), 0xffffffff, 0,
-      bitcoin.script.compile([bitcoin.opcodes['OP_0'], msgHash]));
-    toSpendTx.addOutput(scriptPubKey, 0);
-    const toSpendHash = toSpendTx.getHash();
-
-    // Build to_sign PSBT spending to_spend
-    const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });
-    psbt.setVersion(0);
-    psbt.addInput({
-      hash: toSpendHash,
-      index: 0,
-      sequence: 0,
-      witnessUtxo: { script: scriptPubKey, value: 0 },
-      ...(taproot && { tapInternalKey: internalKey }),
-    });
-    psbt.addOutput({ script: bitcoin.script.compile([bitcoin.opcodes['OP_RETURN']]), value: 0 });
-
-    // A Taproot output takes a Schnorr key-path signature (one 64-byte witness item)
-    psbt.signInput(0, taproot ? taprootKeyPathSigner({ privateKey: privKey, publicKey: pubKey }) : {
-      publicKey: pubKey,
-      sign: (hash: Buffer) => Buffer.from(ecc.sign(hash, privKey)),
-    });
-    psbt.finalizeAllInputs();
-
-    // Extract witness and serialize as varint-length-prefixed bytes → base64
-    const witness = psbt.extractTransaction().ins[0].witness;
-    const varInt = (n: number) => {
-      if (n < 0xfd) return Buffer.from([n]);
-      const b = Buffer.allocUnsafe(3); b[0] = 0xfd; b.writeUInt16LE(n, 1); return b;
-    };
-    const parts: Buffer[] = [varInt(witness.length)];
-    for (const item of witness) parts.push(varInt(item.length), item);
-    return Buffer.concat(parts).toString('base64');
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    const node = deriveBitcoinRootKey(seed).derive(
+      bitcoinAddressPath(this.network, info.addressType, this.accountIndex, info.chain === 1, info.index),
+    );
+    if (!node.privateKey || !node.publicKey) throw new Error('Failed to derive signing key');
+    const key = { privateKey: node.privateKey, publicKey: node.publicKey };
+    // The key must pay the address asked for, or the signature would prove another one
+    if (!outputScriptFor(key, info.addressType).equals(addressOutputScript(address) ?? Buffer.alloc(0))) {
+      throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    }
+    return { signature: signBitcoinMessage(message, key, info.addressType), format: signingFormatFor(info.addressType) };
   }
 
   /**
@@ -3319,6 +3336,11 @@ export class WalletBg {
     if (!concerns) {
       debugLog(`Submitted ${txIdResponse} is not this wallet's own: no pending row`);
       return;
+    }
+    // A certificate changes what the stake account delegates to, which Gero Sync's account
+    // push never carries: have the sync read the account again once this one is confirmed.
+    if (txDeserialized.body.certificates?.length) {
+      this.syncService?.expectStakeAccountChange(txIdResponse);
     }
     const pendingTx = {
       id: txIdResponse, // Required for a database key path

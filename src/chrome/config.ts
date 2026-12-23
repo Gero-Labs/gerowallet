@@ -51,6 +51,8 @@ export const TREZOR_GOVERNANCE_REFUSAL_MESSAGE = 'Trezor cannot sign governance 
  * `0/0`, or a transaction that touches a known vault (vaultSignGuard.ts). Same fixed-English-string
  * contract as CIP113_SIGN_REFUSAL_MESSAGE: friendlyTxError() localises it.
  */
+/** A Bitcoin message signature asked for an address outside the wallet's own watched set. */
+export const BITCOIN_MESSAGE_ADDRESS_NOT_OWNED = 'BITCOIN_MESSAGE_ADDRESS_NOT_OWNED';
 export const VAULT_SIGN_REFUSAL_MESSAGE = 'Gero signs a vault transaction only from the vault screen';
 
 /**

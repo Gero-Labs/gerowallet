@@ -6,6 +6,7 @@ import { Blockchain, Network, WalletType, Wallet } from '@/models/types';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import TapToolsStore from '@/stores/tapToolsStore';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
+import { applySilentPaymentOutputs, lowerSilentPaymentCursor } from '@/chains/bitcoin/silentPaymentStore';
 import { Mutex, withTimeout } from 'async-mutex';
 import { clearDbCache } from '@/db/wallet-db';
 import MusicStore from '@/stores/musicStore';
@@ -231,6 +232,7 @@ export class WalletManager {
           order: walletBg.order,
           chain: walletBg.chain,
           network: walletBg.network,
+          addressType: walletBg.addressType,
           publicKey: walletBg.publicKey,
           accountIndex: walletBg.accountIndex,
           parentWalletId: walletBg.parentWalletId,
@@ -430,6 +432,7 @@ export class WalletManager {
           order: walletBg.order,
           chain: walletBg.chain,
           network: walletBg.network,
+          addressType: walletBg.addressType,
           publicKey: walletBg.publicKey,
           accountIndex: walletBg.accountIndex,
           parentWalletId: walletBg.parentWalletId,
@@ -591,9 +594,8 @@ export class WalletManager {
       if (!btcWsEnabled) {
         // Fallback only: seed the store from the Esplora poller. When WS is enabled
         // (default) the gero-sync catch-up loads UTxOs/txs after connect() below.
-        await walletBg.syncBitcoinWallet();
-        LoadingState.setText('Loading Bitcoin transactions...');
-        await walletBg.syncBitcoinTransactions();
+        // A failed read does not stop the login: the periodic poll reads again.
+        await walletBg.syncBitcoinWalletComplete();
       }
 
       // Load wallet-specific data
@@ -853,6 +855,9 @@ export class WalletManager {
       } catch {
         btcLastSyncedHeight = 0;
       }
+      // Found silent payment addresses, and the scan request while receiving is on. The
+      // scan key reaches the socket here and nowhere else (silentPaymentStore.ts)
+      const btcSilentPayments = await walletBg.silentPaymentSubscribeExtras().catch(() => ({}));
       debugLog(
         `🔶 [BTC gero-sync] connecting dual-run: anchor=${btcAddressSet.anchor} ` +
         `addresses=${btcAddressSet.addresses.length} lastSyncedHeight=${btcLastSyncedHeight}`
@@ -888,9 +893,22 @@ export class WalletManager {
               // a SYNC_CHECK must not keep claiming the dropped blocks.
               if (typeof rollbackTo === 'number' && rollbackTo >= 0) {
                 webSocketService.lowerLastSyncedBlock(rollbackTo);
+                // The silent payment cursor too: the blocks above are scanned again
+                await lowerSilentPaymentCursor(walletBg.id, rollbackTo).catch(() => undefined);
+                await this.refreshSilentPayments(walletBg, false);
               }
             }
           },
+          // Silent payment outputs found with the scan key: each is checked against the
+          // wallet's spend key before it is kept (silentPaymentStore.ts); a new address is
+          // watched from the next SUBSCRIBE, sent now so its coins and history arrive
+          onSilentPaymentOutputs: async (data: Record<string, unknown>) => {
+            const applied = await applySilentPaymentOutputs(walletBg.id, data);
+            if (applied.refused) debugLog(`🔶 [BTC gero-sync] SP_OUTPUTS: ${applied.refused} output(s) refused`);
+            if (applied.full) debugLog('🔶 [BTC gero-sync] SP_OUTPUTS: found-output store full, cursor held');
+            await this.refreshSilentPayments(walletBg, applied.added.length > 0);
+          },
+          onSilentPaymentStatus: (status: string) => debugLog(`🔶 [BTC gero-sync] SP_STATUS ${status}`),
           // A failed server read: keep the last complete data, the server retries.
           onIncomplete: () => debugLog('🔶 [BTC gero-sync] BTC_INCOMPLETE: keeping last complete data'),
           onError: (code: string) => debugLog(`🔶 [BTC gero-sync] SUBSCRIBE refused: ${code}`),
@@ -911,7 +929,10 @@ export class WalletManager {
           },
         },
         undefined, // no Cardano credentials for BTC
-        btcAddressSet.addresses
+        btcAddressSet.addresses,
+        undefined,
+        undefined,
+        btcSilentPayments,
       );
     } else if (walletBg.chain === Blockchain.SOLANA) {
       // ── Solana via gero-sync (docs/solana-wire.md) ──────────────────────────
@@ -1000,6 +1021,22 @@ export class WalletManager {
         TokenMetadataStore.loadBlacklistPolicies().catch(err => console.warn('Failed to load blacklist policies:', err));
       }
     }, 100); // Small delay to ensure wallet is fully initialized
+  }
+
+  /**
+   * Puts the logged Bitcoin wallet's silent payment state into the socket (found addresses and the
+   * scan request), and SUBSCRIBEs again when `resubscribe` (receiving just turned on, or a new
+   * found address to watch). Only for the wallet the socket serves.
+   */
+  async refreshSilentPayments(walletBg: WalletBg, resubscribe: boolean): Promise<void> {
+    if (walletBg.chain !== Blockchain.BITCOIN || this.getWallet() !== walletBg) return;
+    const extras = await walletBg.silentPaymentSubscribeExtras().catch(() => null);
+    if (!extras) return;
+    webSocketService.setBitcoinExtraAddresses(extras.extraAddresses ?? []);
+    webSocketService.setSilentPayments(extras.silentPayments ?? null);
+    if (resubscribe && webSocketService.isConnected()) {
+      webSocketService.resubscribe(webSocketService.getLastSyncedBlock());
+    }
   }
 
   /**
@@ -1183,10 +1220,27 @@ export class WalletManager {
    * User must unlock with PIN/Pattern/Spending Password + 2FA (not supported for now) to access UI
    */
   async lock(): Promise<void> {
+    await this.applyLock();
+  }
+
+  /**
+   * Locks only while `walletId` is the logged wallet, and says whether it did. For a lock that was
+   * checked for one wallet and arrives later (a paired assistant's `lock_wallet`): the person may
+   * have switched wallets meanwhile, and the lock must not land on the wallet that is open now.
+   */
+  async lockIfLogged(walletId: number): Promise<boolean> {
+    return this.applyLock(walletId);
+  }
+
+  private async applyLock(onlyWalletId?: number): Promise<boolean> {
+    const anotherWalletOpen = () => onlyWalletId !== undefined && walletStore.loggedWallet?.id !== onlyWalletId;
+    if (anotherWalletOpen()) return false;
     // A verified Gero Drops claim is not signable across a lock: the user builds it again.
     clearDropClaimSigning();
     await clearMidnightPrivateSession();
     try {
+      // Asked again in the step that sets the lock: the wait above lets a wallet switch in.
+      if (anotherWalletOpen()) return false;
       // Clear cached MPC root-key bytes — signing an MPC wallet after a lock
       // requires re-unlock, same as PRF wallets require a fresh WebAuthn prompt.
       mpcSessionCache.clearAll();
@@ -1204,6 +1258,7 @@ export class WalletManager {
       }
       // Note: Don't clear auto-lock-check alarm - it continues running to check when wallet is unlocked again
       debugLog('WalletManager: Wallet locked successfully');
+      return true;
     } catch (error) {
       console.error('Error locking wallet:', error);
       throw error;
@@ -2106,7 +2161,7 @@ export class WalletManager {
    * (the remote kill-switch that falls back to the Esplora poller). Also returns
    * true when storage is empty/unreadable, so a fresh wallet uses WS immediately.
    */
-  private async isBitcoinGeroSyncEnabled(): Promise<boolean> {
+  async isBitcoinGeroSyncEnabled(): Promise<boolean> {
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
         return true;

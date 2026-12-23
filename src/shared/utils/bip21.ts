@@ -10,15 +10,23 @@
  * - the address is the path, or when that is empty the first `bc=` (mainnet) / `tb=` (testnet)
  *   parameter. Bech32 written in capitals (QR alphanumeric mode) is lowered. An address of the other
  *   network is refused, never re-read for this one;
+ * - `sp=` (`tsp=` too) is a BIP-352 silent payment address. It is the one paid when the caller can
+ *   pay it (`silentPayments`) or the link has no on-chain address: the recipient offers it so that
+ *   payments cannot be linked. A link that also offers Payjoin keeps its on-chain address, which the
+ *   Payjoin belongs to. One Gero cannot read is skipped when there is an on-chain address;
  * - `amount` is decimal BTC, a dot for decimals, at most eight of them, above zero, at most 21M,
  *   written once. A comma, a sign, a ninth decimal or a second `amount` is refused with its reason;
  * - `label` and `message` are kept as cleaned, shortened text, shown as the link's words;
  * - `lightning` / `lno` are Lightning offers, which Gero cannot pay: skipped when the link also has
  *   an on-chain address, refused when it has none;
+ * - `pj` is a Payjoin endpoint (BIP-78, BIP-77), kept as written (the first one) for the Send screen,
+ *   which reads it with `parsePayjoinEndpoint`; `pjos` is read as known and needs nothing, because
+ *   Gero always asks the receiver not to substitute the payment output;
  * - a `req-` parameter is a requirement Gero does not understand, so the whole link is refused
  *   (BIP-21); any other parameter is listed as ignored, shown to the user and never acted on.
  */
 import { validateBitcoinAddress } from '@/chains/bitcoin/bitcoinKeyManager';
+import { isValidSilentPaymentAddress, looksLikeSilentPaymentAddress } from '@/chains/bitcoin/silentPayments';
 
 export const BIP21_SCHEME = 'bitcoin:';
 /** A link is short; anything longer is not read at all. */
@@ -40,7 +48,7 @@ export type Bip21Refusal =
   | 'lightningOnly';
 
 export interface Bip21Payment {
-  /** The on-chain address, checked valid for the expected network. */
+  /** The address to pay, on-chain or silent payment, checked valid for the expected network. */
   readonly address: string;
   /** The amount in satoshis, when the link names one. */
   readonly sats?: bigint;
@@ -53,6 +61,8 @@ export interface Bip21Payment {
   readonly lightningSkipped: boolean;
   /** Parameter names the link carries that are not read (shown, never acted on). */
   readonly ignored: readonly string[];
+  /** The `pj=` value, decoded once and not yet checked (`parsePayjoinEndpoint`). */
+  readonly payjoin?: string;
 }
 
 export type Bip21Result =
@@ -61,7 +71,7 @@ export type Bip21Result =
 
 const AMOUNT = /^(0|[1-9][0-9]*)(?:\.([0-9]{1,8}))?$/;
 const MAX_SATS = 2_100_000_000_000_000n;
-const KNOWN = new Set(['amount', 'label', 'message', 'bc', 'tb', 'lightning', 'lno']);
+const KNOWN = new Set(['amount', 'label', 'message', 'bc', 'tb', 'lightning', 'lno', 'pj', 'pjos', 'sp', 'tsp']);
 
 /** Text that is meant as a Bitcoin payment link (the scheme, in any case), whether or not it reads. */
 export function isBip21Link(text: string): boolean {
@@ -108,8 +118,9 @@ function readAmount(raw: string): { sats: bigint; amountBtc: string } | Bip21Ref
 /**
  * Reads a Bitcoin payment link for a wallet on `mainnet` (true) or a testnet (false).
  * Pure: no lookup, no clock. The caller checks the address as it checks a typed one.
+ * `silentPayments`: this wallet can pay a silent payment address (a software wallet).
  */
-export function parseBip21(text: string, mainnet: boolean): Bip21Result {
+export function parseBip21(text: string, mainnet: boolean, { silentPayments = false } = {}): Bip21Result {
   const trimmed = typeof text === 'string' ? text.trim() : '';
   if (!isBip21Link(trimmed) || trimmed.length > BIP21_MAX_LENGTH) return refuse('address');
   const rest = trimmed.slice(BIP21_SCHEME.length);
@@ -122,7 +133,9 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
   let label: string | undefined;
   let message: string | undefined;
   let paramAddress: string | undefined;
+  let silent: string | undefined;
   let lightning = false;
+  let payjoin: string | undefined;
   const ignored: string[] = [];
   const query = q === -1 ? '' : rest.slice(q + 1);
 
@@ -145,6 +158,10 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
       message = clean(value, BIP21_TEXT_MAX) || undefined;
     } else if (name === 'lightning' || name === 'lno') {
       lightning = true;
+    } else if (name === 'pj') {
+      if (payjoin === undefined && value) payjoin = value;
+    } else if (name === 'sp' || name === 'tsp') {
+      if (silent === undefined && value) silent = value;
     } else if ((name === 'bc' && mainnet) || (name === 'tb' && !mainnet)) {
       if (paramAddress === undefined && value) paramAddress = value;
     } else if (!KNOWN.has(name)) {
@@ -153,10 +170,24 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
     }
   }
 
-  const written = pathAddress || paramAddress;
-  if (!written) return refuse(lightning ? 'lightningOnly' : 'address');
-  const address = normalised(written);
-  if (!validOn(address, mainnet)) return refuse(validOn(address, !mainnet) ? 'wrongNetwork' : 'address');
+  let written = pathAddress || paramAddress;
+  if (written && looksLikeSilentPaymentAddress(written)) {
+    silent ??= written;
+    written = undefined;
+  }
+  const silentAddress = silent?.trim().toLowerCase();
+  const silentOn = (main: boolean) => !!silentAddress && isValidSilentPaymentAddress(silentAddress, main ? 'Mainnet' : 'Testnet');
+  let address: string;
+  if (written) {
+    address = normalised(written);
+    if (!validOn(address, mainnet)) return refuse(validOn(address, !mainnet) ? 'wrongNetwork' : 'address');
+    if (silentAddress && silentPayments && !payjoin && silentOn(mainnet)) address = silentAddress;
+  } else if (silentAddress) {
+    if (!silentOn(mainnet)) return refuse(silentOn(!mainnet) ? 'wrongNetwork' : 'address');
+    address = silentAddress;
+  } else {
+    return refuse(lightning ? 'lightningOnly' : 'address');
+  }
 
   return {
     ok: true,
@@ -167,6 +198,7 @@ export function parseBip21(text: string, mainnet: boolean): Bip21Result {
       ...(message ? { message } : {}),
       lightningSkipped: lightning,
       ignored,
+      ...(payjoin ? { payjoin } : {}),
     },
   };
 }

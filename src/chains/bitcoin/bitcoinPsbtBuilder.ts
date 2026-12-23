@@ -11,7 +11,8 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { assertFeeRateWithinLimits, assertFeeWithinLimits, spendableUtxos } from './bitcoinSendGuards';
 import { HDKey } from '@scure/bip32';
 import type { IUnifiedUtxo, IOutput, IBuildTxParams, IUnsignedTx } from '@/chains/common/interfaces';
-import { selectCoins, CoinSelectionStrategy, calculateTxSize } from './bitcoinCoinSelection';
+import { selectCoins, CoinSelectionStrategy, calculateTxSize, outputExtraVbytes } from './bitcoinCoinSelection';
+import { antiFeeSniping, type SnipingInput, type TipForLocktime } from './antiFeeSniping';
 
 /** The unsigned PSBT in the three forms callers use. */
 export interface BitcoinPsbtRaw {
@@ -41,11 +42,41 @@ export interface PsbtBuildOptions {
   /** Locktime (default: 0) */
   locktime?: number;
 
+  /**
+   * Anti-fee-sniping from the chain tip, chosen once the inputs are known (BIP-326: a
+   * locktime, or for Taproot coins sometimes one input's relative lock). Replaces `locktime`.
+   */
+  antiFeeSniping?: AntiFeeSnipingContext;
+
   /** Enable Replace-By-Fee (RBF) */
   rbfEnabled?: boolean;
 
   /** The account whose keys spend the inputs, for their derivation metadata (improves signing accuracy) */
   account?: PsbtAccount;
+}
+
+/** What a send's anti-fee-sniping fields are chosen from (antiFeeSniping.ts). */
+export interface AntiFeeSnipingContext {
+  tip: TipForLocktime | null;
+  now: number;
+  /** A number in [0, 1), as `Math.random` returns (tests fix it). */
+  random?: () => number;
+  /**
+   * False keeps the locktime: a Payjoin proposal must give every input one sequence
+   * (payjoinChecks.ts), so one input's relative lock would refuse it. Default true.
+   */
+  relativeLock?: boolean;
+}
+
+/**
+ * The height of the block holding a coin, from the sync server's status (Esplora shape),
+ * or null when it is unconfirmed or the status does not say.
+ */
+export function utxoBlockHeight(utxo: IUnifiedUtxo): number | null {
+  if (!utxo.confirmed) return null;
+  const status = (utxo.raw as { status?: { block_height?: unknown } } | null | undefined)?.status;
+  const height = status?.block_height;
+  return typeof height === 'number' && Number.isSafeInteger(height) && height > 0 ? height : null;
 }
 
 /**
@@ -100,7 +131,7 @@ export function isTaprootScript(script: Uint8Array): boolean {
  * bip32Derivation, or for a Taproot input its internal key and tapBip32Derivation
  * (BIP371), since bitcoinjs-lib refuses bip32Derivation on a Taproot input
  */
-function utxoToPsbtInput(
+export function utxoToPsbtInput(
   utxo: IUnifiedUtxo,
   network: bitcoin.Network,
   sequence: number,
@@ -193,7 +224,29 @@ export function buildPsbt(
     ? options.sequence
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
-  const locktime = options.locktime || 0;
+  // One source for the locktime: a fixed one, or one chosen from the tip, never both
+  if (options.antiFeeSniping && options.locktime) {
+    throw new Error('Give a locktime or anti-fee-sniping, not both');
+  }
+  // Anti-fee-sniping (BIP-326) needs the inputs, so it is chosen after coin selection. Only
+  // the default RBF sequence may become one input's relative lock: a caller's own stays.
+  const sniping = options.antiFeeSniping
+    ? antiFeeSniping(
+      options.antiFeeSniping.tip,
+      selection.selectedUtxos.map((utxo): SnipingInput => ({
+        taproot: isTaprootScript(bitcoin.address.toOutputScript(utxo.address, bitcoinNetwork)),
+        height: utxoBlockHeight(utxo),
+      })),
+      options.antiFeeSniping.now,
+      options.antiFeeSniping.relativeLock !== false && options.sequence === undefined && sequence === 0xfffffffd,
+      options.antiFeeSniping.random,
+    )
+    : null;
+  const locktime = sniping ? sniping.locktime : options.locktime || 0;
+  // A locktime binds only while an input is not final: refuse one it would not bind
+  if (locktime > 0 && sequence === 0xffffffff) {
+    throw new Error('A locktime needs inputs that are not final');
+  }
 
   // Create PSBT
   const psbt = new bitcoin.Psbt({ network: bitcoinNetwork });
@@ -201,14 +254,16 @@ export function buildPsbt(
   // Set transaction version (2 = supports BIP68 relative timelocks)
   psbt.setVersion(2);
 
-  // Set locktime if specified
+  // Set locktime if specified (inputs are not final, checked above, so it binds)
   if (locktime > 0) {
     psbt.setLocktime(locktime);
   }
 
   // Add inputs from selected UTXOs
-  for (const utxo of selection.selectedUtxos) {
-    const input = utxoToPsbtInput(utxo, bitcoinNetwork, sequence, options.account);
+  for (const [i, utxo] of selection.selectedUtxos.entries()) {
+    // A relative lock in blocks (BIP-68) is below 0xfffffffd, so it still signals RBF
+    const inputSequence = sniping?.relative?.input === i ? sniping.relative.sequence : sequence;
+    const input = utxoToPsbtInput(utxo, bitcoinNetwork, inputSequence, options.account);
     psbt.addInput(input);
   }
 
@@ -282,6 +337,8 @@ export function buildPsbt(
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
+ * @param locktime The transaction's locktime, 0 for none, or the tip to choose anti-fee-sniping
+ *   fields from once the inputs are known (antiFeeSniping.ts, BIP-326)
  * @returns Unsigned transaction with PSBT
  */
 export function buildSimpleSendPsbt(
@@ -291,7 +348,8 @@ export function buildSimpleSendPsbt(
   changeAddress: string,
   feeRate: number,
   network: string,
-  account?: PsbtAccount
+  account?: PsbtAccount,
+  locktime: number | AntiFeeSnipingContext = 0,
 ): BitcoinUnsignedTx {
   const outputs: IOutput[] = [
     {
@@ -312,6 +370,7 @@ export function buildSimpleSendPsbt(
     changeAddress,
     rbfEnabled: true, // Enable RBF by default
     account,
+    ...(typeof locktime === 'number' ? { locktime } : { antiFeeSniping: locktime }),
   };
 
   return buildPsbt(params, network, options);
@@ -362,7 +421,7 @@ export function buildSendAllPsbt(
 
   // Extract transaction to get size
   // Note: This won't work without signatures, so we'll estimate manually
-  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1);
+  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1, outputExtraVbytes(recipientAddress));
   const fee = BigInt(Math.ceil(estimatedVsize * feeRate));
 
   // Calculate amount to send (all inputs minus fee)

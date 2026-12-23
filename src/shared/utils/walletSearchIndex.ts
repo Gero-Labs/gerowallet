@@ -41,12 +41,14 @@ export type SearchGate =
   | 'ordinals'
   | 'thorchain'
   | 'lightning'
+  | 'bitcoinMessage'
   | 'cashback'
   | 'mediaPlayer'
   | 'blog'
   | 'help'
   | 'copilotFeed'
   | 'poolOperator'
+  | 'devTools'
   | 'swap'
   | 'buy'
   | 'perpetuals'
@@ -75,6 +77,7 @@ export interface SearchFlags {
   isHelpCenterEnabled?(): boolean;
   isCopilotEnabled(): boolean;
   isPoolOperatorEnabled(): boolean;
+  isDeveloperToolsEnabled(): boolean;
   isGovernanceEnabled(): boolean;
   isGovernanceVotingEnabled(): boolean;
   isCrossDeviceSigningEnabled(): boolean;
@@ -130,15 +133,16 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    // The Earn page: RealFi, or FluidTokens lending (earnAvailability.ts; the sample-data
-    // development build is left out of search).
-    realfi: (!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled())
-      || (chain === Blockchain.CARDANO && network === Network.MAINNET && flags.isFluidLendingEnabled?.() === true),
+    // The Earn page: RealFi, or FluidTokens lending, on Cardano mainnet only (earnAvailability.ts;
+    // the development build's preprod and sample data are left out of search).
+    realfi: chain === Blockchain.CARDANO && network === Network.MAINNET
+      && ((!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled()) || flags.isFluidLendingEnabled?.() === true),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
     goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
     thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
     lightning: !!networks.resolveLightningSupport(chain, network) && bitcoin,
+    bitcoinMessage: chain === Blockchain.BITCOIN && bitcoin,
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
     // NFTs, so search names the chain it can come from.
@@ -148,6 +152,8 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     help: !!flags.isHelpCenterEnabled?.(),
     copilotFeed: flags.isCopilotEnabled(),
     poolOperator: !!networks.resolveStakingSupport(chain, network) && flags.isPoolOperatorEnabled(),
+    // The router guard and the drawer row: a Cardano wallet and the flag.
+    devTools: isCardanoFamily && flags.isDeveloperToolsEnabled(),
     swap: !!networks.resolveSwapSupport(chain, network),
     // Quick actions: QuickActionsBox's own conditions for the button.
     buy: !!networks.resolveBuySupported(chain, network),
@@ -228,6 +234,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
   { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
   { route: '/lightning', titleKey: 'navigation.lightning', subtitleKey: 'navigation.financialHub', icon: 'mdi-lightning-bolt', requires: 'lightning', keywords: ['lightning', 'lnurl', 'lightning network', 'invoice', 'rechnung', 'factura', 'ライトニング', 'インボイス'] },
+  { route: '/sign-message', titleKey: 'navigation.bitcoinMessage', subtitleKey: 'navigation.financialHub', icon: 'mdi-draw-pen', requires: 'bitcoinMessage', keywords: ['sign message', 'verify message', 'signature', 'bip322', 'bip-322', 'bip137', 'proof of funds', 'prove address', 'signatur', 'nachricht signieren', 'firmar mensaje', 'firma', 'メッセージ署名', '署名', '検証'] },
   { route: '/swap', titleKey: 'navigation.swap', icon: 'mdi-swap-horizontal', requires: 'swap', keywords: ['swap', 'exchange', 'trade', 'dex', 'convert', 'pending orders', 'tauschen', 'handeln', 'intercambiar', 'convertir', 'órdenes pendientes', 'スワップ', '交換', '注文'] },
   { route: '/cashback', titleKey: 'navigation.cashback', subtitleKey: 'navigation.activitiesRewards', icon: 'mdi-shopping', requires: 'cashback', keywords: ['cashback', 'shop', 'shopping', 'stores', 'bring', 'einkaufen', 'prämien', 'compras', 'tiendas', 'キャッシュバック', 'ショッピング'] },
   { route: '/media-player', titleKey: 'navigation.mediaPlayer', subtitleKey: 'navigation.media', icon: 'mdi-music-box-multiple-outline', requires: 'mediaPlayer', keywords: ['media player', 'music', 'audio', 'songs', 'playlist', 'musik', 'música', 'reproductor', 'canciones', 'メディアプレーヤー', '音楽'] },
@@ -235,6 +242,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/blog', titleKey: 'navigation.blog', icon: 'mdi-post-outline', requires: 'blog', keywords: ['blog', 'news', 'articles', 'nachrichten', 'artikel', 'noticias', 'artículos', 'ブログ', 'ニュース', '記事'] },
   { route: '/copilot-feed', titleKey: 'navigation.copilotFeed', icon: 'mdi-bell-outline', requires: 'copilotFeed', keywords: ['feed', 'copilot', 'news feed', 'insights', 'フィード'] },
   { route: '/pool-operator', titleKey: 'navigation.poolOperator', subtitleKey: 'navigation.developers', icon: 'mdi-server-network', requires: 'poolOperator', keywords: ['pool operator', 'spo', 'stake pool operator', 'kes', 'block producer', 'node', 'pool-betreiber', 'operador de pool', 'nodo', 'プールオペレーター', 'ステークプールオペレーター'] },
+  { route: '/dev-tools', titleKey: 'dev.title', subtitleKey: 'dev.import', icon: 'mdi-code-braces', requires: 'devTools', keywords: ['developer tools', 'cbor', 'import transaction', 'import cbor', 'sign transaction', 'witness', 'utxo', 'bech32', 'cip-30', 'hex', 'lovelace', 'transaktion importieren', 'importar transacción', 'トランザクションをインポート', '取引をインポート', '開発者'] },
   { route: '/nexus', titleKey: 'navigation.nexus', subtitleKey: 'navigation.developers', icon: 'mdi-hexagon-multiple-outline', keywords: ['nexus', 'api', 'developers', 'infrastructure', 'entwickler', 'desarrolladores', '開発者'] },
 ];
 
@@ -283,7 +291,6 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { keywords: ['remote signing', 'cross-device', 'cross device', 'paired devices', 'phone signing', 'fernsignierung', 'gekoppelte geräte', 'firma remota', 'dispositivos vinculados', 'リモート署名', 'ペアリング済みデバイス'], tab: 'security', titleKey: 'crossDevice.settings.title', subtitleKey: 'settings.security', icon: 'mdi-cellphone-link', requires: 'remoteSigning' },
   { keywords: ['verify address', 'verify on device', 'ledger', 'trezor', 'hardware wallet', 'adresse verifizieren', 'verificar dirección', 'アドレスを確認', 'ハードウェアウォレット'], tab: 'security', titleKey: 'settings.verifyAddress', subtitleKey: 'settings.security', icon: 'mdi-shield-check', requires: 'verifyAddress' },
   { keywords: ['website protection', 'malicious', 'cardano shield', 'phishing', 'webseiten-schutz', 'bösartig', 'protección de sitios web', 'protección contra sitios maliciosos', 'sitio malicioso', 'ウェブサイト保護', 'フィッシング', '詐欺'], tab: 'security', titleKey: 'settings.websiteProtection', subtitleKey: 'settings.security', icon: 'mdi-shield-check' },
-  { keywords: ['import wallets', 'restore wallets', 'import json', 'wallets importieren', 'importar billeteras', 'ウォレットをインポート', '復元', 'JSONを読み込む'], tab: 'security', titleKey: 'walletImport.title', subtitleKey: 'settings.security', icon: 'mdi-file-import-outline' },
   { keywords: ['export wallets', 'back up wallets', 'wallet backup', 'export json', 'wallets sichern', 'exportar billeteras', 'ウォレットのバックアップ', 'エクスポート', 'JSONを保存'], tab: 'security', titleKey: 'walletBackup.title', subtitleKey: 'settings.security', icon: 'mdi-shield-lock-outline' },
   // Notifications
   { keywords: ['notifications', 'push', 'alerts', 'notify', 'benachrichtigungen', 'mitteilungen', 'notificaciones', 'alertas', '通知', 'プッシュ通知', 'アラート'], tab: 'notifications', titleKey: 'notify.browser.title', subtitleKey: 'settings.notifications', icon: 'mdi-bell-outline' },

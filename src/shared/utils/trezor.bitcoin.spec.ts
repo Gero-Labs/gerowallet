@@ -81,7 +81,7 @@ describe.each(bundles)('%s Bitcoin signing', (_name, load) => {
   it('surfaces the device’s error', async () => {
     connect.signTransaction.mockResolvedValue({ success: false, error: { message: 'Cancelled', code: 'Failure_ActionCancelled' } });
 
-    await expect(sign(unsigned.toHex(), account)).rejects.toThrow('Cancelled');
+    await expect(sign(unsigned.toHex(), account)).rejects.toMatchObject({ message: 'Cancelled', cause: { code: 'Failure_ActionCancelled' } });
   });
 });
 

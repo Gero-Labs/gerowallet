@@ -50,16 +50,14 @@ const eyebrow = computed(() =>
 </script>
 
 <style scoped lang="scss">
-/* Solid surface with an accent hairline, not a gradient and not a glow: the
-   screen's one gradient belongs to the vote CTA in the header. */
+/* Keep the accent hairline on the shared panel. */
 .your-position {
-  @include g-glass-tier(false);
+  @include g-glass-panel;
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
   padding: var(--g-s-4);
-  border: 1px solid var(--g-accent);
-  border-radius: var(--g-r-card);
+  border-color: var(--g-accent);
 }
 .your-position__eyebrow {
   color: var(--g-text-3);

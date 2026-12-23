@@ -1,5 +1,5 @@
 <template>
-  <v-card class="liquid-glass fill-height d-flex flex-column" variant="outlined">
+  <v-card class="liquid-glass table-frost fill-height d-flex flex-column" variant="outlined">
     <v-card-title class="pb-2 flex-grow-0">
       <span>{{ $t('transactions.utxos') }}</span>
       <v-spacer />

@@ -1,6 +1,6 @@
 <template>
   <!-- An accepted vault: a card on its banner (its look on this device, `look/lookRules.ts`), with a
-       glass panel over the lower part for everything that is read. A look is a label, never proof. -->
+       solid panel over the lower part for everything that is read. A look is a label, never proof. -->
   <router-link
     v-if="record.status === 'accepted'"
     :to="{ name: GEROVAULT_TAB_ROUTES.home, params: { vaultId: record.vaultId } }"
@@ -20,7 +20,7 @@
       </span>
     </div>
 
-    <div class="vault-card__glass glass-liquid">
+    <div class="vault-card__glass glass-panel">
       <div class="vault-card__head">
         <VaultLookAvatar class="vault-card__avatar" :look="record.look" :name="record.name" size="xl" />
         <div class="vault-card__titles">

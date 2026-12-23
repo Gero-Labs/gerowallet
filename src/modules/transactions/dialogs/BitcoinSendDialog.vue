@@ -93,6 +93,7 @@
               <span v-if="linkNote.label">{{ $t('paymentLink.label', { text: linkNote.label }) }}</span>
               <span v-if="linkNote.message">{{ $t('paymentLink.message', { text: linkNote.message }) }}</span>
               <span v-if="linkNote.lightningSkipped">{{ $t('paymentLink.lightningSkipped') }}</span>
+              <span v-if="payjoinEndpoint" data-test="payment-link-payjoin">{{ $t('paymentLink.payjoin') }}</span>
               <span v-if="linkNote.ignored">{{ $t('paymentLink.ignored', { names: linkNote.ignored }) }}</span>
             </span>
           </label>
@@ -218,6 +219,16 @@
                   <span v-if="fiatOf(totalAmount)" class="btc-summary__sub">≈ {{ fiatOf(totalAmount) }}</span>
                 </dd>
               </div>
+              <!-- Payjoin (BIP-78/77): the worker asks the receiver and sends the reviewed transaction if it cannot -->
+              <div v-if="payjoinEndpoint" class="btc-summary__row" data-test="payjoin-row">
+                <dt>{{ $t('send.payjoin.label') }}</dt>
+                <dd>
+                  {{ $t('send.payjoin.value') }}
+                  <span class="btc-summary__sub">{{ $t('send.payjoin.hint') }}</span>
+                  <span v-if="payjoinFeeUpSats > 0" class="btc-summary__sub g-num">{{ $t('send.payjoin.feeUp', { amount: `${formatBtc(payjoinFeeUpSats)} ${ticker}` }) }}</span>
+                  <span class="btc-summary__sub">{{ $t('send.payjoin.fallbackNote') }}</span>
+                </dd>
+              </div>
             </dl>
           </div>
 
@@ -310,6 +321,20 @@
         {{ $t('common.continue') }}
         <v-icon size="small" end>mdi-arrow-right</v-icon>
       </GButton>
+      <!-- Signed here (a spending password, or a PassKey already tapped above): slide, or
+           Enter on the control, to send. A hardware wallet keeps its button: the device confirms. -->
+      <GSlideConfirm
+        v-else-if="!isHardwareWallet"
+        class="btc-send__slide"
+        :label="t('slideConfirm.send')"
+        :state="sendState"
+        :pending-label="t('slideConfirm.sending')"
+        :success-label="t('slideConfirm.sent')"
+        :error-label="t('slideConfirm.tryAgain')"
+        :disabled="!isStepValid"
+        data-test="btc-send-submit"
+        @confirm="confirmSend()"
+      />
       <GButton v-else tier="primary" :disabled="!isStepValid" :loading="loading" @click="confirmSend()">
         <v-icon size="small" start>mdi-send</v-icon>
         {{ $t('send.send') }}
@@ -338,17 +363,20 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
+import snackbar from '@/plugins/snackbar';
+import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
+import GSlideConfirm, { type GSlideConfirmState } from '@/shared/components/GSlideConfirm/GSlideConfirm.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
 import { formatBtc, formatSats } from '@/shared/utils/format';
-import { calculateTxSize } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, outputExtraVbytes, selectCoins } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
@@ -359,6 +387,8 @@ import KeystoneSignDialog from '@/shared/dialogs/KeystoneSignDialog.vue';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import type { UR } from '@keystonehq/keystone-sdk';
 import rules from '@/utils/rules';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
+import { canPayjoinWallet, payjoinInputVsize } from '@/chains/bitcoin/payjoin/payjoinEligibility';
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
@@ -374,17 +404,17 @@ const emit = defineEmits<{
   (e: 'success', txId: string): void;
 }>();
 
-/** The fee step with the fallback-rates warning is the tallest (708px in English, German and
- *  Spanish): every step takes its height, so the dialog keeps one size and Back / Continue / Send
- *  stay put. */
-const BTC_SEND_HEIGHT = stepDialogHeight(724);
+/** The review with a send error under the slide control is the tallest state: 727px in English,
+ *  German and Spanish, measured in the browser on 2026-12-10 (the fee step with the
+ *  fallback-rates warning needs 686). Every step takes its height, so the dialog keeps one size
+ *  and Back / Continue / the slide control stay put. */
+const BTC_SEND_HEIGHT = stepDialogHeight(732);
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
 );
 
 const STATUS_ICONS = {
-  success: 'mdi-check-circle-outline',
   error: 'mdi-alert-circle-outline',
   info: 'mdi-information-outline',
 } as const;
@@ -411,7 +441,13 @@ const feeTiers = computed(() => [
 
 // Transaction state
 const loading = ref(false);
-const txStatus = ref<{ type: 'success' | 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+const txStatus = ref<{ type: 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+/** The send itself is in flight (`loading` also covers the PassKey step). */
+const sending = ref(false);
+/** How the last send ended, until the dialog closes. */
+const sendOutcome = ref<'success' | 'error' | null>(null);
+/** The slide control's state: only the send's, never the PassKey step's. */
+const sendState = computed<GSlideConfirmState>(() => (sending.value ? 'pending' : sendOutcome.value ?? 'idle'));
 
 // Validation errors
 const addressError = ref('');
@@ -421,6 +457,8 @@ const TYPED_LINK_PAUSE_MS = 800;
 // A typed name waits longer: every lookup tells the DNS resolver the name, so half-typed ones should not go out
 const TYPED_NAME_PAUSE_MS = 1500;
 let typedLinkTimer: ReturnType<typeof setTimeout> | undefined;
+// The Payjoin endpoint a payment link named (BIP-78 `pj=`), for the address that link filled.
+const payjoinOffer = ref<{ address: string; endpoint: string } | null>(null);
 // What a pasted or typed bitcoin: link filled in, shown under the address
 const linkNote = ref<{ name?: string; amount?: string; label?: string; message?: string; lightningSkipped: boolean; ignored: string } | null>(null);
 // The BIP-353 name being looked up, as shown (`₿alice@example.com`); '' when none
@@ -464,32 +502,30 @@ const amountInSats = computed(() => {
   return Math.round(amount * 100000000);
 });
 
-// Estimate how many inputs coin selection would pick for the current amount
-function estimateInputCount(): number {
-  if (!utxos.value || utxos.value.length === 0) return 1;
-  const target = BigInt(amountInSats.value || 0);
-  if (target <= BigInt(0)) return 1;
-  // Simulate largest-first selection (default strategy)
-  const sorted = [...bitcoinUtxos.value].sort((a, b) => {
-    const av = BigInt(a.value), bv = BigInt(b.value);
-    return bv > av ? 1 : bv < av ? -1 : 0;
-  });
-  let total = BigInt(0);
-  let count = 0;
-  for (const utxo of sorted) {
-    total += BigInt(utxo.value);
-    count++;
-    if (total >= target) return count;
-  }
-  return sorted.length; // All UTXOs needed (insufficient funds case)
+// The fee of a transaction spending `inputCount` coins, with a change output
+function sizeFeeSats(tier: 'fast' | 'medium' | 'slow', inputCount: number): number {
+  if (!feeRates.value) return 0;
+  // Whole sats, rounded up as the worker rounds the fee it pays
+  const extra = outputExtraVbytes(recipientAddress.value.trim()) + outputExtraVbytes(loggedWallet.value?.baseAddress ?? '');
+  return Math.ceil(calculateTxSize(inputCount, 2, extra) * feeRates.value[tier]);
 }
 
-// Fee for a specific tier
+// Fee for a specific tier: the one the worker will pay, from the same coin selection over the same
+// coins in the same order (buildSimpleSendPsbt, bitcoinPsbtBuilder.ts)
 function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow'): number {
   if (!feeRates.value) return 0;
-  const inputCount = estimateInputCount();
-  // Whole sats, rounded up as the worker rounds the fee it pays
-  return Math.ceil(calculateTxSize(inputCount, 2) * feeRates.value[tier]);
+  if (amountInSats.value <= 0) return sizeFeeSats(tier, 1);
+  try {
+    return Number(selectCoins(
+      bitcoinUtxos.value.map((utxo) => ({ ...utxo, value: BigInt(utxo.value) })),
+      [{ address: recipientAddress.value.trim(), value: BigInt(amountInSats.value) }],
+      feeRates.value[tier],
+      loggedWallet.value?.baseAddress ?? '',
+    ).fee);
+  } catch {
+    // The coins do not cover it: the fee of spending them all, which puts the total over the balance
+    return sizeFeeSats(tier, Math.max(1, bitcoinUtxos.value.length));
+  }
 }
 
 // Estimated fee for selected tier
@@ -509,6 +545,23 @@ const canUseBluetooth = computed(() =>
   loggedWallet.value?.type === WalletType.Ledger && !!loggedWallet.value?.btSupported
 );
 const useBluetooth = ref(false);
+
+// Payjoin: offered by the link, read as valid, flag on, and a software wallet (payjoinEligibility.ts)
+const payjoinEndpoint = computed(() => {
+  const offer = payjoinOffer.value;
+  if (!offer || offer.address !== recipientAddress.value) return null;
+  // A silent payment's output is derived from the inputs, so a receiver cannot add its own
+  if (/^t?sp1/i.test(offer.address)) return null;
+  if (!featureFlagsStore.isBitcoinPayjoinEnabled() || !canPayjoinWallet(loggedWallet.value?.type)) return null;
+  return offer.endpoint;
+});
+
+/** About what the change gives up if the receiver adds one coin: one input of this wallet's type at the chosen rate. */
+const payjoinFeeUpSats = computed(() => {
+  const rate = feeRates.value?.[selectedFeePriority.value];
+  if (!rate) return 0;
+  return Math.ceil(rate * payjoinInputVsize(loggedWallet.value?.addressType));
+});
 
 // PRF wallet
 const isPrfWallet = computed(() =>
@@ -534,6 +587,7 @@ const isStepValid = computed(() => {
 
 function onAddressInput() {
   linkNote.value = null;
+  payjoinOffer.value = null;
   // A link typed by hand is read once typing pauses, so the rest of it is not cut off.
   validateAddress({ typed: true });
 }
@@ -557,13 +611,14 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
   const { BIP21_REFUSAL_KEYS, parseBip21 } = reader;
   if (recipientAddress.value !== text) return; // typed on since
   linkPending.value = false;
-  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet');
+  const read = parseBip21(link, (loggedWallet.value?.network || 'Mainnet') === 'Mainnet', { silentPayments: !isHardwareWallet.value });
   if (!read.ok) {
     addressError.value = t(BIP21_REFUSAL_KEYS[read.refusal]);
     return;
   }
   const { payment } = read;
   recipientAddress.value = payment.address;
+  payjoinOffer.value = null;
   if (payment.amountBtc) {
     amountBtc.value = payment.amountBtc;
     validateAmount();
@@ -577,6 +632,13 @@ async function applyPaymentLink(text: string, link: string = text, paidName?: st
     ignored: payment.ignored.join(', '),
   };
   validateAddress();
+  if (payment.payjoin) {
+    const { parsePayjoinEndpoint } = await import('@/chains/bitcoin/payjoin/payjoinEndpoint');
+    // Read here only to decide whether to offer it; the worker reads it again before use
+    if (recipientAddress.value === payment.address && parsePayjoinEndpoint(payment.payjoin).ok) {
+      payjoinOffer.value = { address: payment.address, endpoint: payment.payjoin };
+    }
+  }
 }
 
 /**
@@ -635,8 +697,19 @@ function validateAddress({ typed = false } = {}) {
     else void applyPaymentLink(text);
     return;
   }
+  const network = loggedWallet.value?.network || 'Mainnet';
+  const typedAddress = recipientAddress.value;
+  // A silent payment address (BIP-352): software wallets pay it, hardware wallets cannot
+  if (/^t?sp1/i.test(typedAddress.trim())) {
+    import('@/chains/bitcoin/silentPayments').then(({ isValidSilentPaymentAddress }) => {
+      if (typedAddress !== recipientAddress.value) return;
+      if (!isValidSilentPaymentAddress(typedAddress.trim(), network)) addressError.value = t('send.invalidAddress');
+      else if (isHardwareWallet.value) addressError.value = t('send.silentPaymentHardware');
+    });
+    return;
+  }
   import('@/chains/bitcoin/bitcoinKeyManager').then(({ validateBitcoinAddress }) => {
-    const isValid = validateBitcoinAddress(recipientAddress.value, loggedWallet.value?.network || 'Mainnet');
+    const isValid = validateBitcoinAddress(recipientAddress.value, network);
     if (!isValid) addressError.value = t('send.invalidAddress');
   });
 }
@@ -702,6 +775,7 @@ const bitcoinContacts = computed(() => {
 function selectContact(address: string) {
   contactsMenu.value = false;
   linkNote.value = null;
+  payjoinOffer.value = null;
   recipientAddress.value = address;
   validateAddress();
 }
@@ -710,6 +784,7 @@ async function pasteAddress() {
   try {
     const text = await navigator.clipboard.readText();
     linkNote.value = null;
+    payjoinOffer.value = null;
     recipientAddress.value = text.trim();
     validateAddress();
   } catch {
@@ -721,7 +796,9 @@ function setMaxAmount() {
   forgetLinkAmount();
   // Without the rates the fee reads 0 and Max would fill in the whole balance
   if (!feeRates.value) return;
-  const maxAmount = Number(availableBalance.value - BigInt(estimatedFeeSats.value));
+  // Max spends every coin, whatever amount was typed before
+  const fee = sizeFeeSats(selectedFeePriority.value, Math.max(1, bitcoinUtxos.value.length));
+  const maxAmount = Number(availableBalance.value - BigInt(fee));
   if (maxAmount > 0) {
     amountBtc.value = (maxAmount / 100000000).toFixed(8);
     validateAmount();
@@ -770,12 +847,16 @@ async function confirmSend() {
   if (!isStepValid.value || loading.value || !feeRates.value) return;
   if (isHardwareWallet.value) return sendWithHardware();
   loading.value = true;
-  txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
+  sending.value = true;
+  sendOutcome.value = null;
+  const payjoin = payjoinEndpoint.value;
+  txStatus.value = { type: 'info', message: t(payjoin ? 'send.payjoin.asking' : 'send.buildingTransaction') };
   try {
     const signingData: Record<string, unknown> = {
       recipientAddress: recipientAddress.value,
       amount: amountInSats.value,
       feeRate: feeRates.value[selectedFeePriority.value],
+      ...(payjoin ? { payjoin } : {}),
     };
 
     if (isPrfWallet.value && privateKeyBytes.value) {
@@ -792,14 +873,19 @@ async function confirmSend() {
     if (!response.data.success) throw new Error(response.data.error || t('send.transactionFailed'));
     trackFunnel({ type: 'first_send_done' });
     trackUsage({ type: 'feature_done', subject: 'send' });
-    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
-    emit('success', response.data.txId);
-    setTimeout(() => closeDialog(), 2000);
+    const sentKey = response.data.payjoin === 'used' ? 'send.payjoin.sent'
+      : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
+        : 'send.transactionSent';
+    sendOutcome.value = 'success';
+    txStatus.value = { type: 'info', message: '' };
+    finishSent(t(sentKey, { txId: response.data.txId }), response.data.txId, SENT_CHECK_MS);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+    sendOutcome.value = 'error';
   } finally {
     loading.value = false;
+    sending.value = false;
   }
 }
 
@@ -818,9 +904,19 @@ function hardwareAccount(): BitcoinHardwareAccount {
   return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
 }
 
+/** Whether the owner said no on the device, rather than something having failed. */
+function rejectedOnDevice(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return cause?.code === 'Failure_ActionCancelled'
+    || classifyBitcoinLedgerError(error, loggedWallet.value?.network ?? '').kind === 'rejected';
+}
+
+/** A failure stays in the dialog, where it can say what to do; a rejection only needs a snackbar. */
 function failSend(error: unknown) {
-  const msg = error instanceof Error ? error.message : String(error);
-  txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+  const message = t('send.transactionError', { error: error instanceof Error ? error.message : String(error) });
+  const rejected = rejectedOnDevice(error);
+  if (rejected) snackbar.setError(message);
+  txStatus.value = rejected ? { type: 'info', message: '' } : { type: 'error', message };
   loading.value = false;
 }
 
@@ -883,6 +979,18 @@ async function sendWithHardware() {
   }
 }
 
+/** How long the slide control shows its check before the dialog closes. */
+const SENT_CHECK_MS = 900;
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Sent: the snackbar says so, where it can still be read once the dialog has closed. */
+function finishSent(message: string, txId: string, closeAfterMs = 0) {
+  emit('success', txId);
+  snackbar.fireSuccess(message);
+  if (closeAfterMs > 0) closeTimer = setTimeout(() => closeDialog(), closeAfterMs);
+  else closeDialog();
+}
+
 async function submitSigned(signedPsbtHex: string) {
   try {
     // The device may only add signatures; the worker checks the same again.
@@ -897,10 +1005,8 @@ async function submitSigned(signedPsbtHex: string) {
     trackFunnel({ type: 'first_send_done' });
     trackUsage({ type: 'feature_done', subject: 'send' });
     trackUsage({ type: 'feature_done', subject: 'hardware_sign' });
-    txStatus.value = { type: 'success', message: t('send.transactionSent', { txId: response.data.txId }) };
-    emit('success', response.data.txId);
     loading.value = false;
-    setTimeout(() => closeDialog(), 2000);
+    finishSent(t('send.transactionSent', { txId: response.data.txId }), response.data.txId);
   } catch (error) {
     failSend(error);
   }
@@ -927,10 +1033,13 @@ function onKeystoneClose() {
 }
 
 function closeDialog() {
+  // Closed by hand first: the timer must not close the next send
+  clearTimeout(closeTimer);
   emit('update:modelValue', false);
   currentStep.value = 1;
   recipientAddress.value = '';
   linkNote.value = null;
+  payjoinOffer.value = null;
   linkPending.value = false;
   nameResolving.value = '';
   clearTimeout(typedLinkTimer);
@@ -943,6 +1052,7 @@ function closeDialog() {
   selectedFeePriority.value = 'medium';
   feeRates.value = null;
   txStatus.value = { type: 'info', message: '' };
+  sendOutcome.value = null;
   addressError.value = '';
   amountError.value = '';
 }
@@ -956,7 +1066,8 @@ watch(() => props.modelValue, (val) => {
   updateFeeEstimate();
 }, { immediate: true });
 // An amount typed before the rates arrived was checked against a fee of 0
-watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
+// The recipient's address type is part of the fee too
+watch([feeRates, recipientAddress], () => { if (amountBtc.value) validateAmount(); });
 </script>
 
 <style scoped lang="scss">
@@ -1341,10 +1452,20 @@ watch(feeRates, () => { if (amountBtc.value) validateAmount(); });
 
 /* ── Navigation ─────────────────────────────────────────── */
 /* The card's foot on every step: a v-card-actions after the content area. */
+/* One row height on every step (the slide control's 48px, padding outside it), so Back
+   never moves between steps or when the slide control replaces Continue. */
 .btc-send__nav {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--g-s-3);
+  box-sizing: content-box;
+  min-height: 48px;
+}
+/* One width whether Back shows or hides while sending: it never grows into Back's place.
+   The row (380px inside the sm dialog) still holds Back beside it in German. */
+.btc-send__slide {
+  flex: 0 1 256px;
+  min-width: 0;
 }
 </style>

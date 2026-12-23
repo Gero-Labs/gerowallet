@@ -21,7 +21,7 @@ import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { getBalance } from '@/chrome/serialization';
 import type { Cardano } from '@cardano-sdk/core';
 import { useMarketData, type MarketToken } from '@/modules/market/composables/useMarketData';
-import { heldPricesWhileLoading } from '@/modules/market/utils/heldPrices';
+import { heldPricesWhileLoading, valuationAdaPrice } from '@/modules/market/utils/heldPrices';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -44,7 +44,7 @@ export function useHoldingsValuation() {
   // Price ADA and convert the portfolio back with the same quote. The worker's
   // ticker can be empty on reconnect or several ticks behind the market feed.
   const nativePriceUsd = computed(() =>
-    getTokenByUnit('lovelace')?.price || lastKnownHeldRows.value?.get('lovelace')?.price || priceStore.adaUsd?.lastPrice || 0);
+    valuationAdaPrice(getTokenByUnit('lovelace'), lastKnownHeldRows.value) || priceStore.adaUsd?.lastPrice || 0);
 
   /**
    * Holdings rows: wallet tokens enriched with market data. Valuation only —
