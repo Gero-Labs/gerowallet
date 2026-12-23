@@ -260,7 +260,8 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
 import { parsePayjoinEndpoint, type PayjoinEndpoint } from '@/chains/bitcoin/payjoin/payjoinEndpoint';
 import { sendWithPayjoin } from '@/chains/bitcoin/payjoin/payjoinSend';
-import { startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
+import { refreshAfterSend, startAfterSendRefresh } from '@/chains/bitcoin/afterSendRefresh';
+import webSocketService from '@/services/websocket.service';
 import { recordSend } from '@/chains/bitcoin/sendRecords';
 import { SpeedUpError } from '@/chains/bitcoin/replacementTx';
 import { assertStillReplaceable, canSpeedUp, prepareSpeedUp, quoteSpeedUp, type SpeedUpContext } from '@/chrome/bitcoinSpeedUp';
@@ -4591,8 +4592,11 @@ async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<st
 }
 
 async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
-  await walletBg.syncBitcoinWallet();
-  await walletBg.syncBitcoinTransactions();
+  await refreshAfterSend({
+    pushed: await walletManager.isBitcoinGeroSyncEnabled(),
+    ask: () => { if (walletManager.getWallet() === walletBg) webSocketService.checkNow(); },
+    poll: () => walletBg.syncBitcoinWalletComplete(),
+  });
 }
 
 /**

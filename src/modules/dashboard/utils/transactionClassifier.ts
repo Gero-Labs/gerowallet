@@ -197,6 +197,16 @@ export const isPendingTooLong = (item: StoredTransaction, now: number = Date.now
   return now / 1000 - item.tx_timestamp > 60 * 60;
 };
 
+/**
+ * Newest first, with payments still waiting to confirm above all others. Block times can run ahead
+ * of the clock (Testnet4 by up to two hours), so a time alone puts a payment just sent below older
+ * ones. A failed one is not waiting and keeps its place.
+ */
+export const compareNewestFirst = (a: StoredTransaction, b: StoredTransaction): number => {
+  const waiting = (item: StoredTransaction): number => (item.pending && !isPendingTooLong(item) ? 1 : 0);
+  return waiting(b) - waiting(a) || b.tx_timestamp - a.tx_timestamp;
+};
+
 /** The stake key deposit (2 ADA), which a stake deregistration returns to the wallet. */
 const STAKE_KEY_DEPOSIT_LOVELACE = 2_000_000;
 /** A fee bound for telling a returned deposit from rewards: no wallet transaction here costs 1 ADA. */

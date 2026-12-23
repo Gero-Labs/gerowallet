@@ -150,11 +150,15 @@
            taller BTC price chart would overflow into the ecosystem row). Let the cards
            size to content; .hero-row's align-items:stretch keeps the two equal height. -->
       <v-row no-gutters class="hero-row btc-hero-row">
-        <v-col cols="12" md="5" class="pa-2">
+        <v-col cols="12" md="5" lg="4" class="pa-2">
           <BitcoinBalanceCard />
         </v-col>
-        <v-col cols="12" md="7" class="pa-2">
+        <v-col cols="12" md="7" lg="5" class="pa-2">
           <BitcoinPriceChart />
+        </v-col>
+        <!-- Beside the chart as on Cardano; on narrower windows a row of its own -->
+        <v-col cols="12" lg="3" class="pa-2">
+          <RecentTransactionsCard />
         </v-col>
       </v-row>
       <v-row no-gutters>

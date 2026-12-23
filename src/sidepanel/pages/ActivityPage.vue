@@ -144,6 +144,7 @@ import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
 import MidnightPendingRowStatus from '@/modules/dashboard/components/MidnightPendingRowStatus.vue';
+import { compareNewestFirst } from '@/modules/dashboard/utils/transactionClassifier';
 import { hasPendingOutcome } from '@/shared/composables/useMidnightPendingActions';
 import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
@@ -234,8 +235,7 @@ const groupedTransactions = computed<TxGroup[]>(() => {
   const txs = walletStore.transactions;
   if (!txs || txs.length === 0) return [];
 
-  // Sort by timestamp descending
-  const sorted = [...txs].sort((a, b) => b.tx_timestamp - a.tx_timestamp);
+  const sorted = [...txs].sort(compareNewestFirst);
 
   const groups: Map<string, StoredTransaction[]> = new Map();
   const now = new Date();

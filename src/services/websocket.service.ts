@@ -689,23 +689,22 @@ class WebSocketService {
 
   private startSyncCheck(): void {
     this.stopSyncCheck();
-    this.syncCheckTimer = setInterval(() => {
-      if (this.chain === 'BITCOIN') {
-        // BTC keep-alive (gero-sync docs/bitcoin-wire.md v1).
-        this.send({
-          type: 'SYNC_CHECK',
-          chain: this.chain,
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      } else {
-        this.send({
-          type: 'SYNC_CHECK',
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      }
-    }, this.SYNC_CHECK_INTERVAL);
+    this.syncCheckTimer = setInterval(() => this.sendSyncCheck(), this.SYNC_CHECK_INTERVAL);
+  }
+
+  private sendSyncCheck(): void {
+    this.send({
+      type: 'SYNC_CHECK',
+      // BTC keep-alive names its chain (gero-sync docs/bitcoin-wire.md v1)
+      ...(this.chain === 'BITCOIN' && { chain: this.chain }),
+      address: this.stakeAddress,
+      lastSyncedBlock: this.lastSyncedBlock,
+    });
+  }
+
+  /** Asks for news now instead of at the next check. Not while a catch-up has the checks paused. */
+  checkNow(): void {
+    if (this.syncCheckTimer) this.sendSyncCheck();
   }
 
   pauseSyncCheck(): void {

@@ -374,3 +374,49 @@ describe('history refresh', () => {
     }
   });
 });
+
+// Block times can run ahead of the clock (Testnet4 by up to two hours), which put a payment just
+// sent below ones that confirmed before it.
+describe('order of pending payments', () => {
+  const ids = (view: ReturnType<typeof mountHistory>) => view.findAll('[data-id]').map(row => row.attributes('data-id'));
+
+  it('puts a pending payment first, or last when the oldest come first', async () => {
+    walletStore.transactions = [historyRow('ahead', -5400), { ...historyRow('sent', 60), pending: true }, historyRow('old', 600)];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      expect(ids(view)).toEqual(['sent', 'ahead', 'old']);
+      (view.vm as unknown as { sortDesc: boolean }).sortDesc = false;
+      await nextTick();
+      expect(ids(view)).toEqual(['old', 'ahead', 'sent']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('leaves a failed Cardano payment in its place', async () => {
+    walletStore.transactions = [historyRow('new'), { ...historyRow('failed', 7200), pending: true }];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      expect(ids(view)).toEqual(['new', 'failed']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('gives a day that shows up twice two separate groups', async () => {
+    const day = 86_400;
+    walletStore.transactions = [historyRow('today'), historyRow('before', 3 * day), { ...historyRow('low-fee', 3 * day), type: 'send', pending: true }];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      const groups = (view.vm as unknown as { groupedTransactions: { key: string }[] }).groupedTransactions;
+      expect(groups).toHaveLength(3);
+      expect(new Set(groups.map(group => group.key)).size).toBe(3);
+      expect(ids(view)).toEqual(['low-fee', 'today', 'before']);
+    } finally {
+      view.unmount();
+    }
+  });
+});

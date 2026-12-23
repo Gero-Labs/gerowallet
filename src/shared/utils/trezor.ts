@@ -799,7 +799,9 @@ export default {
     const result = await TrezorConnect.signTransaction(trezorSignTransactionParams(unsigned, account));
 
     if (!result.success) {
-      throw new Error(connectError(result).message || 'Failed to sign Bitcoin transaction with Trezor');
+      const failure = connectError(result);
+      // The code (Failure_ActionCancelled when the user rejects) is kept for the caller.
+      throw new Error(failure.message || 'Failed to sign Bitcoin transaction with Trezor', { cause: { code: failure.code } });
     }
 
     return mergeTrezorSignatures(unsigned, result.payload.serializedTx).toHex();

@@ -364,6 +364,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import snackbar from '@/plugins/snackbar';
+import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -375,7 +376,7 @@ import assts from '@/utils/assets';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
 import { formatBtc, formatSats } from '@/shared/utils/format';
-import { calculateTxSize, outputExtraVbytes } from '@/chains/bitcoin/bitcoinCoinSelection';
+import { calculateTxSize, outputExtraVbytes, selectCoins } from '@/chains/bitcoin/bitcoinCoinSelection';
 import type { FeeTiers } from '@/chains/bitcoin/bitcoinFeeEstimator';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import { isProtectedUtxo } from '@/chains/bitcoin/bitcoinSendGuards';
@@ -501,32 +502,30 @@ const amountInSats = computed(() => {
   return Math.round(amount * 100000000);
 });
 
-// Estimate how many inputs coin selection would pick for the current amount
-function estimateInputCount(): number {
-  if (!utxos.value || utxos.value.length === 0) return 1;
-  const target = BigInt(amountInSats.value || 0);
-  if (target <= BigInt(0)) return 1;
-  // Simulate largest-first selection (default strategy)
-  const sorted = [...bitcoinUtxos.value].sort((a, b) => {
-    const av = BigInt(a.value), bv = BigInt(b.value);
-    return bv > av ? 1 : bv < av ? -1 : 0;
-  });
-  let total = BigInt(0);
-  let count = 0;
-  for (const utxo of sorted) {
-    total += BigInt(utxo.value);
-    count++;
-    if (total >= target) return count;
-  }
-  return sorted.length; // All UTXOs needed (insufficient funds case)
-}
-
-// Fee for a specific tier
-function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow', inputCount = estimateInputCount()): number {
+// The fee of a transaction spending `inputCount` coins, with a change output
+function sizeFeeSats(tier: 'fast' | 'medium' | 'slow', inputCount: number): number {
   if (!feeRates.value) return 0;
   // Whole sats, rounded up as the worker rounds the fee it pays
   const extra = outputExtraVbytes(recipientAddress.value.trim()) + outputExtraVbytes(loggedWallet.value?.baseAddress ?? '');
   return Math.ceil(calculateTxSize(inputCount, 2, extra) * feeRates.value[tier]);
+}
+
+// Fee for a specific tier: the one the worker will pay, from the same coin selection over the same
+// coins in the same order (buildSimpleSendPsbt, bitcoinPsbtBuilder.ts)
+function estimatedFeeSatsFor(tier: 'fast' | 'medium' | 'slow'): number {
+  if (!feeRates.value) return 0;
+  if (amountInSats.value <= 0) return sizeFeeSats(tier, 1);
+  try {
+    return Number(selectCoins(
+      bitcoinUtxos.value.map((utxo) => ({ ...utxo, value: BigInt(utxo.value) })),
+      [{ address: recipientAddress.value.trim(), value: BigInt(amountInSats.value) }],
+      feeRates.value[tier],
+      loggedWallet.value?.baseAddress ?? '',
+    ).fee);
+  } catch {
+    // The coins do not cover it: the fee of spending them all, which puts the total over the balance
+    return sizeFeeSats(tier, Math.max(1, bitcoinUtxos.value.length));
+  }
 }
 
 // Estimated fee for selected tier
@@ -798,7 +797,7 @@ function setMaxAmount() {
   // Without the rates the fee reads 0 and Max would fill in the whole balance
   if (!feeRates.value) return;
   // Max spends every coin, whatever amount was typed before
-  const fee = estimatedFeeSatsFor(selectedFeePriority.value, Math.max(1, bitcoinUtxos.value.length));
+  const fee = sizeFeeSats(selectedFeePriority.value, Math.max(1, bitcoinUtxos.value.length));
   const maxAmount = Number(availableBalance.value - BigInt(fee));
   if (maxAmount > 0) {
     amountBtc.value = (maxAmount / 100000000).toFixed(8);
@@ -905,9 +904,19 @@ function hardwareAccount(): BitcoinHardwareAccount {
   return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
 }
 
+/** Whether the owner said no on the device, rather than something having failed. */
+function rejectedOnDevice(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return cause?.code === 'Failure_ActionCancelled'
+    || classifyBitcoinLedgerError(error, loggedWallet.value?.network ?? '').kind === 'rejected';
+}
+
+/** A failure stays in the dialog, where it can say what to do; a rejection only needs a snackbar. */
 function failSend(error: unknown) {
-  const msg = error instanceof Error ? error.message : String(error);
-  txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+  const message = t('send.transactionError', { error: error instanceof Error ? error.message : String(error) });
+  const rejected = rejectedOnDevice(error);
+  if (rejected) snackbar.setError(message);
+  txStatus.value = rejected ? { type: 'info', message: '' } : { type: 'error', message };
   loading.value = false;
 }
 

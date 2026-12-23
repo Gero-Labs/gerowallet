@@ -26,6 +26,9 @@ vi.mock('@ledgerhq/hw-app-btc/lib/getAppAndVersion', () => ({ getAppAndVersion: 
 vi.mock('@/plugins/hardwareLoading', () => ({ default: { setText: vi.fn(), setLoading: vi.fn() } }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
 
+const getTransactionHex = vi.hoisted(() => vi.fn<(txid: string) => Promise<string>>());
+vi.mock('@/api/bitcoin-api', () => ({ BitcoinApi: class { getTransactionHex = getTransactionHex; } }));
+
 import { deserializePsbt } from '@ledgerhq/hw-app-btc/lib/signPsbt/parsePsbt';
 import type { SignPsbtBufferOptions } from '@ledgerhq/hw-app-btc/lib/signPsbt/types';
 import { HDKey } from '@scure/bip32';
@@ -71,6 +74,7 @@ async function signLikeTheDevice(psbt: Buffer, _options: SignPsbtBufferOptions):
 }
 
 beforeEach(() => {
+  getTransactionHex.mockReset().mockRejectedValue(new Error('unknown transaction'));
   device.signPsbtBuffer.mockReset().mockImplementation(signLikeTheDevice);
   vi.spyOn(ledger, 'connectViaUSB').mockResolvedValue({} as never);
 });
@@ -94,6 +98,43 @@ describe('ledger.signBitcoinTransaction', () => {
     expect(signed.data.globalMap.unsignedTx.toBuffer().equals(unsigned.data.globalMap.unsignedTx.toBuffer())).toBe(true);
     expect(signed.validateSignaturesOfInput(0, (pubkey, hash, signature) => ecc.verify(hash, pubkey, signature))).toBe(true);
     expect(() => signed.finalizeAllInputs().extractTransaction()).not.toThrow();
+  });
+
+  // Without them the device warns "Unverified inputs": it cannot check the amounts it spends.
+  describe('the transactions its coins come from', () => {
+    const previous = (value: number) => {
+      const tx = new bitcoin.Transaction();
+      tx.addInput(NodeBuffer.alloc(32, 9), 0);
+      tx.addOutput(script(0, 4), value);
+      tx.addOutput(script(0, 5), value);
+      return tx;
+    };
+    const spending = (tx: bitcoin.Transaction) => new bitcoin.Psbt({ network: bitcoin.networks.testnet })
+      .addInput({ hash: tx.getId(), index: 0, witnessUtxo: { script: script(0, 4), value: 30_000 } })
+      .addInput({ hash: tx.getId(), index: 1, witnessUtxo: { script: script(0, 5), value: 30_000 } })
+      .addOutput({ script: script(1, 0), value: 59_000 });
+    const handed = () => bitcoin.Psbt.fromBuffer(NodeBuffer.from(device.signPsbtBuffer.mock.calls[0][0] as Buffer));
+
+    it('go to the device, one read each, and the answer is still the approved PSBT', async () => {
+      const tx = previous(30_000);
+      getTransactionHex.mockResolvedValue(tx.toHex());
+      const signedHex = await ledger.signBitcoinTransaction(spending(tx).toHex(), account);
+
+      expect(getTransactionHex.mock.calls).toEqual([[tx.getId()]]);
+      expect(handed().data.inputs.map((input) => input.nonWitnessUtxo?.toString('hex'))).toEqual([tx.toHex(), tx.toHex()]);
+      const signed = bitcoin.Psbt.fromHex(signedHex);
+      expect(signed.data.inputs.every((input) => !input.nonWitnessUtxo && input.partialSig?.length === 1)).toBe(true);
+    });
+
+    it.each([
+      ['is another transaction', () => Promise.resolve(previous(1).toHex())],
+      ['is not one', () => Promise.resolve('zz')],
+      ['cannot be read', () => Promise.reject(new Error('timeout'))],
+    ])('are left out when what the explorer has %s, so the device warns', async (_name, answer) => {
+      getTransactionHex.mockImplementation(answer);
+      await ledger.signBitcoinTransaction(spending(previous(30_000)).toHex(), account);
+      expect(handed().data.inputs.some((input) => input.nonWitnessUtxo)).toBe(false);
+    });
   });
 
   it('fails when the device signs nothing', async () => {
