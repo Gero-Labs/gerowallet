@@ -26,6 +26,20 @@
       </div>
     </div>
 
+    <!-- Gero's own DRep, as a suggestion (utils/recommendedDRep.ts): labelled as Gero's, never
+         selected for the user, and hidden for good on request. Its Delegate opens the same
+         confirm sheet as any row of the list below. -->
+    <RecommendedDRepCard
+      v-if="recommended"
+      stacked
+      dismissible
+      class="mb-3"
+      :record="recommended"
+      @delegate="selectRecommended"
+      @open="openRecommendedRecord"
+      @hide="hideRecommended()"
+    />
+
     <!-- Quick Delegation -->
     <div class="quick-delegate mb-3">
       <v-select item-title="text"
@@ -75,7 +89,7 @@
     </div>
 
     <!-- DRep List -->
-    <div v-else class="drep-list">
+    <div v-else class="drep-list table-frost">
       <div v-if="drepsList.length === 0" class="text-center py-6">
         <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-account-group-outline</v-icon>
         <div class="grey--text text-caption">No DReps found</div>
@@ -181,6 +195,9 @@ import { useChainContext } from '../../composables/useChainContext';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 import { setPendingDRepDelegation, PendingDRep, PendingDRepDelegation } from '@/shared/utils/pendingDelegation';
+import RecommendedDRepCard from '@/modules/governance/components/dreps/RecommendedDRepCard.vue';
+import { delegateTargetOf, useRecommendedDRep } from '@/modules/governance/composables/useRecommendedDRep';
+import type { DRepRecord } from '@/shared/utils/drepStats';
 import debounce from 'lodash/debounce';
 
 const { t } = useTranslation();
@@ -277,6 +294,20 @@ const selectDRep = (drep: PendingDRep) => {
   showDRepSheet.value = true;
 };
 
+const { suggestion: recommended, hide: hideRecommended } = useRecommendedDRep();
+
+/** The suggested DRep takes the list's own path: the confirm sheet, then the hand-off. */
+const selectRecommended = (record: DRepRecord) => {
+  const { id, name, image, hex, has_script, delegators, votes, voting_power } = delegateTargetOf(record);
+  selectDRep({ id, name, image, hex, has_script, delegators, votes, voting_power });
+};
+
+/** Its record is a dashboard page: the place to check it before delegating. */
+const openRecommendedRecord = (drepId: string) => {
+  if (!drepId) return;
+  void openFullDashboard(`#/governance/dreps/${drepId}`, true);
+};
+
 // The panel can't sign a certificate transaction (hardware, PassKey and Keystone
 // all live in the dashboard's DRepDelegateDialog), so both delegate paths park
 // the choice and hand off. Parking MUST complete before the tab is opened: a
@@ -306,7 +337,8 @@ const confirmDRepDelegate = async () => {
         has_script: drep.has_script,
         delegators: drep.delegators,
         votes: drep.votes,
-        voting_power: drep.voting_power,
+        // chrome.storage.session drops a bigint without a word; the directory reads the string.
+        voting_power: drep.voting_power?.toString(),
       },
     });
     showDRepSheet.value = false;
@@ -430,6 +462,7 @@ onMounted(async () => {
 }
 
 .drep-list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -438,9 +471,8 @@ onMounted(async () => {
 }
 
 .drep-item {
-  @include g-glass-tier(false);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  @include g-card-edge(false);
+  border-radius: var(--g-r-in);
   padding: 10px 12px;
   cursor: pointer;
   display: flex;
@@ -502,7 +534,7 @@ onMounted(async () => {
 .confirm-drep-info {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 14px;
 }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AGENT_LINK_ALARM } from '@/chrome/agentBridge/config';
 import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
 import { SYSTEM_ALARMS } from './walletStore';
 
@@ -7,5 +8,10 @@ import { SYSTEM_ALARMS } from './walletStore';
 describe('alarms a logout keeps', () => {
   it('keeps the vault reminder alarm', () => {
     expect(SYSTEM_ALARMS).toContain(VAULT_REMINDER_ALARM);
+  });
+
+  it('keeps the alarm that re-dials an AI assistant bridge', () => {
+    // A pairing outlives a logout, so its alarm must too.
+    expect(SYSTEM_ALARMS).toContain(AGENT_LINK_ALARM);
   });
 });

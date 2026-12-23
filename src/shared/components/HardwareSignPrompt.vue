@@ -73,11 +73,13 @@ const defaultStep = computed(() =>
   flex-direction: column;
   align-items: center;
   gap: var(--g-s-2);
-  max-width: 320px;
+  /* Wide enough for each text on one line, German included; in the side panel it wraps evenly. */
+  max-width: min(560px, calc(100vw - 2 * var(--g-s-4)));
   padding: var(--g-s-5) var(--g-s-4);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-card);
   text-align: center;
+  text-wrap: balance;
 }
 
 .hw-sign-prompt__title {

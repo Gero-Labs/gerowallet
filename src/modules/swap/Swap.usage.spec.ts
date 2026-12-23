@@ -8,12 +8,12 @@ vi.mock('@/services/usageCounters/beaconQueue', () => ({
   createBeaconQueue: () => ({ push: (event: { type: string; subject?: string }) => pushed.push(event) }),
 }));
 vi.mock('@/services/usageCounters/usageSwitch', () => ({
-  browserPrivacySignal: () => false,
+  pageMayNotCount: () => false,
   usageEndpoint: () => 'https://backend.test',
   usageAllowed: async () => true,
 }));
 vi.mock('@/services/usageCounters/usagePageContext', () => ({
-  usagePageContext: () => ({ surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0' }),
+  usagePageContext: () => ({ surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0', browser: 'chrome', os: 'windows' }),
   setUsageSurface: () => undefined,
 }));
 vi.mock('@/modules/swap/components/GeroSwapEmbed.vue', () => ({

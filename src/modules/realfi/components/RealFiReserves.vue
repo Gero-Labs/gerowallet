@@ -1,5 +1,5 @@
 <template>
-  <section class="realfi-reserves" aria-labelledby="realfi-reserves-title">
+  <section class="realfi-reserves table-frost" aria-labelledby="realfi-reserves-title">
     <header class="realfi-reserves__head">
       <div class="realfi-reserves__titles">
         <span class="t-label">{{ $t('realfi.reserves.label') }}</span>
@@ -409,7 +409,7 @@ const custodianSummary = computed(() => {
   padding: 0 var(--g-s-4);
   cursor: pointer;
   list-style: none;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 
   &::-webkit-details-marker {
     display: none;

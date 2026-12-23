@@ -113,7 +113,7 @@ async function set(kind: OptOutKind, on: boolean): Promise<void> {
   gap: var(--g-s-3);
   margin-top: var(--g-s-2);
   padding: var(--g-s-4);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 .announce-settings__real-title { font-size: 14px; font-weight: 500; color: var(--g-text-1); }
 .announce-settings__real-list {

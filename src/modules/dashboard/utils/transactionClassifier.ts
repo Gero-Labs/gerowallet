@@ -6,7 +6,8 @@ import { DUST_MAPPING_VALIDATOR } from '@/shared/composables/useCnightDustRegist
 import { inlineDatumCbor } from '@/shared/utils/utxoCbor';
 import { LEGACY_SCRIPTS } from '@/utils/legacyMarketScripts';
 import networks from '@/utils/networks';
-import { getCertificateBaseStatus } from '@/modules/dashboard/utils/transactionStatus';
+import { getCertificateBaseStatus, poolDelegationStatuses } from '@/modules/dashboard/utils/transactionStatus';
+import { POOL_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 
 /**
  * Transaction classification shared by the history list (TransactionsCard) and
@@ -194,6 +195,16 @@ const MINSWAP_SCRIPT_HASHES = new Set([
 export const isPendingTooLong = (item: StoredTransaction, now: number = Date.now()): boolean => {
   if (!item.pending || btcType(item) !== undefined) return false;
   return now / 1000 - item.tx_timestamp > 60 * 60;
+};
+
+/**
+ * Newest first, with payments still waiting to confirm above all others. Block times can run ahead
+ * of the clock (Testnet4 by up to two hours), so a time alone puts a payment just sent below older
+ * ones. A failed one is not waiting and keeps its place.
+ */
+export const compareNewestFirst = (a: StoredTransaction, b: StoredTransaction): number => {
+  const waiting = (item: StoredTransaction): number => (item.pending && !isPendingTooLong(item) ? 1 : 0);
+  return waiting(b) - waiting(a) || b.tx_timestamp - a.tx_timestamp;
 };
 
 /** The stake key deposit (2 ADA), which a stake deregistration returns to the wallet. */
@@ -906,11 +917,14 @@ export const buildTxTitle = (
   const statuses: string[] = [];
   if (isCardanoTx(item) && item.body?.certificates?.length > 0) {
     item.body.certificates.forEach((certificate: Cardano.Certificate) => {
-      const ticker = (certificate.__typename === Cardano.CertificateType.StakeDelegation ||
-        certificate.__typename === Cardano.CertificateType.StakeRegistrationDelegation)
+      const ticker = 'poolId' in certificate && POOL_DELEGATION_CERTIFICATES.has(certificate.__typename)
         ? poolTickers?.get(certificate.poolId)
         : undefined;
-      const status = ticker ? t('transactions.delegatingTo', { pool: ticker }) : getCertificateBaseStatus(certificate.__typename, t);
+      if (ticker) {
+        statuses.push(...poolDelegationStatuses(certificate.__typename, ticker, t));
+        return;
+      }
+      const status = getCertificateBaseStatus(certificate.__typename, t);
       if (status) statuses.push(status);
     });
   }

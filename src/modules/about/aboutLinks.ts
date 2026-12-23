@@ -22,6 +22,7 @@ export const COMMUNITY_LINKS: readonly CommunityLink[] = [
   { name: 'X', href: 'https://twitter.com/GeroWallet', icon: 'xSvg' },
   { name: 'Discord', href: 'https://discord.gg/37bvtyvchz', icon: 'discordSvg' },
   { name: 'Telegram', href: 'https://t.me/GeroWallet', icon: 'telegramSvg' },
+  { name: 'Instagram', href: 'https://www.instagram.com/gerowallet.io/', icon: 'mdi-instagram' },
   { name: 'YouTube', href: 'https://www.youtube.com/@Gerowallet', icon: 'mdi-youtube' },
   { name: 'GitHub', href: GERO_GITHUB_URL, icon: 'mdi-github' },
 ];

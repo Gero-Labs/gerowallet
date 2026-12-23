@@ -1,12 +1,11 @@
-import { computed, getCurrentScope, onScopeDispose, ref, watch } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue';
 import { PortfolioCacheService, PortfolioDataPoint } from '@/db/portfolio-cache';
 import { pendingRetryDelayMs, WALLET_PENDING_MAX_WAIT_MS } from '@/api/market-api';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { debugLog } from '@/utils/debug';
 import { isPointSeries, readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 
-// Singleton service — shared across all composable callers
-let sharedService: PortfolioCacheService | null = null;
+const service = new PortfolioCacheService();
 
 /** How much of a series each chart timeframe shows (PortfolioChart's tabs, by API timeframe). */
 const TIMEFRAME_WINDOW_MS: Record<string, number> = {
@@ -46,20 +45,10 @@ export function lastWindow(series: PortfolioDataPoint[], timeframe: string): Por
   return sorted.slice(Math.max(0, first - 1));
 }
 
-// Module-level EUR rate sync (runs once, not per component)
-const { usdToEurRate: _usdToEurRate, loadExchangeRate: _loadExchangeRate } = useCurrencyConverter();
-_loadExchangeRate();
+const { usdToEurRate, loadExchangeRate } = useCurrencyConverter();
+void loadExchangeRate();
 
 export function usePortfolioData() {
-  if (!sharedService) {
-    sharedService = new PortfolioCacheService();
-    // Keep service's EUR rate in sync (registered once on first init)
-    watch(_usdToEurRate, (rate) => {
-      sharedService!.usdToEurRate = rate;
-    }, { immediate: true });
-  }
-  const service = sharedService;
-
   // Loading state
   const isLoading = ref(false);
   // The wallet's full history is still being fetched upstream (202 PENDING): the series are
@@ -87,7 +76,18 @@ export function usePortfolioData() {
   // Data refs
   const adaData = ref<PortfolioDataPoint[]>([]);
   const usdData = ref<PortfolioDataPoint[]>([]);
-  const eurData = ref<PortfolioDataPoint[]>([]);
+  const reportedEurData = ref<PortfolioDataPoint[]>([]);
+  // History and rates can arrive in either order. Keep estimates out of the stored series
+  // so a new rate updates only the timestamps missing a historical EUR total.
+  const eurData = computed<PortfolioDataPoint[]>(() => {
+    const rate = usdToEurRate.value;
+    if (!rate || !usdData.value.length) return reportedEurData.value;
+    const totals = new Map(reportedEurData.value);
+    for (const [time, usd] of usdData.value) {
+      if (!totals.has(time)) totals.set(time, usd * rate);
+    }
+    return [...totals].sort(([a], [b]) => a - b);
+  });
 
   // Track first loaded currency for progressive loading
   const firstLoadedCurrency = ref<string | null>(null);
@@ -97,7 +97,7 @@ export function usePortfolioData() {
   const show = (ada: PortfolioDataPoint[], usd: PortfolioDataPoint[], eur: PortfolioDataPoint[]) => {
     adaData.value = ada;
     usdData.value = usd;
-    eurData.value = eur;
+    reportedEurData.value = eur;
     if (!firstLoadedCurrency.value) {
       if (ada.length > 0) firstLoadedCurrency.value = 'ADA';
       else if (usd.length > 0) firstLoadedCurrency.value = 'USD';

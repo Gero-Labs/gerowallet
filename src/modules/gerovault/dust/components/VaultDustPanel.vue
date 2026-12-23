@@ -244,7 +244,6 @@ function saveProposal(): void {
   display: flex;
   flex-direction: column;
   margin: 0;
-  border-radius: var(--g-r-control);
 }
 .vault-dust__row {
   display: flex;
@@ -269,7 +268,7 @@ function saveProposal(): void {
 .vault-dust__row:not(.vault-dust__row--stack) dd { text-align: end; }
 .vault-dust__row .vault-dust__balance { font-weight: 600; }
 .vault-dust__row .vault-dust__active { color: var(--g-success); font-weight: 600; }
-.vault-dust__proposed { padding: var(--g-s-4); border-radius: var(--g-r-control); }
+.vault-dust__proposed { padding: var(--g-s-4); }
 .vault-dust__action .v-input { width: 100%; min-width: 0; color: var(--g-text-1); }
 .vault-dust__action + .vault-dust__action { border-top: 1px solid var(--g-hairline-2); padding-top: var(--g-s-3); }
 .vault-dust__action,

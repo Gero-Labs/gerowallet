@@ -175,7 +175,8 @@ import PreparedTxCredentials from '@/shared/components/PreparedTxCredentials.vue
 import { usePreparedTxCredentials } from '@/shared/composables/usePreparedTxCredentials';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { formatAda, formatTokenQuantity } from '@/shared/utils/format';
+import { formatAda } from '@/shared/utils/format';
+import { dropTokenAmount } from './useDropsClaimable';
 import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
@@ -214,18 +215,13 @@ interface ProjectRow {
   expires: number | null;
 }
 
-/** A base-unit quantity as the token's own decimals, for display. */
-function tokenAmount(quantity: bigint, decimals: number): string {
-  return formatTokenQuantity(Number(quantity) / 10 ** decimals, decimals);
-}
-
 const projects = computed<ProjectRow[]>(() =>
   (balances.value?.projects ?? [])
     .filter((p) => p.total > 0n)
     .map((p) => ({
       id: p.projectId,
       name: p.name,
-      amount: tokenAmount(p.total, p.decimals),
+      amount: dropTokenAmount(p.total, p.decimals),
       epochs: p.epochs.length,
       expires: p.epochs.length > 0 ? Math.min(...p.epochs.map((e) => e.expiresAfterEpoch)) : null,
     })),
@@ -420,7 +416,6 @@ watch(stakeAddress, () => { void load(); });
   align-items: center;
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-3);
-  border-radius: var(--g-r-control);
 }
 .drops__name {
   display: flex;
@@ -478,7 +473,6 @@ watch(stakeAddress, () => { void load(); });
   @include g-glass-tier(false);
   margin-top: var(--g-s-3);
   padding: var(--g-s-3);
-  border-radius: var(--g-r-card);
 }
 .drops-sheet__actions {
   display: flex;

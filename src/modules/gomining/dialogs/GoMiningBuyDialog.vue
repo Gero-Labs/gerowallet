@@ -172,6 +172,7 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import { WalletType } from '@/models/types';
+import { outputExtraVbytes } from '@/chains/bitcoin/bitcoinCoinSelection';
 import { assertApprovedPsbt } from '@/chains/bitcoin/psbtApproval';
 import assts from '@/utils/assets';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
@@ -247,7 +248,10 @@ const utxoValues = computed(() =>
 );
 
 const feeSats = computed(() =>
-  order.value && feeRate.value !== null ? estimatePaymentFeeSats(utxoValues.value, order.value.payment.amountSats, feeRate.value) : null,
+  order.value && feeRate.value !== null
+    ? estimatePaymentFeeSats(utxoValues.value, order.value.payment.amountSats, feeRate.value,
+      outputExtraVbytes(order.value.payment.address) + outputExtraVbytes(loggedWallet.value?.baseAddress ?? ''))
+    : null,
 );
 
 const quoteLeftMs = computed(() => (order.value ? order.value.payment.expiresAt - now.value : 0));

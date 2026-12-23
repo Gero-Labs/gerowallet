@@ -11,11 +11,14 @@
 import { getPrivate, setPrivate } from '@/utils/privateStore';
 import { debugLog } from '@/utils/debug';
 import {
-  COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
-  type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageWireEvent,
+  COHORT, errorCodeOf, FUNNEL_TYPES, toUsageWire, USAGE_BROWSERS, USAGE_CHAINS, USAGE_LOCALES, USAGE_NETWORKS, USAGE_SURFACES,
+  USAGE_SYSTEMS,
+  type UsageBrowser, type UsageChain, type UsageContext, type UsageEventInput, type UsageLocale, type UsageNetwork, type UsageSystem,
+  type UsageWireEvent,
 } from './usageCatalogue';
 import { duePings, isoWeekLabel, type UsagePeriods } from './usageWeeks';
 import { usageAllowed, usageEndpoint } from './usageSwitch';
+import { usageBrowser, usageSystem } from './usageEnvironment';
 import type { PageSurface } from './usagePageContext';
 
 export const USAGE_STATE_KEY = 'usage:state';
@@ -23,14 +26,23 @@ export const USAGE_STATE_KEY = 'usage:state';
 type PendingEvent = { type: 'installed' } | { type: 'updated' };
 
 export interface UsageState {
+  /**
+   * The ISO week the install's `installed` event was sent in, which is the week the backend counts
+   * the install in. `pre` when no counted install stands behind this one: it predates the counters,
+   * or its `installed` could not be sent. Until the first page opens it holds the week of
+   * `onInstalled`, which nothing is sent with.
+   */
   cohort: string;
   onboarded?: true;
+  /** The once-ever steps already counted (`ONCE_STEPS`), by type. */
   once?: string[];
+  /** The onboarding steps already counted for this install, by type: each counts once, whatever its subject. */
+  steps?: string[];
   last?: UsagePeriods;
   pending?: PendingEvent[];
   privacySignal?: boolean;
   /** The last page report's chain, network class and language: the context of an error the worker counts. */
-  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale };
+  context?: { chain: UsageChain; network: UsageNetwork; locale: UsageLocale; browser?: UsageBrowser; os?: UsageSystem };
 }
 
 /** What a wallet page says when it opens. Every field is checked again here. */
@@ -39,6 +51,8 @@ export interface PageOpenedReport {
   chain: UsageChain;
   network: UsageNetwork;
   locale: UsageLocale;
+  browser: UsageBrowser;
+  os: UsageSystem;
   privacySignal: boolean;
 }
 
@@ -51,10 +65,11 @@ export function readPageReport(raw: unknown): PageOpenedReport | null {
   const r = raw as Record<string, unknown>;
   if (r['surface'] === 'worker' || !oneOf(USAGE_SURFACES, r['surface'])) return null;
   if (!oneOf(USAGE_CHAINS, r['chain']) || !oneOf(USAGE_NETWORKS, r['network']) || !oneOf(USAGE_LOCALES, r['locale'])) return null;
+  if (!oneOf(USAGE_BROWSERS, r['browser']) || !oneOf(USAGE_SYSTEMS, r['os'])) return null;
   if (typeof r['privacySignal'] !== 'boolean') return null;
   return {
     surface: r['surface'] as PageSurface, chain: r['chain'], network: r['network'], locale: r['locale'],
-    privacySignal: r['privacySignal'],
+    browser: r['browser'], os: r['os'], privacySignal: r['privacySignal'],
   };
 }
 
@@ -92,6 +107,8 @@ function withPending(pending: PendingEvent[] | undefined, type: PendingEvent['ty
 async function noteInstallNow(reason: string, previousVersion?: string): Promise<void> {
   if (reason === 'install') {
     const state = await readState();
+    // The week stored here only marks the install as new (not `pre`) until its first page opens:
+    // `pageOpenedNow` replaces it with the week `installed` is sent in. No event carries this one.
     await setPrivate(USAGE_STATE_KEY, {
       ...state, cohort: isoWeekLabel(new Date()), pending: withPending(state?.pending, 'installed'),
     } satisfies UsageState);
@@ -113,19 +130,28 @@ async function pageOpenedNow(raw: unknown): Promise<void> {
   const now = new Date();
   const { pings, next } = duePings(state.last ?? {}, now);
   const allowed = await usageAllowed({ privacySignal: report.privacySignal });
+  // The cohort is settled where `installed` is settled. The backend counts an install in the week
+  // its `installed` event arrives and an active ping in the week named by its cohort, so the two
+  // must be the same week, and that is the week of THIS page open, not of `onInstalled` (an install
+  // made on a Sunday and first opened on the Monday would otherwise be active in one week and an
+  // install in the next, and a small week would show more returning installs than installs). When
+  // `installed` cannot be sent it never will be, so no cohort may count this install as returning:
+  // it becomes `pre`.
+  const installing = (state.pending ?? []).some((p) => p.type === 'installed');
+  const cohort = !installing ? state.cohort : allowed ? isoWeekLabel(now) : 'pre';
   // Pending events and `last` move on whether or not anything is sent: turning the switch on later,
   // or a page without the signal, never backfills what happened while counting was off.
   await setPrivate(USAGE_STATE_KEY, {
-    ...state, privacySignal: report.privacySignal, pending: [], last: next,
-    context: { chain: report.chain, network: report.network, locale: report.locale },
+    ...state, cohort, privacySignal: report.privacySignal, pending: [], last: next,
+    context: { chain: report.chain, network: report.network, locale: report.locale, browser: report.browser, os: report.os },
   } satisfies UsageState);
   if (!allowed) return;
   const ctx: UsageContext = {
     surface: 'worker', chain: report.chain, network: report.network, locale: report.locale,
-    version: chrome.runtime.getManifest().version,
+    version: chrome.runtime.getManifest().version, browser: report.browser, os: report.os,
   };
   const events: UsageEventInput[] = [...(state.pending ?? []), ...pings.map((type) => ({ type }))];
-  send(events.flatMap((event) => toUsageWire(event, ctx, state.cohort) ?? []));
+  send(events.flatMap((event) => toUsageWire(event, ctx, cohort) ?? []));
 }
 
 /**
@@ -161,8 +187,17 @@ async function funnelNow(rawEvent: unknown, rawReport: unknown): Promise<void> {
     await setPrivate(USAGE_STATE_KEY, { ...state, once: [...once, event.type] } satisfies UsageState);
   } else {
     if (state.onboarded) return;
-    // The funnel closes at the first ready wallet, sent or not: a later wallet is never a funnel step.
-    if (event.type === 'wallet_ready') await setPrivate(USAGE_STATE_KEY, { ...state, onboarded: true } satisfies UsageState);
+    // Each step counts once per install, by type: onboarding opened again before a wallet exists
+    // (the page's own memory is gone by then), or a second network or device picked on the way
+    // back, is the same install at the same step. A step total is then a number of installs, and
+    // a step against the starts is a rate. Marked whether or not it is sent, as the firsts are.
+    const steps = state.steps ?? [];
+    if (steps.includes(event.type)) return;
+    await setPrivate(USAGE_STATE_KEY, {
+      ...state, steps: [...steps, event.type],
+      // The funnel closes at the first ready wallet, sent or not: a later wallet is never a funnel step.
+      ...(event.type === 'wallet_ready' ? { onboarded: true as const } : {}),
+    } satisfies UsageState);
   }
   // Funnel counts new installs only (spec section 9); no cohort on the event.
   if (state.cohort === 'pre') return;
@@ -180,9 +215,12 @@ async function errorNow(code: unknown): Promise<void> {
   if (!state || state.privacySignal !== false || !context) return;
   if (!oneOf(USAGE_CHAINS, context.chain) || !oneOf(USAGE_NETWORKS, context.network) || !oneOf(USAGE_LOCALES, context.locale)) return;
   if (!(await usageAllowed({ privacySignal: state.privacySignal }))) return;
+  // A context stored before the browser and system were reported has neither: the worker's own reading stands in.
   const wire = toUsageWire({ type: 'error', subject: errorCodeOf(code) }, {
     surface: 'worker', chain: context.chain, network: context.network, locale: context.locale,
     version: chrome.runtime.getManifest().version,
+    browser: oneOf(USAGE_BROWSERS, context.browser) ? context.browser : usageBrowser(),
+    os: oneOf(USAGE_SYSTEMS, context.os) ? context.os : usageSystem(),
   });
   if (wire) send([wire]);
 }
@@ -201,15 +239,18 @@ function errorThrottled(code: string): boolean {
 }
 
 export const usageWorker = {
-  /** `chrome.runtime.onInstalled`: an install stores its ISO week as the cohort; an update queues `updated`. */
+  /** `chrome.runtime.onInstalled`: an install queues `installed` (its cohort is settled when that is sent); an update queues `updated`. */
   noteInstall(reason: string, previousVersion?: string): Promise<void> {
     return serial(() => noteInstallNow(reason, previousVersion));
   },
-  /** A wallet page opened: sends what is pending and the active pings due, if counting is allowed. */
+  /**
+   * A wallet page opened: sends what is pending and the active pings due, if counting is allowed. The
+   * open that settles `installed` settles the install's cohort too: this week, or `pre` when it cannot be sent.
+   */
   pageOpened(report: unknown): Promise<void> {
     return serial(() => pageOpenedNow(report));
   },
-  /** A page reached an onboarding funnel step; sent only for a new install still onboarding, or a first-ever step. */
+  /** A page reached an onboarding funnel step; sent once per install for a new install still onboarding, or as a first-ever step. */
   funnel(event: unknown, report: unknown): Promise<void> {
     return serial(() => funnelNow(event, report));
   },

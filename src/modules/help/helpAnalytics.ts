@@ -2,7 +2,7 @@ import i18n from '@/plugins/i18n';
 import { helpLocale } from '@/api/help.api';
 import { debugLog } from '@/utils/debug';
 import { createBeaconQueue } from '@/services/usageCounters/beaconQueue';
-import { browserPrivacySignal, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
+import { pageMayNotCount, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
 import type { HelpChain } from './helpContent';
 
 /**
@@ -14,7 +14,7 @@ import type { HelpChain } from './helpContent';
  *
  * Fire and forget: nothing here throws, retries, persists or logs to the console, and a failure never
  * reaches the person using the wallet. Nothing is sent at all when the browser signals Do Not Track
- * or Global Privacy Control, when no backend is configured, outside a browser page, or whenever the
+ * or Global Privacy Control, when a test tool drives the browser, when no backend is configured, outside a browser page, or whenever the
  * shared usage gate (`usageAllowed()`) says no: the user's "Share anonymous usage counts" switch, the
  * remote kill switch, or a build that is not production.
  */
@@ -99,7 +99,7 @@ export function flushHelpEvents(): void {
 /** Counts one anonymous Help Center event. Never throws and never waits for the network. */
 export function trackHelp(event: HelpEvent): void {
   try {
-    if (!available() || browserPrivacySignal() || !endpoint()) return;
+    if (!available() || pageMayNotCount() || !endpoint()) return;
     const wire = toWire(event);
     if (!wire) return;
     if (wire.type === 'article_view') {

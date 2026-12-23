@@ -632,13 +632,13 @@ const faqs = computed(() => ([
 }
 
 .ps-mode-card {
-  @include g-glass-tier(false);
+  @include g-glass-panel;
   display: flex;
   align-items: flex-start;
   gap: var(--g-s-3);
   text-align: left;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-sheet);
+  border-radius: var(--g-r-in);
   padding: var(--g-s-4);
   cursor: pointer;
   transition: border-color var(--g-dur-fast) ease, background var(--g-dur-fast) ease;
@@ -657,7 +657,6 @@ const faqs = computed(() => ([
 
 .ps-mode-card--active {
   border-color: var(--g-accent);
-  background: var(--g-raised);
 }
 
 .ps-mode-icon {

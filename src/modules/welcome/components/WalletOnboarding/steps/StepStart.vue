@@ -56,21 +56,6 @@
       </button>
 
       <button
-        v-if="allowEternlPreview"
-        type="button"
-        class="method-card glass-tier"
-        :class="{ 'method-card--active': selectedMethod === 'eternl' }"
-        :aria-pressed="selectedMethod === 'eternl'"
-        @click="selectedMethod = 'eternl'"
-      >
-        <span class="method-card__icon"><v-icon size="24" color="var(--g-accent)">mdi-file-import-outline</v-icon></span>
-        <span class="method-card__text">
-          <span class="method-card__title t-body-lg">{{ $t('welcome.eternl.title') }}</span>
-          <span class="method-card__desc t-body-sm">{{ $t('welcome.eternl.method') }}</span>
-        </span>
-      </button>
-
-      <button
         type="button"
         class="method-card glass-tier"
         :class="{ 'method-card--active': selectedMethod === 'pair', 'method-card--disabled': !pairSupported }"
@@ -193,9 +178,8 @@ watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
   showArchive.value = false;
   showSources.value = false;
 }, { flush: 'sync' });
-const props = defineProps<{ network: NetworkInfo; devMode?: boolean; allowEternlPreview?: boolean; importOnly?: boolean }>();
+const props = defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean }>();
 const emit = defineEmits<{
-  (e: 'preview-eternl'): void;
   (e: 'exit-import'): void;
   (e: 'change', n: NetworkInfo): void;
   (e: 'select', method: Method): void;
@@ -206,10 +190,7 @@ const localNetwork = ref<NetworkInfo>(props.network);
 // wallet in the left list flows back down as a new prop).
 watch(() => props.network, (n) => { localNetwork.value = n; });
 
-const selectedMethod = ref<Method | 'eternl' | null>(null);
-watch(() => props.allowEternlPreview, allowed => {
-  if (!allowed && selectedMethod.value === 'eternl') selectedMethod.value = null;
-});
+const selectedMethod = ref<Method | null>(null);
 const pairSupported = computed(() => !!localNetwork.value?.supportedHardware);
 
 // Google wallet (MPC "Sign in with Google") — ships DARK behind a feature flag
@@ -252,10 +233,6 @@ const onNetworkChange = (n: NetworkInfo): void => {
 };
 
 const onContinue = (): void => {
-  if (selectedMethod.value === 'eternl') {
-    if (props.allowEternlPreview) emit('preview-eternl');
-    return;
-  }
   if (!selectedMethod.value) return;
   // The chain the user goes on with, kept default or picked: counted here, once, not on every pick.
   trackNetworkChosen(localNetwork.value?.blockchain);

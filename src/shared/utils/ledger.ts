@@ -10,7 +10,7 @@ import {
 import AppBtc from '@ledgerhq/hw-app-btc';
 import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { getAppAndVersion as getBtcAppAndVersion } from '@ledgerhq/hw-app-btc/lib/getAppAndVersion';
-import { Key, Keys } from '@/models/types';
+import { Blockchain, Key, Keys, Provider } from '@/models/types';
 import snackbar from '@/plugins/snackbar';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import i18n from '@/plugins/i18n';
@@ -753,9 +753,9 @@ export default {
 
   /**
    * A Bitcoin Ledger failure as an Error a screen can show: the wrong app, a locked
-   * device or a rejection in the user's language (ledgerBitcoinErrors.ts), any other
-   * device status by its code. An error without a device status (no device picked,
-   * transport) is returned as it is. The original stays as `cause`.
+   * device, a rejection (ledgerBitcoinErrors.ts) or no device picked in the user's
+   * language, any other device status by its code. Any other error without a device
+   * status (transport) is returned as it is. The original stays as `cause`.
    */
   bitcoinLedgerError(error: unknown, network: string): unknown {
     const failure = classifyBitcoinLedgerError(error, network);
@@ -772,7 +772,15 @@ export default {
         text = t('wallet.ledgerTransactionRejected');
         break;
       default:
-        if (failure.code === null) return error;
+        if (failure.code === null) {
+          // No Ledger picked, or the picker asked too long after the click: Chrome's own words help nobody
+          const { message } = (error ?? {}) as { message?: unknown };
+          const raw = typeof message === 'string' ? message : '';
+          if (isLedgerNoDeviceMessage(raw)) text = t('wallet.ledgerNoDevice');
+          else if (raw.includes('user gesture')) text = t('wallet.ledgerPickAgain');
+          else return error;
+          break;
+        }
         text = t('wallet.ledgerDeviceError', { message: `0x${failure.code.toString(16).toUpperCase().padStart(4, '0')}` });
     }
     return new Error(text, { cause: error });
@@ -893,7 +901,8 @@ export default {
   ): Promise<string> {
     try {
       // Loaded here so the Cardano screens that use this module don't bundle Bitcoin's crypto.
-      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { BitcoinApi } = await import('@/api/bitcoin-api');
       const unsigned = parseBitcoinPsbt(psbt, account.network);
       const options = ledgerSignPsbtOptions(account);
       const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
@@ -901,7 +910,10 @@ export default {
 
       hardwareLoading.setText('Please Confirm Transaction on Your Ledger Device.');
 
-      const { psbt: signed } = await btc.signPsbtBuffer(unsigned.toBuffer(), options);
+      // After connecting: WebUSB and Bluetooth need the click to be recent
+      const api = new BitcoinApi({ chain: Blockchain.BITCOIN, network: account.network }, Provider.BLOCKSTREAM);
+      const full = await withPreviousTransactions(unsigned, (txid) => api.getTransactionHex(txid));
+      const { psbt: signed } = await btc.signPsbtBuffer(full.toBuffer(), options);
 
       hardwareLoading.setLoading(false);
       return mergeLedgerSignatures(unsigned, signed).toHex();

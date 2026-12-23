@@ -195,6 +195,99 @@
         </v-expand-transition>
       </section>
 
+      <!-- Bitcoin: the BIP-352 silent payment address, behind isBtcSilentPaymentsEnabled. -->
+      <section v-if="isBitcoinWallet && silentPayments.available.value" class="receive-card" data-test="receive-silent-payment">
+        <button
+          type="button"
+          class="receive-card__toggle"
+          aria-controls="receive-silent-payment"
+          :aria-expanded="silentOpen ? 'true' : 'false'"
+          @click="silentOpen = !silentOpen"
+        >
+          <v-icon size="small" color="var(--g-text-2)">mdi-incognito</v-icon>
+          <span class="receive-card__title receive-card__title--quiet">{{ t('receive.silentPayment.title') }}</span>
+          <v-icon size="small" class="receive-chevron" :class="{ 'receive-chevron--open': silentOpen }">mdi-chevron-down</v-icon>
+        </button>
+        <v-expand-transition>
+          <div v-show="silentOpen" id="receive-silent-payment" class="receive-details receive-silent">
+            <p class="receive-hint">
+              <v-icon size="small" color="var(--g-accent)" class="receive-hint__icon">mdi-information-outline</v-icon>
+              <span>{{ t('receive.silentPayment.body') }}</span>
+            </p>
+            <template v-if="silentPayments.address.value">
+              <div class="receive-details__item">
+                <span class="t-caption">{{ t('receive.yourAddress') }}</span>
+                <span class="receive-mono receive-silent__address" data-test="receive-silent-address">
+                  {{ filters.truncate(silentPayments.address.value) }}
+                  <CopyButton x-small :value="silentPayments.address.value" />
+                </span>
+              </div>
+              <p class="t-caption">{{ t('receive.silentPayment.confirmedOnly') }}</p>
+              <GButton v-if="!silentPayments.confirmingOff.value" tier="tertiary" data-test="receive-silent-off" @click="silentPayments.confirmingOff.value = true">
+                {{ t('receive.silentPayment.turnOff') }}
+              </GButton>
+              <template v-else>
+                <p class="t-caption" role="alert" data-test="receive-silent-off-warning">
+                  {{ t('receive.silentPayment.turnOffWarning', { days: silentPayments.maxLookbackDays }) }}
+                </p>
+                <GButton tier="secondary" :loading="silentPayments.disabling.value" data-test="receive-silent-off-confirm" @click="silentPayments.disable()">
+                  {{ t('receive.silentPayment.turnOff') }}
+                </GButton>
+                <GButton tier="tertiary" :disabled="silentPayments.disabling.value" @click="silentPayments.confirmingOff.value = false">
+                  {{ t('common.cancel') }}
+                </GButton>
+              </template>
+              <p v-if="silentPayments.error.value" class="t-caption receive-silent__error" role="alert">{{ silentPayments.error.value }}</p>
+            </template>
+            <template v-else>
+              <v-text-field
+                v-model="silentPayments.since.value"
+                type="date"
+                :max="silentPayments.sinceMax"
+                :label="t('receive.silentPayment.since')"
+                :hint="t('receive.silentPayment.sinceHint')"
+                persistent-hint
+                variant="outlined"
+                density="compact"
+                data-test="receive-silent-since"
+              />
+              <p v-if="silentPayments.sincePastCap.value" class="t-caption" data-test="receive-silent-since-cap">
+                {{ t('receive.silentPayment.sincePastCap', { days: silentPayments.maxLookbackDays }) }}
+              </p>
+              <PassKeyPasswordField
+                v-if="!silentPayments.isPrfWallet.value"
+                :model-value="silentPayments.password.value"
+                @update:model-value="silentPayments.password.value = $event"
+                density="comfortable"
+                variant="outlined"
+                hide-details="auto"
+                :label="t('wallet.spendingPassword')"
+                :placeholder="t('navigation.typeYourSpendingPassword')"
+                :error-messages="silentPayments.passwordError.value"
+                @enter="silentPayments.enable()"
+              />
+              <PassKeyAuthButton
+                v-if="silentPayments.isPrfWallet.value"
+                @prf-output="silentPayments.onPrfOutput"
+                @success="silentPayments.onPassKeySuccess"
+                @error="silentPayments.onPassKeyError"
+              />
+              <GButton
+                v-else
+                tier="primary"
+                :loading="silentPayments.enabling.value"
+                :disabled="!silentPayments.password.value"
+                data-test="receive-silent-enable"
+                @click="silentPayments.enable()"
+              >
+                {{ t('receive.silentPayment.enable') }}
+              </GButton>
+              <p v-if="silentPayments.error.value" class="t-caption receive-silent__error" role="alert">{{ silentPayments.error.value }}</p>
+            </template>
+          </div>
+        </v-expand-transition>
+      </section>
+
       <!-- Cardano: addresses this wallet has already used. Shown on every tab so
            switching tabs never changes the dialog's height. -->
       <section v-if="isCardanoWallet" class="receive-card">
@@ -260,7 +353,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, toRefs, computed, onBeforeUnmount } from 'vue';
+import { ref, watch, nextTick, toRef, toRefs, computed, onBeforeUnmount } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import QRCodeStyling, { type Options as QrOptions } from 'qr-code-styling';
@@ -277,6 +370,9 @@ import { Blockchain, Network, type Key } from '@/models/types';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { debugLog } from '@/utils/debug';
 import { solanaAccountPath } from '@/chains/solana/solanaPaths';
+import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import { useBitcoinSilentPayments } from '@/modules/dashboard/composables/useBitcoinSilentPayments';
 
 interface Segment {
   id: string;
@@ -330,6 +426,8 @@ const usedOpen = ref(false);
 const includeChange = ref(false);
 const showAllUsed = ref(false);
 const copied = ref(false);
+const silentOpen = ref(false);
+const silentPayments = useBitcoinSilentPayments(toRef(props, 'isOpen'));
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Bitcoin state
@@ -1072,6 +1170,18 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
+}
+
+.receive-silent {
+  grid-template-columns: 1fr;
+}
+
+.receive-silent__address {
+  word-break: break-all;
+}
+
+.receive-silent__error {
+  color: var(--g-error);
 }
 
 .receive-mono {

@@ -1,0 +1,342 @@
+/**
+ * Wires the agent connector to the worker: the private store, the flag mirror, the wallet store
+ * and the WebSocket links to the local Gero bridges. Background only.
+ *
+ * Never log a frame, a pairing code or a read result.
+ */
+import { watch } from 'vue';
+import { SENDER, TARGET } from '@/chrome/config';
+import { focusOrCreatePopup } from '@/chrome/serialization';
+import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
+import { resolveAccountIndex } from '@/shared/utils/walletAccount';
+import { debugLog } from '@/utils/debug';
+import {
+  dappStakedLockedLovelace,
+  totalListedLockedLovelace,
+  walletStore,
+} from '@/stores/walletStore';
+import { getPrivate, getPrivateEntries, removePrivate, setPrivate, withPrivateTransaction } from '@/utils/privateStore';
+import type { AgentBridgeMessage } from '../agentBridgeMessages';
+import { createActivityLog } from './activity';
+import { createAssistantLock } from './assistantLock';
+import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
+import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_STARTUP_WAIT_MS } from './config';
+import { createAgentLinks, type LinkSocket } from './link';
+import { type AgentKv, createPairingStore } from './pairings';
+import type { AgentKey, AgentToken } from './reads';
+import { AgentSettingsError, createAgentSettings } from './settings';
+import { createResearch } from './research';
+import { walletBindingOf } from './walletBinding';
+
+const SWITCH_KEY = 'agentAccess:enabled';
+
+const kv: AgentKv = {
+  transaction: withPrivateTransaction,
+  get: getPrivate,
+  set: setPrivate,
+  remove: removePrivate,
+  entries: getPrivateEntries,
+};
+
+const now = () => Date.now();
+const random = (length: number) => crypto.getRandomValues(new Uint8Array(length));
+
+async function flagOn(): Promise<boolean> {
+  return (await readFeatureFlagMirror())[AGENT_ACCESS_FLAG] === true;
+}
+
+async function switchOn(): Promise<boolean> {
+  return (await getPrivate<unknown>(SWITCH_KEY)) === true;
+}
+
+function bigintOf(value: unknown): bigint {
+  try {
+    return BigInt(typeof value === 'string' || typeof value === 'number' || typeof value === 'bigint' ? value : 0);
+  } catch {
+    return 0n;
+  }
+}
+
+/**
+ * The worker's startup has checked the session it restored from storage: the wallet is one the
+ * database still holds, on a network this build has, and an overdue auto-lock has been applied
+ * (background.ts). Until then the store can read "open and unlocked" for a session that is about
+ * to be locked or logged out, so the connector knows no wallet and dials no bridge. A start whose
+ * check failed never opens: the next worker start tries again.
+ */
+let sessionOpen = false;
+let sessionSettled = false;
+let sessionChecked: Promise<boolean> = Promise.resolve(false);
+
+/** Settles once the session check has, or after `AGENT_STARTUP_WAIT_MS`, whichever is first. */
+function sessionCheckSettled(): Promise<void> {
+  if (sessionSettled) return Promise.resolve();
+  const checked = sessionChecked;
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, AGENT_STARTUP_WAIT_MS);
+    void checked.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+/**
+ * Lovelace in the wallet's spendable UTxOs (`walletStore.utxos`): what a send could use now. That
+ * set holds the proven outputs and the ones still being confirmed (`WalletBg.publishSpendable`);
+ * an output its own transaction contradicts is left out of it. Counted from the set itself, which
+ * is what coin selection uses, and not read from `account.controlled_amount`: the store derives
+ * that from the provider's stake-level total (`spendableControlledAmount()` takes the rewards and
+ * the locked shares off), so it follows the last account read and not the UTxO set.
+ */
+function spendableLovelace(): bigint {
+  let sum = 0n;
+  for (const utxo of (walletStore.utxos ?? []) as unknown[]) {
+    sum += bigintOf((utxo as [unknown, { value?: { coins?: unknown } } | undefined] | null)?.[1]?.value?.coins);
+  }
+  return sum;
+}
+
+/** The part of the spendable set still being confirmed (`unconfirmedFunds.confirming`). */
+function confirmingLovelace(): bigint {
+  const funds = walletStore.unconfirmedFunds as { confirming?: { lovelace?: unknown } } | null | undefined;
+  return bigintOf(funds?.confirming?.lovelace);
+}
+
+function loggedWallet(): AgentLoggedWallet | null {
+  if (!sessionOpen) return null;
+  const record = walletStore.loggedWallet as Partial<Record<'id' | 'name' | 'chain' | 'network' | 'publicKey', unknown>> | null;
+  if (!record || typeof record.id !== 'number') return null;
+  // A pairing names a wallet by its identity, not by its id alone. A record with no account key
+  // has none, and the connector then knows no wallet.
+  const key = walletBindingOf({
+    chain: typeof record.chain === 'string' ? record.chain : '',
+    network: typeof record.network === 'string' ? record.network : '',
+    publicKey: typeof record.publicKey === 'string' ? record.publicKey : undefined,
+  });
+  if (!key) return null;
+  let accountIndex = 0;
+  try {
+    accountIndex = resolveAccountIndex(record as Parameters<typeof resolveAccountIndex>[0]);
+  } catch {
+    return null;
+  }
+  return {
+    id: record.id,
+    key,
+    name: typeof record.name === 'string' ? record.name : '',
+    chain: typeof record.chain === 'string' ? record.chain : '',
+    network: typeof record.network === 'string' ? record.network : '',
+    accountIndex,
+    isLocked: walletStore.isLocked !== false,
+    snapshot: () => ({
+      spendable: spendableLovelace(),
+      confirming: confirmingLovelace(),
+      syncing: walletStore.isSyncing === true,
+      account: walletStore.account,
+      tokens: (walletStore.tokens ?? {}) as Record<string, AgentToken>,
+      programmableTokens: (walletStore.programmableTokens ?? {}) as Record<string, AgentToken>,
+      transactions: Array.isArray(walletStore.transactions) ? walletStore.transactions : [],
+      paymentKeys: (walletStore.keys?.payment ?? []) as AgentKey[],
+      locked: {
+        programmable: bigintOf(walletStore.programmableLockedLovelace),
+        programmableOutsideStake: bigintOf(walletStore.programmableLockedLovelaceOutsideStake),
+        listed: totalListedLockedLovelace(),
+        dappStaked: dappStakedLockedLovelace(),
+      },
+    }),
+  };
+}
+
+const pairings = createPairingStore(kv, { now, random });
+const activity = createActivityLog(kv, now);
+const enabled = async () => (await flagOn()) && (await switchOn());
+
+// Set by startAgentBridge: the worker's own lock for one named wallet (background.ts
+// `lockWalletForAssistant`), so a lock asked for by an assistant also answers waiting dApp
+// approvals, like every other lock. False: that wallet was no longer the logged one.
+let lockWallet: (walletId: number) => Promise<boolean> = () => Promise.reject(new Error('agent bridge not started'));
+
+/** Gero's login window (the side panel page in a popup), told which pairing asked. */
+async function openUnlock(pairingId: string): Promise<{ closed: Promise<void> }> {
+  const url = chrome.runtime.getURL(`sidepanel/index.html?agentUnlock=${encodeURIComponent(pairingId)}`);
+  // As tall as the approval popups: the wallet list has to fit under the notice.
+  const tab = await focusOrCreatePopup(url, 470, 852);
+  const windowId = tab.windowId;
+  const closed = new Promise<void>((resolve) => {
+    const onRemoved = (id: number) => {
+      if (id !== windowId) return;
+      chrome.windows.onRemoved.removeListener(onRemoved);
+      resolve();
+    };
+    chrome.windows.onRemoved.addListener(onRemoved);
+  });
+  return { closed };
+}
+
+const assistantLock = createAssistantLock(kv);
+
+/** Whether a lock on this logged wallet is one an assistant asked for (the worker start asks). */
+export const assistantLockHolds = (walletId: number): Promise<boolean> => assistantLock.holds(walletId);
+
+/**
+ * `lock_wallet` for the wallet the bridge checked the request against: noted first, so no worker
+ * start finds the lock without the note and clears it as a stray one. A lock that did not happen
+ * leaves no note.
+ *
+ * Writing the note takes a moment, and the person may switch wallets in it (to one this pairing
+ * may not touch, on a network the connector does not serve). So the lock is for `walletId` only:
+ * not asked for at all when another wallet is open once the note is written, and checked again
+ * by the worker's lock in the step that sets it. False: nothing was locked.
+ */
+async function lockForAssistant(walletId: number): Promise<boolean> {
+  await assistantLock.keep(walletId);
+  let locked = false;
+  try {
+    locked = walletStore.loggedWallet?.id === walletId && await lockWallet(walletId);
+    return locked;
+  } finally {
+    // A lock that failed after it was set keeps its note.
+    const lockedAnyway = walletStore.loggedWallet?.id === walletId && walletStore.isLocked === true;
+    if (!locked && !lockedAnyway) await assistantLock.forget().catch(() => undefined);
+  }
+}
+
+// The person unlocked the wallet, logged out or switched wallets: that lock is over, and a lock a
+// later start finds is not the assistant's.
+watch(() => walletStore.isLocked, (locked) => {
+  if (locked === false) void assistantLock.forget().catch(() => undefined);
+}, { flush: 'sync' });
+
+const research = createResearch(async id => {
+  if (!(await enabled())) throw new AgentSettingsError('NOT_AVAILABLE');
+  const wallet = loggedWallet();
+  if (!wallet || wallet.isLocked || id !== wallet.id || unservedReason(wallet)) throw new AgentSettingsError('WRONG_WALLET');
+});
+watch([
+  () => walletStore.loggedWallet?.id, () => walletStore.loggedWallet?.accountIndex,
+  () => walletStore.loggedWallet?.network, () => walletStore.isLocked,
+], () => research.clear(), { flush: 'sync' });
+
+const bridge = createAgentBridge({
+  research: research.read,
+  pairings, activity, now, random, enabled, wallet: loggedWallet,
+  lock: lockForAssistant,
+  openUnlock,
+});
+
+/**
+ * Keeps the re-dial alarm only while a pairing wants a connection. It wakes a stopped worker twice
+ * a minute, so it must not exist for people who never turned the connector on.
+ */
+function keepAlarm(pairingCount: number): void {
+  try {
+    if (pairingCount === 0) {
+      void chrome.alarms.clear(AGENT_LINK_ALARM);
+      return;
+    }
+    // Created only when missing: creating it again would push its next run back each time.
+    void chrome.alarms.get(AGENT_LINK_ALARM).then((existing) => {
+      if (!existing) void chrome.alarms.create(AGENT_LINK_ALARM, { periodInMinutes: AGENT_LINK_ALARM_MINUTES });
+    });
+  } catch {
+    // No alarms (tests): the worker start and the settings requests still refresh.
+  }
+}
+
+// OX Agent: [javascript-authorization-security] the worker dials only 127.0.0.1 at a port a pairing
+// stored, and serves nothing on a connection until the bridge proved the pairing key.
+const links = createAgentLinks({
+  bridge,
+  pairings,
+  enabled,
+  ready: () => sessionOpen,
+  onWanted: keepAlarm,
+  log: message => debugLog('🤖', message),
+  openSocket: (url) => new WebSocket(url) as unknown as LinkSocket,
+  random,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+});
+
+const settings = createAgentSettings({
+  pairings,
+  activity,
+  bridge,
+  flagOn,
+  switchOn,
+  research: research.owner,
+  setSwitch: (on) => {
+    if (!on) research.clear();
+    return setPrivate(SWITCH_KEY, on);
+  },
+  unlockedWallet: () => {
+    const wallet = loggedWallet();
+    return wallet && !wallet.isLocked ? { id: wallet.id, key: wallet.key, unserved: unservedReason(wallet) } : null;
+  },
+  forgetWallet: async (walletId) => {
+    await research.forget(walletId);
+    // A lock an assistant asked for on this wallet is no lock on the one that takes its id.
+    if (await assistantLock.holds(walletId)) await assistantLock.forget();
+  },
+  linkStates: links.states,
+  refresh: async () => {
+    if (!(await enabled())) research.clear();
+    await links.refresh();
+  },
+  restart: links.restart,
+});
+
+/**
+ * Dials the paired bridges once the worker's startup has checked the restored session
+ * (`sessionChecked` resolves true), and again on the alarm: a stopped worker wakes for it and
+ * finds a bridge started since. That first refresh creates the alarm when a pairing wants a
+ * connection and removes it otherwise (`keepAlarm`). The alarm listener is registered at once, as
+ * a worker woken by the alarm needs it; a tick before the check is done dials nothing and leaves
+ * the alarm as it is. A check that fails or never settles leaves the connector shut.
+ */
+export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean> }): void {
+  lockWallet = deps.lock;
+  sessionOpen = false;
+  sessionSettled = false;
+  const checked = deps.sessionChecked.then(ok => ok === true, () => false);
+  sessionChecked = checked;
+  void checked.then((ok) => {
+    // A later start (tests) replaces the promise: only the current one opens the session.
+    if (sessionChecked !== checked) return;
+    sessionSettled = true;
+    sessionOpen = ok;
+    if (ok) void links.refresh().catch(() => undefined);
+  });
+  try {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === AGENT_LINK_ALARM) void links.refresh().catch(() => undefined);
+    });
+  } catch {
+    // No alarms (tests): the worker start and the settings requests still refresh.
+  }
+}
+
+interface Request {
+  readonly id?: unknown;
+  readonly data?: unknown;
+}
+
+type SendResponse = (response: { id: unknown; data: Record<string, unknown>; target: string; sender: string }) => void;
+
+/** One handler per settings message, registered with `app.addToOptions` (extension pages only). */
+export function agentBridgeHandler(method: AgentBridgeMessage) {
+  return async (request: Request, sendResponse: SendResponse): Promise<true> => {
+    const reply = (data: Record<string, unknown>) => sendResponse({ id: request.id, data, target: TARGET, sender: SENDER.extension });
+    try {
+      const data = (request.data && typeof request.data === 'object' ? request.data : {}) as Record<string, unknown>;
+      // A page opened right after the worker started: wait for the session check instead of
+      // answering "no wallet" for a moment. Past the wait the request runs with what is known.
+      await sessionCheckSettled();
+      reply({ success: true, result: await settings[method](data) });
+    } catch (error) {
+      reply({ success: false, error: error instanceof AgentSettingsError ? error.code : 'SERVER' });
+    }
+    return true;
+  };
+}

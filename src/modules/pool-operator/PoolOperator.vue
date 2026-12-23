@@ -94,7 +94,7 @@
               />
 
               <!-- Row 4: Epoch History (full width) -->
-              <div class="grid-full epoch-card-wrap liquid-glass">
+              <div class="grid-full epoch-card-wrap liquid-glass table-frost">
                 <EpochHistory />
               </div>
             </template>

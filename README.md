@@ -386,6 +386,7 @@ For complete architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### For Developers
 
+- [Cardano developer tools](docs/cardano-developer-tools.md) — inspect transaction CBOR, witness sets and UTxOs in the wallet.
 - **Tech Stack**: Vue.js 3.5, TypeScript, Vite, Dexie, Cardano SDK
 - **Key Patterns**: Vue reactive stores, Chrome messaging, two-tier database
 - **Data Layer**: Nexus/Gero backend plus chain-specific providers; see [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -487,6 +488,7 @@ See [SECURITY.md](SECURITY.md) for the full policy, scope, and safe-harbor terms
 - **GitHub Discussions**: Ask questions, share ideas
 - **Discord**: Join our community (coming soon)
 - **Twitter**: [@GeroWallet](https://twitter.com/GeroWallet)
+- **Instagram**: [@gerowallet.io](https://www.instagram.com/gerowallet.io/)
 
 ---
 

@@ -296,6 +296,27 @@
       ],
       "manual": "Mainnet only: stake and unstake once with the live widget."
     },
+    "options:/agentic-wallet": {
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/dashboard/agentAccess/AgentAccessSettingsRow.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/chrome/agentBridge/connector.integration.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/dashboard/agentAccess/AgentCheckout.spec.ts"
+        }
+      ],
+      "manual": "In an isolated Cardano Preprod profile, enable AI assistant access, pair an MCP client and check quotes, recorded usage and revocation. Verify a funded x402 purchase against the merchant receipt and the ledger. Turn access off after testing."
+    },
     "options:/proof-server": {
       "checks": [
         {
@@ -473,8 +494,17 @@
       "manual": "With isCopilotEnabled on, open the feed in the full page and confirm the cards render."
     },
     "options:/dev-tools": {
-      "checks": [],
-      "manual": "No navigation entry: open #/dev-tools and convert one transaction CBOR to JSON."
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        },
+        {
+          "kind": "unit",
+          "ref": "src/modules/devTools/DeveloperWorkspace.spec.ts"
+        }
+      ],
+      "manual": "With isDeveloperToolsEnabled on, Cardano Preprod wallet: open Tools & Support, Developer tools, import a transaction built outside Gero, sign it without sending, then submit it and check the ID on chain. Repeat the signature on each hardware device."
     },
     "options:/dapp-connect": {
       "checks": [
