@@ -196,6 +196,9 @@ export interface FeatureFlags {
   // Default OFF, only an exact true offers it. Gates the UI only: the worker uses an endpoint the
   // Send page passes, for software wallets only, and broadcasts the Original on any failure.
   isBitcoinPayjoinEnabled: boolean;
+  // The holiday look (src/shared/festive): the hat on the Gero mark and the snowfall, 1 December to
+  // 6 January. Default OFF, only an exact true shows it. UI-only.
+  isFestiveLookEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -301,6 +304,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isDeveloperToolsEnabled: false,
     isBtcSilentPaymentsEnabled: false,
     isBitcoinPayjoinEnabled: false,
+    isFestiveLookEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -462,6 +466,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBtcSilentPaymentsEnabled = (featureFlagService.getFlag('isBtcSilentPaymentsEnabled', false) as unknown) === true;
     // Payjoin on Bitcoin Send stays OFF until the service says true, exactly.
     featureFlagsState.flags.isBitcoinPayjoinEnabled = (featureFlagService.getFlag('isBitcoinPayjoinEnabled', false) as unknown) === true;
+    // The holiday look stays OFF until the service says true, exactly.
+    featureFlagsState.flags.isFestiveLookEnabled = (featureFlagService.getFlag('isFestiveLookEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -650,6 +656,9 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isBitcoinPayjoinEnabled', (newValue) => {
       featureFlagsState.flags['isBitcoinPayjoinEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isFestiveLookEnabled', (newValue) => {
+      featureFlagsState.flags['isFestiveLookEnabled'] = newValue === true;
     });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
@@ -1133,6 +1142,14 @@ export const featureFlagsStore = {
   },
 
   /**
+   * The holiday look (default false, and false until the flags load; only an exact true shows it).
+   * In season only: read it through `showFestiveLook()` (festiveSeason.ts).
+   */
+  isFestiveLookEnabled(): boolean {
+    return featureFlagsState.flags.isFestiveLookEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -1198,6 +1215,7 @@ export const featureFlagsStore = {
     isDeveloperToolsEnabled: false,
     isBtcSilentPaymentsEnabled: false,
       isBitcoinPayjoinEnabled: false,
+      isFestiveLookEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,
