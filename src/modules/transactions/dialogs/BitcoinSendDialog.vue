@@ -183,10 +183,7 @@
               </div>
             </dl>
 
-            <div v-if="totalAmount > availableBalance" class="btc-notice btc-notice--error">
-              <v-icon size="small">mdi-alert-circle-outline</v-icon>
-              {{ $t('send.insufficientBalance') }}
-            </div>
+            <span v-if="totalAmount > availableBalance" class="btc-field__error" role="status">{{ $t('send.insufficientBalance') }}</span>
           </template>
         </div>
 
@@ -301,9 +298,9 @@
             />
           </template>
 
-          <div v-if="txStatus.message" :class="['btc-notice', `btc-notice--${txStatus.type}`]" role="status">
-            <v-icon size="small">{{ STATUS_ICONS[txStatus.type] }}</v-icon>
-            <span class="btc-notice__text">{{ txStatus.message }}</span>
+          <div v-if="progress" class="btc-notice" role="status">
+            <v-icon size="small">mdi-information-outline</v-icon>
+            <span class="btc-notice__text">{{ progress }}</span>
           </div>
         </div>
       </transition>
@@ -364,7 +361,6 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { Messaging } from '@/chrome/messaging';
 import snackbar from '@/plugins/snackbar';
-import { classifyBitcoinLedgerError } from '@/chains/bitcoin/ledgerBitcoinErrors';
 import { MessageTypes } from '@/models/MessageTypes';
 import { Blockchain, WalletType } from '@/models/types';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -404,7 +400,7 @@ const emit = defineEmits<{
   (e: 'success', txId: string): void;
 }>();
 
-/** The review with a send error under the slide control is the tallest state: 727px in English,
+/** The review with a line of text under the password field was the tallest state: 727px in English,
  *  German and Spanish, measured in the browser on 2026-12-10 (the fee step with the
  *  fallback-rates warning needs 686). Every step takes its height, so the dialog keeps one size
  *  and Back / Continue / the slide control stay put. */
@@ -413,11 +409,6 @@ const BTC_SEND_HEIGHT = stepDialogHeight(732);
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)
 );
-
-const STATUS_ICONS = {
-  error: 'mdi-alert-circle-outline',
-  info: 'mdi-information-outline',
-} as const;
 
 // Step state
 const currentStep = ref(1);
@@ -441,7 +432,8 @@ const feeTiers = computed(() => [
 
 // Transaction state
 const loading = ref(false);
-const txStatus = ref<{ type: 'error' | 'info'; message: string }>({ type: 'info', message: '' });
+/** What the send is doing now. Errors never show in the dialog: the snackbar says them (showError). */
+const progress = ref('');
 /** The send itself is in flight (`loading` also covers the PassKey step). */
 const sending = ref(false);
 /** How the last send ended, until the dialog closes. */
@@ -825,9 +817,15 @@ function prevStep() {
   if (currentStep.value > 1) currentStep.value--;
 }
 
+/** An error goes to the snackbar; the dialog stays open and filled in, to try again. */
+function showError(message: string) {
+  progress.value = '';
+  snackbar.setError(message);
+}
+
 async function authenticateWithPassKey() {
   if (!loggedWallet.value?.webAuthnCredentialId) {
-    txStatus.value = { type: 'error', message: t('security.passKeyNotConfigured') };
+    showError(t('security.passKeyNotConfigured'));
     return;
   }
   loading.value = true;
@@ -837,7 +835,7 @@ async function authenticateWithPassKey() {
     privateKeyBytes.value = new Uint8Array(prfOutput);
   } catch (error: unknown) {
     const message = (error as { message?: string })?.message;
-    txStatus.value = { type: 'error', message: message || t('security.passKeyAuthFailed') };
+    showError(message || t('security.passKeyAuthFailed'));
   } finally {
     loading.value = false;
   }
@@ -850,7 +848,7 @@ async function confirmSend() {
   sending.value = true;
   sendOutcome.value = null;
   const payjoin = payjoinEndpoint.value;
-  txStatus.value = { type: 'info', message: t(payjoin ? 'send.payjoin.asking' : 'send.buildingTransaction') };
+  progress.value = t(payjoin ? 'send.payjoin.asking' : 'send.buildingTransaction');
   try {
     const signingData: Record<string, unknown> = {
       recipientAddress: recipientAddress.value,
@@ -877,11 +875,11 @@ async function confirmSend() {
       : response.data.payjoin === 'fallback' ? 'send.payjoin.fallback'
         : 'send.transactionSent';
     sendOutcome.value = 'success';
-    txStatus.value = { type: 'info', message: '' };
+    progress.value = '';
     finishSent(t(sentKey, { txId: response.data.txId }), response.data.txId, SENT_CHECK_MS);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    txStatus.value = { type: 'error', message: t('send.transactionError', { error: msg }) };
+    showError(t('send.transactionError', { error: msg }));
     sendOutcome.value = 'error';
   } finally {
     loading.value = false;
@@ -904,25 +902,14 @@ function hardwareAccount(): BitcoinHardwareAccount {
   return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
 }
 
-/** Whether the owner said no on the device, rather than something having failed. */
-function rejectedOnDevice(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
-  return cause?.code === 'Failure_ActionCancelled'
-    || classifyBitcoinLedgerError(error, loggedWallet.value?.network ?? '').kind === 'rejected';
-}
-
-/** A failure stays in the dialog, where it can say what to do; a rejection only needs a snackbar. */
 function failSend(error: unknown) {
-  const message = t('send.transactionError', { error: error instanceof Error ? error.message : String(error) });
-  const rejected = rejectedOnDevice(error);
-  if (rejected) snackbar.setError(message);
-  txStatus.value = rejected ? { type: 'info', message: '' } : { type: 'error', message };
+  showError(t('send.transactionError', { error: error instanceof Error ? error.message : String(error) }));
   loading.value = false;
 }
 
 async function sendWithHardware() {
   loading.value = true;
-  txStatus.value = { type: 'info', message: t('send.buildingTransaction') };
+  progress.value = t('send.buildingTransaction');
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- sendToBackgroundFromOptions resolves an untyped messaging envelope
     const prepared: any = await Messaging.sendToBackgroundFromOptions({
@@ -937,7 +924,7 @@ async function sendWithHardware() {
       throw new Error(prepared?.data?.error || t('send.transactionFailed'));
     }
     preparedPsbtHex = prepared.data.psbtHex;
-    txStatus.value = { type: 'info', message: t('send.hardwareWalletInstructions') };
+    progress.value = ''; // the note above already asks to confirm on the device
 
     const type = loggedWallet.value?.type;
     if (type === WalletType.Keystone) {
@@ -1023,13 +1010,13 @@ async function onKeystoneScan(ur: UR) {
 }
 
 function onKeystoneError(error: string) {
-  txStatus.value = { type: 'error', message: error || t('wallet.keystoneScanError') };
+  showError(error || t('wallet.keystoneScanError'));
 }
 
 function onKeystoneClose() {
   keystoneOpen.value = false;
   loading.value = false;
-  txStatus.value = { type: 'info', message: '' };
+  progress.value = '';
 }
 
 function closeDialog() {
@@ -1051,7 +1038,7 @@ function closeDialog() {
   preparedPsbtHex = '';
   selectedFeePriority.value = 'medium';
   feeRates.value = null;
-  txStatus.value = { type: 'info', message: '' };
+  progress.value = '';
   sendOutcome.value = null;
   addressError.value = '';
   amountError.value = '';
@@ -1439,11 +1426,6 @@ watch([feeRates, recipientAddress], () => { if (amountBtc.value) validateAmount(
   color: var(--g-success);
 }
 
-.btc-notice--error {
-  border-color: var(--g-error-line);
-  background: var(--g-error-fill);
-  color: var(--g-error);
-}
 .btc-notice--warning {
   border-color: var(--g-warning-line);
   background: var(--g-warning-fill);
