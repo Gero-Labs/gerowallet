@@ -109,7 +109,7 @@ describe.each(devices)('%s Bitcoin popup device contract', device => {
     await button(wrapper, 'wallet.sign').trigger('click');
     await vi.waitFor(() => expect(mocks[device]).toHaveBeenCalledTimes(1));
     if (change === 'cancel') {
-      const decline = button(wrapper, 'common.decline');
+      const decline = button(wrapper, 'navigation.decline');
       expect(decline.attributes('disabled')).toBeUndefined();
       await decline.trigger('click');
       expect(mocks.returnData).toHaveBeenCalledWith({ error: { code: 4001, message: 'User rejected the request' } });
@@ -127,6 +127,14 @@ describe.each(devices)('%s Bitcoin popup device contract', device => {
 });
 
 describe('Bitcoin popup PSBT review', () => {
+  it('names a payment a dApp asks for, and passes on that it is sent once signed', async () => {
+    mocks.request.mockResolvedValue({ data: { psbtHex: unsigned, options: { autoFinalized: false }, broadcast: true, payment: true } });
+    const wrapper = await render('ledger');
+    expect(wrapper.text()).toContain('bitcoin.sendTransferRequest');
+    expect(wrapper.text()).not.toContain('bitcoin.signPsbtRequest');
+    expect(wrapper.html()).toContain('broadcast="true"');
+  });
+
   it('reviews the request’s own PSBT, with every own input for a hardware device', async () => {
     await render('ledger');
     const source = vi.mocked(psbtReviewModule.useBitcoinPsbtReview).mock.calls[0][0];

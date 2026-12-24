@@ -139,6 +139,7 @@ class WalletConnectService {
     accounts: { cardano?: string[]; bitcoin?: string[] },
     chain: string,
     network: string,
+    sessionProperties?: Record<string, string>,
   ): Promise<WCSessionStruct> {
     if (!this.walletKit) throw new Error('WalletConnect not initialized');
 
@@ -177,7 +178,7 @@ class WalletConnectService {
       throw new Error('No valid accounts for the requested chains');
     }
 
-    const session = await this.walletKit.approveSession({ id, namespaces });
+    const session = await this.walletKit.approveSession({ id, namespaces, ...(sessionProperties && { sessionProperties }) });
     console.log('✅ WalletConnect: Session approved:', session.topic);
     return session;
   }
@@ -215,6 +216,12 @@ class WalletConnectService {
     }
   }
 
+  /** Tells the dApp of one session something that changed (a CAIP-25 session event). */
+  async emitEvent(topic: string, chainId: string, name: string, data: unknown): Promise<void> {
+    if (!this.walletKit) throw new Error('WalletConnect not initialized');
+    await this.walletKit.emitSessionEvent({ topic, chainId, event: { name, data } });
+  }
+
   // ---- Session Request Response ----
 
   async respondSuccess(topic: string, id: number, result: unknown): Promise<void> {
@@ -223,6 +230,13 @@ class WalletConnectService {
       topic,
       response: { id, result, jsonrpc: '2.0' },
     });
+  }
+
+  /** Whether the dApp still waits for this request's answer: not expired, and not answered yet. */
+  isRequestPending(topic: string, id: number): boolean {
+    const pending = this.walletKit?.getPendingSessionRequests().find((request) => request.topic === topic && request.id === id);
+    const expiry = pending?.params.request.expiryTimestamp;
+    return !!pending && (expiry === undefined || expiry * 1000 > Date.now());
   }
 
   async respondError(topic: string, id: number, code: number, message: string): Promise<void> {

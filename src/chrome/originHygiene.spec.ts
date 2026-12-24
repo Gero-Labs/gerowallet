@@ -40,7 +40,7 @@ describe('WalletConnect session binding', () => {
   it('keeps the full CAIP-10 accounts, chain and network included', () => {
     expect([...sessionApprovedAccounts(session)]).toEqual([`${MAINNET}:${ADDR}`]);
     expect(walletCaip10Account(mainnetWallet)).toBe(`${MAINNET}:${ADDR}`);
-    expect(walletCaip10Account({ chain: 'Bitcoin', network: 'Mainnet', baseAddress: 'x', bitcoinAddress: 'bc1q' }))
+    expect(walletCaip10Account({ chain: 'Bitcoin', network: 'Mainnet', baseAddress: 'bc1q' }))
       .toBe('bip122:000000000019d6689c085ae165831e93:bc1q');
     expect(walletCaip10Account({ chain: 'UnknownChain', network: 'Mainnet', baseAddress: ADDR })).toBeNull();
   });
@@ -90,11 +90,21 @@ describe('WalletConnect session binding', () => {
     const releaseAt = fn.indexOf('const release = async');
     expect(releaseAt).toBeGreaterThan(-1);
     expect(fn.slice(releaseAt)).toContain('authorizationStillHolds(wcService.getSessionForTopic(topic), walletAtRequest, WalletStore.state.loggedWallet, walletStore.isLocked, chainId)');
+    // Nothing is finished (or broadcast) for a request that no longer waits for an answer.
+    expect(fn.slice(releaseAt)).toContain('pending: () => wcService.isRequestPending(topic, id)');
     // Exactly one success path, inside release().
     expect(fn.match(/respondSuccess\(/g)).toHaveLength(1);
     // The request entry check binds the chain too, and every signing route passes it on.
     expect(bg).toContain('sessionAuthorizesWallet(wcService.getSessionForTopic(topic), loggedWallet, chainId)');
-    expect(bg.match(/topic, id, POPUP\.\w+, \[\d+, \d+\], chainId,/g)).toHaveLength(4);
+    expect(bg.match(/topic, id, (?:POPUP\.)?\w+, \[\d+, \d+\], chainId,/g)).toHaveLength(3);
+  });
+});
+
+describe('what a web page may put on the Bitcoin approval screens', () => {
+  it('is its own fields only: how a request is sent, and by which address, is WalletConnect\'s to say', () => {
+    const bg = readFileSync(join(__dirname, 'background.ts'), 'utf8');
+    expect(bg).toContain('request.data = { psbtHex: request.data?.psbtHex, options: request.data?.options };');
+    expect(bg).toContain('request.data = { message: request.data?.message, type: request.data?.type };');
   });
 });
 

@@ -44,6 +44,13 @@ const mountWith = (review: PsbtReview | null, result = '') => mount(BitcoinPsbtR
 });
 
 describe('BitcoinPsbtReview', () => {
+  it('says when signing also sends the transaction', async () => {
+    const w = mountWith(drain);
+    expect(w.find('[data-testid="bitcoin-psbt-broadcast"]').exists()).toBe(false);
+    await w.setProps({ broadcast: true });
+    expect(w.get('[data-testid="bitcoin-psbt-broadcast"]').text()).toContain('bitcoin.psbtReview.sentOnSign');
+  });
+
   it('puts every output, what leaves the wallet and the fee on the approval card', () => {
     const payment: PsbtReview = {
       ...drain,

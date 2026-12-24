@@ -28,7 +28,8 @@ vi.mock('@/db/wallet-db', async (importOriginal) => ({
 }));
 
 import * as bitcoin from 'bitcoinjs-lib';
-import { deriveBitcoinAccountXpub, deriveBitcoinAddress } from '@/chains/bitcoin/bitcoinKeyManager';
+import { deriveBitcoinAccountXpub, deriveBitcoinAddress, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
+import { signBip137 } from '@/chains/bitcoin/bitcoinMessage';
 import { recordSend } from '@/chains/bitcoin/sendRecords';
 import WalletStore from '@/stores/walletStore';
 import { WalletBg } from './walletBg';
@@ -151,5 +152,54 @@ describe('the change address of a send', () => {
     expect(await wallet().nextBitcoinChange()).toMatchObject({ address: at(1, 19), index: 19 });
     config.rows.set('bitcoinNextChange', '"nonsense"');
     expect(await wallet().nextBitcoinChange()).toMatchObject({ index: 0 });
+  });
+});
+
+describe('the address list a connected dApp gets', () => {
+  it('is the fixed address, every address with coins, and two unused of each chain, each with its own key', async () => {
+    WalletStore.state.transactions = history(at(0, 0), at(0, 3), at(1, 0), at(1, 1)) as never;
+    WalletStore.state.utxos = [{ address: at(0, 3) }, { address: at(1, 0) }, { address: at(1, 0) }, { address: 'tb1psilentpaymentcoin' }] as never;
+    const list = await wallet().bitcoinAccountAddresses();
+    expect(list.map(({ path }) => path)).toEqual([
+      "m/84'/1'/0'/0/0", "m/84'/1'/0'/0/3", "m/84'/1'/0'/1/0",
+      "m/84'/1'/0'/0/4", "m/84'/1'/0'/0/5", "m/84'/1'/0'/1/2", "m/84'/1'/0'/1/3",
+    ]);
+    for (const { address, publicKey, path, intention } of list) {
+      expect(bitcoin.payments.p2wpkh({ pubkey: Buffer.from(publicKey, 'hex'), network: bitcoin.networks.testnet }).address).toBe(address);
+      expect(address).toBe(at(...(path.split('/').slice(-2).map(Number) as [0 | 1, number])));
+      expect(intention).toBe('payment');
+    }
+    expect(JSON.stringify(list)).not.toContain(xpub);
+  });
+
+  it('names no address twice and none outside the watched set', async () => {
+    WalletStore.state.transactions = history(at(0, 19), at(1, 18)) as never;
+    const paths = (await wallet().bitcoinAccountAddresses()).map(({ path }) => path.split('/').slice(-2).join('/'));
+    expect(paths).toEqual(['0/0', '1/19']);
+  });
+
+  it('knows which addresses are the wallet\'s', () => {
+    expect(wallet().isOwnBitcoinAddress(at(1, 19))).toBe(true);
+    expect(wallet().isOwnBitcoinAddress('tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).toBe(false);
+    expect(wallet().isOwnBitcoinAddress('constructor')).toBe(false);
+  });
+});
+
+describe('a message signed for a dApp', () => {
+  const signer = () => Object.assign(wallet(), {
+    openBitcoinSeed: async () => ({ mnemonic: PHRASE, passphrase: '' }), assertBitcoinAccount: async () => undefined,
+  }) as unknown as WalletBg;
+  const signature = (path: string) => {
+    const key = deriveBitcoinRootKey(PHRASE).derive(path);
+    return signBip137('hello', { privateKey: key.privateKey!, publicKey: key.publicKey! });
+  };
+
+  it('uses the key of the address named, the first one without a name', async () => {
+    expect(await signer().signBitcoinDappMessage('hello', 'ecdsa', 'pw', undefined, at(1, 3))).toBe(signature("m/84'/1'/0'/1/3"));
+    expect(await signer().signBitcoinDappMessage('hello', 'ecdsa', 'pw')).toBe(signature("m/84'/1'/0'/0/0"));
+  });
+
+  it('is refused for an address that is not the wallet\'s', async () => {
+    await expect(signer().signBitcoinDappMessage('hello', 'ecdsa', 'pw', undefined, 'tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx')).rejects.toThrow();
   });
 });

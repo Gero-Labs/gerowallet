@@ -1,5 +1,6 @@
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue';
 import { coinDerivationDepth } from '@/chains/bitcoin/coinDerivationDepth';
+import type { BitcoinAddressTypeName } from '@/chains/bitcoin/bitcoinKeyManager';
 import type { PsbtReview } from '@/chains/bitcoin/psbtReview';
 
 /** A Bitcoin approval view's PSBT request, with the logged wallet it is reviewed against. */
@@ -10,6 +11,8 @@ export interface BitcoinPsbtReviewSource {
   wallet: { publicKey?: string; addressType?: string; network?: string } | null | undefined;
   /** The wallet's synced UTxOs (`walletStore.utxos`). */
   utxos?: unknown;
+  /** The wallet's history (`walletStore.transactions`): how deep its used addresses reach. */
+  transactions?: unknown;
   /**
    * A hardware device signs every input of its own, whatever toSignInputs
    * lists, so its review shows exactly that.
@@ -32,14 +35,16 @@ export function useBitcoinPsbtReview(
   watch(
     () => {
       const s = source();
-      return [s?.psbtHex, s?.options, s?.ignoreToSignInputs, s?.wallet?.publicKey, s?.wallet?.addressType, s?.wallet?.network, s?.utxos] as const;
+      return [s?.psbtHex, s?.options, s?.ignoreToSignInputs, s?.wallet?.publicKey, s?.wallet?.addressType, s?.wallet?.network, s?.utxos, s?.transactions] as const;
     },
-    async ([psbtHex, options, ignoreToSignInputs, publicKey, addressType, network, utxos]) => {
+    async ([psbtHex, options, ignoreToSignInputs, publicKey, addressType, network, utxos, transactions]) => {
       const mine = ++generation;
       review.value = null;
       if (!psbtHex || !network) return;
       // Loaded on demand: bitcoinjs-lib stays out of the views' initial chunk.
-      const { bitcoinDerivedAddresses, bitcoinOwnAddresses, reviewBitcoinPsbt } = await import('@/chains/bitcoin/psbtReview');
+      const [{ bitcoinDerivedAddresses, bitcoinOwnAddresses, reviewBitcoinPsbt }, { bitcoinAddressUse, surelyWatchedDepth }] = await Promise.all([
+        import('@/chains/bitcoin/psbtReview'), import('@/chains/bitcoin/bitcoinAddressUse'),
+      ]);
       if (mine !== generation) return;
       const ownUtxos = (Array.isArray(utxos) ? utxos as Array<{ txHash?: unknown; index?: unknown; value?: unknown; address?: unknown }> : [])
         .filter((u) => typeof u?.txHash === 'string' && typeof u.index === 'number' && u.value !== undefined && u.value !== null)
@@ -49,7 +54,15 @@ export function useBitcoinPsbtReview(
           value: String(u.value),
           address: typeof u.address === 'string' ? u.address : undefined,
         }));
-      const depth = coinDerivationDepth(utxos);
+      // A fresh address (change, or one a dApp was given) comes after the used ones, so it can be
+      // past every coin: derived too, or the wallet's own output would read as a payment
+      const coins = coinDerivationDepth(utxos);
+      const depth = { 0: coins, 1: coins };
+      if (publicKey && Array.isArray(transactions)) {
+        const account = { xpub: publicKey, network, addressType: (addressType || 'segwit').toLowerCase() as BitcoinAddressTypeName };
+        const watched = surelyWatchedDepth(bitcoinAddressUse(account, transactions, ownUtxos.map((u) => u.address)).used);
+        for (const chain of [0, 1] as const) depth[chain] = Math.max(coins, watched[chain]);
+      }
       review.value = reviewBitcoinPsbt(psbtHex, {
         network,
         ownAddresses: bitcoinOwnAddresses(publicKey, addressType, network, ownUtxos, depth),

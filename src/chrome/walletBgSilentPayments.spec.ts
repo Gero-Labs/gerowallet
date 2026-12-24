@@ -99,7 +99,7 @@ describe.each([['', 'without a passphrase'], ['TREZOR', 'with a BIP-39 passphras
     expect((await bg.bitcoinSilentPaymentStatus()).enabled).toBe(false);
   });
 
-  it('signs a found coin, in a plain send and as the sender of a Payjoin', async () => {
+  it('signs a found coin, in a plain send, as the sender of a Payjoin and in a payment a dApp asks for', async () => {
     const bg = await bitcoinWallet(passphrase);
     await bg.enableBitcoinSilentPayments(PASSWORD);
     const tweak = new Uint8Array(32).fill(6);
@@ -123,7 +123,10 @@ describe.each([['', 'without a passphrase'], ['TREZOR', 'with a BIP-39 passphras
     const plain = bitcoin.Transaction.fromHex((await bg.signBitcoinTransaction(psbt().toHex(), PASSWORD)).txHex);
     const payjoin = await bg.signBitcoinPayjoinInputs(psbt(), [0], PASSWORD);
 
-    for (const tx of [plain, payjoin]) {
+    const coin = { txHash: '01'.repeat(32), index: 0, value: 10_000, address: bitcoin.address.fromOutputScript(script, network) };
+    const dapp = bitcoin.Transaction.fromHex(await bg.signBitcoinDappPsbt(psbt().toHex(), {}, PASSWORD, undefined, [coin]));
+
+    for (const tx of [plain, payjoin, dapp]) {
       const digest = tx.hashForWitnessV1(0, [script], [10_000], bitcoin.Transaction.SIGHASH_DEFAULT);
       expect(ecc.verifySchnorr(digest, outputKey, tx.ins[0].witness[0].subarray(0, 64))).toBe(true);
     }

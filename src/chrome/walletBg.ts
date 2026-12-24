@@ -92,6 +92,7 @@ import {
   deriveBitcoinAddressSetFromXpubs,
   type BitcoinAddressSet,
   type BitcoinAddressTypeName,
+  type BitcoinDerivationInfo,
 } from '@/chains/bitcoin/bitcoinKeyManager';
 import {
   BITCOIN_WATCHED_TYPE_COUNT,
@@ -176,6 +177,8 @@ import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsRecei
 import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
 import { getBitcoinNetwork, type ChangeAddress } from '@/chains/bitcoin/bitcoinPsbtBuilder';
 import { bitcoinAddressUse, nextUnusedBitcoinIndex, type BitcoinAccountKey } from '@/chains/bitcoin/bitcoinAddressUse';
+import { bitcoinAddressPath } from '@/chains/bitcoin/bitcoinPaths';
+import type { WcBitcoinAddress } from './wcBitcoin';
 import * as bitcoin from 'bitcoinjs-lib';
 import {
   assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
@@ -2564,9 +2567,15 @@ export class WalletBg {
    * coin or recorded send has used. Asking uses nothing up; `noteBitcoinChange` does, once a send is out.
    */
   async nextBitcoinChange(): Promise<ChangeAddress> {
+    const index = nextUnusedBitcoinIndex(1, await this.usedBitcoinAddresses(), this.getBitcoinWatchDepth()[1], await this.loadBitcoinNextChange());
+    return { address: deriveBitcoinAddress(this.publicKey, this.network, this.addressType || 'segwit', 1, index), chain: 1, index };
+  }
+
+  /** The watched addresses that a transaction, coin or recorded send has used. */
+  private async usedBitcoinAddresses(): Promise<BitcoinDerivationInfo[]> {
     const { derivationMap } = this.deriveBitcoinAddressSet();
     const records = await readSendRecords(this.id).catch(() => []);
-    const used = usedBitcoinDerivations(
+    return usedBitcoinDerivations(
       derivationMap,
       (WalletStore.state.transactions ?? []) as unknown as Parameters<typeof usedBitcoinDerivations>[1],
       [
@@ -2574,8 +2583,50 @@ export class WalletBg {
         ...records.filter((record) => record.network === this.network).flatMap((record) => this.paidBitcoinAddresses(record.txHex)),
       ],
     );
-    const index = nextUnusedBitcoinIndex(1, used, this.getBitcoinWatchDepth()[1], await this.loadBitcoinNextChange());
-    return { address: deriveBitcoinAddress(this.publicKey, this.network, this.addressType || 'segwit', 1, index), chain: 1, index };
+  }
+
+  /** Whether `address` is one of the wallet's own watched addresses. */
+  isOwnBitcoinAddress(address: string): boolean {
+    return Object.hasOwn(this.deriveBitcoinAddressSet().derivationMap, address);
+  }
+
+  /**
+   * The addresses a connected dApp is told (WalletConnect): the first one, every one that holds
+   * coins, and the next two unused ones of each chain, all of them watched. Coins of silent
+   * payments are left out: their addresses have no path of the account.
+   */
+  async bitcoinAccountAddresses(): Promise<WcBitcoinAddress[]> {
+    const { derivationMap } = this.deriveBitcoinAddressSet();
+    const used = await this.usedBitcoinAddresses();
+    const depth = this.getBitcoinWatchDepth();
+    const floor = { 0: 0, 1: await this.loadBitcoinNextChange() };
+    const isUsed = new Set(used.map(({ chain, index }) => `${chain}/${index}`));
+    const wanted = new Set(['0/0']);
+    for (const { address } of (WalletStore.state.utxos ?? []) as Array<{ address?: string }>) {
+      const at = address && Object.hasOwn(derivationMap, address) ? derivationMap[address] : null;
+      if (at) wanted.add(`${at.chain}/${at.index}`);
+    }
+    for (const chain of [0, 1] as const) {
+      const next = nextUnusedBitcoinIndex(chain, used, depth[chain], floor[chain]);
+      for (let index = next; index < Math.min(next + 2, depth[chain]); index++) {
+        if (!isUsed.has(`${chain}/${index}`)) wanted.add(`${chain}/${index}`);
+      }
+    }
+    const type = (this.addressType || 'segwit') as BitcoinAddressTypeName;
+    const { HDKey } = await import('@scure/bip32');
+    const account = HDKey.fromExtendedKey(this.publicKey);
+    return [...wanted].map((place) => {
+      const [chain, index] = place.split('/').map(Number) as [0 | 1, number];
+      // Only this path's public key leaves, never the account key, which derives every address
+      const { publicKey } = account.deriveChild(chain).deriveChild(index);
+      if (!publicKey) throw new Error('Failed to derive Bitcoin public key');
+      return {
+        address: deriveBitcoinAddress(this.publicKey, this.network, type, chain, index),
+        publicKey: Buffer.from(publicKey).toString('hex'),
+        path: bitcoinAddressPath(this.network, type, this.accountIndex, chain === 1, index),
+        intention: 'payment',
+      };
+    });
   }
 
   /** A transaction of this wallet went out: its change address is used. Never fails the send. */
@@ -3078,7 +3129,9 @@ export class WalletBg {
     const seed = await this.openBitcoinSeed(password, prfSecret);
 
     await this.assertBitcoinAccount(seed);
-    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices);
+    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices,
+      // Found silent payment outputs are coins of the wallet too (sendTransfer over WalletConnect may pick one)
+      { found: await foundSilentPaymentTweaks(this.id) });
 
     const autoFinalized = Array.isArray(options) ? undefined : options?.autoFinalized;
     if (autoFinalized !== false) {
@@ -3117,22 +3170,26 @@ export class WalletBg {
    * @param type      - 'ecdsa' (default) or 'bip322-simple'
    * @param password  - Spending password (password wallets)
    * @param prfSecret - Raw PRF output bytes (PRF wallets)
+   * @param address   - Own address to sign with (WalletConnect); the first one when absent
    * @returns         - Base64-encoded signature
    */
   async signBitcoinDappMessage(
     message: string,
     type: 'ecdsa' | 'bip322-simple' = 'ecdsa',
     password?: string,
-    prfSecret?: Uint8Array
+    prfSecret?: Uint8Array,
+    address?: string,
   ): Promise<string> {
-    const { deriveBitcoinRootKey, bitcoinAccountPath } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    // The path comes from the wallet's own addresses, never from the request
+    if (address !== undefined && !this.isOwnBitcoinAddress(address)) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    const at = address === undefined ? { chain: 0, index: 0 } : this.deriveBitcoinAddressSet().derivationMap[address];
 
     const seed = await this.openBitcoinSeed(password, prfSecret);
 
-    // Derive signing key (this account's first receiving address: m/purpose'/coinType'/account'/0/0)
     await this.assertBitcoinAccount(seed);
     const rootKey = deriveBitcoinRootKey(seed);
-    const signingKey = rootKey.derive(`${bitcoinAccountPath(this.network, this.addressType || 'segwit', this.accountIndex)}/0/0`);
+    const signingKey = rootKey.derive(bitcoinAddressPath(this.network, this.addressType || 'segwit', this.accountIndex, at.chain === 1, at.index));
     if (!signingKey.privateKey || !signingKey.publicKey) throw new Error('Failed to derive signing key');
     const key = { privateKey: signingKey.privateKey, publicKey: signingKey.publicKey };
 
@@ -3221,7 +3278,6 @@ export class WalletBg {
     const info = Object.prototype.hasOwnProperty.call(derivationMap, address) ? derivationMap[address] : undefined;
     if (!info) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
     const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    const { bitcoinAddressPath } = await import('@/chains/bitcoin/bitcoinPaths');
     if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
 
     const seed = await this.openBitcoinSeed(password, prfSecret);
