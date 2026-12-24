@@ -8,22 +8,32 @@ import { i18nPlugin } from '@/plugins/i18n';
 
 const h = vi.hoisted(() => ({
   disconnectDapp: vi.fn(),
-  store: null as unknown as { loggedWallet: { id: number }; connectedDapps: { id: string; domain: string }[] },
+  push: vi.fn(),
+  agentEnabled: false,
+  // The chains the network registry says the AI assistant connector serves.
+  servedChains: ['Cardano'],
+  store: null as unknown as { loggedWallet: { id: number; chain: string }; connectedDapps: { id: string; domain: string }[] },
 }));
 
 vi.mock('@/stores/walletStore', async () => {
   const { reactive: r } = await import('vue');
-  h.store = r({ loggedWallet: { id: 7 }, connectedDapps: [{ id: 'd1', domain: 'https://app.example' }] });
+  h.store = r({ loggedWallet: { id: 7, chain: 'Cardano' }, connectedDapps: [{ id: 'd1', domain: 'https://app.example' }] });
   return { default: { disconnectDapp: h.disconnectDapp }, walletStore: h.store };
 });
 vi.mock('@/stores/walletConnectStore', () => ({ walletConnectState: reactive({ activeSessions: [] }) }));
 vi.mock('@/stores/cip45Store', () => ({ cip45State: reactive({ session: null }) }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isWalletConnectEnabled: () => false, isCip45Enabled: () => false } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isWalletConnectEnabled: () => false, isCip45Enabled: () => false, isAgentAccessEnabled: () => h.agentEnabled } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/services/cip45/cip45.service', () => ({ cip45Service: { disconnect: vi.fn(), removePairing: vi.fn() } }));
 vi.mock('@/modules/walletconnect/dialogs/WalletConnectPairDialog.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/modules/cip45/dialogs/Cip45PairDialog.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/utils/assets', () => ({ default: { walletConnectLogo: '' } }));
+
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: h.push }) }));
+vi.mock('@/utils/networks', () => ({ default: { resolveAgentAccessChain: (chain: string) => h.servedChains.includes(chain) } }));
+vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({
+  default: { name: 'AgentAccessSettingsRow', props: ['offer'], emits: ['manage'], render: () => null },
+}));
 
 import ConnectedDappsTab from './ConnectedDappsTab.vue';
 
@@ -32,6 +42,10 @@ afterEach(() => {
   mounted.splice(0).forEach(w => w.unmount());
   document.body.innerHTML = '';
   h.disconnectDapp.mockClear();
+  h.push.mockClear();
+  h.agentEnabled = false;
+  h.servedChains = ['Cardano'];
+  h.store.loggedWallet.chain = 'Cardano';
 });
 
 function mountTab() {
@@ -87,5 +101,35 @@ describe('ConnectedDappsTab: removing a dApp\'s access', () => {
     await vi.waitFor(() => expect(document.querySelector('.v-dialog.v-overlay--active')).toBeNull());
     await flushPromises();
     expect(h.disconnectDapp).not.toHaveBeenCalled();
+  });
+});
+
+describe('ConnectedDappsTab: AI assistant access', () => {
+  // From a review: the row asked for Cardano by name while its Manage handler asked the registry.
+  it.each([
+    ['a chain the registry serves, whatever its name', 'Bitcoin', ['Bitcoin'], true],
+    ['Cardano, while the registry serves it', 'Cardano', ['Cardano'], true],
+    ['Cardano, once the registry no longer serves it', 'Cardano', [], false],
+    ['a chain the registry does not serve', 'Bitcoin', ['Cardano'], false],
+  ])('offers the row and its Manage shortcut for %s', (_what, chain, served, offered) => {
+    h.servedChains = served;
+    h.agentEnabled = true;
+    h.store.loggedWallet.chain = chain;
+    const row = mountTab().getComponent({ name: 'AgentAccessSettingsRow' });
+    expect(row.props('offer')).toBe(offered);
+    row.vm.$emit('manage');
+    expect(h.push).toHaveBeenCalledTimes(offered ? 1 : 0);
+  });
+
+  it('closes Settings and opens Agentic Wallet only while the flag allows it', () => {
+    const wrapper = mountTab();
+    const row = wrapper.getComponent({ name: 'AgentAccessSettingsRow' });
+    row.vm.$emit('manage');
+    expect(h.push).not.toHaveBeenCalled();
+    expect(wrapper.emitted('close')).toBeUndefined();
+    h.agentEnabled = true;
+    row.vm.$emit('manage');
+    expect(wrapper.emitted('close')).toHaveLength(1);
+    expect(h.push).toHaveBeenCalledWith('/agentic-wallet');
   });
 });

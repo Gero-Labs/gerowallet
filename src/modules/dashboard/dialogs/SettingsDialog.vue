@@ -49,10 +49,10 @@
 <!--        <PasswordTab />-->
         <CollateralTab />
         <ContactsTab />
-        <ConnectedDappsTab />
+        <ConnectedDappsTab @close="$emit('close')" />
         <SecurityTab :active="isOpen && tab === securityTabIndex" />
         <NotificationsTab :active="isOpen && tab === notificationsTabIndex" />
-        <AdvancedSettingsTab @loading="loadingChange" @close="$emit('close')" />
+        <AdvancedSettingsTab @loading="loadingChange" />
       </v-window>
     </v-card-text>
   </BaseDialog>
@@ -109,7 +109,7 @@ const tabs = computed(() => [
   // { label: 'Password', value: 'password' },
   { label: t('settings.collateral'), value: 'collateral', disabled: false, badge: hasNewCollateralFeatures.value },
   { label: t('settings.contacts'), value: 'contacts', disabled: false },
-  { label: t('settings.dapps'), value: 'connectedDapps', disabled: false },
+  { label: t('settings.connections'), value: 'connectedDapps', disabled: false },
   { label: t('settings.security'), value: 'security', disabled: false, badge: shouldBackup.value || hasNewSecurityFeatures.value },
   { label: t('settings.notifications'), value: 'notifications', disabled: false },
   { label: t('settings.advanced'), value: 'advanced', disabled: false, badge: hasNewAdvancedFeatures.value },

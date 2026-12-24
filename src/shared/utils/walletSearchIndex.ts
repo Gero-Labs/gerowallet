@@ -277,8 +277,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { keywords: ['collateral', 'set collateral', '5 ada', 'kollateral', 'sicherheit', 'colateral', 'garantía', '担保'], tab: 'collateral', titleKey: 'settings.collateral', subtitleKey: 'settings.collateral', icon: 'mdi-shield-lock', requires: 'cardanoFamily' },
   // Contacts
   { keywords: ['contacts', 'address book', 'add contact', 'saved addresses', 'kontakte', 'adressbuch', 'contactos', 'libreta de direcciones', 'agregar contacto', '連絡先', 'アドレス帳'], tab: 'contacts', titleKey: 'settings.contacts', subtitleKey: 'settings.contacts', icon: 'mdi-contacts' },
-  // Connected DApps
-  { keywords: ['dapps', 'connected dapps', 'connected sites', 'remove dapp', 'disconnect dapp', 'walletconnect', 'verbundene dapps', 'dapps conectadas', 'sitios conectados', 'desconectar dapp', '接続済みサイト', '接続済みdapp', '切断'], tab: 'connectedDapps', titleKey: 'settings.connectedDApps', subtitleKey: 'settings.connectedDApps', icon: 'mdi-application-brackets' },
+  // Connections
+  { keywords: ['dapps', 'connected dapps', 'connected sites', 'remove dapp', 'disconnect dapp', 'walletconnect', 'verbundene dapps', 'dapps conectadas', 'sitios conectados', 'desconectar dapp', '接続済みサイト', '接続済みdapp', '切断'], tab: 'connectedDapps', titleKey: 'settings.connectedDApps', subtitleKey: 'settings.connections', icon: 'mdi-application-brackets' },
   // Security
   { keywords: ['public key', 'extended public key', 'ed25519', 'xpub', 'öffentlicher schlüssel', 'clave pública', 'clave pública extendida', '公開鍵', '拡張公開鍵'], tab: 'security', titleKey: 'settings.extendedPublicKey', subtitleKey: 'settings.security', icon: 'mdi-key' },
   { keywords: ['recovery phrase', 'seed phrase', 'mnemonic', 'backup', 'back up', 'wiederherstellungsphrase', 'sicherung', 'frase de recuperación', 'frase semilla', 'semilla', 'respaldo', 'respaldar', '復元フレーズ', 'バックアップ', 'シードフレーズ', 'リカバリーフレーズ', 'ニーモニック'], tab: 'security', titleKey: 'settings.recoveryPhrase', subtitleKey: 'settings.security', icon: 'mdi-shield-key', requires: 'backup' },
