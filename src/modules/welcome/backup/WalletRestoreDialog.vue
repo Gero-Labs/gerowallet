@@ -368,7 +368,8 @@ const checked = new Set<number>();
 // The Eternl import names each step in the panel, so its subtitle stays the same throughout.
 const heading = computed(() => 'walletImport.' + (stage.value === 'file' ? 'eternlHeading' : stage.value));
 const subtitle = computed(() => 'walletImport.' + (props.eternl ? 'eternlSubtitle' : stage.value));
-const phase = computed(() => ['file', 'pick', 'verify', 'review', 'done'].indexOf(stage.value));
+const PHASE: Record<Stage, number> = { file: 0, pick: 1, verify: 2, review: 3, done: 4 };
+const phase = computed(() => PHASE[stage.value]);
 const action = computed(() => {
   if (stage.value === 'done') return t('common.done');
   if (stage.value === 'review' && error.value) return t('walletImport.retry');
