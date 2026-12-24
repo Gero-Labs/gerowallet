@@ -904,7 +904,7 @@ export default {
       const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
       const { BitcoinApi } = await import('@/api/bitcoin-api');
       const unsigned = parseBitcoinPsbt(psbt, account.network);
-      const options = ledgerSignPsbtOptions(account);
+      const options = ledgerSignPsbtOptions(account, unsigned);
       const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
       const btc = new AppBtc({ transport });
 

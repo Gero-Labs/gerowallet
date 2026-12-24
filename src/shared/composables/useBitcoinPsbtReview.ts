@@ -1,4 +1,5 @@
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue';
+import { coinDerivationDepth } from '@/chains/bitcoin/coinDerivationDepth';
 import type { PsbtReview } from '@/chains/bitcoin/psbtReview';
 
 /** A Bitcoin approval view's PSBT request, with the logged wallet it is reviewed against. */
@@ -48,13 +49,14 @@ export function useBitcoinPsbtReview(
           value: String(u.value),
           address: typeof u.address === 'string' ? u.address : undefined,
         }));
+      const depth = coinDerivationDepth(utxos);
       review.value = reviewBitcoinPsbt(psbtHex, {
         network,
-        ownAddresses: bitcoinOwnAddresses(publicKey, addressType, network, ownUtxos),
+        ownAddresses: bitcoinOwnAddresses(publicKey, addressType, network, ownUtxos, depth),
         ownUtxos,
         signOptions: ignoreToSignInputs ? undefined : options,
         // Outputs are the wallet's only by derivation, never by what a sync listed.
-        derived: bitcoinDerivedAddresses(publicKey, addressType, network),
+        derived: bitcoinDerivedAddresses(publicKey, addressType, network, depth),
       });
     },
     { immediate: true },

@@ -80,6 +80,21 @@ describe('ledgerSignPsbtOptions', () => {
     expect(psbt.getInputBip32Derivation(1, change)).toEqual({ masterFingerprint: MASTER_FP, path: [84 + HARDENED, 1 + HARDENED, 1 + HARDENED, 1, 3] });
   });
 
+  it('knows a late coin and a late change address of the PSBT it signs', () => {
+    const xpub = deriveBitcoinAccountXpub(PHRASE, 'Testnet', 'segwit');
+    const at = (index: number) => [{ masterFingerprint: MASTER_FP, pubkey: keyAt(84, 0, 1, index), path: `m/84'/1'/0'/1/${index}` }];
+    const psbt = spending(segwitScript(keyAt(84, 0, 1, 31)));
+    psbt.updateInput(0, { bip32Derivation: at(31) });
+    psbt.addOutput({ script: segwitScript(keyAt(84, 0, 1, 45)), value: 500, bip32Derivation: at(45) });
+
+    const { knownAddressDerivations } = ledgerSignPsbtOptions({ xpub, network: 'Testnet', addressType: 'segwit', accountIndex: 0 }, psbt);
+
+    for (const index of [31, 45]) {
+      const hash = bitcoin.payments.p2wpkh({ pubkey: keyAt(84, 0, 1, index) }).hash!.toString('hex');
+      expect(knownAddressDerivations.get(hash)?.path.slice(-2)).toEqual([1, index]);
+    }
+  });
+
   it('lets the device find a Taproot address by its tweaked output key', async () => {
     const xpub = deriveBitcoinAccountXpub(PHRASE, 'Testnet', 'taproot');
     const key = keyAt(86, 0, 0, 2);

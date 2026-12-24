@@ -168,6 +168,7 @@ import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { WalletType } from '@/models/types';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { walletStore } from '@/stores/walletStore';
 import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED } from '@/chrome/config';
 import type { BitcoinAddressTypeName } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -188,11 +189,12 @@ const isPrfWallet = computed(() =>
   loggedWallet.value?.encryptionMethod === 'prf'
   || (!!loggedWallet.value?.prfEncryptedPrivateKey && !!loggedWallet.value?.webAuthnCredentialId));
 
+const addressUse = useBitcoinAddressUse();
 const addresses = computed(() => {
   const wallet = loggedWallet.value;
   if (!canSign.value || !wallet) return [];
   try {
-    return signingAddresses(wallet.publicKey, (wallet.addressType || 'segwit') as BitcoinAddressTypeName, wallet.network);
+    return signingAddresses(wallet.publicKey, (wallet.addressType || 'segwit') as BitcoinAddressTypeName, wallet.network, addressUse.value?.depth);
   } catch {
     return [];
   }

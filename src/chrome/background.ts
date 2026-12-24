@@ -4606,7 +4606,8 @@ async function buildBitcoinSendPsbt(
     utxos as IUnifiedUtxo[],
     recipientAddress,
     BigInt(amount),
-    walletBg.baseAddress,
+    // A new address for each send's change, so its payments are not linked by it
+    await walletBg.nextBitcoinChange(),
     feeRate,
     walletBg.network,
     // Each input names its key by the wallet's master fingerprint and full path
@@ -4646,7 +4647,10 @@ async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<st
     { chain: walletBg.chain, network: walletBg.network },
     walletBg.provider
   );
-  return bitcoinApi.broadcastTransaction(txHex);
+  const txId = await bitcoinApi.broadcastTransaction(txHex);
+  // Every kind of send ends here (Payjoin and speed up too), so none can use a change address twice
+  await walletBg.noteBitcoinChange(txHex);
+  return txId;
 }
 
 async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
@@ -4728,7 +4732,7 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     let txId: string;
     try {
       // A speed up: the original may have confirmed, or been spent from, while the device signed
-      if (signedTx.replaces) await assertStillReplaceable(speedUpContext(walletBg), signedTx.replaces);
+      if (signedTx.replaces) await assertStillReplaceable(await speedUpContext(walletBg), signedTx.replaces);
       txId = await (signedTx.replaces
         ? broadcastBitcoinTx(walletBg, signedTx.txHex).catch(asSendFailed)
         : broadcastBitcoinTx(walletBg, signedTx.txHex));
@@ -4842,11 +4846,12 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
 // ── Speed up (BIP-125): replace one of the wallet's own pending sends at a higher fee ──
 
 /** What bitcoinSpeedUp.ts works from: the logged wallet and its synced state, never the page. */
-function speedUpContext(walletBg: WalletBg): SpeedUpContext {
+async function speedUpContext(walletBg: WalletBg): Promise<SpeedUpContext> {
   return {
     walletId: walletBg.id,
     network: walletBg.network,
-    changeAddress: walletBg.baseAddress,
+    firstAddress: walletBg.baseAddress,
+    nextChange: await walletBg.nextBitcoinChange(),
     account: {
       xpub: walletBg.publicKey,
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
@@ -4895,8 +4900,8 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP_QUOTE, async (request, sendRespon
   await answerSpeedUp(request, sendResponse, null, async (walletBg) => {
     const { txid, feeRates } = request.data ?? {};
     return feeRates === undefined
-      ? { available: await canSpeedUp(speedUpContext(walletBg), txid) }
-      : quoteSpeedUp(speedUpContext(walletBg), txid, feeRates);
+      ? { available: await canSpeedUp(await speedUpContext(walletBg), txid) }
+      : quoteSpeedUp(await speedUpContext(walletBg), txid, feeRates);
   });
 });
 
@@ -4905,7 +4910,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
   const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
   await answerSpeedUp(request, sendResponse, false, async (walletBg) => {
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const replacement = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const replacement = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     let signed: { txHex: string; txId: string };
     try {
       // A silent payment's output is already the real one: same inputs, same output
@@ -4923,7 +4928,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
 // The device signs in the page; BITCOIN_SUBMIT_SEND then broadcasts only this transaction.
 app.addToOptions(MessageTypes.BITCOIN_PREPARE_SPEED_UP, async (request, sendResponse) => {
   await answerSpeedUp(request, sendResponse, true, async (walletBg) => {
-    const { txid, psbtHex, fee } = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const { txid, psbtHex, fee } = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     rememberPreparedSend(String(walletBg.id), psbtHex, Date.now(), txid);
     return { psbtHex, fee };
   });

@@ -14,12 +14,11 @@ import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
 import { HDKey } from '@scure/bip32';
 import * as bip39 from 'bip39';
+import { findBitcoinDerivation } from './bitcoinAddressUse';
 import { getBitcoinNetwork, isTaprootScript, spentAddress } from './bitcoinPsbtBuilder';
 import {
-  deriveBitcoinAddressSetFromXpubs,
   deriveBitcoinRootKey,
   type BitcoinAddressTypeName,
-  type BitcoinDerivationInfo,
   type BitcoinSeedSource,
 } from './bitcoinKeyManager';
 import { openSeedText } from '@/shared/utils/seedSecret';
@@ -181,8 +180,6 @@ export function signPsbtWithMnemonic(
   // Derive account key
   const rootKey = deriveBitcoinRootKey(mnemonic);
   const accountKey = deriveAccountKey(rootKey, network, addressType, accountIndex);
-  // The receive and change addresses the wallet watches, built when an input first needs them
-  let ownAddresses: Record<string, BitcoinDerivationInfo> | undefined;
   // The silent payment spend key, derived when a found output is spent
   let spendKey: Uint8Array | undefined;
 
@@ -221,13 +218,11 @@ export function signPsbtWithMnemonic(
         spendKey ??= deriveSilentPaymentKeys(rootKey, network, accountIndex).spend;
         return { kind: 'sp', privateKey: silentPaymentSpendKey(spendKey, hexToBytes(tweak)) };
       }
-      ownAddresses ??= deriveBitcoinAddressSetFromXpubs(
-        { [addressType.toLowerCase() as BitcoinAddressTypeName]: accountKey.publicExtendedKey },
-        network
-      ).derivationMap;
-      if (address && Object.hasOwn(ownAddresses, address)) {
-        ({ chain, index } = ownAddresses[address]);
-      }
+      const own = address && findBitcoinDerivation(
+        { xpub: accountKey.publicExtendedKey, network, addressType: addressType.toLowerCase() as BitcoinAddressTypeName },
+        address,
+      );
+      if (own) ({ chain, index } = own);
     }
     return { kind: 'hd', key: deriveSigningKey(accountKey, chain, index), taproot };
   };

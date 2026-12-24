@@ -15,6 +15,7 @@ import type { AddressFormat } from '@ledgerhq/hw-app-btc/lib/getWalletPublicKey'
 import type { KnownAddressDerivationsMap, SignPsbtBufferOptions } from '@ledgerhq/hw-app-btc/lib/signPsbt/types';
 import { pathStringToArray } from '@ledgerhq/hw-app-btc/lib/bip32';
 import { deserializePsbt } from '@ledgerhq/hw-app-btc/lib/signPsbt/parsePsbt';
+import { psbtDerivationDepth } from './bitcoinAddressUse';
 import { isTaprootScript } from './bitcoinPsbtBuilder';
 import { bitcoinAccountPath, DEFAULT_BITCOIN_GAP_LIMIT, type BitcoinHardwareAccount } from './bitcoinKeyManager';
 
@@ -67,14 +68,17 @@ export function ledgerKnownAddressDerivations(
   return known;
 }
 
-/** The `signPsbtBuffer` options for the account: sign, never finalize. */
-export function ledgerSignPsbtOptions(account: BitcoinHardwareAccount): SignPsbtBufferOptions {
+/**
+ * The `signPsbtBuffer` options for the account: sign, never finalize. The known addresses reach
+ * the coins and the change of `psbt`, so the device takes neither for someone else's.
+ */
+export function ledgerSignPsbtOptions(account: BitcoinHardwareAccount, psbt?: bitcoin.Psbt): SignPsbtBufferOptions {
   const addressType = account.addressType || 'segwit';
   return {
     finalizePsbt: false,
     accountPath: bitcoinAccountPath(account.network, addressType, account.accountIndex),
     addressFormat: ledgerAddressFormat(addressType),
-    knownAddressDerivations: ledgerKnownAddressDerivations(account),
+    knownAddressDerivations: ledgerKnownAddressDerivations(account, psbt ? psbtDerivationDepth(psbt, account.depth) : account.depth),
   };
 }
 
