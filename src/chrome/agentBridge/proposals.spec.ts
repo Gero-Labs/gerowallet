@@ -715,7 +715,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
     return t;
   }
   const routeOf = async (t: Awaited<ReturnType<typeof setup>>) => ((await t.list()) as Listed).route;
-  const MARK = (id: string) => ({ kind: 'agent', name: 'Claude Desktop', requestId: id });
+  const MARK = (id: string) => ({ kind: 'agent' as const, name: 'Claude Desktop', requestId: id });
 
   it('is not there while its flag is off: no setting is taken, none is told, and requests go as they always did', async () => {
     const t = await setup();
@@ -852,6 +852,140 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
       expect(away.notify).not.toHaveBeenCalled();
       expect(away.phoneRequest).toHaveBeenCalledTimes(1);
     }
+  });
+
+  // Pause one decision after look() has collected the pending rows and read the saved mode.
+  async function pausedAuto() {
+    const t = await routed('auto');
+    t.phoneRequest.mockResolvedValue({ decision: 'rejected', reason: 'unsupported_tx' });
+    await t.proposed();
+    t.state.now += AGENT_ROUTE_AUTO_PUSH_MS;
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<Presence>();
+    t.deps.presence = () => {
+      t.deps.presence = async () => 'active';
+      started.resolve();
+      return resume.promise;
+    };
+    const pending = t.proposals.look(WALLET);
+    await started.promise;
+    await t.flush();
+    const finishLook = async () => {
+      resume.resolve('active');
+      await pending;
+      await t.flush();
+    };
+    return { t, finishLook };
+  }
+
+  it('does not automatically send twice when two checks overlap a fast phone refusal', async () => {
+    const { t, finishLook } = await pausedAuto();
+    const concurrent = t.proposals.look(WALLET);
+    await t.flush();
+    await finishLook();
+    await concurrent;
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('honors a switch to Computer while a previous Auto check is pending', async () => {
+    const { t, finishLook } = await pausedAuto();
+    expect(await owner(t, { action: 'askOn', mode: 'computer' })).toMatchObject({ route: { mode: 'computer' } });
+    await finishLook();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['flag', 'route'] as const)('checks %s again after a pending Auto decision', async (flag) => {
+    const { t, finishLook } = await pausedAuto();
+    t.state[flag] = false;
+    await finishLook();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['computer', 'both'] as const)('honors a change from Phone to %s during the final origin read', async (mode) => {
+    const t = await routed('phone');
+    t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason: 'expired' });
+    const pending = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    t.origin.mockImplementationOnce(async (_, id) => MARK(id))
+      .mockImplementationOnce(async (_, id) => {
+        pending.resolve();
+        await resume.promise;
+        return MARK(id);
+      });
+    const id = await t.proposed();
+    await pending.promise;
+    await owner(t, { action: 'askOn', mode });
+    resume.resolve();
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(mode === 'both' ? 1 : 0);
+    expect(t.notify.mock.calls).toEqual([[id]]);
+  });
+
+  it('discards a routed phone approval if the route was disabled while the phone was signing', async () => {
+    const t = await routed('phone');
+    t.phoneRequest.mockImplementationOnce(async (txCbor) => {
+      const witnessSetCbor = await t.witness(txCbor);
+      t.state.route = false;
+      return { decision: 'approved', witnessSetCbor };
+    });
+    const id = await t.proposed();
+    await t.flush();
+    expect(await t.status(id)).toMatchObject({ status: 'rejected' });
+    expect(t.submit).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch a pending Auto request after the proposals flag turns off', async () => {
+    const t = await routed('auto');
+    await t.proposed();
+    t.state.flag = false;
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS);
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+  });
+
+  it.each(['alarm', 'status'])('opens one computer fallback after restart when %s finds a lost phone listener', async (first) => {
+    const t = await routed('phone');
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => {}));
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.notify).not.toHaveBeenCalled();
+
+    t.state.now += 185_000;
+    const restarted = createProposals(t.deps);
+    if (first === 'status') await restarted.status(PAIRING, WALLET, { proposalId: id });
+    await restarted.look(WALLET);
+    await restarted.look(WALLET);
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.notify.mock.calls).toEqual([[id]]);
+  });
+
+  it('does not reopen Both on restart and still permits an explicit retry', async () => {
+    const t = await routed('both');
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => {}));
+    const id = await t.proposed();
+    await t.flush();
+    const restarted = createProposals(t.deps);
+    await restarted.look(WALLET);
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    await restarted.owner({ walletId: WALLET.id, action: 'phone', proposalId: id, reviewId: 'id-2' });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(2);
+    expect(t.submit).toHaveBeenCalledOnce();
+  });
+
+  it('does not open a fallback for a phone request that expired while the worker was stopped', async () => {
+    const t = await routed('phone');
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => {}));
+    await t.proposed();
+    await t.flush();
+    t.state.now += AGENT_PROPOSAL_TTL_MS;
+    await createProposals(t.deps).look(WALLET);
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(t.phoneRequest).toHaveBeenCalledOnce();
   });
 
   it('Auto: a request that waited 20 seconds unanswered here goes to the phone as well, once, and stays open here', async () => {
@@ -1051,6 +1185,24 @@ describe('a PassKey wallet approves on this computer (the approval route)', () =
     await owner(t, { action: 'reject', proposalId: id });
     t.state.wallet = { ...t.state.wallet!, password: false, passkey: true };
     expect(await codeOf(owner(t, { action: 'transaction', proposalId: id, reviewId: 'id-2' }))).toBe('EXPIRED');
+  });
+
+  it('rechecks the approval route at submission for a PassKey witness', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    const { txCbor } = await bytes(t, id);
+    const witness = await t.witness(txCbor);
+    const pairingNow = t.deps.pairingNow;
+    let checks = 0;
+    t.deps.pairingNow = async (pairingId) => {
+      // The first read is on entry to witness, the second is in finish after signature verification.
+      if (++checks === 2) t.state.route = false;
+      return pairingNow(pairingId);
+    };
+    const result = await hand(t, id, witness);
+    expect(t.state.route).toBe(false);
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(result).toBe('NOT_AVAILABLE');
   });
 
   it('takes the page\'s signatures as it takes the phone\'s, and submits once', async () => {

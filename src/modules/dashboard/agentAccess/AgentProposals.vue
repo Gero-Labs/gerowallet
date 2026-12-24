@@ -214,6 +214,7 @@ import GNote from '@/shared/components/GNote.vue';
 import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
+import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
@@ -325,10 +326,23 @@ function close() {
   dialogError.value = '';
   review.value = null;
 }
-// A request that is answered or over while its dialog is open takes the dialog with it.
-watch(open, (items) => {
-  if (review.value && !busy.value && !items.some(item => item.id === review.value?.id && item.reviewId === review.value.reviewId)) close();
+// The prompt, the signer and the worker must all refer to the same open review.
+// Closing and reopening even the same request invalidates the previous approval.
+const canApprove = computed(() => {
+  const item = review.value;
+  const current = state.value;
+  return !!item && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
+    && !!current?.flag && current.supported && !current.phone.required && (current.password || !!current.passkey)
+    && open.value.some(p => p.id === item.id && p.reviewId === item.reviewId);
 });
+let pendingKey: Uint8Array | number[] | undefined;
+const approval = useApprovalFreshness(
+  () => [props.walletId, chain.value, network.value, walletStore.loggedWallet?.webAuthnCredentialId,
+    review.value?.id, review.value?.reviewId, state.value?.passkey],
+  () => canApprove.value,
+  () => pendingKey?.fill(0),
+);
+watch(canApprove, (allowed) => { if (!allowed) close(); });
 
 function apply(next: ProposalsState) {
   if (disposed) return;
@@ -363,7 +377,8 @@ async function act(action: 'reject' | 'phone', item: ProposalView) {
 
 async function approve() {
   const item = review.value;
-  if (busy.value || !item || !password.value) return;
+  const current = approval.capture();
+  if (busy.value || !item || !password.value || !current()) return;
   busy.value = true;
   dialogError.value = '';
   const typed = password.value;
@@ -372,14 +387,18 @@ async function approve() {
     const verified = await Messaging.sendToBackgroundFromOptions({
       method: MessageTypes.VERIFY_SPENDING_PASSWORD, data: { password: typed },
     }) as { data?: { success?: boolean } };
+    if (!current()) return;
     if (!verified?.data?.success) {
       dialogError.value = 'common.wrongPassword';
       return;
     }
     // The worker signs the bytes it stored for this review; the page sends no transaction.
-    apply(await client.proposals(props.walletId, 'approve', { proposalId: item.id, reviewId: item.reviewId, password: typed }));
+    const next = await client.proposals(item.walletId, 'approve', { proposalId: item.id, reviewId: item.reviewId, password: typed });
+    if (!current()) return;
+    apply(next);
     close();
   } catch (caught) {
+    if (!current()) return;
     dialogError.value = failures[(caught as { code?: string } | null)?.code ?? ''] ?? 'common.somethingWentWrong';
   } finally {
     busy.value = false;
@@ -394,25 +413,43 @@ async function approve() {
  */
 async function approveWithPassKey(keyBytes: Uint8Array) {
   const item = review.value;
+  const current = approval.capture();
+  if (busy.value || !item || !state.value?.passkey || !current()) {
+    keyBytes.fill(0);
+    return;
+  }
+  busy.value = true;
+  dialogError.value = '';
   try {
-    if (busy.value || !item) return;
-    busy.value = true;
-    dialogError.value = '';
-    const { txCbor } = await client.proposalBytes(props.walletId, { proposalId: item.id, reviewId: item.reviewId });
-    const signed = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SIGN_TX,
-      data: {
-        txCbor, partialSign: false, utxos: walletStore.utxos, addresses: walletStore.keys, mergeWitnesses: false,
-        password: '', privateKeyBytes: Array.from(keyBytes),
-      },
-    }) as { data?: { witnesses?: string; error?: string } } | undefined;
+    const request = { proposalId: item.id, reviewId: item.reviewId };
+    let signed: { data?: { witnesses?: string; error?: string } } | undefined;
+    pendingKey = keyBytes;
+    try {
+      const { txCbor } = await client.proposalBytes(item.walletId, request);
+      if (!current()) return;
+      pendingKey = Array.from(keyBytes);
+      keyBytes.fill(0);
+      signed = await Messaging.sendToBackgroundFromOptions({
+        method: MessageTypes.SIGN_TX,
+        data: {
+          txCbor, partialSign: false, utxos: walletStore.utxos, addresses: walletStore.keys, mergeWitnesses: false,
+          password: '', privateKeyBytes: pendingKey,
+        },
+      }) as typeof signed;
+    } finally {
+      pendingKey.fill(0);
+      pendingKey = undefined;
+    }
+    if (!current()) return;
     if (signed?.data?.error || !signed?.data?.witnesses) throw Object.assign(new Error('sign'), { code: 'SIGN_FAILED' });
-    apply(await client.proposals(props.walletId, 'witness', { proposalId: item.id, reviewId: item.reviewId, witnessSetCbor: signed.data.witnesses }));
+    const next = await client.proposals(item.walletId, 'witness', { ...request, witnessSetCbor: signed.data.witnesses });
+    if (!current()) return;
+    apply(next);
     close();
   } catch (caught) {
+    if (!current()) return;
     dialogError.value = failures[(caught as { code?: string } | null)?.code ?? ''] ?? 'common.somethingWentWrong';
   } finally {
-    keyBytes.fill(0);
     busy.value = false;
   }
 }

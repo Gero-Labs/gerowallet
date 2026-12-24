@@ -2,6 +2,7 @@ import { createTestVuetify } from '@test/helpers/vuetify';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageTypes } from '@/models/MessageTypes';
+import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AgentProposals from './AgentProposals.vue';
 import us from '@/plugins/i18n/us';
 import de from '@/plugins/i18n/de';
@@ -91,6 +92,20 @@ it('names the contact when the recipient is one', async () => {
   await show();
   expect(page.text()).toContain('agentWallet.proposals.contact {"name":"Sam"}');
   expect(page.text()).not.toContain('agentWallet.proposals.noContact');
+});
+
+it('does not send password approval after closing the dialog during verification', async () => {
+  await show();
+  await button('miniGero.approve')!.trigger('click');
+  await page.get('input[type=password]').setValue('test only');
+  const verified = Promise.withResolvers<{ data: { success: boolean } }>();
+  env.message.mockReturnValueOnce(verified.promise);
+  await button('agentWallet.proposals.approveTitle')!.trigger('click');
+  expect(env.message).toHaveBeenCalledOnce();
+  page.getComponent(BaseDialog).vm.$emit('close');
+  verified.resolve({ data: { success: true } });
+  await flushPromises();
+  expect(env.proposals.mock.calls.some(call => call[1] === 'approve')).toBe(false);
 });
 
 it('approves with the spending password, for the review that is on screen', async () => {
@@ -352,13 +367,84 @@ async function openPassKeyReview(state = passkeyWallet()) {
   await button('miniGero.approve')!.trigger('click');
 }
 
+it('does not start signing after a PassKey review is dismissed while fetching the bytes', async () => {
+  await openPassKeyReview();
+  const bytes = Promise.withResolvers<{ txCbor: string }>();
+  env.proposalBytes.mockReturnValueOnce(bytes.promise);
+  env.message.mockResolvedValueOnce({ data: { witnesses: 'a100' } });
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(env.proposalBytes).toHaveBeenCalledOnce();
+  // BaseDialog's close button emits close even with persistent set.
+  page.getComponent(BaseDialog).vm.$emit('close');
+  await flushPromises();
+  expect(page.find('.passkey').exists()).toBe(false);
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+  bytes.resolve({ txCbor: 'aa00' });
+  await flushPromises();
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+  expect.soft(signTx()).toHaveLength(0);
+  expect(env.proposals.mock.calls.some(call => call[1] === 'witness')).toBe(false);
+});
+
+it('invalidates the approval even if the original wallet returns before signing', async () => {
+  await openPassKeyReview();
+  const bytes = Promise.withResolvers<{ txCbor: string }>();
+  env.proposalBytes.mockReturnValueOnce(bytes.promise);
+  await page.get('.passkey').trigger('click');
+  await page.setProps({ walletId: 8 });
+  await page.setProps({ walletId: 7 });
+  bytes.resolve({ txCbor: 'aa00' });
+  await flushPromises();
+  expect(signTx()).toHaveLength(0);
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+});
+
+it('does not hand in a PassKey witness after leaving the Payments tab', async () => {
+  await openPassKeyReview();
+  env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
+  const signed = Promise.withResolvers<{ data: { witnesses: string } }>();
+  env.message.mockReturnValueOnce(signed.promise);
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(signTx()).toHaveLength(1);
+  page.unmount();
+  expect(signTx()[0][0].data.privateKeyBytes).toEqual([0, 0, 0, 0]);
+  signed.resolve({ data: { witnesses: 'a100' } });
+  await flushPromises();
+  expect([...env.key!]).toEqual([0, 0, 0, 0]);
+  expect(env.proposals.mock.calls.some(call => call[1] === 'witness')).toBe(false);
+});
+
+it('wipes the PassKey bytes before waiting for the submission response', async () => {
+  await openPassKeyReview();
+  const submitted = Promise.withResolvers<unknown>();
+  env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
+  env.message.mockResolvedValueOnce({ data: { witnesses: 'a100' } });
+  env.proposals.mockReturnValueOnce(submitted.promise);
+  await page.get('.passkey').trigger('click');
+  await flushPromises();
+  expect(env.proposals.mock.calls.some(call => call[1] === 'witness')).toBe(true);
+  const bytesDuringSubmit = [...env.key!];
+  const copyDuringSubmit = [...signTx()[0][0].data.privateKeyBytes];
+  submitted.resolve(passkeyWallet());
+  await flushPromises();
+  expect(bytesDuringSubmit).toEqual([0, 0, 0, 0]);
+  expect(copyDuringSubmit).toEqual([0, 0, 0, 0]);
+});
+
 it('lets a PassKey wallet approve here: the page signs the bytes the worker stored and hands the signatures back', async () => {
   await openPassKeyReview();
   // No password is asked: the PassKey prompt is the approval.
   expect(page.find('input[type=password]').exists()).toBe(false);
   expect(button('agentWallet.proposals.approveTitle')).toBeUndefined();
   env.proposalBytes.mockResolvedValueOnce({ txCbor: 'aa00' });
-  env.message.mockResolvedValueOnce({ data: { witnesses: 'a100' } });
+  // Chrome copies the message on send. The page clears its own copy before submitting.
+  let sent;
+  env.message.mockImplementationOnce(async ({ data }) => {
+    sent = structuredClone(data);
+    return { data: { witnesses: 'a100' } };
+  });
   env.proposals.mockResolvedValue(passkeyWallet({ proposals: [{ ...open, state: 'submitted' }] }));
   await page.get('.passkey').trigger('click');
   await flushPromises();
@@ -366,7 +452,7 @@ it('lets a PassKey wallet approve here: the page signs the bytes the worker stor
   expect(env.proposalBytes).toHaveBeenCalledWith(7, { proposalId: 'p1', reviewId: 'r1' });
   // Signed by the wallet's ordinary signer, with the key the prompt opened.
   expect(signTx()).toHaveLength(1);
-  expect(signTx()[0][0].data).toMatchObject({ txCbor: 'aa00', partialSign: false, mergeWitnesses: false, privateKeyBytes: [1, 2, 3, 4] });
+  expect(sent).toMatchObject({ txCbor: 'aa00', partialSign: false, mergeWitnesses: false, privateKeyBytes: [1, 2, 3, 4] });
   // Handed back as signatures. No key goes to the proposals message, and no password check is made.
   expect(env.proposals).toHaveBeenCalledWith(7, 'witness', { proposalId: 'p1', reviewId: 'r1', witnessSetCbor: 'a100' });
   expect(JSON.stringify(env.proposals.mock.calls)).not.toContain('privateKeyBytes');
