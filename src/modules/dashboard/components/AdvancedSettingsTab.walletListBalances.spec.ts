@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ setWalletListBalances: vi.fn(async () => undefined), clearCachedValues: vi.fn() }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', () => ({ default: { render: () => null } }));
-vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({ default: { render: () => null } }));
 // A switch that reports its value and flips on click.
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: {
   props: { modelValue: Boolean },
@@ -19,7 +18,6 @@ vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ i
 vi.mock('@/utils/networks', () => ({ default: {
   resolveCashbackSupport: () => false, resolveStakingSupport: () => false,
   // The AI assistant row asks the registry which chains the connector serves.
-  resolveAgentAccessChain: (chain: string) => chain === 'Cardano',
 } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }) }));

@@ -1,7 +1,12 @@
 <template>
   <v-window-item>
+    <!-- Sites connected through the wallet's dApp connector -->
     <v-card flat class="transparent">
-      <v-card-text class="px-0">
+      <v-card-title class="px-0 py-2 d-flex align-center">
+        <v-icon size="18" class="mr-2">mdi-application-brackets</v-icon>
+        <h3 class="t-body-lg">{{ $t('settings.connectedDApps') }}</h3>
+      </v-card-title>
+      <v-card-text class="px-0 pt-0">
         <v-data-table
           class="transparent"
           :items="connectedDapps"
@@ -31,7 +36,7 @@
     <v-card v-if="wcEnabled" flat class="transparent mt-4">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <span class="wc-logo mr-2" :style="{ '--wc-img': cssUrl(walletConnectLogo) }"></span>
-        <span style="font-size: 14px;">{{ $t('walletConnect.sessions') }}</span>
+        <h3 class="t-body-lg">{{ $t('walletConnect.sessions') }}</h3>
         <v-spacer />
         <v-btn size="small" variant="text" color="primary" @click="showPairDialog = true">
           <v-icon size="small" start>mdi-plus</v-icon>
@@ -66,7 +71,7 @@
     <v-card v-if="cip45Enabled" flat class="transparent mt-4">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <v-icon size="18" class="mr-2">mdi-access-point</v-icon>
-        <span style="font-size: 14px;">{{ $t('cip45.sessions') }}</span>
+        <h3 class="t-body-lg">{{ $t('cip45.sessions') }}</h3>
         <v-spacer />
         <v-btn size="small" variant="text" color="primary" @click="showCip45Dialog = true">
           <v-icon size="small" start>mdi-plus</v-icon>
@@ -96,6 +101,11 @@
         </v-list>
       </v-card-text>
     </v-card>
+
+    <!-- AI assistant connector (src/chrome/agentBridge/): offered to wallets of a chain the
+         network registry says it serves, never to a chain named here. With another chain's wallet
+         open the row still shows the pairings that exist, so they can be removed from here too. -->
+    <AgentAccessSettingsRow class="mt-4" :offer="agentOffered" @manage="manageAgent()" />
 
     <!-- Asks before a dApp's access is removed (confirmRemove). -->
     <ConfirmDialog :confirmer="confirmer" />
@@ -150,6 +160,9 @@ import type { DataTableHeader } from 'vuetify';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, ref, toRefs } from 'vue';
+import { useRouter } from 'vue-router';
+import networks from '@/utils/networks';
+import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import { walletConnectState } from '@/stores/walletConnectStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -165,7 +178,9 @@ import type { WCSession } from '@/services/walletConnect/types';
 import type { Cip45Session } from '@/services/cip45/types';
 import assets from '@/utils/assets';
 
+const emit = defineEmits<{ close: [] }>();
 const { t } = useTranslation();
+const router = useRouter();
 
 const walletConnectLogo = assets.walletConnectLogo;
 
@@ -188,6 +203,14 @@ const wcSessions = toRefs(walletConnectState).activeSessions;
 const wcEnabled = computed(() => featureFlagsStore.isWalletConnectEnabled());
 const cip45Enabled = computed(() => featureFlagsStore.isCip45Enabled());
 const cip45Session = computed(() => cip45State.session);
+
+// One answer for the row and for its Manage shortcut: the registry's, for the open wallet's chain.
+const agentOffered = computed(() => networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? ''));
+function manageAgent() {
+  if (!agentOffered.value || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  emit('close');
+  router.push('/agentic-wallet');
+}
 
 // Reactive data
 const confirmer = useConfirm();

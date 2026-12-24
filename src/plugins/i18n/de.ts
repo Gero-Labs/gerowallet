@@ -6472,7 +6472,7 @@ export default {
   'settings.currentPassword': 'Aktuelles Passwort',
   'settings.customRPC': 'Benutzerdefiniertes RPC',
   'settings.dangerZone': 'Gefahrenzone',
-  'settings.dapps': 'DApps',
+  'settings.connections': 'Verbindungen',
   'settings.deleteContact': 'Kontakt löschen',
   'settings.deleteWallet': 'Wallet löschen',
   'settings.deleteWalletConfirmMessage': 'Sind Sie sicher, dass Sie dieses Wallet löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.',

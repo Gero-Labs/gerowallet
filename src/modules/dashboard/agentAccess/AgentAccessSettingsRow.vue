@@ -2,7 +2,8 @@
   <v-row v-if="visible" ref="root" no-gutters class="py-2">
     <v-col cols="9" class="text-left">
       <div class="agent-access-title">
-        <h3 class="agent-access-heading">{{ t('settings.agentAccess.title') }}</h3>
+        <v-icon size="18">mdi-robot-outline</v-icon>
+        <h3 class="t-body-lg">{{ t('settings.agentAccess.title') }}</h3>
         <span v-if="runs" class="t-caption">
           {{
             status.connected ? t('settings.agentAccess.statusConnected') : t('settings.agentAccess.statusNotConnected')
@@ -144,12 +145,8 @@ function toggleActivity(id: string) {
 <style scoped lang="scss">
 .agent-access-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--g-s-2);
-}
-
-.agent-access-heading {
-  color: var(--g-text-0);
 }
 
 .agent-access-action {
