@@ -79,8 +79,6 @@
             <div v-if="!started" key="intro" class="right-panel right-panel--intro">
               <OnboardingHero
                 :variant="hasWallets ? 'storefront' : 'first-run'"
-                :show-eternl-preview="showEternlPreview"
-                @preview-eternl="startEternl"
                 @get-started="started = true"
               />
             </div>
