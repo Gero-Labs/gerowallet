@@ -9,7 +9,8 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 
 import * as bitcoin from 'bitcoinjs-lib';
 import { deriveBitcoinAccountXpub, deriveBitcoinAddress } from './bitcoinKeyManager';
-import { bitcoinAddressUse, findBitcoinDerivation, nextUnusedBitcoinIndex, psbtDerivationDepth } from './bitcoinAddressUse';
+import { bitcoinAddressUse, surelyWatchedDepth, findBitcoinDerivation, nextUnusedBitcoinIndex, psbtDerivationDepth } from './bitcoinAddressUse';
+import { requiredBitcoinWatchDepth } from './bitcoinWatchDepth';
 import { coinDerivationDepth } from './coinDerivationDepth';
 
 // BIP-39 test phrase, never used to hold funds.
@@ -52,6 +53,23 @@ describe('bitcoinAddressUse', () => {
     const use = bitcoinAddressUse(account, [paying(at(1, 12)), paying(at(1, 30)), paying(at(1, 45))]);
     expect(use.depth).toEqual({ 0: 20, 1: 66 });
     expect(nextUnusedBitcoinIndex(1, use.used, use.depth[1])).toBe(46);
+  });
+});
+
+describe('surelyWatchedDepth', () => {
+  it('is never past what the worker watches, in whatever order the addresses were used', () => {
+    for (const order of [[...Array(16).keys()], [15], [15, 3], [9, 10, 28], [40, 2]]) {
+      let worker: { 0: number; 1: number } = { 0: 20, 1: 20 };
+      order.forEach((_, i) => { worker = requiredBitcoinWatchDepth(worker, used(0, ...order.slice(0, i + 1)), 1); });
+      const page = surelyWatchedDepth(used(0, ...order));
+      expect(page[0]).toBeLessThanOrEqual(worker[0]);
+      expect(page[0]).toBeGreaterThan(Math.max(...order) + 1);
+      expect(page[1]).toBe(20);
+    }
+  });
+
+  it('stops at the end of the watched set', () => {
+    expect(surelyWatchedDepth(used(1, 498))).toEqual({ 0: 20, 1: 500 });
   });
 });
 

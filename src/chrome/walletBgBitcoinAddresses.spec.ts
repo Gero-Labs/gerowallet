@@ -90,6 +90,26 @@ describe('the coin scan without Gero Sync', () => {
   });
 });
 
+describe('when something fails', () => {
+  it('still reads the coins when the history cannot be read', async () => {
+    const setUtxos = vi.spyOn(WalletStore, 'setUtxos').mockImplementation(async () => undefined);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    chain.utxos.set(at(0, 2), [{ txid: 'ab'.repeat(32), vout: 0, value: 7000, status: { confirmed: true } }]);
+    const bg = wallet();
+    vi.spyOn(bg, 'syncBitcoinTransactions').mockRejectedValue(new Error('no provider answered'));
+    setUtxos.mockClear();
+    await bg.syncBitcoinWalletComplete();
+    expect(setUtxos.mock.lastCall![0]).toMatchObject([{ address: at(0, 2) }]);
+  });
+
+  it('says the watched set grew even when the depth could not be saved, so it is subscribed', async () => {
+    config.failing = true;
+    const bg = wallet();
+    await expect(bg.growBitcoinWatchDepth({ 0: 20, 1: 40 })).resolves.toBe(true);
+    expect(bg.getBitcoinWatchDepth()).toEqual({ 0: 20, 1: 40 });
+  });
+});
+
 describe('the change address of a send', () => {
   it('is on the change chain, after the last one used', async () => {
     expect(await wallet().nextBitcoinChange()).toEqual({ address: at(1, 0), chain: 1, index: 0 });

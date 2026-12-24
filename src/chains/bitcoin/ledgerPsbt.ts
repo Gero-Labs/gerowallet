@@ -82,6 +82,22 @@ export function ledgerSignPsbtOptions(account: BitcoinHardwareAccount, psbt?: bi
   };
 }
 
+/**
+ * A copy of `psbt` for the device whose outputs name no key path. hw-app-btc looks at inputs and
+ * outputs at once and asks the device about every path whose master fingerprint is not its own (a
+ * Ledger wallet stores none), and the device refuses a second question while one is open. It finds
+ * the change by its script instead, in the known addresses `ledgerSignPsbtOptions` gives it.
+ */
+export function withoutOutputPaths(psbt: bitcoin.Psbt): bitcoin.Psbt {
+  const copy = psbt.clone();
+  for (const output of copy.data.outputs) {
+    delete output.bip32Derivation;
+    delete output.tapBip32Derivation;
+    delete output.tapInternalKey;
+  }
+  return copy;
+}
+
 /** How many previous transactions are read at once: explorers slow down a burst. */
 const PREVIOUS_READS = 4;
 

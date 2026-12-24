@@ -2528,7 +2528,12 @@ export class WalletBg {
     if (!bitcoinWatchDepthGrew(this.bitcoinWatchDepth, grown)) return false;
     this.bitcoinWatchDepth = grown;
     this.bitcoinAddressSet = undefined;
-    await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    try {
+      await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    } catch (e) {
+      // Still grown: the caller must watch the added addresses now, since sends may use them
+      debugLog('BTC: could not save the watched address depth', e);
+    }
     return true;
   }
 
@@ -2730,8 +2735,13 @@ export class WalletBg {
       debugLog('🔄 Starting complete Bitcoin wallet sync...');
 
       // History first: it says how deep the used addresses reach, so how far to look for coins
-      await this.syncBitcoinTransactions();
-      await this.growBitcoinWatchDepthFromHistory();
+      try {
+        await this.syncBitcoinTransactions();
+        await this.growBitcoinWatchDepthFromHistory();
+      } catch (error) {
+        // The coins are still read as deep as the last history reached
+        console.error('Failed to sync Bitcoin history:', error);
+      }
 
       // Then the UTXOs (updates balance)
       await this.syncBitcoinWallet();

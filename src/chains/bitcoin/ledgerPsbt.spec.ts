@@ -17,7 +17,9 @@ vi.mock('vite-plugin-node-polyfills/shims/buffer', async () => {
 
 import { deserializePsbt } from '@ledgerhq/hw-app-btc/lib/signPsbt/parsePsbt';
 import { populateMissingBip32Derivations } from '@ledgerhq/hw-app-btc/lib/signPsbt/derivationPopulation';
-import { ledgerAddressFormat, ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt } from './ledgerPsbt';
+import type { IUnifiedUtxo } from '@/chains/common/interfaces';
+import { buildSimpleSendPsbt } from './bitcoinPsbtBuilder';
+import { ledgerAddressFormat, ledgerSignPsbtOptions, withoutOutputPaths, mergeLedgerSignatures, parseBitcoinPsbt } from './ledgerPsbt';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from './bitcoinKeyManager';
 import { signPsbtWithMnemonic } from './bitcoinSigner';
 
@@ -49,6 +51,49 @@ function deviceAnswer(unsigned: bitcoin.Psbt, signed: bitcoin.Psbt): Buffer {
   });
   return v2.serialize();
 }
+
+// The library reads inputs and outputs at once, asking the device about every path whose
+// fingerprint is not the device's, and the transport refuses a second question while one is open.
+describe.each([['segwit', 84], ['taproot', 86]] as const)('a %s send with change, as built for a wallet with no known fingerprint', (addressType, purpose) => {
+  const account = { xpub: deriveBitcoinAccountXpub(PHRASE, 'Testnet', addressType), network: 'Testnet', addressType, accountIndex: 0 };
+  const psbtAccount = { xpub: account.xpub, path: `m/${purpose}'/1'/0'` };
+  const scriptAt = (chain: number, index: number) => (addressType === 'taproot' ? taprootScript : segwitScript)(keyAt(purpose, 0, chain, index));
+  const addressAt = (chain: number, index: number) => bitcoin.address.fromOutputScript(scriptAt(chain, index), bitcoin.networks.testnet);
+  const coin = (index: number) => ({
+    txHash: 'ab'.repeat(32), index, address: addressAt(0, index), value: 10_000n, assets: [],
+    confirmed: true, raw: {}, derivationChain: 0, derivationIndex: index,
+  }) as unknown as IUnifiedUtxo;
+  const send = () => bitcoin.Psbt.fromHex(buildSimpleSendPsbt(
+    [coin(0), coin(1)], bitcoin.address.fromOutputScript(segwitScript(keyAt(84, 1, 0, 0)), bitcoin.networks.testnet), 15_000n,
+    { address: addressAt(1, 33), chain: 1, index: 33 }, 1, 'Testnet', psbtAccount,
+  ).raw.hex, { network: bitcoin.networks.testnet });
+
+  it('asks the device one question at a time and still names the change', async () => {
+    let busy = false;
+    const client = {
+      getExtendedPubkey: async (_show: boolean, path: number[]) => {
+        if (busy) throw new Error('An action was already pending on the Ledger device');
+        busy = true;
+        await new Promise((resolve) => { setTimeout(resolve, 1); });
+        busy = false;
+        const at = path.map((n) => (n >= HARDENED ? `${n - HARDENED}'` : `${n}`)).join('/');
+        return deriveBitcoinRootKey(PHRASE).derive(`m/${at}`).publicExtendedKey;
+      },
+    };
+    const approved = send();
+    const options = ledgerSignPsbtOptions(account, approved);
+    const v2 = deserializePsbt(withoutOutputPaths(approved).toBuffer());
+
+    await populateMissingBip32Derivations(client as never, v2, 2, MASTER_FP, [purpose + HARDENED, 1 + HARDENED, HARDENED], options.knownAddressDerivations);
+
+    const key = keyAt(purpose, 0, 1, 33);
+    const named = addressType === 'taproot' ? v2.getOutputTapBip32Derivation(1, key.subarray(1)) : v2.getOutputBip32Derivation(1, key);
+    expect(named.path.slice(-2)).toEqual([1, 33]);
+    expect(named.masterFingerprint.equals(MASTER_FP)).toBe(true);
+    // The approved PSBT keeps its paths: Speed up finds the change by them
+    expect(approved.data.outputs[1].bip32Derivation ?? approved.data.outputs[1].tapBip32Derivation).toHaveLength(1);
+  });
+});
 
 describe('ledgerSignPsbtOptions', () => {
   it('names the account path and address format, and never finalizes', () => {

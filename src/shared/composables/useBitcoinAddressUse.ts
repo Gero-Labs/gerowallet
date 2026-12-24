@@ -4,7 +4,9 @@ import { Blockchain } from '@/models/types';
 import type { BitcoinAccountKey, BitcoinAddressUse } from '@/chains/bitcoin/bitcoinAddressUse';
 
 interface AccountAddresses extends BitcoinAddressUse {
-  /** The watched receive addresses, by index */
+  /** How far the worker surely watches: no address past it may be shown (`surelyWatchedDepth`) */
+  watched: BitcoinAddressUse['depth'];
+  /** The receive addresses to offer, by index */
   receive: string[];
   /** The receive address to show: the first one after the last used */
   nextReceive: number;
@@ -33,16 +35,17 @@ export function useBitcoinAddressUse(active: () => boolean = () => true) {
       onCleanup(() => { current = false; });
       const id = accountId.value;
       try {
-        const { bitcoinAddressUse, nextUnusedBitcoinIndex } = await import('@/chains/bitcoin/bitcoinAddressUse');
+        const { bitcoinAddressUse, nextUnusedBitcoinIndex, surelyWatchedDepth } = await import('@/chains/bitcoin/bitcoinAddressUse');
         if (!current) return;
         const use = bitcoinAddressUse(
           key,
           (walletStore.transactions ?? []) as unknown as Parameters<typeof bitcoinAddressUse>[1],
           ((walletStore.utxos ?? []) as Array<{ address?: string }>).map((utxo) => utxo?.address),
         );
+        const watched = surelyWatchedDepth(use.used);
         const receive: string[] = [];
-        for (const [address, at] of Object.entries(use.derivationMap)) if (at.chain === 0) receive[at.index] = address;
-        derived.value = { account: id, addresses: { ...use, receive, nextReceive: nextUnusedBitcoinIndex(0, use.used, use.depth[0]) } };
+        for (const [address, at] of Object.entries(use.derivationMap)) if (at.chain === 0 && at.index < watched[0]) receive[at.index] = address;
+        derived.value = { account: id, addresses: { ...use, watched, receive, nextReceive: nextUnusedBitcoinIndex(0, use.used, watched[0]) } };
       } catch (error) {
         console.error('Failed to derive Bitcoin addresses:', error);
         if (current) derived.value = null;

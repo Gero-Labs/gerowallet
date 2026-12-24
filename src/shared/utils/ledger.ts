@@ -901,7 +901,7 @@ export default {
   ): Promise<string> {
     try {
       // Loaded here so the Cardano screens that use this module don't bundle Bitcoin's crypto.
-      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withoutOutputPaths, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
       const { BitcoinApi } = await import('@/api/bitcoin-api');
       const unsigned = parseBitcoinPsbt(psbt, account.network);
       const options = ledgerSignPsbtOptions(account, unsigned);
@@ -913,7 +913,7 @@ export default {
       // After connecting: WebUSB and Bluetooth need the click to be recent
       const api = new BitcoinApi({ chain: Blockchain.BITCOIN, network: account.network }, Provider.BLOCKSTREAM);
       const full = await withPreviousTransactions(unsigned, (txid) => api.getTransactionHex(txid));
-      const { psbt: signed } = await btc.signPsbtBuffer(full.toBuffer(), options);
+      const { psbt: signed } = await btc.signPsbtBuffer(withoutOutputPaths(full).toBuffer(), options);
 
       hardwareLoading.setLoading(false);
       return mergeLedgerSignatures(unsigned, signed).toHex();

@@ -190,11 +190,15 @@ const isPrfWallet = computed(() =>
   || (!!loggedWallet.value?.prfEncryptedPrivateKey && !!loggedWallet.value?.webAuthnCredentialId));
 
 const addressUse = useBitcoinAddressUse();
+// Numbers, so a sync that changes neither does not derive the list again
+const receiveDepth = computed(() => addressUse.value?.watched[0]);
+const changeDepth = computed(() => addressUse.value?.watched[1]);
 const addresses = computed(() => {
   const wallet = loggedWallet.value;
   if (!canSign.value || !wallet) return [];
+  const depth = receiveDepth.value && changeDepth.value ? { 0: receiveDepth.value, 1: changeDepth.value } : undefined;
   try {
-    return signingAddresses(wallet.publicKey, (wallet.addressType || 'segwit') as BitcoinAddressTypeName, wallet.network, addressUse.value?.depth);
+    return signingAddresses(wallet.publicKey, (wallet.addressType || 'segwit') as BitcoinAddressTypeName, wallet.network, depth);
   } catch {
     return [];
   }

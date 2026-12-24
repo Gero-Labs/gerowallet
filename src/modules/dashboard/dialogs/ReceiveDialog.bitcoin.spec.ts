@@ -104,6 +104,16 @@ describe('ReceiveDialog on a Bitcoin wallet', () => {
     expect(wrapper.text()).toContain('tb-segwit-0-0');
   });
 
+  it('stops where the worker surely watches, when many addresses were used one by one', async () => {
+    walletStore.transactions = paid(...Array.from({ length: 16 }, (_, i) => i));
+    const wrapper = render('segwit');
+    await shown(wrapper);
+    for (let i = 0; i < 25; i++) await button(wrapper, 'common.next').trigger('click');
+
+    // Growing at index 10 took the worker to 31; a fresh count over all 16 would say 36
+    expect(wrapper.text()).toContain('tb-segwit-0-25');
+  });
+
   it('never steps past the addresses the wallet watches', async () => {
     const wrapper = render('segwit');
     await shown(wrapper);

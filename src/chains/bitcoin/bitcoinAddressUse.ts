@@ -9,7 +9,7 @@ import {
   type BitcoinAddressTypeName, type BitcoinChainIndex, type BitcoinDerivationInfo,
 } from './bitcoinKeyManager';
 import {
-  BITCOIN_WATCHED_TYPE_COUNT, bitcoinWatchDepthGrew, DEFAULT_BITCOIN_WATCH_DEPTH, maxBitcoinWatchDepth,
+  BITCOIN_WATCH_GROW_MARGIN, BITCOIN_WATCHED_TYPE_COUNT, bitcoinWatchDepthGrew, DEFAULT_BITCOIN_WATCH_DEPTH, maxBitcoinWatchDepth,
   requiredBitcoinWatchDepth, usedBitcoinDerivations, type BitcoinWatchDepth,
 } from './bitcoinWatchDepth';
 
@@ -78,6 +78,17 @@ export function bitcoinAddressUse(
 export function nextUnusedBitcoinIndex(chain: BitcoinChainIndex, used: ReadonlyArray<BitcoinDerivationInfo>, depth: number, floor = 0): number {
   const next = used.reduce((n, at) => (at.chain === chain ? Math.max(n, at.index + 1) : n), floor);
   return Math.min(next, depth - 1);
+}
+
+/**
+ * How far the worker surely watches, going by the used addresses alone. Its real depth depends on
+ * the order they were used in, but it always keeps more than `BITCOIN_WATCH_GROW_MARGIN` addresses
+ * past the last used one, or it grows. For a page, which cannot ask: it must never show more.
+ */
+export function surelyWatchedDepth(used: ReadonlyArray<BitcoinDerivationInfo>): BitcoinWatchDepth {
+  const max = maxBitcoinWatchDepth(BITCOIN_WATCHED_TYPE_COUNT);
+  const reach = (chain: BitcoinChainIndex) => Math.max(DEFAULT_BITCOIN_GAP_LIMIT, nextUnusedBitcoinIndex(chain, used, max) + BITCOIN_WATCH_GROW_MARGIN);
+  return { 0: Math.min(max, reach(0)), 1: Math.min(max, reach(1)) };
 }
 
 /** Where `address` sits in the account, as deep as an address can be watched. */
