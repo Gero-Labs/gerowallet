@@ -7,10 +7,10 @@ import { resolveRealFiReadClient } from '@/modules/realfi/services/realfiClient'
 import { isClaimable, type RealFiOrder } from '@/modules/realfi/types';
 import { hasPendingPoolDelegation } from '@/shared/utils/stakeCertificates';
 import NetworkStore from '@/stores/networkStore';
-import { walletStore } from '@/stores/walletStore';
+import { walletStore, withdrawableRewards } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
 import { cashbackAvailable, realFiAvailable, stakingAvailable } from './earnAvailability';
-import { stakingAction } from './earnActions';
+import { MIN_REWARDS_LOVELACE, stakingAction } from './earnActions';
 import { hasNews, rewardsMark, settleRead, type ClaimMarks } from './earnSeen';
 
 /** A product with something to claim or withdraw. */
@@ -57,7 +57,9 @@ function useWalletRead<T>(key: ComputedRef<string | null>, read: () => Promise<T
 }
 
 function cashbackMarks(rows: CashbackClaimable[]): ClaimMarks {
-  return Object.fromEntries(rows.map((row) => [row.symbol, row.amount]));
+  const marks: Record<string, number> = {};
+  for (const { symbol, amount } of rows) marks[symbol] = (marks[symbol] ?? 0) + amount;
+  return marks;
 }
 
 function useEarnActionsState() {
@@ -116,13 +118,23 @@ function useEarnActionsState() {
 
   const stakingMarks = computed<ClaimMarks | null>(() => {
     const action = staking.value;
-    return action && action.kind !== 'start' ? { [action.kind]: rewardsMark(action.lovelace) } : null;
+    // One name for both kinds: gaining or losing a vote delegate brings no new rewards.
+    return action && action.kind !== 'start' ? { rewards: rewardsMark(action.lovelace) } : null;
   });
-  // The rewards read as none while an account loads, so their absence says nothing; and at a wallet
-  // switch the account may still be the last wallet's.
-  watch([stakingMarks, () => wallet.value?.id], ([marks, id]) => {
+  /**
+   * This wallet earned rewards and holds none worth a badge: they were withdrawn. A placeholder
+   * account also reads as no rewards, but its lifetime total is zero too.
+   */
+  const rewardsWithdrawn = computed(() => {
+    const account = walletStore.account;
+    return !!account && account.walletId === wallet.value?.id && withdrawableRewards(account.rewards_sum) > 0n
+      && withdrawableRewards(account.withdrawable_amount) < MIN_REWARDS_LOVELACE;
+  });
+  // At a wallet switch the account may still be the last wallet's.
+  watch([stakingMarks, rewardsWithdrawn, () => wallet.value?.id], ([marks, withdrawn, id]) => {
     const owner = walletStore.account?.walletId;
-    if (marks && (owner == null || owner === id)) settle('staking', marks, 'keep');
+    if (withdrawn) settle('staking', {}, 'forget');
+    else if (marks && (owner == null || owner === id)) settle('staking', marks, 'keep');
   }, { immediate: true });
 
   /** What can be claimed or withdrawn now, read or not. */

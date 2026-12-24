@@ -166,6 +166,34 @@ describe('useEarnActions', () => {
     expect(state.count.value).toBe(1);
   });
 
+  it('counts rewards after a withdrawal even when they are more than the ones read', async () => {
+    const mine = { ...staked, walletId: 1, rewards_sum: '90000000' };
+    store.account = { ...mine, withdrawable_amount: '1500000' };
+    const state = await start();
+    state.markRead();
+    // A placeholder account while the real one loads is not a withdrawal.
+    store.account = { ...mine, rewards_sum: '0', withdrawable_amount: '0' };
+    await flushPromises();
+    store.account = { ...mine, withdrawable_amount: '1600000' };
+    await flushPromises();
+    expect(state.count.value).toBe(0);
+    store.account = { ...mine, withdrawable_amount: '0' };
+    await flushPromises();
+    store.account = { ...mine, withdrawable_amount: '1700000' };
+    await flushPromises();
+    expect(state.count.value).toBe(1);
+  });
+
+  it('does not count read rewards again when the vote delegate changes', async () => {
+    store.account = { ...staked, withdrawable_amount: '5000000' };
+    const state = await start();
+    state.markRead();
+    store.account = { ...staked, drep_id: '', withdrawable_amount: '5000000' };
+    await flushPromises();
+    expect(state.staking.value?.kind).toBe('locked');
+    expect(state.count.value).toBe(0);
+  });
+
   it('ignores the last wallet\'s account while a switch is under way', async () => {
     store.account = { ...staked, walletId: 1, withdrawable_amount: '5000000' };
     const state = await start();
