@@ -4,7 +4,7 @@
     :isOpen="modelValue"
     :title="t('gomining.connectTitle')"
     :img="assts.gominingIcon"
-    img-color="var(--g-text-1)"
+    img-mono
     :min-height="0"
     :loading="submitting"
     :persistent="submitting"

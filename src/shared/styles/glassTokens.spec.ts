@@ -175,7 +175,7 @@ describe('card surfaces and concentric corners', () => {
 
   it('keeps tiers flat and stops nested cards and dialogs from stacking blurs', () => {
     for (const body of [rule(glassCss, '.glass-tier'), rule(glassCss, '.v-card.glass-tier'), mixin('g-glass-tier')]) {
-      expect(body).toContain('background: var(--g-raised)');
+      expect(body).toContain('background: var(--g-tier-fill, var(--g-raised))');
       expect(body).not.toMatch(/backdrop-filter|gradient\(/);
     }
     const nested = rule(glassCss.slice(glassCss.indexOf(':where(.glass-panel')), ') > *');
@@ -186,6 +186,18 @@ describe('card surfaces and concentric corners', () => {
     expect(mixin('g-glass-panel')).toMatch(/> \*\s*\{\s*@include g-flat-panels/);
     expect(mixin('g-glass-tier')).toContain('@include g-flat-panels');
     expect(mixin('g-glass-overlay')).toContain('@include g-flat-panels');
+  });
+
+  it('gives lit tiers the glass of a text field, and drops it for the opacity preferences', () => {
+    const at = glassCss.indexOf('.glass-tiers-lit {');
+    const lit = glassCss.slice(at, glassCss.indexOf('}', at));
+    expect(lit).toContain('--g-tier-fill: var(--g-field-glass);');
+    expect(lit).toContain('--g-tier-light: var(--g-field-highlight);');
+    expect(lit).toContain('--g-tier-rim: var(--g-field-rim);');
+    expect(lit).toContain('--g-r-in: var(--g-r-card);');
+    const reset = glassCss.slice(glassCss.lastIndexOf('.glass-tiers-lit {'));
+    const names = [...lit.matchAll(/(--g-tier-[\w-]+):/g)].map((m) => m[1]);
+    for (const name of names) expect(reset, name).toContain(`${name}: initial;`);
   });
 
   it.each([

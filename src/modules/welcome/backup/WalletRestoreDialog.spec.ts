@@ -12,7 +12,7 @@ vi.mock('@/shared/composables/useTranslation', () => ({
   useTranslation: () => ({ t: (key: string, params?: object) => [key, ...Object.values(params ?? {})].join(' ') }),
 }));
 vi.mock('@/db/gero-db', () => ({ getAllWallets: vi.fn(async () => ({})) }));
-const render = () => mount(Dialog, { global: { plugins: [createTestVuetify()] } });
+const render = (props: { eternl?: boolean } = {}) => mount(Dialog, { props, global: { plugins: [createTestVuetify()] } });
 let ui: ReturnType<typeof render>;
 const click = async (selector: string) => {
   await ui.get(selector).trigger('click');
@@ -35,9 +35,9 @@ vi.mock('@/shared/utils/walletBackup', () => ({ WALLET_BACKUP_LIMIT: 4096 }));
 vi.mock('@/stores/geroStore', () => ({ default: { setWallets: refresh } }));
 const next = async () => click('.restore-next');
 const stage = () => ui.get('[data-restore]').attributes('data-restore');
-async function openFile() {
-  const file = new File(['{}'], 'sample.json');
-  Object.defineProperty(file, 'text', { value: async () => '{}' });
+async function openFile(text = '{}') {
+  const file = new File([text], 'sample.json');
+  Object.defineProperty(file, 'text', { value: async () => text });
   const input = ui.get('.restore-file');
   Object.defineProperty(input.element, 'files', { value: [file] });
   await input.trigger('change');
@@ -239,6 +239,44 @@ describe('Wallet restore dialog', () => {
       await next();
       expect(stage()).toBe('verify');
     };
+    it('shows the step in progress and the chosen file through the whole import', async () => {
+      ui.unmount();
+      ui = render({ eternl: true });
+      const step = () => ui.findAll('.eternl-progress li').findIndex(li => li.attributes('aria-current') === 'step');
+      expect(step()).toBe(0);
+      expect(ui.get('.stage-heading').text()).toBe('walletImport.eternlHeading');
+      expect(ui.get('.file-card').text()).toContain('walletImport.eternlFileTitle');
+      const input = ui.get('.restore-file');
+      Object.defineProperty(input.element, 'files', { configurable: true, value: [new File(['x'], 'mine.json')] });
+      await input.trigger('change');
+      expect(ui.get('.file-card').text()).toContain('mine.json');
+      ui.unmount();
+      ui = render({ eternl: true });
+      await openFile('ETERNL_V2:sample');
+      expect(stage()).toBe('pick');
+      expect(step()).toBe(1);
+      expect(ui.get('.stage-heading').text()).toBe('walletImport.pick');
+      await next();
+      expect(step()).toBe(2);
+      await ui.get('.protect-passkey').setValue(true);
+      await ui.get('.eternl-password').setValue('eternl spending');
+      await next();
+      expect(stage()).toBe('review');
+      expect(step()).toBe(3);
+      // Its protection was just chosen, so the Gero backup's "keep their original protection" does not apply.
+      expect(ui.text()).toContain('walletImport.eternlCommitHint');
+      expect(ui.text()).not.toContain('walletImport.commitHint');
+      await next();
+      expect(stage()).toBe('done');
+      expect(step()).toBe(-1);
+      expect(ui.findAll('.eternl-progress li.complete')).toHaveLength(4);
+    });
+
+    it('leaves the Gero backup import without the Eternl steps', () => {
+      expect(ui.find('.eternl-progress').exists()).toBe(false);
+      expect(ui.find('.file-card').exists()).toBe(false);
+    });
+
     const disabled = () => ui.get('.restore-next').attributes('disabled') !== undefined;
 
     it('asks for the Eternl password and a valid new spending password before importing, and keeps neither', async () => {

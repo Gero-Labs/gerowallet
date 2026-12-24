@@ -43,7 +43,7 @@
       :title="line"
       :title-lines="6"
       :img="geroMark"
-      img-color="var(--g-accent)"
+      img-mono
       :img-size="44"
       :size="size"
       :min-height="0"

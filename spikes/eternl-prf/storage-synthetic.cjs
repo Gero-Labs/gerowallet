@@ -504,9 +504,10 @@ async function run() {
         'PASS encrypted JSON, network selection, subset review, password reset, no extra PRF prompts or wallet writes'
       );
     }
+    // Welcome reads eternlCheck during setup, so the hash change needs the reload.
+    await page.goto(entry + '?eternlCheck=1');
     await page.reload();
     await page.bringToFront();
-    await q('.onb-hero__actions button').last().click();
     await wait('restart');
     assert.equal(await q('.export-wallets').count(), 0);
     console.log('PASS reload cannot substitute for restart or grant export access');

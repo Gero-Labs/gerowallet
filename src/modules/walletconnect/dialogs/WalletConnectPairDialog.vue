@@ -3,7 +3,7 @@
     :isOpen="modelValue"
     @close="close"
     :img="walletConnectLogo"
-    imgColor="var(--g-accent)"
+    img-mono
     :title="$t('walletConnect.walletConnect')"
     :subtitle="unavailable || stage ? undefined : $t('walletConnect.pairSubtitle')"
     size="sm"
