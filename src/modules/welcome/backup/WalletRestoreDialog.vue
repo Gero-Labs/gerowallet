@@ -12,11 +12,21 @@
     :subtitle="t(subtitle)"
     @close="close"
   >
-    <v-card-text ref="panel" tabindex="-1" :key="stage" class="restore-body px-1 py-3" :data-restore="stage">
+    <EternlProgress v-if="eternl" :phase="phase" />
+    <v-card-text
+      ref="panel"
+      tabindex="-1"
+      :key="stage"
+      class="restore-body px-1 py-3"
+      :class="{ 'restore-body--eternl': eternl, 'glass-tiers-lit': eternl }"
+      :data-restore="stage"
+    >
+      <h3 v-if="eternl" class="stage-heading t-title">{{ t(heading) }}</h3>
       <template v-if="stage === 'file'">
         <p class="t-body">{{ t(eternl ? 'reconnect.eternlHint' : 'walletImport.local') }}</p>
-        <label class="field t-body-sm"
-          >{{ t(eternl ? 'reconnect.eternlFile' : 'walletImport.choose') }}
+        <EternlBackupCard v-if="eternl" class="mt-4" :file-name="file?.name" @choose="chooseFile" />
+        <label v-else class="field t-body-sm"
+          >{{ t('walletImport.choose') }}
           <input class="restore-file" type="file" accept=".json,application/json" @change="chooseFile" />
         </label>
         <label class="field t-body-sm"
@@ -58,7 +68,7 @@
             v-for="item of stage === 'pick' ? choices : selected"
             :key="item.index"
             class="restore-row"
-            :class="{ chosen: !item.issue && ids.includes(item.index), blocked: !!item.issue }"
+            :class="{ 'glass-tier': eternl, chosen: !item.issue && ids.includes(item.index), blocked: !!item.issue }"
           >
             <label class="restore-label" :class="{ selectable: stage === 'pick' && !item.issue }">
               <input
@@ -109,7 +119,9 @@
                 ? available.some(w => w.hardware)
                   ? 'walletImport.reconnectHint'
                   : 'walletImport.checkHint'
-                : 'walletImport.commitHint'
+                : eternl
+                  ? 'walletImport.eternlCommitHint'
+                  : 'walletImport.commitHint'
             )
           }}
         </p>
@@ -123,7 +135,7 @@
           {{ t('walletImport.progress', { count: position + 1, total: selected.length }) }}
         </p>
         <div class="rows">
-          <div class="restore-row chosen">
+          <div class="restore-row chosen" :class="{ 'glass-tier': eternl }">
             <v-icon color="var(--g-accent)">{{
               current.hardware
                 ? 'mdi-usb'
@@ -173,12 +185,14 @@
           </label>
           <fieldset class="protect" :disabled="busy">
             <legend class="t-body-sm">{{ t('walletImport.protectWith') }}</legend>
-            <label class="protect-choice t-body-sm"
+            <label class="protect-choice glass-tier t-body-sm" :class="{ 'protect-choice--on': protectKind === 'password' }"
               ><input type="radio" value="password" v-model="protectKind" class="protect-password" />
+              <v-icon size="20" aria-hidden="true">mdi-lock-outline</v-icon>
               {{ t('walletImport.protectPassword') }}</label
             >
-            <label class="protect-choice t-body-sm"
+            <label class="protect-choice glass-tier t-body-sm" :class="{ 'protect-choice--on': protectKind === 'passkey' }"
               ><input type="radio" value="passkey" v-model="protectKind" class="protect-passkey" />
+              <v-icon size="20" aria-hidden="true">mdi-fingerprint</v-icon>
               {{ t('walletImport.protectPasskey') }}</label
             >
           </fieldset>
@@ -280,6 +294,8 @@ import GeroStore from '@/stores/geroStore';
 import type { DeviceRead } from './hardware';
 import networks, { type NetworkInfo } from '@/utils/networks';
 import { networkAvailable } from '@/shared/utils/walletAvailability';
+import EternlBackupCard from './EternlBackupCard.vue';
+import EternlProgress from './EternlProgress.vue';
 import { beginWalletRestore, type EternlProtection, type RestoreChoice } from './restore';
 import { EternlUnlockError } from '../eternl/softwareSeal';
 import { isSetupSpendingPassword } from '@/shared/utils/spendingPasswordRule';
@@ -349,7 +365,11 @@ const controller = new AbortController();
 const { signal } = controller;
 let session: Awaited<ReturnType<typeof beginWalletRestore>> | undefined;
 const checked = new Set<number>();
-const subtitle = computed(() => 'walletImport.' + stage.value);
+// The Eternl import names each step in the panel, so its subtitle stays the same throughout.
+const heading = computed(() => 'walletImport.' + (stage.value === 'file' ? 'eternlHeading' : stage.value));
+const subtitle = computed(() => 'walletImport.' + (props.eternl ? 'eternlSubtitle' : stage.value));
+const PHASE: Record<Stage, number> = { file: 0, pick: 1, verify: 2, review: 3, done: 4 };
+const phase = computed(() => PHASE[stage.value]);
 const action = computed(() => {
   if (stage.value === 'done') return t('common.done');
   if (stage.value === 'review' && error.value) return t('walletImport.retry');
@@ -572,7 +592,7 @@ async function advance() {
   }
 }
 </script>
-<style scoped>
+<style scoped lang="scss">
 .restore-body {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -596,17 +616,33 @@ async function advance() {
 }
 .protect {
   border: 0;
-  margin: var(--g-s-3) 0 0;
+  margin: var(--g-s-4) 0 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--g-s-2);
+}
+.protect legend {
+  margin-bottom: var(--g-s-2);
+  font-weight: 600;
 }
 .protect-choice {
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
+  padding: var(--g-s-3);
   cursor: pointer;
+}
+.protect-choice:hover {
+  @include g-glass-tier-hover;
+}
+.protect-choice--on,
+.protect-choice--on:hover {
+  @include g-glass-tier-active;
+}
+.protect-choice input {
+  flex: none;
+  accent-color: var(--g-accent);
 }
 .field {
   display: block;
@@ -671,6 +707,38 @@ label.restore-row:not(.blocked) {
 .chosen {
   background: color-mix(in srgb, var(--g-accent) 9%, transparent);
 }
+/* The Eternl import: each wallet is its own card, and each step arrives with a short rise. */
+.restore-body--eternl {
+  animation: arrive var(--g-dur-base) var(--g-ease);
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .restore-body--eternl {
+    animation: none;
+  }
+}
+.stage-heading {
+  margin: 0 0 var(--g-s-2);
+  line-height: 1.25;
+}
+.restore-body--eternl .rows {
+  display: grid;
+  gap: var(--g-s-2);
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+}
+.restore-body--eternl .rows .restore-row.chosen {
+  @include g-glass-tier-active;
+}
+.restore-body--eternl .select-all {
+  padding-inline: var(--g-s-3);
+}
 .identity {
   display: grid;
   gap: var(--g-s-1);
@@ -683,11 +751,17 @@ label.restore-row:not(.blocked) {
 .identity .t-caption {
   color: var(--g-text-1);
 }
+.restore-body--eternl .identity {
+  gap: 0;
+}
 .restore-actions {
   flex-wrap: wrap;
   gap: var(--g-s-2);
 }
 @media (max-width: 480px) {
+  .protect {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .restore-actions :deep(.g-btn) {
     flex: 1 1 100%;
     margin: 0;
