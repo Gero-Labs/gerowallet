@@ -10,7 +10,7 @@
         v-for="p in products"
         :key="p.id"
         class="earn-hub__card"
-        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon', 'earn-hub__card--waiting': isWaiting(p) }"
+        :class="{ 'earn-hub__card--off': p.state.kind === 'comingSoon', 'earn-hub__card--waiting': notices[p.id]?.waiting }"
         :data-test="`earn-hub-${p.id}`"
       >
         <div class="earn-hub__top">
@@ -20,7 +20,21 @@
           </div>
           <div class="earn-hub__heading">
             <div class="earn-hub__title">
-              <h3 class="t-body-lg earn-hub__name">{{ nameOf(p) }}</h3>
+              <h3 class="t-body-lg earn-hub__name">
+                <template v-if="p.state.kind === 'comingSoon'">{{ nameOf(p) }}</template>
+                <!-- One real button whose hit area is the whole card, so the card opens by mouse, touch and keyboard. -->
+                <button
+                  v-else
+                  type="button"
+                  class="earn-hub__link"
+                  :aria-label="$t('earn.hub.open', { name: nameOf(p) })"
+                  :title="p.state.kind === 'external' ? $t('earn.hub.external', { site: p.state.site }) : undefined"
+                  :data-test="`earn-hub-open-${p.id}`"
+                  @click="act(p)"
+                >
+                  {{ nameOf(p) }}
+                </button>
+              </h3>
               <v-progress-circular
                 v-if="isDropsOpen(p) && dropsStatus === 'loading'"
                 indeterminate
@@ -33,47 +47,34 @@
             <span class="t-caption">{{ $t(`earn.hub.${p.id}.kind`) }}</span>
           </div>
           <span v-if="p.preview" class="t-caption earn-hub__chip">{{ $t('earn.hub.preview') }}</span>
+          <span v-if="p.state.kind === 'comingSoon'" class="t-caption">{{ $t('earn.hub.comingSoon') }}</span>
+          <v-icon v-else class="earn-hub__arrow" size="20" aria-hidden="true">
+            {{ p.state.kind === 'external' ? 'mdi-open-in-new' : 'mdi-chevron-right' }}
+          </v-icon>
         </div>
 
-        <p class="t-body-sm earn-hub__body">{{ $t(`earn.hub.${p.id}.body`) }}</p>
-
-        <!-- One line at the foot of every card: what is waiting on the left, the way in on the right. -->
-        <div class="earn-hub__foot">
-          <div
-            v-if="isDropsOpen(p) && dropsStatus !== 'off' && dropsStatus !== 'loading'"
-            class="earn-hub__claimable"
-            aria-live="polite"
-            data-test="earn-hub-drops-status"
-          >
-            <template v-if="dropsStatus === 'ready'">
-              <span class="t-caption">{{ $t('earn.hub.drops.ready') }}</span>
-              <span v-for="row in dropsRows" :key="row.id" class="t-body-lg g-num earn-hub__claimable-amount">
-                {{ $t('earn.drops.amount', { amount: row.amount, name: row.name }) }}
-              </span>
-            </template>
-            <span v-else-if="dropsStatus === 'none'" class="t-caption">{{ $t('earn.drops.empty') }}</span>
-            <span v-else class="t-caption">{{ $t('earn.hub.drops.unknown') }}</span>
-          </div>
-
-          <div v-if="notices[p.id]" class="earn-hub__claimable" aria-live="polite" :data-test="`earn-hub-notice-${p.id}`">
+        <!-- What is waiting takes the description's place: a wallet that earns here knows what the product is. -->
+        <div v-if="notices[p.id]?.waiting" class="glass-tier earn-hub__waiting" aria-live="polite" :data-test="`earn-hub-notice-${p.id}`">
+          <div class="earn-hub__amounts">
             <span class="t-caption">{{ notices[p.id].label }}</span>
-            <span v-for="amount in notices[p.id].amounts" :key="amount" class="t-body-lg g-num earn-hub__claimable-amount">{{ amount }}</span>
+            <span v-for="amount in notices[p.id].amounts" :key="amount" class="t-title g-num earn-hub__amount">{{ amount }}</span>
           </div>
-
           <GButton
-            v-if="p.state.kind !== 'comingSoon'"
-            class="earn-hub__open"
-            :tier="isWaiting(p) ? 'primary' : 'secondary'"
+            v-if="notices[p.id].action"
+            class="earn-hub__action"
+            tier="tertiary"
             compact
-            :title="p.state.kind === 'external' ? $t('earn.hub.external', { site: p.state.site }) : undefined"
-            :data-test="`earn-hub-open-${p.id}`"
-            @click="act(p)"
+            :loading="p.id === 'staking' && withdrawing"
+            :data-test="`earn-hub-action-${p.id}`"
+            @click="notices[p.id].action.run()"
           >
-            {{ actionLabel(p) }}
-            <v-icon v-if="p.state.kind === 'external'" size="small" end aria-hidden="true">mdi-open-in-new</v-icon>
+            {{ notices[p.id].action.label }}
           </GButton>
-          <span v-else class="t-body-sm earn-hub__soon">{{ $t('earn.hub.comingSoon') }}</span>
         </div>
+        <template v-else>
+          <p class="t-body-sm earn-hub__body">{{ $t(`earn.hub.${p.id}.body`) }}</p>
+          <span v-if="notices[p.id]" class="t-caption" aria-live="polite" :data-test="`earn-hub-notice-${p.id}`">{{ notices[p.id].label }}</span>
+        </template>
       </article>
     </div>
   </section>
@@ -96,8 +97,13 @@ import geroLogo from '@/assets/svg/gero-notext.svg';
 
 defineOptions({ name: 'EarnHub' });
 
-/** `open`: a screen of the Earn page. `navigate`: another page. The host (dashboard or side panel) goes there. */
-const emit = defineEmits<{ open: [tab: EarnTab]; navigate: [path: string] }>();
+/** `withdrawing`: the host is preparing the withdrawal. */
+defineProps<{ withdrawing?: boolean }>();
+/**
+ * `open`: a screen of the Earn page. `navigate`: another page. `withdraw`: the staking rewards.
+ * The host (dashboard or side panel) does it.
+ */
+const emit = defineEmits<{ open: [tab: EarnTab]; navigate: [path: string]; withdraw: [] }>();
 const { t } = useTranslation();
 
 /** Partner logos, bundled with the build and drawn as images only (never inline SVG). */
@@ -115,29 +121,58 @@ const products = computed(() => {
 /** What the wallet can claim or do, on the card it belongs to, so nobody has to open each one to find out. */
 const { staking, realFiReady, cashback, dropsStatus, dropsRows, markSeen, refreshIfOld } = useEarnActions();
 
-interface Notice { label: string; amounts: string[]; ready: boolean }
+/** `waiting`: something to collect, shown as a panel with its button. Without it the label is a line under the description. */
+interface Notice { label: string; amounts: string[]; waiting: boolean; action?: { label: string; run: () => void } }
+
+/** Rewards wait for a vote delegate, and this wallet can choose one on My governance. */
+const canChooseDelegate = computed(() => featureFlagsStore.isGovernanceEnabled()
+  && networks.resolveGovernanceSupport(wallet.value?.chain, wallet.value?.network));
+
+function stakingNotice(): Notice | undefined {
+  const action = staking.value;
+  if (!action) return undefined;
+  if (action.kind === 'start') return { label: t('earn.hub.staking.start'), amounts: [], waiting: false };
+  const name = networks.resolveCurrencySymbol(wallet.value?.chain, wallet.value?.network);
+  const amounts = [t('earn.drops.amount', { amount: formatLovelaceAsAda2(action.lovelace), name })];
+  if (action.kind === 'withdraw') {
+    return { label: t('earn.hub.staking.ready'), amounts, waiting: true, action: { label: t('staking.withdraw'), run: () => emit('withdraw') } };
+  }
+  return {
+    label: t('earn.hub.staking.locked'),
+    amounts,
+    waiting: true,
+    action: canChooseDelegate.value ? { label: t('staking.voteSet'), run: () => emit('navigate', '/governance/me') } : undefined,
+  };
+}
+
+/** These are claimed on the product's own screen, so the button goes where the card does. */
+const claimOn = (p: EarnProduct) => ({ label: t('earn.drops.claim'), run: () => act(p) });
+
+function dropsNotice(p: EarnProduct): Notice | undefined {
+  if (!isDropsOpen(p) || dropsStatus.value === 'off' || dropsStatus.value === 'loading') return undefined;
+  if (dropsStatus.value !== 'ready') {
+    return { label: t(dropsStatus.value === 'none' ? 'earn.drops.empty' : 'earn.hub.drops.unknown'), amounts: [], waiting: false };
+  }
+  return {
+    label: t('earn.hub.drops.ready'),
+    amounts: dropsRows.value.map((row) => t('earn.drops.amount', { amount: row.amount, name: row.name })),
+    waiting: true,
+    action: claimOn(p),
+  };
+}
 
 const notices = computed<Partial<Record<EarnProductId, Notice>>>(() => {
   const list: Partial<Record<EarnProductId, Notice>> = {};
-  const action = staking.value;
-  if (action?.kind === 'start') {
-    list.staking = { label: t('earn.hub.staking.start'), amounts: [], ready: false };
-  } else if (action) {
-    const name = networks.resolveCurrencySymbol(wallet.value?.chain, wallet.value?.network);
-    list.staking = {
-      label: t(action.kind === 'locked' ? 'earn.hub.staking.locked' : 'earn.hub.staking.ready'),
-      amounts: [t('earn.drops.amount', { amount: formatLovelaceAsAda2(action.lovelace), name })],
-      ready: action.kind === 'withdraw',
-    };
+  for (const p of products.value) {
+    if (p.id === 'staking') list.staking = stakingNotice();
+    else if (p.id === 'drops') list.drops = dropsNotice(p);
+    else if (p.id === 'cashback' && cashback.value.length > 0) {
+      const amounts = cashback.value.map((c) => t('earn.drops.amount', { amount: formatTokenQuantity(c.amount, 6), name: c.symbol }));
+      list.cashback = { label: t('earn.hub.drops.ready'), amounts, waiting: true, action: claimOn(p) };
+    } else if (p.id === 'realfi' && realFiReady.value) {
+      list.realfi = { label: t('realfi.claim.title'), amounts: [], waiting: true, action: claimOn(p) };
+    }
   }
-  if (cashback.value.length > 0) {
-    list.cashback = {
-      label: t('earn.hub.drops.ready'),
-      amounts: cashback.value.map((c) => t('earn.drops.amount', { amount: formatTokenQuantity(c.amount, 6), name: c.symbol })),
-      ready: true,
-    };
-  }
-  if (realFiReady.value) list.realfi = { label: t('realfi.claim.title'), amounts: [], ready: true };
   return list;
 });
 
@@ -149,28 +184,9 @@ function isDropsOpen(p: EarnProduct): boolean {
   return p.id === 'drops' && p.state.kind === 'open';
 }
 
-/** Rewards wait for a vote delegate, and this wallet can choose one on My governance. */
-const chooseDelegate = computed(() => staking.value?.kind === 'locked' && featureFlagsStore.isGovernanceEnabled()
-  && networks.resolveGovernanceSupport(wallet.value?.chain, wallet.value?.network));
-
-/** Something to collect or settle now: the card stands out and gets the page's bright button. */
-function isWaiting(p: EarnProduct): boolean {
-  if (p.id === 'staking' && chooseDelegate.value) return true;
-  return notices.value[p.id]?.ready === true || (isDropsOpen(p) && dropsStatus.value === 'ready');
-}
-
-function actionLabel(p: EarnProduct): string {
-  if (p.id === 'staking' && chooseDelegate.value) return t('staking.voteSet');
-  if (p.id === 'staking' && staking.value?.kind === 'withdraw') return t('staking.withdraw');
-  if (p.id === 'cashback' && cashback.value.length > 0) return t('earn.drops.claim');
-  if (isDropsOpen(p) && dropsStatus.value === 'ready') return t('earn.drops.claim');
-  return t('earn.hub.open', { name: nameOf(p) });
-}
-
 /** Only the fixed partner URLs from `earnProducts` reach `window.open`, so there is nothing to inject. */
 function act(p: EarnProduct): void {
-  if (p.id === 'staking' && chooseDelegate.value) emit('navigate', '/governance/me');
-  else if (p.state.kind === 'open') emit('open', p.state.tab);
+  if (p.state.kind === 'open') emit('open', p.state.tab);
   else if (p.state.kind === 'route') emit('navigate', p.state.path);
   else if (p.state.kind === 'external') window.open(p.state.url, '_blank', 'noopener,noreferrer');
 }
@@ -208,6 +224,7 @@ onActivated(visited);
 }
 .earn-hub__card {
   @include g-glass-panel(false);
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--g-s-3);
@@ -222,6 +239,15 @@ onActivated(visited);
 }
 .earn-hub__card--waiting {
   border-color: color-mix(in srgb, var(--g-accent) 45%, transparent);
+}
+.earn-hub__card:not(.earn-hub__card--off) {
+  transition: border-color var(--g-dur-fast) var(--g-ease);
+}
+.earn-hub__card:not(.earn-hub__card--off):is(:hover, :focus-within) {
+  border-color: color-mix(in srgb, var(--g-accent) 45%, transparent);
+}
+.earn-hub__card:not(.earn-hub__card--off):hover .earn-hub__arrow {
+  color: var(--g-text-1);
 }
 .earn-hub__card--off .earn-hub__logo {
   opacity: 0.6;
@@ -262,6 +288,25 @@ onActivated(visited);
 .earn-hub__name {
   margin: 0;
 }
+.earn-hub__link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.earn-hub__link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.earn-hub__arrow {
+  flex: none;
+  color: var(--g-text-3);
+}
 .earn-hub__chip {
   flex: none;
   padding: 2px var(--g-s-2);
@@ -274,31 +319,31 @@ onActivated(visited);
   flex: 1;
   margin: 0;
 }
-/* The button drops under a long notice instead of squeezing it. */
-.earn-hub__foot {
+/* The amount and its button; the button drops under a long label instead of squeezing it. */
+.earn-hub__waiting {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--g-s-2);
-  min-height: 40px;
+  gap: var(--g-s-1) var(--g-s-2);
+  padding: var(--g-s-2) var(--g-s-3);
 }
-.earn-hub__claimable {
+.earn-hub__amounts {
   display: flex;
-  flex: 1 1 104px;
+  flex: 1 1 120px;
   flex-direction: column;
-  align-self: center;
   min-width: 0;
 }
-.earn-hub__claimable-amount {
+.earn-hub__amount {
   overflow-wrap: anywhere;
 }
-.earn-hub__open {
+/* Above the card's own hit area. The negative end margin takes back part of the text button's own side
+   padding, so its label sits near the panel's edge: keep it no larger than the panel's side padding. */
+.earn-hub__action {
+  position: relative;
+  z-index: 1;
   flex: none;
-  margin-inline-start: auto;
-}
-.earn-hub__soon {
-  margin-inline-start: auto;
-  color: var(--g-text-3);
+  margin-inline: auto calc(-1 * var(--g-s-2));
 }
 </style>
