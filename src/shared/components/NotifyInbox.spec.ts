@@ -154,3 +154,27 @@ describe('NotifyInbox answered vault rows', () => {
     expect(hoisted.settle).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('NotifyInbox claims waiting on Earn', () => {
+  const notices = [
+    { id: 'staking', icon: 'mdi-finance', title: 'Staking rewards ready to withdraw', body: '12.40 ADA', unread: true },
+    { id: 'cashback', icon: 'mdi-shopping-outline', title: 'Cashback ready to claim', body: '3.5 ADA', unread: false },
+  ];
+
+  it('lists them under "Needs you", counts the unread ones and opens the one clicked', async () => {
+    const w = render({ earnNotices: notices });
+    expect(w.find('.notify-inbox__pill').text()).toBe('1 new');
+    expect(w.find('[data-test="inbox-earn-staking"]').text()).toContain('12.40 ADA');
+    expect(w.find('[data-test="inbox-earn-staking"] .notify-inbox__dot').exists()).toBe(true);
+    expect(w.find('[data-test="inbox-earn-cashback"]').classes()).toContain('notify-inbox__row--read');
+    await w.find('[data-test="inbox-earn-staking"]').trigger('click');
+    expect(w.emitted('earn')).toEqual([['staking']]);
+  });
+
+  it('acknowledges them with "Mark all read", without leaving the page', async () => {
+    const w = render({ earnNotices: notices });
+    await w.find('.notify-inbox__head .notify-inbox__link').trigger('click');
+    expect(w.emitted('earnRead')).toHaveLength(1);
+    expect(w.emitted('earn')).toBeUndefined();
+  });
+});
