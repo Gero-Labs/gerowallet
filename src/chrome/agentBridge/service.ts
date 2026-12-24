@@ -20,13 +20,16 @@ import type { AgentBridgeMessage } from '../agentBridgeMessages';
 import { createActivityLog } from './activity';
 import { createAssistantLock } from './assistantLock';
 import { type AgentLoggedWallet, createAgentBridge, unservedReason } from './bridge';
-import { AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PROPOSALS_FLAG, AGENT_ROUTE_FLAG, AGENT_STARTUP_WAIT_MS } from './config';
+import {
+  AGENT_ACCESS_FLAG, AGENT_LINK_ALARM, AGENT_LINK_ALARM_MINUTES, AGENT_PROPOSALS_FLAG, AGENT_ROUTE_FLAG, AGENT_ROUTE_IDLE_SECONDS, AGENT_STARTUP_WAIT_MS,
+} from './config';
 import { createAgentLinks, type LinkSocket } from './link';
 import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { historyCheckpoint } from '@/services/historyCheckpoint';
 import { createPhoneOrigin, createProposals, type ProposalDeps } from './proposals';
 import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
+import type { Presence } from './route';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { createResearch } from './research';
 import { walletBindingOf } from './walletBinding';
@@ -254,11 +257,34 @@ function openProposal(proposalId: string): void {
 const routeFlagOn = async (): Promise<boolean> => (await readFeatureFlagMirror())[AGENT_ROUTE_FLAG] === true;
 const phoneShowsRequests = (): boolean => proposalExternals?.phone.showsAgentRequests() === true;
 
+/**
+ * Whether the owner is at the computer, as the browser tells it (`chrome.idle`, the `idle`
+ * permission): no input for `AGENT_ROUTE_IDLE_SECONDS` is `idle`, a locked screen `locked`. It only
+ * reads; nothing here touches the wallet's own auto-lock clock. A browser that cannot say (no
+ * such API) reads as `active`, which asks on the computer.
+ */
+function presence(): Promise<Presence> {
+  return new Promise<Presence>((resolve) => {
+    try {
+      chrome.idle.queryState(AGENT_ROUTE_IDLE_SECONDS, state => resolve(state === 'idle' || state === 'locked' ? state : 'active'));
+    } catch {
+      resolve('active');
+    }
+  });
+}
+
 const proposals = createProposals({
   kv,
   now,
   newId: () => crypto.randomUUID(),
   flagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
+  // The owner's setting "Ask me on" decides where a request asks only while the approval route is on.
+  routeOn: routeFlagOn,
+  presence,
+  // A prompt to look again, in worker memory: the alarm below and every read look too.
+  later: (work, ms) => {
+    setTimeout(work, ms);
+  },
   wallet: () => {
     const wallet = loggedWallet();
     const facts = proposalWalletFacts();
@@ -277,6 +303,7 @@ const proposals = createProposals({
   submit: signed => proposalExternals ? proposalExternals.submit(signed) : notStarted(),
   phone: {
     available: () => proposalExternals?.phone.available() === true,
+    shows: phoneShowsRequests,
     // No reader (the bridge has not been started) is no leave to sign here.
     rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
     // Who a request to the phone says asked: only with the approval route on and a phone that
@@ -392,6 +419,19 @@ const settings = createAgentSettings({
 });
 
 /**
+ * Has the open wallet's waiting payment requests looked at again (`proposals.look`): one that
+ * has waited long enough under the setting Auto goes to the owner's phone as well. The alarm
+ * runs twice a minute while a pairing lives, so a worker that was stopped and woken does it too.
+ * Nothing before the startup has checked the session, and `look` itself asks for the open,
+ * unlocked wallet and the approval route's flag.
+ */
+function lookAtProposals(): void {
+  const wallet = sessionOpen ? loggedWallet() : null;
+  if (!wallet) return;
+  void proposals.look({ id: wallet.id, key: wallet.key }).catch(() => undefined);
+}
+
+/**
  * Dials the paired bridges once the worker's startup has checked the restored session
  * (`sessionChecked` resolves true), and again on the alarm: a stopped worker wakes for it and
  * finds a bridge started since. That first refresh creates the alarm when a pairing wants a
@@ -411,11 +451,17 @@ export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boo
     if (sessionChecked !== checked) return;
     sessionSettled = true;
     sessionOpen = ok;
-    if (ok) void links.refresh().catch(() => undefined);
+    if (ok) {
+      void links.refresh().catch(() => undefined);
+      // A worker that was restarted finds the requests that waited meanwhile.
+      lookAtProposals();
+    }
   });
   try {
     chrome.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === AGENT_LINK_ALARM) void links.refresh().catch(() => undefined);
+      if (alarm.name !== AGENT_LINK_ALARM) return;
+      void links.refresh().catch(() => undefined);
+      lookAtProposals();
     });
   } catch {
     // No alarms (tests): the worker start and the settings requests still refresh.

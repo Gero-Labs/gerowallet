@@ -509,18 +509,8 @@ describe('the name of a paired app', () => {
     expect(view.get('.agent-access-error').text()).toBe('settings.agentAccess.errors.badName');
   });
 
-  it('tells the owner what their phone shows for a request sent straight to it', async () => {
-    const base = status();
-    const allowed = [{ ...base.pairings[0], name: null, scopes: { ...base.pairings[0].scopes, propose: true, phone: true } }];
-    const plain = await render(status({ pairings: allowed, phoneApproval: true }), true);
-    expect(plain.text()).toContain('agentWallet.proposals.phoneScopeHelp');
-    expect(plain.text()).not.toContain('agentWallet.proposals.phoneScopeHelpFull');
-    const full = await render(status({ pairings: allowed, phoneApproval: true, naming: true, phoneShowsRequests: true }), true);
-    expect(full.text()).toContain('agentWallet.proposals.phoneScopeHelpFull');
-  });
-
-  it('has its three texts in all four languages, each in its own words', () => {
-    const keys = ['agentWallet.appNameHelp', 'agentWallet.proposals.phoneScopeHelpFull', 'settings.agentAccess.errors.badName'] as const;
+  it('has its texts in all four languages, each in its own words', () => {
+    const keys = ['agentWallet.appNameHelp', 'settings.agentAccess.errors.badName'] as const;
     const english = us as Record<string, string>;
     for (const key of keys) {
       expect(english[key]).toBeTruthy();
@@ -531,6 +521,30 @@ describe('the name of a paired app', () => {
     }
     for (const language of [us, de, es, jp] as Record<string, string>[]) {
       expect(language['settings.agentAccess.errors.badName']).toContain('{count}');
+    }
+  });
+});
+
+// With the approval route on, where a request asks is the owner's setting "Ask me on" on the
+// Payments tab. The pairing's `phone` permission is retired: not drawn, on or off.
+describe('the phone permission while the approval route is on', () => {
+  const withPhone = (on: boolean, over: Partial<AgentAccessStatus> = {}) => {
+    const base = status();
+    return status({ pairings: [{ ...base.pairings[0], scopes: { ...base.pairings[0].scopes, propose: true, phone: on } }], phoneApproval: true, ...over });
+  };
+
+  it('is drawn as before while the route is off, for a pairing that holds it', async () => {
+    const view = await render(withPhone(true), true);
+    expect(offered(view, 'phone')).toBe(true);
+    expect(view.text()).toContain('agentWallet.proposals.phoneScopeHelp');
+  });
+
+  it('is not drawn while the route is on, whether the pairing holds it or not, and neither is its help', async () => {
+    for (const on of [true, false]) {
+      const view = await render(withPhone(on, { naming: true, phoneShowsRequests: true }), true);
+      expect(offered(view, 'phone')).toBe(false);
+      expect(offered(view, 'propose')).toBe(true);
+      expect(view.text()).not.toContain('agentWallet.proposals.phoneScopeHelp');
     }
   });
 });

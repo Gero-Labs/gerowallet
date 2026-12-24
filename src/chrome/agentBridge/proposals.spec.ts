@@ -3,7 +3,8 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
-import { AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS } from './config';
+import { AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS } from './config';
+import type { AskMode, Presence } from './route';
 import { createPhoneOrigin, createProposals, type PhoneAnswer, type ProposalDeps } from './proposals';
 import { AgentSettingsError } from './settings';
 import { memoryKv, WALLET } from './testKit';
@@ -32,7 +33,8 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   // history is complete through (null: unknown), which is what lets an unseen payment be called failed.
   // `marked`: the approval route is on and the phone says it shows a request in full, so a request
   // to it says who asked (`name`: what the owner called the paired app).
-  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  // `route`: the approval route's flag. `presence`: whether the owner is at the computer.
+  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -63,7 +65,12 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const notify = vi.fn();
   const phoneRequest = vi.fn(async (txCbor: string, _origin: unknown): Promise<PhoneAnswer> => ({ decision: 'approved', witnessSetCbor: await witness(txCbor, true) }));
   const origin = vi.fn(async (_pairingId: string, proposalId: string) => (state.marked ? { kind: 'agent' as const, name: state.name, requestId: proposalId } : null));
+  // What the worker asked to be run later, with the time it is due.
+  const timers: Array<{ at: number; work: () => void }> = [];
   const deps: ProposalDeps = {
+    routeOn: async () => state.route,
+    presence: async () => state.presence,
+    later: (work, ms) => { timers.push({ at: state.now + ms, work }); },
     kv,
     now: () => state.now,
     newId: () => `id-${++state.ids}`,
@@ -80,7 +87,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     confirmed: txId => state.confirmed.has(txId),
     historyThrough: () => state.through,
     notify,
-    phone: { available: () => true, rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
+    phone: { available: () => true, shows: () => state.marked, rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
   };
   const proposals = createProposals(deps);
   const propose = (args: unknown = { to: RECIPIENT, amount: '2000000' }, pairing = PAIRING) => proposals.propose(pairing, WALLET, args);
@@ -102,7 +109,15 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   const flush = async () => {
     for (let i = 0; i < 10; i++) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, origin, own, cborFor, flush, witness };
+  /** Lets `ms` pass: what was due in it runs, and what that started is given time to finish. */
+  const tick = async (ms: number) => {
+    state.now += ms;
+    const due = timers.filter(timer => timer.at <= state.now);
+    for (const timer of due) timers.splice(timers.indexOf(timer), 1);
+    for (const timer of due) timer.work();
+    await flush();
+  };
+  return { proposals, propose, proposed, list, status, reviewOf, state, kv, build, sign, submit, notify, phoneRequest, origin, own, cborFor, flush, witness, deps, tick, timers };
 }
 
 const owner = (t: Awaited<ReturnType<typeof setup>>, data: Record<string, unknown>) => t.proposals.owner({ walletId: WALLET.id, ...data });
@@ -142,7 +157,7 @@ describe('an assistant proposes a payment', () => {
     ];
     for (const [code, arrange, args] of cases) {
       t.state.flag = true;
-      t.state.wallet = { ...WALLET, networkId: 0, supported: true, password: true, syncing: false };
+      t.state.wallet = { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false };
       await arrange();
       expect(await t.propose(args), code).toEqual({ ok: false, code });
     }
@@ -614,10 +629,11 @@ describe('the owner approves on the phone', () => {
   });
 });
 
-describe('a phone that shows the request in full (the approval route)', () => {
+describe('a request to the phone says who asked, where the phone shows it', () => {
   const ALLOWED = { ...PAIRING, phone: true };
+  const MARK = (id: string) => ({ kind: 'agent', name: 'Claude Desktop', requestId: id });
 
-  it('without it, an address the owner did not list opens Gero, and a request they start there goes out plain', async () => {
+  it('without the approval route, an address the owner did not list opens Gero, and a request they start there goes out plain', async () => {
     const t = await setup();
     const id = await t.proposed(undefined, ALLOWED);
     await t.flush();
@@ -629,70 +645,7 @@ describe('a phone that shows the request in full (the approval route)', () => {
     expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
   });
 
-  it('with it, an address the assistant chose goes straight to the phone, saying who asked', async () => {
-    const t = await setup();
-    t.state.marked = true;
-    const id = await t.proposed(undefined, ALLOWED);
-    await t.flush();
-    expect(t.notify).not.toHaveBeenCalled();
-    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
-    expect(t.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: id });
-    // The mark was asked for this pairing and this request.
-    expect(t.origin).toHaveBeenLastCalledWith(ALLOWED.id, id);
-    expect(await t.status(id, ALLOWED)).toMatchObject({ status: 'submitted' });
-  });
-
-  it('with it, a request for a listed address and one the owner starts in Gero say who asked too', async () => {
-    const listed = await setup();
-    listed.state.marked = true;
-    await owner(listed, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
-    const first = await listed.proposed(undefined, ALLOWED);
-    await listed.flush();
-    expect(listed.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: first });
-
-    // No phone permission: the request waits in Gero, and "Approve on my phone" there is marked.
-    const started = await setup();
-    started.state.marked = true;
-    const id = await started.proposed();
-    await started.flush();
-    expect(started.phoneRequest).not.toHaveBeenCalled();
-    expect(started.notify.mock.calls).toEqual([[id]]);
-    await owner(started, { action: 'phone', proposalId: id, reviewId: await started.reviewOf(id) });
-    await started.flush();
-    expect(started.phoneRequest.mock.calls[0][1]).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: id });
-  });
-
-  it('still needs the phone permission and a phone to ask: without either the request opens in Gero', async () => {
-    const noPermission = await setup();
-    noPermission.state.marked = true;
-    await noPermission.proposed();
-    await noPermission.flush();
-    expect(noPermission.phoneRequest).not.toHaveBeenCalled();
-    expect(noPermission.notify).toHaveBeenCalledTimes(1);
-
-    const noPhone = await setup({ phone: { available: () => false } });
-    noPhone.state.marked = true;
-    await noPhone.proposed(undefined, ALLOWED);
-    await noPhone.flush();
-    expect(noPhone.phoneRequest).not.toHaveBeenCalled();
-    expect(noPhone.notify).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens Gero instead when the phone can no longer be told who asked by the time the request would leave', async () => {
-    const t = await setup();
-    t.state.marked = true;
-    // Marked when the payment was built; not any more when the request is about to leave.
-    t.origin.mockImplementationOnce(async (_pairingId, proposalId) => ({ kind: 'agent' as const, name: 'Claude Desktop', requestId: proposalId }))
-      .mockImplementationOnce(async () => null);
-    const id = await t.proposed(undefined, ALLOWED);
-    await t.flush();
-    expect(t.phoneRequest).not.toHaveBeenCalled();
-    expect(t.notify.mock.calls).toEqual([[id]]);
-    expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting' });
-    expect((await t.list()).proposals[0]).not.toHaveProperty('phone');
-  });
-
-  it('a listed address still goes straight to the phone, plain, when it cannot be told who asked', async () => {
+  it('without the approval route, a listed address still goes straight to the phone, plain', async () => {
     const t = await setup();
     await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
     await t.proposed(undefined, ALLOWED);
@@ -701,9 +654,45 @@ describe('a phone that shows the request in full (the approval route)', () => {
     expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
   });
 
+  it('with it, a request the owner sends to the phone from Gero says who asked', async () => {
+    const t = await setup();
+    t.state.route = true;
+    t.state.marked = true;
+    await owner(t, { action: 'askOn', mode: 'computer' });
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest.mock.calls[0][1]).toEqual(MARK(id));
+    // The mark was asked for this pairing and this request.
+    expect(t.origin).toHaveBeenLastCalledWith(PAIRING.id, id);
+  });
+
+  it('opens Gero instead when the phone can no longer be told who asked by the time the request would leave', async () => {
+    const t = await setup();
+    t.state.route = true;
+    t.state.marked = true;
+    await owner(t, { action: 'askOn', mode: 'phone' });
+    // Marked when the request was placed; not any more when it is about to leave.
+    t.origin.mockImplementationOnce(async (_pairingId, proposalId) => ({ kind: 'agent' as const, name: 'Claude Desktop', requestId: proposalId }))
+      .mockImplementationOnce(async () => null);
+    const id = await t.proposed();
+    // And it stays gone: a later look finds no phone to push to either.
+    t.state.marked = false;
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting' });
+    expect((await t.list()).proposals[0]).not.toHaveProperty('phone');
+  });
+
   it('a reader of the mark that fails marks nothing: Gero opens, and a request started there goes out plain', async () => {
     const t = await setup({ phone: { origin: async () => { throw new Error('store closed'); } } });
-    const id = await t.proposed(undefined, ALLOWED);
+    t.state.route = true;
+    t.state.marked = true;
+    await owner(t, { action: 'askOn', mode: 'phone' });
+    const id = await t.proposed();
     await t.flush();
     expect(t.phoneRequest).not.toHaveBeenCalled();
     expect(t.notify.mock.calls).toEqual([[id]]);
@@ -711,15 +700,443 @@ describe('a phone that shows the request in full (the approval route)', () => {
     await t.flush();
     expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
   });
+});
 
-  it('opens Gero after all when the marked request brought no usable answer (a phone that said yes and cannot)', async () => {
-    const t = await setup();
+describe('the owner chooses where a request asks (Ask me on)', () => {
+  type Listed = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>['list']>> & {
+    route: { mode: AskMode; chosen: AskMode | null; computer: string; phone: string } | null;
+  };
+  /** The approval route on, with a phone that shows a request in full, and the mode the owner chose (or none). */
+  async function routed(mode?: AskMode, options: Parameters<typeof setup>[0] = {}) {
+    const t = await setup(options);
+    t.state.route = true;
     t.state.marked = true;
+    if (mode) await owner(t, { action: 'askOn', mode });
+    return t;
+  }
+  const routeOf = async (t: Awaited<ReturnType<typeof setup>>) => ((await t.list()) as Listed).route;
+  const MARK = (id: string) => ({ kind: 'agent', name: 'Claude Desktop', requestId: id });
+
+  it('is not there while its flag is off: no setting is taken, none is told, and requests go as they always did', async () => {
+    const t = await setup();
+    expect(await routeOf(t)).toBeNull();
+    expect(await codeOf(owner(t, { action: 'askOn', mode: 'phone' }))).toBe('NOT_AVAILABLE');
+    // Nothing is looked at again, and nothing is scheduled.
+    await t.proposed();
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 3);
+    expect(t.timers).toHaveLength(0);
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('is Computer until a signing phone is paired and Auto from then on, while the owner has not chosen', async () => {
+    const none = await routed(undefined, { phone: { available: () => false } });
+    expect(await routeOf(none)).toEqual({ mode: 'computer', chosen: null, computer: 'ok', phone: 'none' });
+    const paired = await routed();
+    expect(await routeOf(paired)).toEqual({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok' });
+  });
+
+  it('keeps the owner\'s choice, and only theirs: the default is never stored', async () => {
+    const t = await routed();
+    expect(t.kv.data.has('agentAccess:askOn:7')).toBe(false);
+    for (const mode of ['computer', 'phone', 'both', 'auto'] as const) {
+      await owner(t, { action: 'askOn', mode });
+      expect(await routeOf(t)).toMatchObject({ mode, chosen: mode });
+      expect(t.kv.data.get('agentAccess:askOn:7')).toBe(mode);
+    }
+    // Back to "not chosen".
+    await owner(t, { action: 'askOn', mode: null });
+    expect(await routeOf(t)).toMatchObject({ mode: 'auto', chosen: null });
+    expect(t.kv.data.has('agentAccess:askOn:7')).toBe(false);
+    for (const bad of ['desktop', '', 7, undefined, ['phone']]) {
+      expect(await codeOf(owner(t, { action: 'askOn', mode: bad }))).toBe('BAD_REQUEST');
+    }
+    // A stored entry that is no mode reads as not chosen.
+    await t.kv.set('agentAccess:askOn:7', 'everywhere');
+    expect(await routeOf(t)).toMatchObject({ mode: 'auto', chosen: null });
+    // And it goes with the wallet.
+    await owner(t, { action: 'askOn', mode: 'phone' });
+    await t.proposals.forgetWallet(WALLET.id);
+    expect(t.kv.data.has('agentAccess:askOn:7')).toBe(false);
+  });
+
+  it('Computer: Gero opens and the phone is not asked, whatever the pairing\'s old phone permission says', async () => {
+    const t = await routed('computer');
+    await owner(t, { action: 'limits', limits: { perPayment: null, perDay: null, recipients: [RECIPIENT] } });
+    const id = await t.proposed(undefined, { ...PAIRING, phone: true });
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 3);
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+  });
+
+  it('Phone: straight to the phone for any address, with no phone permission on the pairing, and Gero does not open', async () => {
+    const t = await routed('phone');
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toEqual(MARK(id));
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('Phone: Gero opens after all when the phone brings no usable answer', async () => {
+    const t = await routed('phone');
     t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason: 'expired' });
-    const id = await t.proposed(undefined, ALLOWED);
+    const id = await t.proposed();
     await t.flush();
     expect(t.notify.mock.calls).toEqual([[id]]);
     expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting', phone: 'no_answer' });
+  });
+
+  it('Both: Gero opens and the phone is asked; the first answer the worker accepts decides and signs once', async () => {
+    // The password answers first; the phone's approval that follows is not used.
+    const first = await routed('both');
+    let answer: (value: PhoneAnswer) => void = () => undefined;
+    first.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => { answer = resolve; }));
+    const id = await first.proposed();
+    await first.flush();
+    expect(first.notify.mock.calls).toEqual([[id]]);
+    expect(first.phoneRequest).toHaveBeenCalledTimes(1);
+    expect((await first.list()).proposals[0]).toMatchObject({ state: 'awaiting', phone: 'waiting' });
+    await owner(first, { action: 'approve', proposalId: id, reviewId: await first.reviewOf(id), password: 'correct' });
+    expect(first.submit).toHaveBeenCalledTimes(1);
+    const record = (first.kv.data.get('agentAccess:proposals:7') as Array<{ txCbor: string }>)[0];
+    answer({ decision: 'approved', witnessSetCbor: await first.witness(record.txCbor, true) });
+    await first.flush();
+    expect(first.submit).toHaveBeenCalledTimes(1);
+    expect(await first.status(id)).toMatchObject({ status: 'submitted' });
+    // No second window for a request that is already open here.
+    expect(first.notify).toHaveBeenCalledTimes(1);
+
+    // The phone answers first; the password's approval that follows finds the request over.
+    const second = await routed('both');
+    const other = await second.proposed();
+    await second.flush();
+    expect(await second.status(other)).toMatchObject({ status: 'submitted' });
+    expect(await codeOf(owner(second, { action: 'approve', proposalId: other, reviewId: 'id-2', password: 'correct' }))).toBe('EXPIRED');
+    expect(second.submit).toHaveBeenCalledTimes(1);
+    expect(second.sign).not.toHaveBeenCalled();
+  });
+
+  it('Both: a no on the phone ends the request here too, and a no here is not undone by the phone', async () => {
+    const t = await routed('both');
+    t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected' });
+    const id = await t.proposed();
+    await t.flush();
+    expect(await t.status(id)).toMatchObject({ status: 'rejected' });
+
+    const here = await routed('both');
+    let answer: (value: PhoneAnswer) => void = () => undefined;
+    here.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => { answer = resolve; }));
+    const other = await here.proposed();
+    await here.flush();
+    await owner(here, { action: 'reject', proposalId: other });
+    const record = (here.kv.data.get('agentAccess:proposals:7') as Array<{ txCbor: string }>)[0];
+    answer({ decision: 'approved', witnessSetCbor: await here.witness(record.txCbor, true) });
+    await here.flush();
+    expect(here.submit).not.toHaveBeenCalled();
+    expect(await here.status(other)).toMatchObject({ status: 'rejected' });
+  });
+
+  it('Auto: here while the owner is at the computer, on the phone when it is idle or locked', async () => {
+    const here = await routed();
+    const id = await here.proposed();
+    await here.flush();
+    expect(here.notify.mock.calls).toEqual([[id]]);
+    expect(here.phoneRequest).not.toHaveBeenCalled();
+    for (const presence of ['idle', 'locked'] as const) {
+      const away = await routed();
+      away.state.presence = presence;
+      await away.proposed();
+      await away.flush();
+      expect(away.notify).not.toHaveBeenCalled();
+      expect(away.phoneRequest).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('Auto: a request that waited 20 seconds unanswered here goes to the phone as well, once, and stays open here', async () => {
+    const t = await routed();
+    t.phoneRequest.mockResolvedValue({ decision: 'rejected', reason: 'expired' });
+    const id = await t.proposed();
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS - 1);
+    // The page asks for the list every few seconds: that is a look, and too early for the phone.
+    await t.list();
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    await t.tick(100);
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toEqual(MARK(id));
+    // Still open here, and no second window was opened for it.
+    expect((await t.list()).proposals[0]).toMatchObject({ state: 'awaiting', phone: 'no_answer' });
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    // It is not pushed again by itself, however often the worker looks.
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 2);
+    await t.list();
+    await t.status(id);
+    await t.proposals.look(WALLET);
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('Auto: a worker that was restarted still sends the waiting request to the phone, by its stored creation time', async () => {
+    const t = await routed();
+    const id = await t.proposed();
+    await t.flush();
+    // The worker stops: its timer and everything else it held in memory are gone. A new one starts over the same store.
+    t.state.now += AGENT_ROUTE_AUTO_PUSH_MS + 5_000;
+    const restarted = createProposals(t.deps);
+    await restarted.look(WALLET);
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toEqual(MARK(id));
+  });
+
+  it('looks again when the page reads the list and when the assistant asks for the status', async () => {
+    for (const look of ['list', 'status'] as const) {
+      const t = await routed();
+      const id = await t.proposed();
+      await t.flush();
+      t.state.now += AGENT_ROUTE_AUTO_PUSH_MS;
+      const restarted = createProposals(t.deps);
+      if (look === 'list') await restarted.owner({ walletId: WALLET.id, action: 'list' });
+      else await restarted.status(PAIRING, WALLET, { proposalId: id });
+      await t.flush();
+      expect(t.phoneRequest, look).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('moves a waiting request when the owner changes the setting to one that includes the phone', async () => {
+    const t = await routed('computer');
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    await owner(t, { action: 'askOn', mode: 'phone' });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('never pushes to a phone that does not show the request in full, and still lets the owner send it the plain one', async () => {
+    const t = await routed('phone');
+    t.state.marked = false;
+    expect(await routeOf(t)).toEqual({ mode: 'computer', chosen: 'phone', computer: 'ok', phone: 'old' });
+    const id = await t.proposed();
+    await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 3);
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    // "Send to my phone" in Gero, where the owner sees the whole request first.
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(t.phoneRequest.mock.calls[0][1]).toBeNull();
+  });
+
+  it('a signing policy that requires the phone wins over the setting', async () => {
+    const t = await routed('computer', { phone: { rule: async () => 'required' } });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy', phone: 'ok' });
+    await t.proposed();
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('a signing policy that cannot be read lets this computer approve nothing: the phone is asked, or Gero says why', async () => {
+    const t = await routed('computer', { phone: { rule: async () => 'unknown' } });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy_unknown', phone: 'ok' });
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+
+    // No phone that can be asked: the request waits in Gero, and the password approves nothing.
+    const alone = await routed('both', { phone: { rule: async () => { throw new Error('store closed'); }, available: () => false } });
+    expect(await routeOf(alone)).toEqual({ mode: 'computer', chosen: 'both', computer: 'policy_unknown', phone: 'none' });
+    const other = await alone.proposed();
+    await alone.flush();
+    expect(alone.notify.mock.calls).toEqual([[other]]);
+    expect(await codeOf(owner(alone, { action: 'approve', proposalId: other, reviewId: await alone.reviewOf(other), password: 'correct' }))).toBe('POLICY_UNKNOWN');
+    expect(alone.sign).not.toHaveBeenCalled();
+  });
+
+  it('still applies the owner\'s limits before anything is shown or pushed', async () => {
+    const t = await routed('phone');
+    await owner(t, { action: 'limits', limits: { perPayment: '1000000', perDay: null, recipients: [] } });
+    expect(await t.propose()).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    await t.flush();
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+    expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  it('asks on the computer when where to ask cannot be worked out', async () => {
+    const t = await routed('phone');
+    t.deps.presence = async () => { throw new Error('no idle API'); };
+    const id = await t.proposed();
+    await t.flush();
+    // The setting still says Phone, and presence is not needed for it.
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+
+    // The stored setting cannot be read: the request is shown here, in full, and nothing is pushed.
+    const broken = await routed('phone');
+    const read = broken.kv.get.bind(broken.kv);
+    broken.kv.get = (async (key: string) => {
+      if (key.startsWith('agentAccess:askOn:')) throw new Error('store closed');
+      return read(key);
+    }) as typeof broken.kv.get;
+    const other = await broken.proposed();
+    await broken.flush();
+    expect(broken.notify.mock.calls).toEqual([[other]]);
+    expect(broken.phoneRequest).not.toHaveBeenCalled();
+  });
+});
+
+// A PassKey wallet has no spending password. Its key is opened by a PassKey prompt in a Gero page,
+// so the page signs: it is handed the bytes the worker stored, and hands back a witness set, which
+// the worker checks exactly as it checks the phone's.
+describe('a PassKey wallet approves on this computer (the approval route)', () => {
+  async function passkey(mode: AskMode = 'computer', options: Parameters<typeof setup>[0] = {}) {
+    const t = await setup(options);
+    t.state.route = true;
+    t.state.marked = true;
+    t.state.wallet = { ...t.state.wallet!, password: false, passkey: true };
+    await owner(t, { action: 'askOn', mode });
+    return t;
+  }
+  const stored = (t: Awaited<ReturnType<typeof setup>>) => (t.kv.data.get('agentAccess:proposals:7') as Array<{ txCbor: string; state: string }>)[0];
+  const bytes = async (t: Awaited<ReturnType<typeof setup>>, id: string) => owner(t, { action: 'transaction', proposalId: id, reviewId: await t.reviewOf(id) }) as Promise<{ txCbor: string }>;
+  const hand = async (t: Awaited<ReturnType<typeof setup>>, id: string, witnessSetCbor: unknown) =>
+    codeOf(owner(t, { action: 'witness', proposalId: id, reviewId: await t.reviewOf(id), witnessSetCbor }));
+  /** A witness set by some other key over these bytes. */
+  async function foreignWitness(txCbor: string): Promise<string> {
+    const secret = new Uint8Array(32).fill(9);
+    const pub = hex(await ed25519.getPublicKeyAsync(secret));
+    const id = unhex(Serialization.Transaction.fromCbor(HexBlob(txCbor)).getId());
+    return Serialization.TransactionWitnessSet.fromCore({ signatures: new Map([[pub, hex(await ed25519.signAsync(id, secret))]]) } as unknown as Cardano.Witness).toCbor();
+  }
+
+  it('takes a request with no phone paired, and asks on this computer', async () => {
+    const t = await passkey('computer', { phone: { available: () => false } });
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.notify.mock.calls).toEqual([[id]]);
+    const listed = await t.list() as unknown as { passkey: boolean; password: boolean; route: unknown };
+    expect(listed).toMatchObject({ passkey: true, password: false, route: { mode: 'computer', computer: 'ok', phone: 'none' } });
+  });
+
+  it('still takes none without the approval route when no phone can be asked, and tells the page no PassKey approval', async () => {
+    const t = await passkey('computer', { phone: { available: () => false } });
+    t.state.route = false;
+    expect(await t.propose()).toEqual({ ok: false, code: 'WALLET_NOT_SUPPORTED' });
+    expect(await t.list()).toMatchObject({ passkey: false });
+  });
+
+  it('hands the page the stored bytes of its open request, under the review that is on screen and nothing else', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    expect(await bytes(t, id)).toEqual({ txCbor: stored(t).txCbor });
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: id, reviewId: 'another' }))).toBe('EXPIRED');
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: 'nope', reviewId: 'r' }))).toBe('EXPIRED');
+    // Not with the route off, not for a wallet the spending password opens, not against the owner's policy.
+    t.state.route = false;
+    expect(await codeOf(bytes(t, id))).toBe('NOT_AVAILABLE');
+    t.state.route = true;
+    t.state.wallet = { ...t.state.wallet!, password: true, passkey: false };
+    expect(await codeOf(bytes(t, id))).toBe('WALLET_NOT_SUPPORTED');
+    for (const [rule, code] of [['required', 'PHONE_REQUIRED'], ['unknown', 'POLICY_UNKNOWN']] as const) {
+      const held = await passkey('computer', { phone: { rule: async () => rule } });
+      const other = await held.proposed();
+      expect(await codeOf(bytes(held, other))).toBe(code);
+    }
+    // A request that is over hands out nothing.
+    await owner(t, { action: 'reject', proposalId: id });
+    t.state.wallet = { ...t.state.wallet!, password: false, passkey: true };
+    expect(await codeOf(owner(t, { action: 'transaction', proposalId: id, reviewId: 'id-2' }))).toBe('EXPIRED');
+  });
+
+  it('takes the page\'s signatures as it takes the phone\'s, and submits once', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    const { txCbor } = await bytes(t, id);
+    // The page's signer may add the stake key's signature, as the phone does: it is dropped.
+    expect(await hand(t, id, await t.witness(txCbor, true))).toBe('ok');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    const signed = Serialization.Transaction.fromCbor(HexBlob(t.submit.mock.calls[0][0]));
+    expect(signed.toCore().witness.signatures.size).toBe(1);
+    expect(String(signed.getId())).toBe(String(Serialization.Transaction.fromCbor(HexBlob(txCbor)).getId()));
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+    // The password signer was never asked, and a second hand-in finds the request over.
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(await codeOf(owner(t, { action: 'witness', proposalId: id, reviewId: 'id-2', witnessSetCbor: await t.witness(txCbor) }))).toBe('EXPIRED');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses no witness set that does not sign the stored transaction with this wallet\'s keys', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    const { txCbor } = await bytes(t, id);
+    // Signatures over another payment: the page cannot change what is sent.
+    expect(await hand(t, id, await t.witness(t.cborFor(OTHER, 2_000_000n, SLOT)))).toBe('SIGN_FAILED');
+    // By a key that is not this wallet's.
+    expect(await hand(t, id, await foreignWitness(txCbor))).toBe('SIGN_FAILED');
+    // No signature at all, and things that are no witness set.
+    expect(await hand(t, id, Serialization.TransactionWitnessSet.fromCore({ signatures: new Map() } as unknown as Cardano.Witness).toCbor())).toBe('SIGN_FAILED');
+    expect(await hand(t, id, 'a0zz')).toBe('BAD_REQUEST');
+    expect(await hand(t, id, '')).toBe('BAD_REQUEST');
+    expect(await hand(t, id, 7)).toBe('BAD_REQUEST');
+    expect(await hand(t, id, 'ab'.repeat(20_000))).toBe('BAD_REQUEST');
+    expect(t.submit).not.toHaveBeenCalled();
+    expect(stored(t).state).toBe('awaiting');
+    // The right one still works afterwards.
+    expect(await hand(t, id, await t.witness(txCbor))).toBe('ok');
+    expect(t.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses no approval once the owner\'s policy leaves only the phone, the pairing may no longer ask, or the limits refuse it', async () => {
+    let rule: 'not_required' | 'required' = 'not_required';
+    const policy = await passkey('computer', { phone: { rule: async () => rule } });
+    const first = await policy.proposed();
+    const { txCbor } = await bytes(policy, first);
+    rule = 'required';
+    expect(await hand(policy, first, await policy.witness(txCbor))).toBe('PHONE_REQUIRED');
+    expect(policy.submit).not.toHaveBeenCalled();
+
+    const gone = await passkey();
+    const second = await gone.proposed();
+    const handed = await bytes(gone, second);
+    gone.state.allowed = false;
+    expect(await hand(gone, second, await gone.witness(handed.txCbor))).toBe('EXPIRED');
+    expect(gone.submit).not.toHaveBeenCalled();
+    expect(await gone.status(second)).toMatchObject({ status: 'rejected' });
+
+    const limited = await passkey();
+    const third = await limited.proposed();
+    const kept = await bytes(limited, third);
+    const reviewId = await limited.reviewOf(third);
+    await limited.kv.set('agentAccess:proposalLimits:7', { perPayment: '1000000', perDay: null, recipients: [] });
+    expect(await codeOf(owner(limited, { action: 'witness', proposalId: third, reviewId, witnessSetCbor: await limited.witness(kept.txCbor) }))).toBe('EXPIRED');
+    expect(limited.submit).not.toHaveBeenCalled();
+  });
+
+  it('Both: the PassKey approval here and the phone\'s sign once, whichever comes first', async () => {
+    const t = await passkey('both');
+    let answer: (value: PhoneAnswer) => void = () => undefined;
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => { answer = resolve; }));
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    const { txCbor } = await bytes(t, id);
+    expect(await hand(t, id, await t.witness(txCbor))).toBe('ok');
+    answer({ decision: 'approved', witnessSetCbor: await t.witness(txCbor, true) });
+    await t.flush();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('never reaches the password signer, whatever a page sends as a password', async () => {
+    const t = await passkey();
+    const id = await t.proposed();
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('WALLET_NOT_SUPPORTED');
+    expect(t.sign).not.toHaveBeenCalled();
   });
 });
 

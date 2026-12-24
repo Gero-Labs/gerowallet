@@ -44,6 +44,18 @@ export const AGENT_ROUTE_FLAG = 'isAgentApprovalRouteEnabled';
  */
 export const AGENT_PAIRING_NAME_MAX = 40;
 
+/**
+ * Under the setting Auto, a request that has waited this long unanswered on the computer is sent to
+ * the owner's phone as well, and stays open on both. Counted from when the request was stored, so
+ * a worker that was restarted in between still does it.
+ */
+export const AGENT_ROUTE_AUTO_PUSH_MS = 20_000;
+/**
+ * No input for this many seconds, and the owner is not at the computer (`chrome.idle`): Auto then
+ * asks on the phone. A locked screen always counts as away. Chrome takes 15 at the least.
+ */
+export const AGENT_ROUTE_IDLE_SECONDS = 60;
+
 /** How long a proposal waits for the owner. Past it, it reads as expired. */
 export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
 /**

@@ -271,6 +271,12 @@ function getManifest(pkg: typeof PkgType) {
       // The on-device Midnight prover runs in a Worker inside an offscreen
       // document (src/chains/midnight/midnightDeviceProver.ts).
       'offscreen',
+      // Whether the owner is at the computer (chrome.idle.queryState), for the AI assistant
+      // connector's setting "Ask me on": Auto asks on the phone when the computer is idle or
+      // locked (src/chrome/agentBridge/service.ts). Chrome's permission list gives `idle` no
+      // install warning (checked 2026-12-24), so an update that adds it does not disable the
+      // extension. Check the list again before adding any other permission here.
+      'idle',
     ],
     // Only the separate Midnight proof server can request native messaging.
     optional_permissions: ['nativeMessaging'],

@@ -74,7 +74,7 @@ describe('Cardano history rebuild', () => {
     const { memoryKv, WALLET } = await import('@/chrome/agentBridge/testKit');
     const kv = memoryKv();
     const now = Date.now();
-    const wallet = { ...WALLET, networkId: 0, supported: true, password: true, syncing: false };
+    const wallet = { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false };
     const payment = {
       id: 'review', pairingId: 'p', walletId: wallet.id, walletKey: wallet.key, to: 'recipient',
       amount: '2000000', fee: '200000', txCbor: '', txId: fresh.id, signers: [], reviewId: 'r',
@@ -88,7 +88,8 @@ describe('Cardano history rebuild', () => {
     const service = createProposals({
       ...deps, kv, now: () => now, wallet: () => wallet, flagOn: async () => true, funds,
       newId: vi.fn(), pairingNow: vi.fn(), sign: vi.fn(), submit: vi.fn(), notify: vi.fn(),
-      phone: { available: () => false, rule: async () => 'not_required' as const, origin: async () => null, request: vi.fn() },
+      routeOn: async () => false, presence: async () => 'active' as const, later: vi.fn(),
+      phone: { available: () => false, shows: () => false, rule: async () => 'not_required' as const, origin: async () => null, request: vi.fn() },
     });
     const read = () => service.status({ id: 'p' }, wallet, { proposalId: payment.id });
     vi.mocked(bg.syncService.setSync).mockRestore();

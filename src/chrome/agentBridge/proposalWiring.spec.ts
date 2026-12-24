@@ -92,23 +92,27 @@ describe('whether only a trusted device may approve', () => {
 
 describe('what proposals read from the wallet', () => {
   it('takes the network id from the registry, and says which wallets take a request and which the spending password opens', () => {
-    expect(proposalWalletFacts()).toEqual({ networkId: 0, supported: true, password: true, syncing: false });
+    expect(proposalWalletFacts()).toEqual({ networkId: 0, supported: true, password: true, passkey: false, syncing: false });
     (stores.wallet['loggedWallet'] as Record<string, unknown>)['network'] = Network.MAINNET;
     expect(proposalWalletFacts()?.networkId).toBe(1);
     (stores.wallet['loggedWallet'] as Record<string, unknown>)['type'] = WalletType.Ledger;
-    expect(proposalWalletFacts()).toMatchObject({ supported: false, password: false });
-    // A PassKey wallet has no spending password, so this computer cannot approve for it. Its own
-    // copy on the owner's phone can: the phone signs, and nothing here needs the key.
+    expect(proposalWalletFacts()).toMatchObject({ supported: false, password: false, passkey: false });
+    // A PassKey wallet has no spending password. Its own copy on the owner's phone can approve
+    // (the phone signs, and nothing here needs the key), and a PassKey prompt in a page opens it here.
     Object.assign(stores.wallet['loggedWallet'] as object, { type: WalletType.Normal, encryptionMethod: 'prf' });
-    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: false });
+    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: false, passkey: true });
     // A wallet that carries a PassKey-protected key is read the same way, whatever else it says.
     Object.assign(stores.wallet['loggedWallet'] as object, { encryptionMethod: 'password', prfEncryptedPrivateKey: 'sealed' });
-    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: false });
-    // A Google wallet is no wallet the phone app holds, and no spending password opens its key.
+    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: false, passkey: true });
+    // A hardware wallet with a PassKey-protected key on record is still a hardware wallet.
+    (stores.wallet['loggedWallet'] as Record<string, unknown>)['type'] = WalletType.Ledger;
+    expect(proposalWalletFacts()).toMatchObject({ supported: false, password: false, passkey: false });
+    (stores.wallet['loggedWallet'] as Record<string, unknown>)['type'] = WalletType.Normal;
+    // A Google wallet is no wallet the phone app holds, and neither a spending password nor a PassKey prompt opens its key.
     Object.assign(stores.wallet['loggedWallet'] as object, { encryptionMethod: 'mpc', prfEncryptedPrivateKey: undefined });
-    expect(proposalWalletFacts()).toMatchObject({ supported: false, password: false });
+    expect(proposalWalletFacts()).toMatchObject({ supported: false, password: false, passkey: false });
     Object.assign(stores.wallet['loggedWallet'] as object, { encryptionMethod: 'password' });
-    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: true });
+    expect(proposalWalletFacts()).toMatchObject({ supported: true, password: true, passkey: false });
     stores.wallet['loggedWallet'] = null;
     expect(proposalWalletFacts()).toBeNull();
   });
