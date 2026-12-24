@@ -5904,7 +5904,7 @@ export default {
   'settings.currentPassword': 'Contraseña actual',
   'settings.customRPC': 'RPC personalizado',
   'settings.dangerZone': 'Zona de peligro',
-  'settings.dapps': 'dApps',
+  'settings.connections': 'Conexiones',
   'settings.deleteContact': 'Eliminar contacto',
   'settings.deleteWallet': 'Eliminar billetera',
   'settings.deleteWalletConfirmMessage': '¿Seguro que quieres eliminar esta billetera de Gero? Esta acción no se puede deshacer.',

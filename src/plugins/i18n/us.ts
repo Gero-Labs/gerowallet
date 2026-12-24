@@ -5969,7 +5969,7 @@ export default {
   'settings.currentPassword': 'Current Password',
   'settings.customRPC': 'Custom RPC',
   'settings.dangerZone': 'Danger Zone',
-  'settings.dapps': 'Dapps',
+  'settings.connections': 'Connections',
   'settings.deleteContact': 'Delete Contact',
   'settings.deleteWallet': 'Delete Wallet',
   'settings.deleteWalletConfirmMessage': 'Are you sure you want to delete this wallet? This action cannot be undone.',

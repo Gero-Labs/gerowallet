@@ -5796,7 +5796,7 @@ export default {
   "settings.currentPassword": "現在のパスワード",
   "settings.customRPC": "カスタムRPC",
   "settings.dangerZone": "危険な操作",
-  "settings.dapps": "dApp",
+  "settings.connections": "接続",
   "settings.deleteContact": "連絡先を削除",
   "settings.deleteWallet": "ウォレットを削除",
   "settings.deleteWalletConfirmMessage": "このウォレットを削除しますか？この操作は取り消せません。",
