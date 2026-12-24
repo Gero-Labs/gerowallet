@@ -169,7 +169,7 @@
       :isOpen="detailDialog"
       :title="selectedInscription ? $t('ordinals.inscriptionNumber', { number: formatInt(selectedInscription.number) }) : ''"
       :img="ordinalsLogo"
-      img-color="var(--g-text-1)"
+      img-mono
       :min-height="0"
       @close="detailDialog = false"
     >

@@ -4,7 +4,6 @@
     :width="520"
     :min-height="0"
     icon="mdi-swap-horizontal"
-    icon-color="var(--g-text-0)"
     :title="t('walletImport.otherTitle')"
     :subtitle="t('walletImport.otherSubtitle')"
     @close="emit('close')"

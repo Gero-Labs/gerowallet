@@ -4,7 +4,7 @@
     :isOpen="modelValue"
     :title="t('gomining.buyMiner')"
     :img="assts.depositSvg"
-    img-color="var(--g-text-1)"
+    img-mono
     :min-height="0"
     :loading="busy"
     :persistent="busy"

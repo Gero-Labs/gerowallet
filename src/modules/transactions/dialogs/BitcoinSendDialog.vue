@@ -5,7 +5,7 @@
     :title="t('send.sendBitcoin')"
     :subtitle="t('bitcoin.sendSubtitle', { currency: ticker })"
     :img="assts.sendSvg"
-    img-color="var(--g-text-1)"
+    img-mono
     :min-height="BTC_SEND_HEIGHT"
     :height="BTC_SEND_HEIGHT"
     :scrollable="true"

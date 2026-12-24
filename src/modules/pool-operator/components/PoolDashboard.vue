@@ -333,7 +333,7 @@
       <v-dialog v-model="showKesRotation" max-width="550px" persistent>
         <v-card class="kes-dialog">
           <v-card-title class="kes-dialog-title">
-            <v-icon color="warning" class="mr-2">mdi-key-change</v-icon>
+            <v-icon color="var(--g-text-0)" class="mr-2">mdi-key-change</v-icon>
             {{ $t('poolOperator.kesRotation') }}
             <v-spacer />
             <v-btn icon variant="text" size="small" @click="showKesRotation = false"><v-icon size="small">mdi-close</v-icon></v-btn>

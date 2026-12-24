@@ -11,7 +11,7 @@
       :persistent="sendDispatched"
       :img="assets.sendSvg"
       :width="sending ? 468 : 428"
-      imgStyle="filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);"
+      img-mono
     >
       <!-- Stepper indicator — identical markup/styling to the Cardano SendDialog.
            Hidden while sending; the progress timeline takes over. -->

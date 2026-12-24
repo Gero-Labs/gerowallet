@@ -1,5 +1,5 @@
 <template>
-  <BaseDialog persistent :width="560" :img="assets.withdrawalSvg" img-color="var(--g-text-1)" :isOpen="isOpen" @close="resetState(); $emit('close')" :min-height="300" :title="t('staking.withdrawStakingRewards')" :loading="loading"
+  <BaseDialog persistent :width="560" :img="assets.withdrawalSvg" img-mono :isOpen="isOpen" @close="resetState(); $emit('close')" :min-height="300" :title="t('staking.withdrawStakingRewards')" :loading="loading"
               :subtitle="t('staking.withdrawSubtitle')">
     <!-- What the withdrawal does, as a receipt: rewards, less the fee (and a DRep
          donation when one applies), and what reaches the wallet. -->

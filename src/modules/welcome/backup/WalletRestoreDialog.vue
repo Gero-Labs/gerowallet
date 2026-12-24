@@ -7,7 +7,6 @@
     scrollable
     :loading="busy"
     icon="mdi-file-lock-outline"
-    icon-color="var(--g-accent)"
     :title="t(eternl ? 'reconnect.eternl' : 'walletImport.gero')"
     :subtitle="t(subtitle)"
     @close="close"

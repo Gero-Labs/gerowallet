@@ -7,6 +7,7 @@
     :min-height="0"
     :persistent="true"
     :img="assets.keystoneSvg"
+    img-mono
   >
     <v-card-text class="keystone-sign px-3 pb-0">
       <!-- The steps, then the QR the device scans; on Next, the camera for its answer. -->
