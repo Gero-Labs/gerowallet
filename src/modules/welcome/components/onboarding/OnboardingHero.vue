@@ -4,7 +4,7 @@
        a landing, not a login. 'storefront' (wallets exist, logged out): the
        left sign-in panel already carries logo + Welcome!, so this leads with
        the product pitch and a Get Started CTA for adding another wallet. -->
-  <div class="onb-hero glass-panel">
+  <div class="onb-hero glass-panel glass-tiers-lit">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
         <FestiveLogo>
@@ -81,7 +81,7 @@ defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 <style scoped>
 /* The hero sits directly on the chain imagery with the shared frosted panel,
    rounded as a sheet like the onboarding card it swaps with. The feature
-   tiles nest inside it on glass-tier. Type comes from the ramp classes in
+   tiles nest inside it on glass-tier, lit like the wallet search field. Type comes from the ramp classes in
    the markup; these rules only lay out.
    Vertical sizes (padding, logo, scene, tile art) follow the viewport height,
    so the whole hero fits the window without a scrollbar down to ~560px tall;

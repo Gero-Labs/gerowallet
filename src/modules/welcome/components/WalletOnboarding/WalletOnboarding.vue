@@ -1,7 +1,7 @@
 <template>
   <div class="onboarding-wrapper">
     <!-- Single content card — only the active step is rendered -->
-    <v-card class="glass-panel onboarding-content" flat>
+    <v-card class="glass-panel glass-tiers-lit onboarding-content" flat>
       <div v-if="!previewOpen" class="content-header">
         <div class="content-header-row">
           <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>

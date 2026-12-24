@@ -63,24 +63,29 @@
   }
 }
 
-// Material 6. Nested cards follow the parent radius.
+// Material 6. Nested cards follow the parent radius. The --g-tier-* properties are set only
+// inside .glass-tiers-lit (liquid-glass.css); elsewhere the fallbacks apply.
 @mixin g-glass-tier($important: false) {
   @include g-flat-panels;
   $i: if($important, '!important', '');
-  background: var(--g-raised) #{$i};
+  background: var(--g-tier-fill, var(--g-raised)) #{$i};
   border-radius: var(--g-r-in);
   @include g-card-edge($important);
+  box-shadow: var(--g-tier-light, none) #{$i};
+  @media not (prefers-contrast: more) {
+    border-color: var(--g-tier-rim, var(--g-hairline-1)) #{$i};
+  }
 }
 
 @mixin g-glass-tier-hover($important: false) {
   $i: if($important, '!important', '');
-  background: var(--g-overlay) #{$i};
-  border-color: var(--g-hairline-3) #{$i};
+  background: var(--g-tier-fill-hover, var(--g-overlay)) #{$i};
+  border-color: var(--g-tier-rim-hover, var(--g-hairline-3)) #{$i};
 }
 
 @mixin g-glass-tier-active($important: false) {
   $i: if($important, '!important', '');
-  background: color-mix(in srgb, var(--g-accent) 10%, var(--g-raised)) #{$i};
+  background: var(--g-tier-fill-active, color-mix(in srgb, var(--g-accent) 10%, var(--g-raised))) #{$i};
   border-color: color-mix(in srgb, var(--g-accent) 45%, transparent) #{$i};
 }
 

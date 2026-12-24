@@ -183,17 +183,17 @@
 
 /* Material 6. Nested cards and tiles inherit their container's inner radius. */
 .glass-tier {
-  background: var(--g-raised);
-  border: 1px solid var(--g-hairline-1);
+  background: var(--g-tier-fill, var(--g-raised));
+  border: 1px solid var(--g-tier-rim, var(--g-hairline-1));
   border-radius: var(--g-r-in);
-  box-shadow: none;
+  box-shadow: var(--g-tier-light, none);
 }
 
 .v-card.glass-tier {
-  background: var(--g-raised) !important;
-  border: 1px solid var(--g-hairline-1) !important;
+  background: var(--g-tier-fill, var(--g-raised)) !important;
+  border: 1px solid var(--g-tier-rim, var(--g-hairline-1)) !important;
   border-radius: var(--g-r-in) !important;
-  box-shadow: none;
+  box-shadow: var(--g-tier-light, none);
 }
 
 /* ---- Concentric corners ----
@@ -228,6 +228,32 @@
 }
 :is(.glass-overlay, .liquid-glass-dialog, .glass-popover, .glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid, .glass-tier) .v-card:is(.glass-panel, .liquid-glass, .liquid-glass-subtle, .liquid-glass-compact, .glass-liquid) {
   border-radius: var(--g-r-in) !important;
+}
+
+/* Lit tiers: on a container, its nested cards take the glass of a text field (fill, bright
+   top edge, rim, 12px corners; vuetify-compat.css). For panels that sit on the chain
+   imagery: the welcome showcase and the wallet setup steps. After the radius rules above,
+   so it wins their tie on --g-r-in. */
+.glass-tiers-lit {
+  --g-r-in: var(--g-r-card);
+  --g-tier-fill: var(--g-field-glass);
+  --g-tier-light: var(--g-field-highlight);
+  --g-tier-rim: var(--g-field-rim);
+  --g-tier-fill-hover: linear-gradient(var(--g-hairline-1), var(--g-hairline-1)), var(--g-field-glass);
+  --g-tier-rim-hover: color-mix(in srgb, var(--g-text-1) 32%, transparent);
+  --g-tier-fill-active:
+    linear-gradient(color-mix(in srgb, var(--g-accent) 12%, transparent), color-mix(in srgb, var(--g-accent) 12%, transparent)),
+    var(--g-field-glass);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass-tiers-lit {
+    --g-tier-fill: initial;
+    --g-tier-light: initial;
+    --g-tier-rim: initial;
+    --g-tier-fill-hover: initial;
+    --g-tier-rim-hover: initial;
+    --g-tier-fill-active: initial;
+  }
 }
 
 /* No-blur fallback: go opaque */
