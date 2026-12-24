@@ -1,6 +1,6 @@
 <template>
   <div class="mini-page earn-page">
-    <EarnHub @open="(tab) => openFullDashboard(`#${EARN_HOME}?tab=${tab}`, true)" @navigate="navigate" />
+    <EarnHub @open="(tab) => openFullDashboard(`#${EARN_HOME}?tab=${tab}`, true)" @navigate="navigate" @withdraw="openFullDashboard('#/staking', true)" />
   </div>
 </template>
 
@@ -10,7 +10,7 @@ import EarnHub from '@/modules/earn/EarnHub.vue';
 import { EARN_HOME } from '@/modules/earn/earnNav';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 
-/** The dashboard's Earn hub. Staking has a page in the panel; everything else opens in the dashboard. */
+/** The dashboard's Earn hub. Staking has a page in the panel; everything else, a withdrawal's signing included, opens in the dashboard. */
 defineOptions({ name: 'MiniEarnPage' });
 const router = useRouter();
 
