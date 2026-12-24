@@ -26,7 +26,7 @@ One token layer, four surfaces, scarce chain accent, motion as feedback, enforce
 - Use `glass-panel` for primary page cards and `glass-tier` for flat nested cards and tiles. The legacy `liquid-glass`, `-subtle` and `-compact` classes alias the same panel. Nested corners inherit `--g-r-in`.
 - The outer card or standalone `table-frost` container provides one translucent fill and blur for its contents. Keep rows, nested panels and tiles flat. Both the classes and the SCSS panel mixin inherit `--g-panel-fill` and `--g-panel-filter`, including the opaque accessibility fallbacks.
 - Use `glass-overlay` for dialogs, `glass-chrome` for the frame, `glass-popover` for menus and `glass-liquid` for floating toasts. The moving lens uses SVG filters from `GlassLensDefs`. Resting controls use `glass-pill`. Preserve the reduced motion, reduced transparency and contrast fallbacks.
-- Keep the classes in `src/shared/styles/liquid-glass.css` and mixins in `src/shared/styles/_glass.scss` in sync. Use `g-glass-tier-hover` and `g-glass-tier-active` for interactive nested cards.
+- Keep the classes in `src/shared/styles/liquid-glass.css` and mixins in `src/shared/styles/_glass.scss` in sync. Put `glass-tiers-lit` on a container to give its nested tiers the text-field glass (welcome showcase, wallet setup steps). Use `g-glass-tier-hover` and `g-glass-tier-active` for interactive nested cards.
 - Never write `backdrop-filter` in a component — use the class or `@include g-glass-<material>(<important?>)`; the `backdropFilters` ratchet counts raw occurrences.
 
 ### Gates (run before every commit; wired into the pre-commit hook)
