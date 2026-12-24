@@ -12,7 +12,7 @@
 
     <div class="notify-inbox__list">
       <!-- Needs you: critical service notices from Gero, sticky security items, the SPO key warning and items stuck on a closed marketplace -->
-      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || criticalNotices.length">
+      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || earnNotices.length > 0 || criticalNotices.length">
         <div class="t-label notify-inbox__section">{{ $t('notify.inbox.needsYou') }}</div>
         <!-- First: a network or service issue affects everything below it. -->
         <button v-for="a in criticalNotices" :key="a.document.id" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !isUnread(a) }" @click="openAnnouncement(a)">
@@ -71,6 +71,15 @@
           </span>
           <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
         </button>
+        <!-- Claims and withdrawals waiting on Earn. A read one stays, dimmed, until it is claimed. -->
+        <button v-for="n in earnNotices" :key="`earn-${n.id}`" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !n.unread }" :data-test="`inbox-earn-${n.id}`" @click="$emit('earn', n.id)">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">{{ n.icon }}</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ n.title }}</span>
+            <span class="notify-inbox__row-body">{{ n.body }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span v-if="n.unread" class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
         <!-- Funds that arrived at a closed-out vault (GV-91): a standing to-do too. -->
         <button v-if="vaultDepositCount > 0" type="button" class="notify-inbox__row" data-test="inbox-vault-deposit" @click="$emit('vaultDeposit')">
           <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-shield-alert-outline</v-icon></span>
@@ -128,7 +137,7 @@
         </button>
       </template>
 
-      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !vaultBackups.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
+      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !vaultBackups.length && !earnNotices.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
         <v-icon size="small" color="var(--g-text-3)" class="mr-1">mdi-bell-check-outline</v-icon>
         {{ $t('navigation.nothingNew') }}
       </div>
@@ -152,6 +161,8 @@
 // Rows come from notifyInboxStore (the worker's notifyInbox key); the SPO key warning keeps
 // its place at the top as a "Needs you" row, and so do the items stuck on a closed marketplace
 // (`legacyCount`, from the host's useLegacyListings: the count is the host's, the row only shows it).
+// Claims waiting on Earn (`earnNotices`, from the host's useEarnNotices) are "Needs you" rows too: reading
+// one, or "Mark all read", also takes it off the Earn menu item's count.
 // Announcements from Gero (announcementsStore: what the worker verified) add a "From Gero" section,
 // and a critical service notice sits first in "Needs you". They are not inbox rows: "Clear" leaves
 // them, and they go when they end.
@@ -166,6 +177,7 @@ import { walletStore } from '@/stores/walletStore';
 import { routeFor } from '@/services/notify/notifyRender';
 import { VAULT_INVITE_REF } from '@/services/notify/notifyPayload';
 import { displayLabel } from '@/shared/gerovault';
+import type { EarnNotice } from '@/modules/earn/useEarnNotices';
 import NotifyAssetIcons from '@/shared/components/NotifyAssetIcons.vue';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 
@@ -174,8 +186,8 @@ import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 // opens the full dashboard for everything that has no side-panel equivalent.
 /** A vault's dated backup path near or open (GV-70), as the host worked it out. */
 export interface InboxVaultBackup { readonly vaultId: string; readonly name?: string; readonly daysLeft: number; readonly opensAtMs: number; readonly passed: boolean }
-const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; vaultBackups?: readonly InboxVaultBackup[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, vaultBackups: () => [] });
-const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'settings'): void; (e: 'close'): void }>();
+const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; vaultBackups?: readonly InboxVaultBackup[]; earnNotices?: readonly EarnNotice[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, vaultBackups: () => [], earnNotices: () => [] });
+const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'earn', id: EarnNotice['id']): void; (e: 'earnRead'): void; (e: 'settings'): void; (e: 'close'): void }>();
 const backupName = (b: InboxVaultBackup) => (b.name ? displayLabel(b.name) : t('gerovault.vault.title'));
 const { t, tc } = useTranslation();
 const router = getCurrentInstance()?.proxy?.$router;
@@ -183,7 +195,7 @@ const inSheet = computed(() => props.surface === 'sidepanel');
 const legacyVisible = computed(() => props.legacyCount > 0);
 
 const items = computed(() => notifyInboxStore.state.items);
-const unread = computed(() => notifyInboxStore.unread() + announcementsStore.unread());
+const unread = computed(() => notifyInboxStore.unread() + announcementsStore.unread() + props.earnNotices.filter((n) => n.unread).length);
 const criticalNotices = computed(() => announcementsStore.needsYou());
 const fromGero = computed(() => announcementsStore.fromGero());
 const isUnread = (a: StoredAnnouncement) => announcementsStore.isUnread(a);
@@ -247,6 +259,7 @@ function when(ts: number): string {
 function markAllRead() {
   void notifyInboxStore.markRead(null);
   void announcementsStore.markRead(null);
+  emit('earnRead');
 }
 
 /** A headline opens its page on gerowallet.io; everything else opens in full, here in the wallet. */
