@@ -15,10 +15,13 @@ const formatters: Record<string, TimeAgo> = {}
 
 // Callers keep `time.format(date)`. The language follows the UI locale at call
 // time, so a render after a language switch reads "hace 5 minutos".
+//
+// Every caller formats something that has happened, so a time ahead of the clock reads as now:
+// a miner may stamp a Bitcoin block up to two hours ahead, and a received payment is not "in 2 hours".
 export default {
   format(input: Date | number): string {
     const tag = getLocaleCode(i18n.locale)
     formatters[tag] ??= new TimeAgo(tag)
-    return formatters[tag].format(input)
+    return formatters[tag].format(Math.min(Number(input), Date.now()))
   },
 }
