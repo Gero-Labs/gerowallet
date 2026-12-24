@@ -145,6 +145,9 @@ function stakingNotice(): Notice | undefined {
   };
 }
 
+/** These are claimed on the product's own screen, so the button goes where the card does. */
+const claimOn = (p: EarnProduct) => ({ label: t('earn.drops.claim'), run: () => act(p) });
+
 function dropsNotice(p: EarnProduct): Notice | undefined {
   if (!isDropsOpen(p) || dropsStatus.value === 'off' || dropsStatus.value === 'loading') return undefined;
   if (dropsStatus.value !== 'ready') {
@@ -157,9 +160,6 @@ function dropsNotice(p: EarnProduct): Notice | undefined {
     action: claimOn(p),
   };
 }
-
-/** These are claimed on the product's own screen, so the button goes where the card does. */
-const claimOn = (p: EarnProduct) => ({ label: t('earn.drops.claim'), run: () => act(p) });
 
 const notices = computed<Partial<Record<EarnProductId, Notice>>>(() => {
   const list: Partial<Record<EarnProductId, Notice>> = {};
@@ -338,7 +338,8 @@ onActivated(visited);
 .earn-hub__amount {
   overflow-wrap: anywhere;
 }
-/* Above the card's own hit area. */
+/* Above the card's own hit area. The negative end margin takes back part of the text button's own side
+   padding, so its label sits near the panel's edge: keep it no larger than the panel's side padding. */
 .earn-hub__action {
   position: relative;
   z-index: 1;
