@@ -7032,6 +7032,7 @@ export default {
   'wallet.finalize': 'Finalize',
   'wallet.grantPermission': 'Grant Permission',
   'wallet.moonpayNoAddress': 'Your wallet address isn\'t loaded yet. Try again in a moment.',
+  'wallet.moonpayRegionRestricted': 'Buying and selling isn\'t available in your region.',
   'wallet.moonpaySigningWarning': 'Payment URL signing unavailable. MoonPay may show a signature error - please check your backend configuration.',
   'wallet.hardwarePromptHint': 'This will finish once you approve or reject it on the device.',
   'wallet.hardwarePromptStep': 'Waiting for you to approve the transaction on your {device}.',
