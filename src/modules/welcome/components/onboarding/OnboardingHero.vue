@@ -30,10 +30,6 @@
           {{ variant === 'first-run' ? $t('welcome.createFirstWallet') : $t('welcome.getStarted') }}
           <v-icon end>mdi-arrow-right</v-icon>
         </GButton>
-        <GButton v-if="showEternlPreview" tier="secondary" @click="$emit('preview-eternl')">
-          <v-icon start>mdi-file-import-outline</v-icon>
-          {{ $t('welcome.eternl.title') }}
-        </GButton>
       </div>
     </div>
 
@@ -72,11 +68,11 @@ import { geroNoText } from '@/utils/assets';
 import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
-withDefaults(defineProps<{ variant?: 'first-run' | 'storefront'; showEternlPreview?: boolean }>(), {
+withDefaults(defineProps<{ variant?: 'first-run' | 'storefront' }>(), {
   variant: 'first-run',
 });
 
-defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
+defineEmits<{ (e: 'get-started'): void }>();
 </script>
 <style scoped>
 /* The hero sits directly on the chain imagery with the shared frosted panel,
