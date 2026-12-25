@@ -230,6 +230,7 @@ import { ref, computed, onMounted } from 'vue';
 import { toRefs } from 'vue';
 import { deriveBitcoinAddress } from '@/chains/bitcoin/bitcoinKeyManager';
 import ordinalsApi, { type Inscription, type RuneBalance } from '@/api/ordinals-api';
+import { mergeRuneBalances, ordinalsAddresses } from './ordinalsHoldings';
 import ordinalsLogo from '@/assets/svg/ordinals.svg';
 import runesLogo from '@/assets/svg/runes.svg';
 import { walletStore } from '@/stores/walletStore';
@@ -270,13 +271,9 @@ const taprootAddress = computed<string | null>(() => {
 });
 
 // All addresses to query for inscriptions/runes
-const addressesToQuery = computed(() => {
-  const addrs = [btcAddress.value].filter(Boolean);
-  if (taprootAddress.value && taprootAddress.value !== btcAddress.value) {
-    addrs.push(taprootAddress.value);
-  }
-  return addrs;
-});
+const addressesToQuery = computed(() => ordinalsAddresses(
+  btcAddress.value, taprootAddress.value, (walletStore.utxos ?? []) as Array<{ address?: string }>,
+));
 
 function getContentUrl(id: string): string {
   return ordinalsApi.getInscriptionContentUrl(id);
@@ -346,14 +343,7 @@ async function refresh() {
         ordinalsApi.getRuneBalancesByAddress(addr).catch(() => null)
       )
     );
-    const runeMap = new Map<string, RuneBalance>();
-    for (const res of runeResults) {
-      if (!res) continue;
-      for (const rb of res.results) {
-        runeMap.set(rb.rune.id, rb);
-      }
-    }
-    runeBalances.value = Array.from(runeMap.values());
+    runeBalances.value = mergeRuneBalances(runeResults.map((res) => res?.results));
   } catch (e) {
     console.error('🖼 Ordinals:', e);
   } finally {

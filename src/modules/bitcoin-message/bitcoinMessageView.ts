@@ -3,6 +3,7 @@
  * words for each verdict. Pure, so the screen's choices are tested without mounting it.
  */
 import { deriveBitcoinAddressSetFromXpubs, type BitcoinAddressTypeName } from '@/chains/bitcoin/bitcoinKeyManager';
+import type { BitcoinWatchDepth } from '@/chains/bitcoin/bitcoinWatchDepth';
 import type { MessageVerdict } from '@/chains/bitcoin/bitcoinMessage';
 
 export interface SigningAddress {
@@ -13,11 +14,11 @@ export interface SigningAddress {
 }
 
 /**
- * The addresses the worker signs for: the account's receive then change addresses, as deep
- * as the default watched set (the worker's own set is never shallower).
+ * The addresses the worker signs for: the account's receive then change addresses, the first 20
+ * of each or as deep as its history reaches (the worker's own set is never shallower).
  */
-export function signingAddresses(accountXpub: string, addressType: BitcoinAddressTypeName, network: string): SigningAddress[] {
-  const { addresses, derivationMap } = deriveBitcoinAddressSetFromXpubs({ [addressType]: accountXpub }, network);
+export function signingAddresses(accountXpub: string, addressType: BitcoinAddressTypeName, network: string, depth?: BitcoinWatchDepth): SigningAddress[] {
+  const { addresses, derivationMap } = deriveBitcoinAddressSetFromXpubs({ [addressType]: accountXpub }, network, depth);
   return addresses
     .map(address => ({ address, chain: derivationMap[address].chain, index: derivationMap[address].index }))
     .sort((a, b) => a.chain - b.chain || a.index - b.index);

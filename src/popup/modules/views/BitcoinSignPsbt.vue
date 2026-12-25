@@ -126,6 +126,7 @@ import { useBitcoinPsbtReview } from '@/shared/composables/useBitcoinPsbtReview'
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { assertApprovedPsbt } from '@/chains/bitcoin/psbtApproval';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
+import { coinDerivationDepth } from '@/chains/bitcoin/coinDerivationDepth';
 import type { BitcoinHardwareAccount } from '@/chains/bitcoin/bitcoinKeyManager';
 
 interface BtcSignPsbtOptions {
@@ -321,7 +322,7 @@ const sign = () => approval.run(async () => {
 /** The logged hardware wallet's Bitcoin account, which the device signs with. */
 const hardwareAccount = (): BitcoinHardwareAccount => {
   const wallet = loggedWallet.value;
-  return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet) };
+  return { xpub: wallet.publicKey, network: wallet.network, addressType: wallet.addressType, accountIndex: resolveAccountIndex(wallet), depth: coinDerivationDepth(walletStore.utxos) };
 };
 
 const signWithLedger = async () => {

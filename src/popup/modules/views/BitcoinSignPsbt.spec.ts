@@ -73,7 +73,7 @@ describe.each(devices)('%s Bitcoin popup device contract', device => {
     const wrapper = await render(device);
     await button(wrapper, 'wallet.sign').trigger('click');
     await vi.waitFor(() => expect(mocks.returnData).toHaveBeenCalledExactlyOnceWith({ data: returned }));
-    const account = { xpub: 'xpub-account', network: 'Mainnet', addressType: 'native-segwit', accountIndex: 0 };
+    const account = { xpub: 'xpub-account', network: 'Mainnet', addressType: 'native-segwit', accountIndex: 0, depth: 20 };
     if (device === 'ledger') expect(mocks.ledger).toHaveBeenCalledExactlyOnceWith(unsigned, account, true);
     else expect(mocks[device]).toHaveBeenCalledExactlyOnceWith(unsigned, account);
     expect(finalize).not.toHaveBeenCalled();

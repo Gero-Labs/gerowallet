@@ -600,6 +600,7 @@ export class WalletManager {
         // Fallback only: seed the store from the Esplora poller. When WS is enabled
         // (default) the gero-sync catch-up loads UTxOs/txs after connect() below.
         // A failed read does not stop the login: the periodic poll reads again.
+        await walletBg.loadBitcoinWatchDepth();
         await walletBg.syncBitcoinWalletComplete();
       }
 
