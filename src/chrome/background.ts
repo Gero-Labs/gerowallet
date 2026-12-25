@@ -3465,6 +3465,8 @@ startAgentBridge({
       rule: walletId => readTrustedDeviceRule(walletId, walletManager.getRemoteSigningSettings()),
       // Whether the request may say who asked: every paired signing phone said it shows that.
       showsAgentRequests: () => walletManager.phoneShowsAgentRequests(),
+      // And which paired devices have not said so, for the settings to name them.
+      lackingAgentRequests: () => walletManager.phonesLackingAgentRequests(),
       // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
       // phone decodes and shows the transaction itself, and answers with a witness set or a no.
       // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);

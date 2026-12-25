@@ -34,7 +34,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   // `marked`: the approval route is on and the phone says it shows a request in full, so a request
   // to it says who asked (`name`: what the owner called the paired app).
   // `route`: the approval route's flag. `presence`: whether the owner is at the computer.
-  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', lacking: ['iPhone'], through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -87,7 +87,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     confirmed: txId => state.confirmed.has(txId),
     historyThrough: () => state.through,
     notify,
-    phone: { available: () => true, shows: () => state.marked, rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
+    phone: { available: () => true, shows: () => state.marked, lacking: () => (state.marked ? [] : state.lacking), rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
   };
   const proposals = createProposals(deps);
   const propose = (args: unknown = { to: RECIPIENT, amount: '2000000' }, pairing = PAIRING) => proposals.propose(pairing, WALLET, args);
@@ -704,7 +704,7 @@ describe('a request to the phone says who asked, where the phone shows it', () =
 
 describe('the owner chooses where a request asks (Ask me on)', () => {
   type Listed = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>['list']>> & {
-    route: { mode: AskMode; chosen: AskMode | null; computer: string; phone: string } | null;
+    route: { mode: AskMode; chosen: AskMode | null; computer: string; phone: string; lacking: string[] } | null;
   };
   /** The approval route on, with a phone that shows a request in full, and the mode the owner chose (or none). */
   async function routed(mode?: AskMode, options: Parameters<typeof setup>[0] = {}) {
@@ -731,9 +731,27 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('is Computer until a signing phone is paired and Auto from then on, while the owner has not chosen', async () => {
     const none = await routed(undefined, { phone: { available: () => false } });
-    expect(await routeOf(none)).toEqual({ mode: 'computer', chosen: null, computer: 'ok', phone: 'none' });
+    expect(await routeOf(none)).toEqual({ mode: 'computer', chosen: null, computer: 'ok', phone: 'none', lacking: [] });
     const paired = await routed();
-    expect(await routeOf(paired)).toEqual({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok' });
+    expect(await routeOf(paired)).toEqual({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', lacking: [] });
+  });
+
+  it('names the paired devices that hold the phone back, cleaned and bounded, and none while the phone can be asked', async () => {
+    const t = await routed();
+    t.state.marked = false;
+    expect(await routeOf(t)).toMatchObject({ phone: 'old', lacking: ['iPhone'] });
+    // A label is what the device called itself when it was paired: nothing in it may restyle the
+    // line it is shown in, a long one is cut, and a list is not endless.
+    t.state.lacking = ['  iPhone\u202E of Adam\n', 'x'.repeat(100), '', 'c', 'd', 'e', 'f', 'g'];
+    const told = (await routeOf(t))!.lacking;
+    expect(told).toEqual(['iPhone of Adam', 'x'.repeat(40), 'c', 'd', 'e']);
+    // No phone at all is another reason, and names nothing.
+    const none = await routed(undefined, { phone: { available: () => false } });
+    expect(await routeOf(none)).toMatchObject({ phone: 'none', lacking: [] });
+    // A reader that fails names nothing: the general text is shown.
+    const broken = await routed(undefined, { phone: { lacking: () => { throw new Error('store'); } } });
+    broken.state.marked = false;
+    expect(await routeOf(broken)).toMatchObject({ phone: 'old', lacking: [] });
   });
 
   it('keeps the owner\'s choice, and only theirs: the default is never stored', async () => {
@@ -1053,7 +1071,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
   it('never pushes to a phone that does not show the request in full, and still lets the owner send it the plain one', async () => {
     const t = await routed('phone');
     t.state.marked = false;
-    expect(await routeOf(t)).toEqual({ mode: 'computer', chosen: 'phone', computer: 'ok', phone: 'old' });
+    expect(await routeOf(t)).toEqual({ mode: 'computer', chosen: 'phone', computer: 'ok', phone: 'old', lacking: ['iPhone'] });
     const id = await t.proposed();
     await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 3);
     expect(t.phoneRequest).not.toHaveBeenCalled();
@@ -1067,7 +1085,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('a signing policy that requires the phone wins over the setting', async () => {
     const t = await routed('computer', { phone: { rule: async () => 'required' } });
-    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy', phone: 'ok' });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy', phone: 'ok', lacking: [] });
     await t.proposed();
     await t.flush();
     expect(t.notify).not.toHaveBeenCalled();
@@ -1076,7 +1094,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('a signing policy that cannot be read lets this computer approve nothing: the phone is asked, or Gero says why', async () => {
     const t = await routed('computer', { phone: { rule: async () => 'unknown' } });
-    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy_unknown', phone: 'ok' });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy_unknown', phone: 'ok', lacking: [] });
     const id = await t.proposed();
     await t.flush();
     expect(t.phoneRequest).toHaveBeenCalledTimes(1);
@@ -1084,7 +1102,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
     // No phone that can be asked: the request waits in Gero, and the password approves nothing.
     const alone = await routed('both', { phone: { rule: async () => { throw new Error('store closed'); }, available: () => false } });
-    expect(await routeOf(alone)).toEqual({ mode: 'computer', chosen: 'both', computer: 'policy_unknown', phone: 'none' });
+    expect(await routeOf(alone)).toEqual({ mode: 'computer', chosen: 'both', computer: 'policy_unknown', phone: 'none', lacking: [] });
     const other = await alone.proposed();
     await alone.flush();
     expect(alone.notify.mock.calls).toEqual([[other]]);

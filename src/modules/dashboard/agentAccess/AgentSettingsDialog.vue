@@ -78,8 +78,9 @@
         <!-- Why a mode cannot be chosen. Empty while both devices can be asked. -->
         <div class="t-caption route-reason" :role="reason ? 'status' : undefined">
           <span data-test="proposal-route-reason">{{ reason }}</span>
+          <!-- Remote signing is where a phone is paired, and where a pairing that is no longer used is removed. -->
           <v-btn
-            v-if="pay.route.phone === 'none'"
+            v-if="pay.route.phone !== 'ok'"
             variant="text"
             size="small"
             color="primary"
@@ -206,6 +207,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
 import InfoTooltip from '@/shared/components/InfoTooltip.vue';
+import i18n, { getLocaleCode } from '@/plugins/i18n';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
@@ -213,6 +215,7 @@ import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import AgentPermissions from './AgentPermissions.vue';
 import { AgentAccessError, type AgentAccessStatus, createAgentAccessClient, type ProposalsState } from './agentAccessClient';
 import { type AskChoice, askOptions, askReason, COIN_DECIMALS, type LimitsDraft, limitsDraft, limitsOf, purchaseUnits } from './agentSettings';
+import { networkNames } from './useAgentAccess';
 
 /** One height for both uses and every wallet, so the dialog never changes size and its buttons never move. */
 const HEIGHT = stepDialogHeight(760);
@@ -298,7 +301,9 @@ const askHelp = computed(() => {
   if (!mode) return '';
   return mode === 'auto' ? t('agentWallet.route.help.auto', { seconds: AGENT_ROUTE_AUTO_PUSH_MS / 1000 }) : t(`agentWallet.route.help.${mode}`);
 });
-const reason = computed(() => (pay.value?.route ? askReason(pay.value.route, t) : ''));
+const reason = computed(() => (pay.value?.route
+  ? askReason(pay.value.route, t, items => networkNames(items, 'conjunction', getLocaleCode(i18n.locale)))
+  : ''));
 const askChanged = computed(() => !!pay.value?.route && pay.value.supported && ask.value !== askSaved);
 /** Settings, on the Security tab, where Remote signing pairs a phone. */
 function openRemoteSigning() {

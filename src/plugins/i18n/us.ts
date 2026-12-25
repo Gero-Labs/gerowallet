@@ -6230,6 +6230,7 @@ export default {
   'agentWallet.route.help.both': 'Shows here and on your phone. The first answer counts.',
   'agentWallet.route.noPhone': 'To be asked on your phone, pair it under Remote signing in the Security settings.',
   'agentWallet.route.oldPhone': 'The Gero app on your phone cannot show these requests yet. Update it to be asked there.',
+  'agentWallet.route.oldPhones': 'These requests cannot be shown yet on: {devices}. Update the Gero app there, or remove a pairing you no longer use under Remote signing.',
   'agentWallet.route.sendToPhone': 'Send to my phone',
   'agentWallet.route.approveHere': 'Approve here instead',
   'agentWallet.settings.all': 'Settings for all apps',

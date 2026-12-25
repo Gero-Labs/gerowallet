@@ -6164,6 +6164,7 @@ export default {
   'agentWallet.route.help.both': 'Se muestra aquí y en tu teléfono. Cuenta la primera respuesta.',
   'agentWallet.route.noPhone': 'Para que te pregunte en tu teléfono, vincúlalo en Firma remota, dentro de la configuración de Seguridad.',
   'agentWallet.route.oldPhone': 'La app de Gero en tu teléfono todavía no puede mostrar estas solicitudes. Actualízala para que te pregunte ahí.',
+  'agentWallet.route.oldPhones': 'Estas solicitudes todavía no se pueden mostrar en: {devices}. Actualiza ahí la app de Gero, o elimina en Firma remota un vínculo que ya no uses.',
   'agentWallet.route.sendToPhone': 'Enviar a mi teléfono',
   'agentWallet.route.approveHere': 'Aprobar aquí',
   'agentWallet.settings.all': 'Configuración para todas las apps',

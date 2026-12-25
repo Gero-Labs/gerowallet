@@ -45,7 +45,7 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   bridge: { min: '0.2.0', recommended: '0.2.0' }, naming: true, sharedScopes: { ...FIRST }, ...over,
 });
 const NONE = { perPayment: null, perDay: null, recipients: [] as string[] };
-const route = (changes: Record<string, unknown> = {}) => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', ...changes });
+const route = (changes: Record<string, unknown> = {}) => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', lacking: [], ...changes });
 const listed = (changes: Record<string, unknown> = {}) => ({
   flag: true, supported: true, password: true, proposals: [], limits: NONE, limitsUnreadable: false,
   phone: { available: true, required: false, unknown: false }, apps: {}, ...changes,
@@ -427,12 +427,19 @@ describe('the settings for all apps', () => {
       expect(view.emitted('close')).toHaveLength(1);
     });
 
-    it('says so when the phone\'s app is too old to show the request, and offers no pairing for it', async () => {
-      await show({ app: null, pay: { route: route({ mode: 'computer', chosen: 'phone', phone: 'old' }) } });
+    it('says which paired device cannot show the request, and opens Remote signing, where an old pairing is removed', async () => {
+      await show({ app: null, pay: { route: route({ mode: 'computer', chosen: 'phone', phone: 'old', lacking: ['iPhone', 'Old Pixel'] }) } });
       expect(checked()).toEqual(['ask-on-computer']);
       expect(unavailable()).toEqual(['ask-on-auto', 'ask-on-phone', 'ask-on-both']);
-      expect(view.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.route.oldPhone');
-      expect(view.find('[data-test="proposal-route-pair"]').exists()).toBe(false);
+      // The devices by name, as one phrase in the page's language.
+      expect(view.get('[data-test="proposal-route-reason"]').text()).toBe('agentWallet.route.oldPhones {"devices":"iPhone and Old Pixel"}');
+      await press('proposal-route-pair');
+      expect(env.settings).toHaveBeenCalledWith({ tab: 'security' });
+    });
+
+    it('keeps the general text when the worker names no device', async () => {
+      await show({ app: null, pay: { route: route({ mode: 'computer', chosen: 'phone', phone: 'old' }) } });
+      expect(view.get('[data-test="proposal-route-reason"]').text()).toBe('agentWallet.route.oldPhone');
     });
 
     it('says why only the phone is asked when the owner\'s policy leaves this computer out, or cannot be read', async () => {
@@ -589,7 +596,7 @@ describe('the texts', () => {
 
   it('has the texts of "Ask me on" in all four languages, each in its own words', () => {
     const keys = Object.keys(english).filter(key => key.startsWith('agentWallet.route.'));
-    expect(keys).toHaveLength(13);
+    expect(keys).toHaveLength(14);
     // "Computer" is the German word too.
     const same = new Set(['de:agentWallet.route.computer']);
     for (const [code, language] of others) {
@@ -598,6 +605,7 @@ describe('the texts', () => {
         if (!same.has(`${code}:${key}`)) expect(language[key], `${code} ${key}`).not.toBe(english[key]);
       }
       expect(language['agentWallet.route.help.auto']).toContain('{seconds}');
+      expect(language['agentWallet.route.oldPhones']).toContain('{devices}');
     }
   });
 

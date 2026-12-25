@@ -76,12 +76,17 @@ export function askOptions(route: RouteView, t: Translate, own = false): GSegmen
   return own ? [{ value: 'same', label: t('agentWallet.settings.same'), disabled: false, dataTest: 'ask-on-same' }, ...modes] : modes;
 }
 
-/** Why a device cannot be asked: this computer's reason first, since it is the one the owner is at. Empty while both can. */
-export function askReason(route: RouteView, t: Translate): string {
+/**
+ * Why a device cannot be asked: this computer's reason first, since it is the one the owner is at.
+ * Empty while both can. A phone that cannot show the request is named when the worker tells which
+ * paired devices it is (`names` makes one phrase of them, in the page's language): the newest
+ * phone may be fine while an older pairing holds it back.
+ */
+export function askReason(route: RouteView, t: Translate, names: (items: string[]) => string = items => items.join(', ')): string {
   if (route.computer === 'policy') return t('crossDevice.settings.policyRequireHint');
   if (route.computer === 'policy_unknown') return t('agentWallet.proposals.policyUnknown');
   if (route.computer === 'wallet') return t('agentWallet.proposals.needsPhone');
   if (route.phone === 'none') return t('agentWallet.route.noPhone');
-  if (route.phone === 'old') return t('agentWallet.route.oldPhone');
+  if (route.phone === 'old') return route.lacking?.length ? t('agentWallet.route.oldPhones', { devices: names(route.lacking) }) : t('agentWallet.route.oldPhone');
   return '';
 }

@@ -6056,6 +6056,7 @@ export default {
   "agentWallet.route.help.both": "このコンピューターとスマートフォンの両方に表示されます。先に行った応答が有効になります。",
   "agentWallet.route.noPhone": "スマートフォンで確認するには、セキュリティ設定の「リモート署名」でスマートフォンをペアリングしてください。",
   "agentWallet.route.oldPhone": "スマートフォンのGeroアプリは、まだこれらのリクエストを表示できません。スマートフォンで確認するには、アプリを更新してください。",
+  "agentWallet.route.oldPhones": "次のデバイスでは、まだこれらのリクエストを表示できません：{devices}。そのデバイスのGeroアプリを更新するか、使っていないペアリングを「リモート署名」で解除してください。",
   "agentWallet.route.sendToPhone": "スマートフォンに送る",
   "agentWallet.route.approveHere": "ここで承認する",
   "agentWallet.settings.all": "すべてのアプリの設定",

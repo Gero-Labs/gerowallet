@@ -56,6 +56,7 @@ import {
   hasProofServingDevice,
   isServingProofsTo,
   noteDeviceCapabilities as trustNoteCapabilities,
+  signersNotShowingAgentRequests,
   signersShowAgentRequests,
   setServeProofs as trustSetServeProofs,
   setDeviceServeProofs as trustSetDeviceServeProofs,
@@ -1731,6 +1732,14 @@ export class WalletManager {
    */
   phoneShowsAgentRequests(): boolean {
     return signersShowAgentRequests(this.remoteSigning);
+  }
+
+  /**
+   * The paired signing devices that have not said so, by the label each was pinned with:
+   * what keeps `phoneShowsAgentRequests` false. Only for telling the owner which device it is.
+   */
+  phonesLackingAgentRequests(): string[] {
+    return signersNotShowingAgentRequests(this.remoteSigning).map((device) => device.label);
   }
 
   /**

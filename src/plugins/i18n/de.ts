@@ -6733,6 +6733,7 @@ export default {
   'agentWallet.route.help.both': 'Erscheint hier und auf deinem Handy. Die erste Antwort zählt.',
   'agentWallet.route.noPhone': 'Um auf deinem Handy gefragt zu werden, kopple es unter Remote-Signierung in den Sicherheitseinstellungen.',
   'agentWallet.route.oldPhone': 'Die Gero-App auf deinem Handy kann diese Anfragen noch nicht anzeigen. Aktualisiere sie, um dort gefragt zu werden.',
+  'agentWallet.route.oldPhones': 'Diese Anfragen können noch nicht angezeigt werden auf: {devices}. Aktualisiere dort die Gero-App oder entferne unter Remote-Signierung eine Kopplung, die du nicht mehr nutzt.',
   'agentWallet.route.sendToPhone': 'An mein Handy senden',
   'agentWallet.route.approveHere': 'Stattdessen hier freigeben',
   'agentWallet.settings.all': 'Einstellungen für alle Apps',

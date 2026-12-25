@@ -64,10 +64,10 @@
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
-  AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
+  AGENT_PAIRING_NAME_MAX, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
 } from './config';
 import { defaultAskMode, isAskMode, modeInForce, route, type AskMode, type Presence, type RouteInput } from './route';
-import type { AgentKv, WalletRef } from './pairings';
+import { pairingName, type AgentKv, type WalletRef } from './pairings';
 import { isPairingId, type AgentErrorCode, type AgentResponseBody } from './protocol';
 import { isSignOrigin, type SignOrigin } from '@/services/crossDevice/protocol';
 import { assembleSigned, type OwnInput, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
@@ -137,14 +137,21 @@ export interface ProposalRecord {
  * used when the other cannot. `computer` and `phone` say whether each can be used, and why not:
  * the wallet cannot approve here (`wallet`), its signing policy leaves only the phone (`policy`)
  * or cannot be read (`policy_unknown`); no signing phone is paired (`none`), or the paired
- * phone's app does not show a request in full (`old`).
+ * phone's app does not show a request in full (`old`). `lacking` names, for `old`, the paired
+ * signing devices that have not said they show one, by the label each was paired under: the
+ * newest phone may be fine and an older pairing hold it back, and the owner must be able to
+ * tell which. Empty otherwise, and when the devices could not be read.
  */
 export interface RouteView {
   mode: AskMode;
   chosen: AskMode | null;
   computer: 'ok' | 'wallet' | 'policy' | 'policy_unknown';
   phone: 'ok' | 'none' | 'old';
+  lacking: string[];
 }
+
+/** The most device names a page is told. */
+const MAX_LACKING = 5;
 
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
 export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
@@ -253,6 +260,8 @@ export interface ProposalDeps {
     available: () => boolean;
     /** Every paired signing phone said it shows a request in full (who asked, the whole address). */
     shows: () => boolean;
+    /** The labels of the paired signing phones that have NOT said so, for telling the owner which. */
+    lacking: () => string[];
     /**
      * The open wallet's rule, read reliably now. Only `not_required` lets the spending password
      * approve. It may read the wallet's own database, so it is never awaited inside this
@@ -540,13 +549,31 @@ export function createProposals(deps: ProposalDeps) {
     return isAskMode(stored) ? stored : null;
   }
 
+  /**
+   * The paired signing devices that have not said they show a request in full, as a page may be
+   * told them. A label is what the device called itself when it was paired: it is cut and cleaned
+   * as a pairing's name is, so nothing in it can restyle the line it is shown in, and the list is
+   * bounded. A reader that fails names nothing.
+   */
+  function lackingDevices(): string[] {
+    try {
+      return deps.phone.lacking()
+        .map(label => (typeof label === 'string' ? pairingName([...label].slice(0, AGENT_PAIRING_NAME_MAX).join('')) ?? '' : ''))
+        .filter(Boolean).slice(0, MAX_LACKING);
+    } catch {
+      return [];
+    }
+  }
+
   /** Which of the two devices can be asked for the wallet now, and why not (`RouteView`). */
-  async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone'>> {
+  async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone' | 'lacking'>> {
     const rule = await ruleOf(wallet.id);
+    const phone = !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok';
     return {
       // Asked only while the approval route is on.
       computer: !approvesHere(wallet, true) ? 'wallet' : rule === 'required' ? 'policy' : rule === 'unknown' ? 'policy_unknown' : 'ok',
-      phone: !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok',
+      phone,
+      lacking: phone === 'old' ? lackingDevices() : [],
     };
   }
 

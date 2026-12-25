@@ -3,7 +3,7 @@ import type { RouteView } from '@/chrome/agentBridge/proposals';
 import { amountUnits, askOptions, askReason, limitsDraft, limitsOf, purchaseUnits, sameLimits } from './agentSettings';
 
 const t = (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key);
-const route = (changes: Partial<RouteView> = {}): RouteView => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', ...changes });
+const route = (changes: Partial<RouteView> = {}): RouteView => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', lacking: [], ...changes });
 
 describe('limits as the owner types them', () => {
   it('shows stored limits in the coin, and none as empty fields', () => {
@@ -64,5 +64,13 @@ describe('Ask me on', () => {
     expect(askReason(route({ computer: 'wallet' }), t)).toBe('agentWallet.proposals.needsPhone');
     expect(askReason(route({ phone: 'none' }), t)).toBe('agentWallet.route.noPhone');
     expect(askReason(route({ phone: 'old' }), t)).toBe('agentWallet.route.oldPhone');
+  });
+
+  it('names the paired devices that cannot show these requests, when the worker tells which', () => {
+    const and = (items: string[]) => items.join(' and ');
+    expect(askReason(route({ phone: 'old', lacking: ['iPhone'] }), t, and)).toBe('agentWallet.route.oldPhones {"devices":"iPhone"}');
+    expect(askReason(route({ phone: 'old', lacking: ['iPhone', 'Old Pixel'] }), t, and)).toBe('agentWallet.route.oldPhones {"devices":"iPhone and Old Pixel"}');
+    // This computer's reason still comes first.
+    expect(askReason(route({ computer: 'policy', phone: 'old', lacking: ['iPhone'] }), t, and)).toBe('crossDevice.settings.policyRequireHint');
   });
 });
