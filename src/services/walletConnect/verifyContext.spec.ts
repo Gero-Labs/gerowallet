@@ -81,7 +81,7 @@ describe('background wiring (source tripwire)', () => {
     expect(request).toContain('assessWcVerification(event.verifyContext)');
     expect(request.indexOf("wcVerify.state === 'scam'")).toBeLessThan(request.indexOf("case 'cardano_getBalance'"));
     const routes = request.match(/routeWcSigningRequest\([\s\S]*?\);/g) ?? [];
-    expect(routes.length).toBe(4);
-    for (const route of routes) expect(route).toMatch(/chainId, wcVerify,\s*\);$/);
+    expect(routes.length).toBe(3);
+    for (const route of routes) expect(route).toMatch(/chainId, wcVerify,(?: plan\.finish,)?\s*\);$/);
   });
 });

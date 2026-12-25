@@ -655,6 +655,25 @@ describe('dApp Bitcoin PSBT: signing waits on the review', () => {
     expect(mocks.approve).toHaveBeenCalledExactlyOnceWith('signed');
   });
 
+  it('says that a payment a dApp asks for is sent once signed', async () => {
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, broadcast: true, payment: true } } as never;
+    const wrapper = render();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="bitcoin-psbt-broadcast"]').exists()).toBe(true));
+    expect(wrapper.text()).toContain('bitcoin.sendTransferRequest');
+  });
+
+  it('shows and sends the address a message is signed with', async () => {
+    overlay.currentRequest.value = { requestId: 'm', method: 'btcSignMessage', payload: { message: 'hello', type: 'ecdsa', address: attacker } } as never;
+    mocks.send.mockResolvedValue({ data: { success: true, signature: 'sig' } });
+    const wrapper = render();
+    expect(wrapper.get('[data-testid="bitcoin-message-address"]').text()).toContain(attacker);
+    await signPassword(wrapper);
+    await flushPromises();
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
+      method: MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, data: { message: 'hello', type: 'ecdsa', address: attacker, password: 'password' },
+    });
+  });
+
   it('refuses to sign another party’s input, however the site asks', async () => {
     overlay.currentRequest.value = signPsbt({ toSignInputs: [{ index: 1 }] }) as never;
     const wrapper = render();

@@ -3,11 +3,11 @@
     <PopupHeader :title="$t('bitcoin.signPsbt')" :show-website="hasWebsite" :disabled="loading">
       <v-card-text class="d-flex flex-column pa-0 fill-height">
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
-        <p class="t-body-lg btc-sign__title">{{ $t('bitcoin.signPsbtRequest') }}</p>
+        <p class="t-body-lg btc-sign__title">{{ request?.data?.payment ? $t('bitcoin.sendTransferRequest') : $t('bitcoin.signPsbtRequest') }}</p>
 
         <!-- Every output, the fee, the total and the inputs this wallet signs, from the
              same decode the signer enforces (same card as the side panel) -->
-        <BitcoinPsbtReview :review="psbtReview" :result="resultLabel" class="mb-3" />
+        <BitcoinPsbtReview :review="psbtReview" :result="resultLabel" :broadcast="!!request?.data?.broadcast" class="mb-3" />
       </v-card-text>
 
       <v-card-actions class="justify-center pb-0 pt-2 px-0">
@@ -67,7 +67,7 @@
             <!-- Decline / Sign -->
             <v-col :cols="isPrfWallet ? 12 : 6">
               <v-btn block variant="outlined" color="error" style="text-transform: capitalize;" @click="decline">
-                {{ $t('common.decline') }}
+                {{ $t('navigation.decline') }}
               </v-btn>
             </v-col>
             <v-col cols="6" v-if="!isPrfWallet">
@@ -138,7 +138,14 @@ interface BtcSignPsbtRequest {
   /** Browser-derived embedding site, set by the background. */
   embeddedIn?: string | null;
   /** `options` is a bare toSignInputs list on a WalletConnect request. */
-  data?: { psbtHex: string; options?: BtcSignPsbtOptions | unknown[] };
+  data?: {
+    psbtHex: string;
+    options?: BtcSignPsbtOptions | unknown[];
+    /** WalletConnect: sent to the network once signed */
+    broadcast?: boolean;
+    /** WalletConnect `sendTransfer`: a payment Gero built */
+    payment?: boolean;
+  };
 }
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
@@ -205,6 +212,7 @@ const { review: psbtReview, blocked: psbtBlocked } = useBitcoinPsbtReview(() => 
   options: request.value?.data?.options,
   wallet: loggedWallet.value,
   utxos: walletStore.utxos,
+  transactions: walletStore.transactions,
   ignoreToSignInputs: isLedger.value || isTrezor.value || isKeystone.value,
 }));
 const autoFinalized = computed(() => {
@@ -213,7 +221,7 @@ const autoFinalized = computed(() => {
 });
 // What the signature produces, when the site said whether to finalize
 const resultLabel = computed(() => {
-  if (autoFinalized.value === undefined) return '';
+  if (autoFinalized.value === undefined || request.value?.data?.broadcast) return '';
   return autoFinalized.value ? t('bitcoin.finalizedTx') : t('bitcoin.signedPsbt');
 });
 

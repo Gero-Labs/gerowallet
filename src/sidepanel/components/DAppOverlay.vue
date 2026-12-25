@@ -473,13 +473,13 @@
             <v-icon v-else size="32" color="warning">mdi-file-document-edit-outline</v-icon>
           </div>
           <div class="dapp-domain-info">
-            <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('bitcoin.signPsbtRequest') }}</h3>
+            <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ btcPsbtRequest?.payment ? $t('bitcoin.sendTransferRequest') : $t('bitcoin.signPsbtRequest') }}</h3>
             <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
           </div>
         </div>
 
         <!-- Every output, the fee, the total and the inputs this wallet signs (same card as the popup) -->
-        <BitcoinPsbtReview :review="btcPsbtReview" class="mb-3" />
+        <BitcoinPsbtReview :review="btcPsbtReview" :broadcast="!!btcPsbtRequest?.broadcast" class="mb-3" />
 
         <template v-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet">
           <v-text-field
@@ -525,6 +525,10 @@
         </span>
         <div class="sign-data-message">
           <p class="white--text text-caption" style="word-break: break-all;">{{ btcMessageText }}</p>
+        </div>
+        <div v-if="btcMessageAddress" class="signing-address-row mt-2" data-testid="bitcoin-message-address">
+          <span class="grey--text text-caption">{{ $t('signTx.signingAddress') }}</span>
+          <span class="white--text text-caption btc-signing-address">{{ btcMessageAddress }}</span>
         </div>
 
         <template v-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet">
@@ -1865,10 +1869,13 @@ const signDataMessage = computed(() => {
 
 // Decoded from the same payload the sign handlers below send, by the same
 // review the background signer enforces.
+/** The Bitcoin transaction asked about: `broadcast` sends it once signed, `payment` is one Gero built (WalletConnect). */
+const btcPsbtRequest = computed(() => (currentRequest.value?.method === 'btcSignPsbt'
+  ? currentRequest.value.payload as { broadcast?: boolean; payment?: boolean } : null));
 const { review: btcPsbtReview, blocked: btcPsbtBlocked } = useBitcoinPsbtReview(() => {
   if (currentRequest.value?.method !== 'btcSignPsbt') return null;
   const { psbtHex, options } = currentRequest.value.payload as { psbtHex?: string; options?: unknown };
-  return { psbtHex, options, wallet: WalletStore.state.loggedWallet, utxos: WalletStore.state.utxos };
+  return { psbtHex, options, wallet: WalletStore.state.loggedWallet, utxos: WalletStore.state.utxos, transactions: WalletStore.state.transactions };
 });
 
 const btcMessageText = computed(() => {
@@ -1878,6 +1885,12 @@ const btcMessageText = computed(() => {
 const btcMessageSigningType = computed<'ecdsa' | 'bip322-simple'>(() => {
   if (currentRequest.value?.method !== 'btcSignMessage') return 'ecdsa';
   return ((currentRequest.value.payload as { type?: string })?.type as 'ecdsa' | 'bip322-simple') || 'ecdsa';
+});
+
+/** WalletConnect: the own address to sign with, shown whole. */
+const btcMessageAddress = computed(() => {
+  if (currentRequest.value?.method !== 'btcSignMessage') return undefined;
+  return (currentRequest.value.payload as { address?: string })?.address;
 });
 
 async function signBtcPsbtNormal() {
@@ -1940,7 +1953,7 @@ async function signBtcMessageNormal() {
   try {
     const response = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
       method: MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE,
-      data: { message: btcMessageText.value, type: btcMessageSigningType.value, password: spendingPassword.value },
+      data: { message: btcMessageText.value, type: btcMessageSigningType.value, address: btcMessageAddress.value, password: spendingPassword.value },
     })), approvalCurrent) as { data: { success: boolean; signature?: unknown; error?: string } };
     if (!response?.data?.success) throw new Error(response?.data?.error || 'Signing failed');
     approve(response.data.signature);
@@ -1965,7 +1978,7 @@ async function signBtcMessagePrf(prfBytes: Uint8Array) {
   try {
     const response = await awaitFreshApproval(async () => (Messaging.sendToBackgroundFromOptions({
       method: MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE,
-      data: { message: btcMessageText.value, type: btcMessageSigningType.value, privateKeyBytes: Array.from(prfBytes) },
+      data: { message: btcMessageText.value, type: btcMessageSigningType.value, address: btcMessageAddress.value, privateKeyBytes: Array.from(prfBytes) },
     })), approvalCurrent) as { data: { success: boolean; signature?: unknown; error?: string } };
     if (!response?.data?.success) throw new Error(response?.data?.error || 'Signing failed');
     approve(response.data.signature);
@@ -4797,6 +4810,11 @@ function approveWcSession() {
   overflow-y: auto;
   width: 100%;
   white-space: pre-line;
+}
+
+.btc-signing-address {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .signing-address-row {
