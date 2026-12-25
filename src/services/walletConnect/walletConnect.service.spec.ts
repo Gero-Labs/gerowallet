@@ -113,4 +113,38 @@ describe('walletConnectService.approveSession', () => {
     await expect(service.approveSession(7, { cardano: [ADDR] }, 'Cardano', 'Mainnet')).rejects.toThrow('Unknown session proposal');
     expect(approve).not.toHaveBeenCalled();
   });
+
+  it('approves a Bitcoin wallet by its fixed address and hands over its address list', async () => {
+    const BTC = 'bip122:000000000019d6689c085ae165831e93';
+    const { service, approve } = await serviceWith([{ id: 7, optionalNamespaces: { bip122: { chains: [BTC] } } }]);
+    const properties = { bip122_getAccountAddresses: '[]' };
+    await service.approveSession(7, { bitcoin: ['bc1qfirst'] }, 'Bitcoin', 'Mainnet', properties);
+    expect(approve).toHaveBeenCalledWith({
+      id: 7,
+      namespaces: { bip122: expect.objectContaining({ accounts: [`${BTC}:bc1qfirst`], methods: expect.arrayContaining(['sendTransfer', 'getAccountAddresses']) }) },
+      sessionProperties: properties,
+    });
+  });
+
+  it('emits a session event on the session\'s chain', async () => {
+    vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
+    const emitSessionEvent = vi.fn().mockResolvedValue(undefined);
+    init.mockResolvedValue({ on: vi.fn(), getActiveSessions: () => ({}), emitSessionEvent });
+    const service = await freshService();
+    await service.initialize();
+    await service.emitEvent('topic', 'bip122:x', 'bip122_addressesChanged', [{ address: 'a' }]);
+    expect(emitSessionEvent).toHaveBeenCalledWith({ topic: 'topic', chainId: 'bip122:x', event: { name: 'bip122_addressesChanged', data: [{ address: 'a' }] } });
+  });
+
+  it('knows whether a request still waits for its answer', async () => {
+    vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
+    const at = (seconds: number) => ({ request: { expiryTimestamp: Math.floor(Date.now() / 1000) + seconds } });
+    init.mockResolvedValue({ on: vi.fn(), getActiveSessions: () => ({}), getPendingSessionRequests: () => [
+      { id: 1, topic: 't', params: at(60) }, { id: 2, topic: 't', params: at(-1) }, { id: 3, topic: 't', params: { request: {} } },
+    ] });
+    const service = await freshService();
+    await service.initialize();
+    expect([1, 2, 3, 4].map((id) => service.isRequestPending('t', id))).toEqual([true, false, true, false]);
+    expect(service.isRequestPending('other', 1)).toBe(false);
+  });
 });

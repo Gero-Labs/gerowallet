@@ -11,6 +11,10 @@
 
         <!-- The message is a read-only control: solid raised fill so long text stays legible -->
         <div class="btc-message__text">{{ messageText }}</div>
+        <div v-if="signingAddress" class="btc-message__address" data-testid="bitcoin-message-address">
+          <span class="t-label">{{ $t('signTx.signingAddress') }}</span>
+          <span class="t-caption g-mono">{{ signingAddress }}</span>
+        </div>
       </v-card-text>
 
       <v-card-actions class="justify-center pb-0 pt-2 px-0">
@@ -56,7 +60,7 @@
             <!-- Decline / Sign -->
             <v-col :cols="isPrfWallet ? 12 : 6">
               <v-btn block variant="outlined" color="error" style="text-transform: capitalize;" @click="decline">
-                {{ $t('common.decline') }}
+                {{ $t('navigation.decline') }}
               </v-btn>
             </v-col>
             <v-col cols="6" v-if="!isPrfWallet && isNormalWallet">
@@ -84,7 +88,7 @@ import { getErrorMessage } from '@/shared/utils/errorHandler';
 interface BtcSignMessageRequest {
   /** Browser-derived embedding site, set by the background. */
   embeddedIn?: string | null;
-  data?: { message?: string; type?: 'ecdsa' | 'bip322-simple' };
+  data?: { message?: string; type?: 'ecdsa' | 'bip322-simple'; /** WalletConnect: the own address to sign with */ address?: string };
 }
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
@@ -114,6 +118,7 @@ const controller = ref(null);
 const request = ref<BtcSignMessageRequest | null>(null);
 const messageText = ref('');
 const signingType = ref<'ecdsa' | 'bip322-simple'>('ecdsa');
+const signingAddress = ref('');
 const signed = ref(false);
 
 const hasWebsite = computed(() => {
@@ -171,9 +176,10 @@ const sign = () => approval.run(async () => {
 
   loading.value = true;
   try {
-    const signingData: { message?: string; type: 'ecdsa' | 'bip322-simple'; privateKeyBytes?: number[]; password?: string } = {
+    const signingData: { message?: string; type: 'ecdsa' | 'bip322-simple'; address?: string; privateKeyBytes?: number[]; password?: string } = {
       message: request.value.data.message,
       type: signingType.value,
+      ...(signingAddress.value && { address: signingAddress.value }),
     };
 
     // `privateKeyBytes` is the wire name the background reads the raw PRF output under.
@@ -216,6 +222,7 @@ onMounted(async () => {
     request.value = await controller.value.requestData();
     messageText.value = request.value?.data?.message ?? '';
     signingType.value = request.value?.data?.type ?? 'ecdsa';
+    signingAddress.value = request.value?.data?.address ?? '';
   } catch (e) {
     console.error('[BitcoinSignMessage] Failed to get request data:', e);
   }
@@ -248,6 +255,14 @@ onMounted(async () => {
   color: var(--g-text-2);
   font-size: 11px;
   font-weight: 500;
+}
+
+.btc-message__address {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--g-s-3);
+  overflow-wrap: anywhere;
 }
 
 .btc-message__text {
