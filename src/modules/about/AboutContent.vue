@@ -30,7 +30,7 @@
                 :data-test="link.test"
               >
                 <v-icon v-if="link.icon.startsWith('mdi-')" size="18" aria-hidden="true">{{ link.icon }}</v-icon>
-                <img v-else :src="brandMark(link.icon)" alt="" width="16" height="16" class="g-ink-in-light" />
+                <span v-else class="about-social__mark" :style="{ maskImage: cssUrl(brandMark(link.icon)) }" aria-hidden="true"></span>
               </a>
             </template>
           </v-tooltip>
@@ -70,6 +70,7 @@ import { computed } from 'vue';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { CHROME_WEB_STORE_ABOUT_URL } from '@/config/storeLinks';
+import { cssUrl } from '@/shared/utils/cssUrl';
 import assets from '@/utils/assets';
 import adLabsLogo from '@/assets/svg/ad-labs_white.svg';
 import {
@@ -242,6 +243,14 @@ function brandMark(key: string): string {
     border-color: var(--g-accent);
     color: var(--g-accent);
   }
+}
+
+/* The brand marks are white image files: masked, they take the link's colour like the mdi icons. */
+.about-social__mark {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  mask: no-repeat center / contain;
 }
 
 .about-legal__row {
