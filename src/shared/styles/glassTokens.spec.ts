@@ -240,6 +240,13 @@ describe('card surfaces and concentric corners', () => {
     expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
   });
 
+  it('clips the loading bar to the whole field, without blocking clicks on it', () => {
+    const [, body] = compat.match(/\.v-field > \.v-field__loader \{([^}]*)\}/) ?? [];
+    expect(body).toContain('inset: 0;');
+    expect(body).toContain('border-radius: inherit;');
+    expect(body).toContain('pointer-events: none;');
+  });
+
   it('no line of an outlined field runs through its floating label', () => {
     // Every rule that shows or colours the notch's top piece leaves out active fields.
     const notchTop = [...compat.matchAll(/^.*\.v-field__outline__notch::before.*$/gm)].map(([line]) => line);

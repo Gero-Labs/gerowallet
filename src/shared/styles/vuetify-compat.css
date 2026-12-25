@@ -259,6 +259,17 @@
     border-color: transparent;
   }
 
+  /* The loading bar: Vuetify clips it to its own 2px strip, so its ends stick out past
+     rounded corners. Clip it to the whole field instead, and the bar follows the corners. */
+  :is(.v-application, .v-overlay-container) .v-field > .v-field__loader {
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    width: auto;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
   /* Buttons: see baseline.css (its unlayered radius rule would outrank anything here). */
 
   /* Sliders: a rounded track. The thumb's glass pill is in baseline.css: Vuetify puts its
