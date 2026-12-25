@@ -17,7 +17,6 @@
  * release run tested. Only Node built-ins are used, so the job that holds the store
  * credentials installs no packages. See .github/runbooks/chrome-web-store.md.
  */
-import { createSign } from 'node:crypto';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,14 +24,11 @@ import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artif
 
 export const API_ROOT = 'https://chromewebstore.googleapis.com';
 export const TOKEN_URI = 'https://oauth2.googleapis.com/token';
-export const SCOPE = 'https://www.googleapis.com/auth/chromewebstore';
 /** What each `submission` choice asks the store to do once the upload succeeds. */
 export const PUBLISH_TYPES = { 'upload-only': null, staged: 'STAGED_PUBLISH', publish: 'DEFAULT_PUBLISH' };
 /** Submission states in which the store already holds another version in its queue. */
 const BUSY_STATES = new Set(['PENDING_REVIEW', 'STAGED']);
 const VERSION = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
-
-const base64url = value => Buffer.from(value).toString('base64').replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 
 async function readJson(response) {
   const text = await response.text();
@@ -198,31 +194,15 @@ export function checkUpgradeRehearsal(report, { walletSha, extensionId, oldVersi
   return problems;
 }
 
-/**
- * An OAuth access token for the store API. In order: one the workflow already holds (from
- * Workload Identity Federation, keyless), a token signed for a service account JSON key,
- * or one from an OAuth refresh token.
- */
-export async function accessToken(credentials, { fetch = globalThis.fetch, now = Date.now } = {}) {
-  // google-github-actions/auth asked Google for it, with the store scope, earlier in the job.
+/** Prefer the workflow's federated access token. Other environments can use OAuth refresh credentials. */
+export async function accessToken(credentials, { fetch = globalThis.fetch } = {}) {
   if (credentials.accessToken) return credentials.accessToken;
-  let body;
-  if (credentials.serviceAccountJson) {
-    const account = JSON.parse(credentials.serviceAccountJson);
-    if (!account.client_email || !account.private_key) throw new Error('The service account JSON needs client_email and private_key');
-    const issuedAt = Math.floor(now() / 1000);
-    const claims = { iss: account.client_email, scope: SCOPE, aud: TOKEN_URI, iat: issuedAt, exp: issuedAt + 3600 };
-    const unsigned = `${base64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${base64url(JSON.stringify(claims))}`;
-    const signature = base64url(createSign('RSA-SHA256').update(unsigned).sign(account.private_key));
-    body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` });
-  } else {
-    const { clientId, clientSecret, refreshToken } = credentials;
-    if (!clientId || !clientSecret || !refreshToken) {
-      throw new Error('No store credentials. Set the CWS_WIF_PROVIDER and CWS_WIF_SERVICE_ACCOUNT variables (Workload Identity Federation), '
-        + 'or the CWS_SERVICE_ACCOUNT_JSON secret, or all of the CWS_CLIENT_ID, CWS_CLIENT_SECRET and CWS_REFRESH_TOKEN secrets');
-    }
-    body = new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken });
+  const { clientId, clientSecret, refreshToken } = credentials;
+  if (!clientId || !clientSecret || !refreshToken) {
+    throw new Error('No store credentials. Set the CWS_WIF_PROVIDER and CWS_WIF_SERVICE_ACCOUNT variables (Workload Identity Federation), '
+      + 'or all of the CWS_CLIENT_ID, CWS_CLIENT_SECRET and CWS_REFRESH_TOKEN secrets');
   }
+  const body = new URLSearchParams({ grant_type: 'refresh_token', client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken });
   const response = await fetch(TOKEN_URI, { method: 'POST', body });
   const json = await readJson(response);
   if (!response.ok || typeof json.access_token !== 'string') {
@@ -494,7 +474,6 @@ async function main({ command, options }, env) {
   const zip = command === 'release' ? readFileSync(options.zip) : null;
   const token = await accessToken({
     accessToken: env.CWS_ACCESS_TOKEN,
-    serviceAccountJson: env.CWS_SERVICE_ACCOUNT_JSON,
     clientId: env.CWS_CLIENT_ID,
     clientSecret: env.CWS_CLIENT_SECRET,
     refreshToken: env.CWS_REFRESH_TOKEN,
