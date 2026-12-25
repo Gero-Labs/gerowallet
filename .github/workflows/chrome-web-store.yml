@@ -762,8 +762,8 @@ jobs:
       # OIDC token for a one-hour access token of the release service account. Google's
       # provider admits only this repository's jobs in the chrome-web-store-production
       # environment. Without CWS_WIF_PROVIDER the step is skipped, and "Upload and submit"
-      # falls back to the CWS_SERVICE_ACCOUNT_JSON or refresh-token secrets. No credentials
-      # file is written, so nothing lands in the workspace for a later step to upload.
+      # uses the OAuth refresh credentials. With federation, the job passes no refresh secrets.
+      # No credentials file is written to the workspace.
       - name: Get a store access token
         id: wif
         if: ${{ vars.CWS_WIF_PROVIDER != '' }}
@@ -783,10 +783,9 @@ jobs:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
           CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_CLIENT_ID: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_ID || '' }}
+          CWS_CLIENT_SECRET: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_SECRET || '' }}
+          CWS_REFRESH_TOKEN: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_REFRESH_TOKEN || '' }}
         run: |
           mkdir -p store-evidence
           args=(release --zip "candidate/release-evidence/Gero-v${RELEASE_VERSION}.zip" --version "$RELEASE_VERSION"
@@ -805,10 +804,9 @@ jobs:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
           CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_CLIENT_ID: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_ID || '' }}
+          CWS_CLIENT_SECRET: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_SECRET || '' }}
+          CWS_REFRESH_TOKEN: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_REFRESH_TOKEN || '' }}
         run: |
           mkdir -p store-evidence
           node scripts/chrome-web-store.mjs preflight --version "$RELEASE_VERSION" \
