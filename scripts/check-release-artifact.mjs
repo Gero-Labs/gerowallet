@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { findRemoteCode, isScannable } from './remote-code-guard.mjs';
 import { OWNERSHIP_GUARD_SHA256, ownershipBuildEnv } from './ownership-build.mjs';
 import { gerovaultSwitchIn } from './check-gerovault-switch.mjs';
+import { isTestMaterial } from './test-material-guard.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export function extensionIdForKey(key) {
@@ -132,6 +133,7 @@ export function inspectReleaseArtifact(directory, { expectedVersion, expectedId,
   for (const file of files) {
     const bytes = readFileSync(join(root, file));
     checksums[file] = sha256(bytes);
+    if (isTestMaterial(file)) problems.push('Test material in the release directory: ' + file);
     if (/\.(?:zip|crx)$/i.test(file)) problems.push(`Nested archive must not enter the release directory: ${file}`);
     if (!isScannable(file)) continue;
     const code = bytes.toString('utf8');
