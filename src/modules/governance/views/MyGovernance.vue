@@ -64,7 +64,16 @@
             </div>
 
             <!-- Who holds the vote, or what is being held back -->
-            <div v-if="status.drepId" class="my-governance__drep-chip">
+            <!-- Opens the DRep's own page. The two predefined choices have no
+                 page, so for them this stays a plain label. -->
+            <component
+              :is="keywordNameKey ? 'div' : 'button'"
+              v-if="status.drepId"
+              class="my-governance__drep-chip"
+              :class="{ 'my-governance__drep-chip--link': !keywordNameKey }"
+              :type="keywordNameKey ? undefined : 'button'"
+              @click="openDelegatedDRep()"
+            >
               <!-- The DRep's own published avatar. Fixed size in every state, so
                    a slow or dead image never moves the chip. -->
               <DRepAvatar :image-url="drepImageSource" :name="drepName" :size="28" />
@@ -72,7 +81,7 @@
                 <span class="t-body-sm my-governance__drep-name" :title="drepName">{{ drepName }}</span>
                 <span v-if="!keywordNameKey" class="t-caption g-mono my-governance__drep-id">{{ truncate(status.drepId) }}</span>
               </span>
-            </div>
+            </component>
             <div v-else-if="status.withdrawalsBlocked" class="my-governance__locked">
               <span class="my-governance__locked-icon">
                 <v-icon size="18" color="var(--g-error)">mdi-lock-outline</v-icon>
@@ -995,6 +1004,12 @@ function openDRepProfile(drepId: string): void {
   void router.push({ name: 'governanceDRep', params: { drepId } });
 }
 
+/** The status chip names a real DRep only when the delegation is not a predefined choice. */
+function openDelegatedDRep(): void {
+  if (keywordNameKey.value) return;
+  openDRepProfile(status.value.drepId ?? '');
+}
+
 /**
  * Make sure the action list is loaded, so the vote rows can name what they were
  * cast on instead of showing a hash.
@@ -1228,6 +1243,15 @@ watch(() => walletStore.account?.drep_id, () => void loadDRep(), { immediate: tr
   border-radius: var(--g-r-pill);
   max-width: 100%;
   min-width: 0;
+}
+.my-governance__drep-chip--link {
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--g-dur-fast) var(--g-ease);
+
+  &:hover { border-color: var(--g-accent); }
 }
 .my-governance__drep-ident {
   display: flex;

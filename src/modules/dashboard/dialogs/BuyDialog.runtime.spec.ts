@@ -4,7 +4,7 @@ import { VStepperWindow } from 'vuetify/components';
 import { createTestVuetify } from '@test/helpers/vuetify';
 
 const mocks = vi.hoisted(() => ({ sign: vi.fn() }));
-vi.mock('@/api/moonpay-api', () => ({ default: { moonPaySign: mocks.sign } }));
+vi.mock('@/api/moonpay-api', () => ({ REGION_RESTRICTED: 'region-restricted', default: { moonPaySign: mocks.sign } }));
 vi.mock('@/utils/assets', () => ({ default: { dollarShieldSvg: '' } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/walletStore', async () => ({
@@ -55,6 +55,22 @@ describe('BuyDialog with the real Vuetify stepper and dialog', () => {
     expect(choices().every(button => button.isVisible())).toBe(true);
     expect(wrapper.getComponent(VStepperWindow).props('modelValue')).toBe(1);
     expect(mocks.sign).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('iframe')).toBeNull();
+  });
+
+  it('opens no widget and says so when the region is restricted', async () => {
+    mocks.sign.mockReset().mockResolvedValue('region-restricted');
+    const wrapper = mount(BuyDialog, {
+      attachTo: document.body,
+      props: { isOpen: true },
+      global: { plugins: [createTestVuetify()], mocks: { $t: (key: string) => key } },
+    });
+    await flushPromises();
+    await wrapper.getComponent(VStepperWindow).findAll('button.bs-choice')[0]!.trigger('click');
+    await flushPromises();
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+    expect(wrapper.getComponent(VStepperWindow).props('modelValue')).toBe(1);
+    expect(document.body.textContent).toContain('wallet.moonpayRegionRestricted');
     expect(document.querySelector('iframe')).toBeNull();
   });
 });

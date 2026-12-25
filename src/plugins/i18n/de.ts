@@ -7640,6 +7640,7 @@ export default {
   'wallet.logout': 'Abmelden',
   'wallet.mnemonicNotBackedUp': 'Die Wiederherstellungsphrase wurde während der Erstellung der Wallet nicht gesichert',
   'wallet.moonpayNoAddress': 'Ihre Wallet-Adresse ist noch nicht geladen. Bitte versuchen Sie es gleich noch einmal.',
+  'wallet.moonpayRegionRestricted': 'Kaufen und Verkaufen ist in Ihrer Region nicht verfügbar.',
   'wallet.moonpaySigningWarning': 'Zahlungs-URL-Signierung nicht verfügbar. MoonPay zeigt möglicherweise einen Signaturfehler an - bitte überprüfen Sie Ihre Backend-Konfiguration.',
   'wallet.myWallet': 'Meine Wallet',
   'wallet.myWalletAddresses': 'Meine Wallet-Adressen',

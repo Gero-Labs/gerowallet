@@ -60,7 +60,7 @@ The run's summary lists the SHA-256 and the attestation's link.
 
 1. The store listings must already exist. The API cannot create items, so the first package of a listing is uploaded by hand. Note each listing's **item ID** (production and beta), and your **publisher ID** from the Developer Dashboard.
 2. In a Google Cloud project, enable the **Chrome Web Store API**.
-3. Set up credentials. Workload Identity Federation is recommended; the other two are alternatives.
+3. Set up credentials. Use Workload Identity Federation or an OAuth refresh token.
 4. The API publishes with the listing's current visibility. If you change visibility in the Dashboard, publish once by hand before using the API again.
 
 #### Workload Identity Federation (recommended)
@@ -103,10 +103,16 @@ GitHub adds the `environment` claim to the OIDC token only for a job that names 
 
 #### Alternatives
 
-- **Service account JSON key:** create a JSON key for the service account above and store it as the `CWS_SERVICE_ACCOUNT_JSON` secret. Organizations with the policy `constraints/iam.disableServiceAccountKeyCreation` (such as `adlabs.dev`) block key creation, which is why federation is the default here.
-- **OAuth refresh token:** create an OAuth client and get a refresh token for the scope `https://www.googleapis.com/auth/chromewebstore`, from a Google account with access to the publisher. If the OAuth consent screen is still in *Testing*, Google expires the refresh token after 7 days, and the next release fails with `invalid_grant`.
+Use federation for releases. If the environment has no `CWS_WIF_PROVIDER`,
+the workflow can exchange an OAuth refresh token for the
+`https://www.googleapis.com/auth/chromewebstore` scope. Use an account with
+publisher access. A consent screen in *Testing* limits the refresh token to
+seven days. Once it expires, the next release fails with `invalid_grant`.
 
-When `CWS_WIF_PROVIDER` is set, the workflow uses federation and ignores the secrets. Without it, the script uses `CWS_SERVICE_ACCOUNT_JSON` if set, else the refresh token.
+The workflow no longer reads service account JSON keys. Before removing the
+legacy secret, confirm that a store preflight succeeds with the intended
+publisher and item through federation. Check for other consumers before
+revoking the old key.
 
 ### GitHub
 
@@ -116,7 +122,8 @@ Create two environments in Settings → Environments: `chrome-web-store-producti
 - **Admin bypass:** turn off "Allow administrators to bypass configured protection rules", so an administrator's run waits for approval too.
 - **Deployment branches:** only `development` and `main`. The workflow runs from the branch it was started on. Without this restriction, a changed copy of the workflow on another branch could get the store credentials.
 - **Variables:** `CWS_PUBLISHER_ID`, and `CWS_ITEM_ID` (that channel's listing, which must equal the repository variable `CHROME_EXTENSION_ID` the package is built for). With federation, also `CWS_WIF_PROVIDER` and `CWS_WIF_SERVICE_ACCOUNT`. `CWS_RELEASERS` lists the GitHub logins allowed to start a release, separated by spaces or commas. The upload job refuses a run anyone else started or re-ran, even once it is approved, and refuses every run while the list is empty. Only repository administrators can change environment variables. For production these are the reviewers, `edridudi` and `adamcazes`.
-- **Secrets:** none with federation. Otherwise `CWS_SERVICE_ACCOUNT_JSON`, or all of `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` (see [Alternatives](#alternatives)).
+- **Secrets.** Federation needs none. For OAuth, set `CWS_CLIENT_ID`,
+  `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN`. See [Alternatives](#alternatives).
 
 The e2e repository is private, and a workflow's own token can read only this repository. Add one **repository** secret (Settings → Secrets and variables → Actions), `E2E_HARNESS_TOKEN`: a fine-grained personal access token whose repository access is only `Gero-Labs/gerowallet-e2e-tests`, with **Contents: Read-only** and nothing else. The organization may have to approve it. Fine-grained tokens expire, so note the date: when it passes, the e2e jobs fail at "Checkout the e2e harness" until the secret holds a new one. The checkout does not keep the token, so the harness code never sees it.
 
