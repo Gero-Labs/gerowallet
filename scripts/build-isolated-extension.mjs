@@ -48,5 +48,10 @@ for (const target of ['background', 'content', 'inject', 'web', 'prepare']) {
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status || 1);
 }
-await access(join(root, 'extension', 'manifest.json'));
+// Chrome derives the extension ID from this public key. A missing or substituted
+// key means these test results cannot be attributed to the isolated build.
+const manifest = JSON.parse(await readFile(join(root, 'extension', 'manifest.json'), 'utf8'));
+if (manifest?.key !== values.MANIFEST_KEY) {
+  throw new Error('The built extension does not carry the isolated manifest key');
+}
 console.log('Isolated extension built at ' + join(root, 'extension'));
