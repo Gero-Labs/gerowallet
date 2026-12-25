@@ -16,6 +16,8 @@ import { Blockchain, WalletType } from '@/models/types';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { cardanoTwinNetwork } from '@/chains/midnight/midnightConfig';
 import {
+  hasProofServingDevice,
+  isServingProofsTo,
   setDeviceServeProofs,
   setServeProofs,
   type RemoteSigningSettings,
@@ -136,5 +138,20 @@ export function createPhoneProving(deps: PhoneProvingDeps) {
       queue = run.catch(() => undefined);
       return run;
     },
+  };
+}
+
+/**
+ * The worker's two serving gates: whether this computer says it can prove (`hasProver` in its
+ * registration) and whether it proves for one device. Both follow the owner's stored switches,
+ * and only while the feature itself is released (`isPhoneProvingEnabled`, read by the worker from
+ * the flag mirror): held back, the card that shows the switches is hidden, so a switch turned on
+ * earlier must not keep this computer advertised or serving where its owner cannot see it.
+ * Both arguments are read at each ask.
+ */
+export function provingGates(offered: () => boolean, settings: () => RemoteSigningSettings) {
+  return {
+    isAdvertised: (): boolean => offered() && settings().serveProofs && hasProofServingDevice(settings()),
+    isServingEnabled: (deviceId: string): boolean => offered() && isServingProofsTo(settings(), deviceId),
   };
 }

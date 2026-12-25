@@ -13,6 +13,7 @@ type View = {
 
 const env = vi.hoisted(() => ({
   flag: true,
+  proving: { value: true },
   wallet: { id: 9 } as { id: number },
   get: [] as unknown[],
   set: [] as unknown[],
@@ -23,7 +24,10 @@ const t = (key: string, args?: Record<string, unknown>) => (args ? `${key}:${JSO
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t }) }));
 vi.mock('@/chains/midnight/midnightConfig', () => ({ PROOF_SERVER_DOCKER_COMMAND: 'docker run proof-server' }));
 vi.mock('@/shared/components/CommandBlock.vue', () => ({ default: { props: ['command'], template: '<code class="command">{{ command }}</code>' } }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isCrossDeviceSigningEnabled: () => env.flag } }));
+vi.mock('@/stores/featureFlagsStore', async () => {
+  env.proving = (await import('vue')).ref(true);
+  return { featureFlagsStore: { isCrossDeviceSigningEnabled: () => env.flag, isPhoneProvingEnabled: () => env.proving.value } };
+});
 vi.mock('@/stores/walletStore', async () => {
   const { reactive } = await import('vue');
   env.wallet = reactive({ id: 9 });
@@ -58,6 +62,7 @@ const answer = (proving: View | null) => ({ success: true, proving });
 
 beforeEach(() => {
   env.flag = true;
+  env.proving.value = true;
   env.wallet.id = 9;
   env.get = [answer(PAIRED)];
   env.set = [answer({ ...PAIRED, serveProofs: true })];
@@ -170,6 +175,23 @@ describe('when it is not shown at all', () => {
     const card = await open();
     expect(card.find('[data-test="phone-proving"]').exists()).toBe(false);
     expect(env.sent).toEqual([]);
+  });
+
+  // Held back until the relay and the phone apps can use it (2026-12-25): its own flag.
+  it('with the feature itself held back: nothing is drawn and the worker is not asked', async () => {
+    env.proving.value = false;
+    const card = await open();
+    expect(card.find('[data-test="phone-proving"]').exists()).toBe(false);
+    expect(env.sent).toEqual([]);
+  });
+
+  it('comes in when the feature is released while the page is open', async () => {
+    env.proving.value = false;
+    const card = await open();
+    env.proving.value = true;
+    await flushPromises();
+    expect(card.find('[data-test="phone-proving"]').exists()).toBe(true);
+    expect(asked('GET_PHONE_PROVING')).toHaveLength(1);
   });
 
   it('when the worker says the open wallet is not a Midnight one', async () => {

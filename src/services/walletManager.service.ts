@@ -22,6 +22,8 @@ import { bootstrapCrossDeviceSigning } from '@/services/crossDevice/crossDeviceB
 // inside it; nothing it reaches imports this service.
 import { DEFAULT_LOCAL_PROOF_SERVER_URL_LEDGER9 } from '@/chains/midnight/midnightConfig';
 import { createLocalProverServingOptions, localProverProfile } from '@/services/crossDevice/localProverProfile';
+import { provingGates } from '@/services/crossDevice/phoneProving';
+import { phoneProvingOffered } from '@/chains/midnight/midnightProvingFlags';
 import type { CrossDeviceSigning } from '@/services/crossDevice/crossDeviceSigning.service';
 import {
   readRemoteSigningSettings,
@@ -53,8 +55,6 @@ import {
   trustDevice as trustAddDevice,
   untrustDevice as trustRemoveDevice,
   soleSignerDeviceId,
-  hasProofServingDevice,
-  isServingProofsTo,
   noteDeviceCapabilities as trustNoteCapabilities,
   signersNotShowingAgentRequests,
   signersShowAgentRequests,
@@ -148,6 +148,9 @@ export class WalletManager {
   // The wallet whose settings `remoteSigning` was READ from, or null: nothing read yet, or the
   // read failed and `remoteSigning` holds the disabled defaults, which say nothing about the rule.
   private remoteSigningReadFor: number | null = null;
+  // "Prove for your phone" is released (`isPhoneProvingEnabled`), as the flag mirror said when the
+  // cross-device bridge was last built: at login and whenever the bridge is rebuilt.
+  private phoneProvingReleased = false;
   // Stable relay-auth identity for this browser install (persisted), so pins made
   // by a sibling device survive a re-login instead of churning every session.
   private crossDeviceIdentity: StoredDeviceIdentity | null = null;
@@ -2083,6 +2086,7 @@ export class WalletManager {
    */
   private async createCrossDeviceBridge(serverFlagOn: boolean) {
     if (!this.crossDeviceIdentity) return null;
+    this.phoneProvingReleased = await phoneProvingOffered();
     const { midnightStore } = await import('@/stores/midnightStore');
     // Capture one server profile and URL for the bridge lifetime. A settings
     // change disposes this bridge before advertising the replacement.
@@ -2110,8 +2114,8 @@ export class WalletManager {
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
       onDevices: (devices) => void this.noteCrossDeviceCapabilities(devices),
       ...createLocalProverServingOptions(profile, {
-        isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),
-        isServingEnabled: (id) => isServingProofsTo(this.remoteSigning, id),
+        // The owner's switches, and only while "Prove for your phone" is released.
+        ...provingGates(() => this.phoneProvingReleased, () => this.remoteSigning),
         checkProverHealth: () => this.checkLocalProverHealth(localUrl),
         prove: (payload) => this.proveForPeer(payload, localUrl),
       }),

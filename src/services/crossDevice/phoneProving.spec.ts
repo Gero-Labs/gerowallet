@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Blockchain, WalletType } from '@/models/types';
 import { defaultRemoteSigningSettings, type RemoteSigningSettings } from './crossDeviceTrust';
-import { createPhoneProving, findCardanoTwin, type PhoneProvingDeps } from './phoneProving';
+import { createPhoneProving, findCardanoTwin, provingGates, type PhoneProvingDeps } from './phoneProving';
 
 const XPUB = 'a'.repeat(128);
 const OTHER = 'b'.repeat(128);
@@ -166,5 +166,43 @@ describe('changing it from the Midnight wallet', () => {
     await expect(proving.set({ enabled: true })).rejects.toThrow('disk');
     expect((await proving.set({ enabled: true }))?.serveProofs).toBe(true);
     expect(stored[7]?.serveProofs).toBe(true);
+  });
+});
+
+// The feature's own flag (`isPhoneProvingEnabled`): while it is off the card is hidden, so a switch
+// someone turned on earlier must not keep this computer advertised or serving behind their back.
+describe('what the worker does with the stored switches', () => {
+  const serving = () => paired({ serveProofs: true });
+
+  it('with the feature released, follows them: advertised with a device on, serving that device only', () => {
+    const gates = provingGates(() => true, serving);
+    expect(gates.isAdvertised()).toBe(true);
+    expect(gates.isServingEnabled('tablet')).toBe(true);
+    expect(gates.isServingEnabled('phone')).toBe(false);
+    expect(gates.isServingEnabled('stranger')).toBe(false);
+  });
+
+  it('with the feature released and the switch off, or no device on, advertises nothing', () => {
+    expect(provingGates(() => true, () => paired()).isAdvertised()).toBe(false);
+    const none = paired({ serveProofs: true });
+    none.trustedDevices['tablet'] = { ...none.trustedDevices['tablet'], serveProofs: false };
+    expect(provingGates(() => true, () => none).isAdvertised()).toBe(false);
+  });
+
+  it('with the feature held back, advertises nothing and serves nobody, whatever is stored', () => {
+    const gates = provingGates(() => false, serving);
+    expect(gates.isAdvertised()).toBe(false);
+    expect(gates.isServingEnabled('tablet')).toBe(false);
+  });
+
+  it('reads both live: a flag or a switch that changes is followed at the next ask', () => {
+    let offered = false;
+    let settings = serving();
+    const gates = provingGates(() => offered, () => settings);
+    expect(gates.isServingEnabled('tablet')).toBe(false);
+    offered = true;
+    expect(gates.isServingEnabled('tablet')).toBe(true);
+    settings = paired();
+    expect(gates.isServingEnabled('tablet')).toBe(false);
   });
 });

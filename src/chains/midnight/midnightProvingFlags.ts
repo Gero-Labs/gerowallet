@@ -23,6 +23,16 @@ import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 export const GERO_PROVER_FLAG = 'isGeroProverEnabled';
 export const THREADED_PROVING_FLAG = 'isMidnightThreadedProvingEnabled';
 export const DAPP_BROWSER_PROVING_FLAG = 'isMidnightDappBrowserProvingEnabled';
+export const PHONE_PROVING_FLAG = 'isPhoneProvingEnabled';
+
+/**
+ * "Prove for your phone" is released: this computer may advertise its proof server to a paired
+ * phone and prove for it, where the owner's own switches say so (`provingGates`, phoneProving.ts).
+ * Only narrows: off, unreadable or not mirrored yet, nothing is advertised and nothing is served.
+ */
+export async function phoneProvingOffered(): Promise<boolean> {
+  return (await readFeatureFlagMirror())[PHONE_PROVING_FLAG] === true;
+}
 
 /**
  * A connected DApp's proofs may be made in this browser (`resolveDappProvingTarget`).

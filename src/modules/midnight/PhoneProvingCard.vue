@@ -97,8 +97,12 @@ const failed = ref(false);
 const saving = ref(false);
 const saveFailed = ref(false);
 
-/** A phone is paired through Remote signing, so with that not released there is nothing to offer. */
-const offered = computed(() => featureFlagsStore.isCrossDeviceSigningEnabled());
+/**
+ * Held back by its own flag until the relay and the phone apps can use it: before that the switch
+ * would promise what nothing does. And a phone is paired through Remote signing, so with that not
+ * released there is nothing to offer either.
+ */
+const offered = computed(() => featureFlagsStore.isPhoneProvingEnabled() && featureFlagsStore.isCrossDeviceSigningEnabled());
 const shown = computed(() => offered.value && (failed.value || view.value !== null));
 /** A phone can be proven for: Remote signing is on for the Cardano wallet and a device is paired. */
 const paired = computed(() => !!view.value?.remoteSigning && view.value.devices.length > 0);
