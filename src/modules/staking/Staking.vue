@@ -129,10 +129,7 @@
                   <div class="py-1 g-list-content">
                     <v-list-item-title class="pool-name-title"
                       >{{ item.ticker ? `[${item.ticker}] ${item.name ? item.name : ''}` : (item.pool_id_bech32 ? `${item.pool_id_bech32.slice(0, 10)}…${item.pool_id_bech32.slice(-6)}` : 'Unknown Pool') }}
-                      <div class="ml-1"><v-btn v-for="link in poolLinks(item)" :key="link.href" icon variant="text" size="x-small" @click.stop="" :href="link.href" target="_blank">
-  <v-avatar v-if="link.image" rounded="0" size="14"><v-img :src="link.image" alt="" /></v-avatar>
-  <v-icon v-else size="small">{{ link.icon }}</v-icon>
-</v-btn></div>
+                      <div class="ml-1"><PoolLinks :homepage="item.homepage" :social="poolExtendedInfo(item)?.info?.social" /></div>
                     </v-list-item-title>
                     <v-list-item-subtitle class="pool-description" v-if="item.description">{{
                       item.description
@@ -266,10 +263,7 @@
                           {{ pool.ticker ? `[${pool.ticker}] ${pool.name ? pool.name : ''}` : (pool.pool_id_bech32 ? `${pool.pool_id_bech32.slice(0, 10)}…${pool.pool_id_bech32.slice(-6)}` : 'Unknown Pool') }}
                         </v-list-item-title>
                         <v-list-item-subtitle>
-                          <v-btn v-for="link in poolLinks(pool)" :key="link.href" icon variant="text" size="x-small" @click.stop="" :href="link.href" target="_blank">
-  <v-avatar v-if="link.image" rounded="0" size="14"><v-img :src="link.image" alt="" /></v-avatar>
-  <v-icon v-else size="small">{{ link.icon }}</v-icon>
-</v-btn></v-list-item-subtitle>
+                          <PoolLinks :homepage="pool.homepage" :social="poolExtendedInfo(pool)?.info?.social" /></v-list-item-subtitle>
                       </div>
                       <v-avatar
                         class="ma-0"
@@ -387,6 +381,7 @@ import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNu
 import StakingStartCard from '@/modules/staking/components/StakingStartCard.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
+import PoolLinks, { type PoolSocial } from './components/PoolLinks.vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { walletStore } from '@/stores/walletStore';
 import stakingStore from '@/stores/stakingStore';
@@ -551,22 +546,10 @@ watch([sortBy, sortDesc], ([newSortBy, newSortDesc]) => {
 });
 
 type PoolExtendedInfo = {
-  info?: { url_png_icon_64x64?: string; url_png_logo?: string; social?: { facebook_handle?: string; twitter_handle?: string; youtube_handle?: string; discord_handle?: string; telegram_handle?: string }; [key: string]: unknown };
+  info?: { url_png_icon_64x64?: string; url_png_logo?: string; social?: PoolSocial; [key: string]: unknown };
   [key: string]: unknown;
 };
 type PoolRow = { homepage?: string; pool_extended_info?: string; pool_id_bech32?: string; pool_id?: string };
-
-const poolLinks = (pool: PoolRow) => {
-  const social = poolExtendedInfo(pool)?.info?.social;
-  return [
-    { href: pool.homepage, icon: 'mdi-web', image: undefined },
-    { href: social?.facebook_handle && 'https://www.facebook.com/' + social.facebook_handle, icon: 'mdi-facebook', image: undefined },
-    { href: social?.twitter_handle && 'https://x.com/' + social.twitter_handle, image: assets.xSvg, icon: undefined },
-    { href: social?.youtube_handle && 'https://youtube.com/' + social.youtube_handle, icon: 'mdi-youtube', image: undefined },
-    { href: social?.discord_handle && 'https://discord.gg/' + social.discord_handle, image: assets.discordSvg, icon: undefined },
-    { href: social?.telegram_handle && 'https://t.me/' + social.telegram_handle, image: assets.telegramSvg, icon: undefined },
-  ].filter(link => !!link.href);
-};
 
 const poolExtendedInfoCache = new Map<string, PoolExtendedInfo>();
 const poolExtendedInfo = (pool: PoolRow | null | undefined) => {
