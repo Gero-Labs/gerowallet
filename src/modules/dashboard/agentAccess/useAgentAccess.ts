@@ -4,7 +4,7 @@ import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { geroStore } from '@/stores/geroStore';
 import { walletDisplayName } from '@/shared/utils/walletAccount';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
-import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_NAME_MAX } from '@/chrome/agentBridge/config';
 import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
@@ -60,6 +60,8 @@ export function useAgentAccess(dashboard = false) {
         return '';
       case 'TOO_MANY':
         return t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS });
+      case 'BAD_NAME':
+        return t('settings.agentAccess.errors.badName', { count: AGENT_PAIRING_NAME_MAX });
       case 'NO_WALLET':
         return t('settings.agentAccess.errors.noWallet');
       case 'WRONG_WALLET':
@@ -86,6 +88,14 @@ export function useAgentAccess(dashboard = false) {
   function canGrant(pairing: PairingView): boolean {
     const open = status.value?.walletId ?? null;
     return runs.value && open !== null && pairing.walletIds.includes(open);
+  }
+
+  /**
+   * What a paired app is called: the name its owner gave it, else "Assistant <id>". The worker
+   * tells a name only while the approval route is on, so with it off every app reads as before.
+   */
+  function appLabel(pairing: { id: string; name?: string | null }): string {
+    return pairing.name || t('settings.agentAccess.pairingName', { id: pairing.id });
   }
 
   /** Which wallet a pairing reads, by the name the wallet list shows. */
@@ -183,6 +193,13 @@ export function useAgentAccess(dashboard = false) {
     });
   }
 
+  /** Gives a paired app the name the owner typed; an empty one takes its name away. */
+  function rename(id: string, name: string) {
+    return run(`rename:${id}`, async () => {
+      await client.setName(id, name);
+    });
+  }
+
   async function setScope(pairing: PairingView, scope: keyof AgentScopes, on: boolean) {
     if (on && !canGrant(pairing)) return;
     return run('scope', async () => {
@@ -242,12 +259,14 @@ export function useAgentAccess(dashboard = false) {
     networkList,
     networkChoice,
     canGrant,
+    appLabel,
     walletLine,
     linkText,
     formatDate,
     toggle,
     pair,
     remove,
+    rename,
     setScope,
     refresh,
     unavailable,

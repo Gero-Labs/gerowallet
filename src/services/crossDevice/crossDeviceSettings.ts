@@ -40,6 +40,9 @@ export function sanitizeTrusted(raw: unknown): Record<string, TrustedDevice> {
       // above: dropping it on load would silently stop serving a phone the user
       // had enabled, with no visible cause.
       if (typeof d['serveProofs'] === 'boolean') entry.serveProofs = d['serveProofs'];
+      // What the device last said it can show (the marked request): a locked phone is
+      // not in the live snapshot, so dropping this on load would send it the plain form.
+      if (typeof d['showsAgentRequests'] === 'boolean') entry.showsAgentRequests = d['showsAgentRequests'];
       out[id] = entry;
     }
   }

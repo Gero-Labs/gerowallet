@@ -55,7 +55,7 @@ function spendable(): Cardano.Utxo[] {
 }
 
 /** What proposals need to know about the open wallet beyond its identity; null with none open. */
-export function proposalWalletFacts(): { networkId: number; supported: boolean; password: boolean; syncing: boolean } | null {
+export function proposalWalletFacts(): { networkId: number; supported: boolean; password: boolean; passkey: boolean; syncing: boolean } | null {
   const wallet = walletStore.loggedWallet;
   if (!wallet) return null;
   const networkId = networks.resolveNetworkId(wallet.chain, wallet.network);
@@ -64,13 +64,15 @@ export function proposalWalletFacts(): { networkId: number; supported: boolean; 
   // Google wallet or a watched one. The phone signs with its own copy, so approving there needs
   // no key on this computer.
   const software = wallet.type === WalletType.Normal && wallet.encryptionMethod !== 'mpc';
-  // A PassKey wallet has no spending password: its key is opened by a PassKey prompt in a page,
-  // which proposals do not ask for. So this computer approves nothing for it, and the phone does.
+  // A PassKey wallet has no spending password: its key is opened by a PassKey prompt in a page.
+  // The phone approves for it with its own copy, and, with the approval route on, so does this
+  // computer: the page signs the stored bytes and the worker checks what comes back.
   const passkey = wallet.encryptionMethod === 'prf' || !!wallet.prfEncryptedPrivateKey;
   return {
     networkId,
     supported: software,
     password: software && !passkey,
+    passkey: software && passkey,
     syncing: walletStore.isSyncing === true,
   };
 }

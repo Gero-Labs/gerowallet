@@ -43,7 +43,7 @@
       <div v-for="pairing in status.pairings" :key="pairing.id" class="glass-tier agent-access-card">
         <div class="agent-access-pairing-head">
           <div>
-            <div class="t-body">{{ t('settings.agentAccess.pairingName', { id: pairing.id }) }}</div>
+            <div class="t-body">{{ appLabel(pairing) }}</div>
             <div class="t-caption">{{ walletLine(pairing) }}</div>
             <div class="t-caption">
               {{
@@ -120,6 +120,7 @@ const {
   offText,
   errorText,
   networkList,
+  appLabel,
   walletLine,
   linkText,
   formatDate,

@@ -28,6 +28,34 @@ export const AGENT_ACCESS_FLAG = 'isAgentAccessEnabled';
  */
 export const AGENT_PROPOSALS_FLAG = 'isAgentProposalsEnabled';
 
+/**
+ * The flag of the approval route (docs/superpowers/specs/2026-12-23-agent-approval-route-design.md):
+ * where an assistant's payment request asks for the owner's approval. Read from the same
+ * private-store mirror, beside the two flags above. Default off, and off the connector behaves
+ * exactly as without it. Its first part: a paired app has a name the owner gave it, and a request
+ * sent to a phone that understands it says who asked (`SignOrigin`), so the phone shows it in full
+ * and the request need not open on the computer first.
+ */
+export const AGENT_ROUTE_FLAG = 'isAgentApprovalRouteEnabled';
+
+/**
+ * The most characters the name of a paired app may have. Forty characters are at most 160 bytes,
+ * what a request may carry (`SIGN_ORIGIN_NAME_MAX_BYTES`), and what both phone apps show uncut.
+ */
+export const AGENT_PAIRING_NAME_MAX = 40;
+
+/**
+ * Under the setting Auto, a request that has waited this long unanswered on the computer is sent to
+ * the owner's phone as well, and stays open on both. Counted from when the request was stored, so
+ * a worker that was restarted in between still does it.
+ */
+export const AGENT_ROUTE_AUTO_PUSH_MS = 20_000;
+/**
+ * No input for this many seconds, and the owner is not at the computer (`chrome.idle`): Auto then
+ * asks on the phone. A locked screen always counts as away. Chrome takes 15 at the least.
+ */
+export const AGENT_ROUTE_IDLE_SECONDS = 60;
+
 /** How long a proposal waits for the owner. Past it, it reads as expired. */
 export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
 /**

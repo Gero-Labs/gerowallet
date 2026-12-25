@@ -191,6 +191,43 @@ describe('crossDeviceSigning happy path', () => {
     approver.dispose();
   });
 
+  it('a request with an origin reaches the approver marked and verified; one without carries no such key', async () => {
+    const { requester, approver } = await makePair();
+    const seen: SignRequest[] = [];
+    approver.onSignRequest((req, respond) => {
+      seen.push(req);
+      void respond({ decision: 'approved', witnessSetCbor: 'a100' });
+    });
+    const origin = { kind: 'agent' as const, name: 'Claude Desktop', requestId: 'p-1' };
+
+    expect((await requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', origin })).decision).toBe('approved');
+    expect((await requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1' })).decision).toBe('approved');
+
+    expect(seen).toHaveLength(2);
+    expect(seen[0].origin).toEqual(origin);
+    expect(await verifyMessage(seen[0], requesterKp.pubKeyHex)).toBe(true);
+    expect('origin' in seen[1]).toBe(false);
+    expect(await verifyMessage(seen[1], requesterKp.pubKeyHex)).toBe(true);
+
+    requester.dispose();
+    approver.dispose();
+  });
+
+  it('a malformed origin sends nothing and fails as sign_failed', async () => {
+    const { bus, requester, approver } = await makePair();
+    const sent = vi.fn();
+    bus.makeTransport().onMessage(sent);
+    const result = await requester.requestSignature({
+      unsignedCbor: '84a4', stakeAddress: 'stake1',
+      origin: { kind: 'agent', name: 'x', requestId: 'not|an|id' },
+    });
+    expect(result).toEqual({ decision: 'rejected', reason: 'sign_failed' });
+    await flush();
+    expect(sent).not.toHaveBeenCalled();
+    requester.dispose();
+    approver.dispose();
+  });
+
   it('the approver sees the real unsignedCbor, not just the intent', async () => {
     const { requester, approver } = await makePair();
     let seen: SignRequest | null = null;
@@ -449,6 +486,35 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
     expect(result.decision).toBe('approved');
     expect(result.witnessSetCbor).toBe('a100');
     requester.dispose();
+  });
+
+  it('the request re-issued after a wake carries the same origin, signed afresh', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `o-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 500,
+    });
+    const origin = { kind: 'agent' as const, name: 'Claude Desktop', requestId: 'p-1' };
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 200, origin });
+
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    approverOnline = true;
+    await waitForSent(bus, 2);
+
+    for (const frame of bus.sent) {
+      expect(frame.origin).toEqual(origin);
+      expect(await verifyMessage(frame, requesterKp.pubKeyHex)).toBe(true);
+    }
+    expect(bus.sent[1].reqId).not.toBe(bus.sent[0].reqId);
+    requester.dispose();
+    await resultP;
   });
 
   it('rejects with wake_timeout if the target never reconnects', async () => {

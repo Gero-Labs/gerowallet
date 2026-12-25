@@ -164,6 +164,9 @@ export function bootstrapCrossDeviceSigning(opts: {
   onPairConfirm?: (frame: PairConfirm) => void;
   // XDP serving (R3/R6). Omit to never serve proofs.
   serving?: ProveServingOptions;
+  // Every FULL snapshot of the wallet's devices (never a restricted one, which lists
+  // nobody). The caller keeps what the pinned devices say they can do (`caps`).
+  onDevices?: (devices: DeviceInfo[]) => void;
 }): CrossDeviceHandles | null {
   if (!opts.enabled) {
     return null;
@@ -220,6 +223,11 @@ export function bootstrapCrossDeviceSigning(opts: {
         return;
       }
       registry = applyDevicesSnapshot(registry, raw);
+      try {
+        opts.onDevices?.(raw.devices);
+      } catch (e) {
+        debugLog('cross-device onDevices failed:', e);
+      }
       // gero-sync Q1b, answered from production instead of by waiting: if the
       // relay rebuilds DeviceInfo against a fixed schema, our own advertised
       // hasProver never comes back, XDP discovery silently no-ops on BOTH

@@ -32,6 +32,11 @@ const props = defineProps<{
   proposals?: boolean;
   /** A phone can be asked to approve for the open wallet (the worker checks again when it is given). */
   phone?: boolean;
+  /**
+   * The approval route is on: where a request asks is the owner's setting "Ask me on", and the
+   * `phone` permission is retired. It is not drawn, on or off; the worker ignores it.
+   */
+  routed?: boolean;
 }>();
 defineEmits<{ change: [scope: keyof AgentScopes, on: boolean] }>();
 const { t } = useTranslation();
@@ -43,7 +48,7 @@ const originalScopes = AGENT_SCOPE_KEYS.filter(key => !['trading', 'x402', 'prop
 const scopes = computed(() => (props.research ? AGENT_SCOPE_KEYS : originalScopes)
   .filter(scope => scope !== 'x402' || props.payments || props.pairing.scopes.x402)
   .filter(scope => scope !== 'propose' || props.proposals || props.pairing.scopes.propose)
-  .filter(scope => scope !== 'phone' || (props.proposals && props.phone && props.pairing.scopes.propose) || props.pairing.scopes.phone));
+  .filter(scope => scope !== 'phone' || (!props.routed && ((props.proposals && props.phone && props.pairing.scopes.propose) || props.pairing.scopes.phone))));
 </script>
 
 <style scoped>
