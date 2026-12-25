@@ -58,8 +58,6 @@ import {
   noteDeviceCapabilities as trustNoteCapabilities,
   signersNotShowingAgentRequests,
   signersShowAgentRequests,
-  setServeProofs as trustSetServeProofs,
-  setDeviceServeProofs as trustSetDeviceServeProofs,
   REQUIRE_PROOF_TO_PAIR,
   requiresRemoteForSend,
   type RemoteSigningSettings,
@@ -1974,34 +1972,9 @@ export class WalletManager {
     return this.remoteSigning;
   }
 
-  /**
-   * XDP master switch. No re-bootstrap: the prove service reads the gate live,
-   * exactly like the signing trust predicates. Re-registers so siblings learn
-   * about the capability change without waiting for a reconnect.
-   */
-  async setServeProofsEnabled(serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetServeProofs(this.remoteSigning, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /** XDP per-device switch. */
-  async setDeviceServeProofs(deviceId: string, serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetDeviceServeProofs(this.remoteSigning, deviceId, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /**
-   * Re-publish DEVICE_REGISTER so `hasProver` reflects the toggles now. The
-   * relay upserts by deviceId, so a repeat register is idempotent.
-   */
-  private reAdvertiseProver(): void {
-    // Through the session so the frame carries the socket's current challenge (§5.3).
-    this.xdevSession.register({ force: true });
-  }
+  // The XDP serving switches ("Prove for your phone") are not changed here: they are shown only
+  // in a Midnight wallet, where this Cardano wallet is not the open one, and written straight to
+  // its stored settings (`phoneProving.ts`). They are read with the rest at this wallet's login.
 
   /**
    * XDP: is the local proof server reachable? Always the LOCAL url, never the

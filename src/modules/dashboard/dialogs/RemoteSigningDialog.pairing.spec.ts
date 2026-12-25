@@ -6,14 +6,10 @@ const mocks = vi.hoisted(() => ({ qr: vi.fn() }));
 vi.mock('qr-code-styling', () => ({ default: class { append() {} update() {} } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: vi.fn(), fireSuccess: vi.fn() } }));
-vi.mock('@/chains/midnight/midnightConfig', () => ({ PROOF_SERVER_DOCKER_COMMAND: 'docker run proof-server' }));
-vi.mock('@/shared/components/CommandBlock.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/stores/walletStore', async () => ({
   walletStore: (await import('vue')).reactive({ loggedWallet: { id: 1, walletType: 'Normal' } }),
 }));
-// The dialog asks the wallet list whether to offer proving for the phone (not this spec's subject).
-vi.mock('@/stores/geroStore', () => ({ geroStore: { wallets: { 1: { id: 1, chain: 'Cardano' } } } }));
 vi.mock('@/stores/remoteSigningStore', async () => {
   const { reactive } = await import('vue');
   return {
@@ -33,6 +29,7 @@ vi.mock('@/stores/remoteSigningStore', async () => {
 });
 
 import RemoteSigningDialog from './RemoteSigningDialog.vue';
+import { remoteSigningStore } from '@/stores/remoteSigningStore';
 
 enableAutoUnmount(afterEach);
 beforeEach(() => { mocks.qr.mockReset(); });
@@ -100,5 +97,28 @@ describe('the pairing dialog when no code can be shown', () => {
     await flushPromises();
     expect(wrapper.find('[data-test="pair-qr-error"]').exists()).toBe(false);
     expect(wrapper.text()).toContain('crossDevice.pair.waiting');
+  });
+});
+
+// "Prove for your phone" is a Midnight setting: a Midnight wallet's proof server settings show it
+// (PhoneProvingCard.spec.ts). A Cardano wallet's Remote signing never does, on or off.
+describe('proving for the phone is not a Remote signing setting', () => {
+  it('is not shown here, even while it is on and a phone is paired', async () => {
+    const settings = remoteSigningStore.state.settings;
+    settings.serveProofs = true;
+    settings.trustedDevices = { phone: { deviceId: 'phone', pubKey: 'pk', label: 'Phone', platform: 'ios', trustedAt: 1, serveProofs: true } };
+    const wrapper = mount(RemoteSigningDialog, {
+      props: { isOpen: true },
+      global: { stubs, config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) } },
+    });
+    await flushPromises();
+    // The paired phone and the rest of Remote signing are there.
+    expect(wrapper.text()).toContain('Phone');
+    expect(wrapper.text()).toContain('crossDevice.settings.policy');
+    for (const key of ['serveProofs', 'serveProofsHint', 'serveProofsRequirement', 'serveThisDevice']) {
+      expect(wrapper.text()).not.toContain(`crossDevice.settings.${key}`);
+    }
+    settings.serveProofs = false;
+    settings.trustedDevices = {};
   });
 });

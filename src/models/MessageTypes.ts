@@ -49,9 +49,10 @@ export enum MessageTypes {
   GET_CROSS_DEVICE_DEVICES = 'GET_CROSS_DEVICE_DEVICES',
   SET_REMOTE_SIGNING_ENABLED = 'SET_REMOTE_SIGNING_ENABLED',
   SET_CROSS_DEVICE_POLICY = 'SET_CROSS_DEVICE_POLICY',
-  // XDP (Cross-Device Proving) serving toggles — master + per pinned device.
-  SET_SERVE_PROOFS_ENABLED = 'SET_SERVE_PROOFS_ENABLED',
-  SET_DEVICE_SERVE_PROOFS = 'SET_DEVICE_SERVE_PROOFS',
+  // XDP (Cross-Device Proving) serving switches, master and per paired device: read and changed
+  // from a Midnight wallet's settings for its Cardano twin (`phoneProving.ts`).
+  GET_PHONE_PROVING = 'GET_PHONE_PROVING',
+  SET_PHONE_PROVING = 'SET_PHONE_PROVING',
   TRUST_CROSS_DEVICE = 'TRUST_CROSS_DEVICE',
   UNTRUST_CROSS_DEVICE = 'UNTRUST_CROSS_DEVICE',
   PRODUCE_DEVICE_REGISTER_PROOF = 'PRODUCE_DEVICE_REGISTER_PROOF',
