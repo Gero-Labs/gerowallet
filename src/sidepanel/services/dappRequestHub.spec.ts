@@ -228,6 +228,47 @@ describe('dappRequestHub', () => {
     expect(hub.requestQueue.value).toEqual([]);
   });
 
+  it('a live enable that waited on a dead prompt gets its own, with the other live duplicates behind it', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    hub.setOverlayReady(true);
+    const payload = { website: 'https://a.example' };
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead', payload });
+    port._drop(); // the worker stopped
+    const port2 = makePort();
+    vi.mocked(chrome.runtime.connect).mockReturnValueOnce(port2 as unknown as chrome.runtime.Port);
+    await hub._reconnectNow();
+    // The restarted worker re-delivers what it holds before it names what is live.
+    const livePayload = { website: 'https://a.example', favIconUrl: 'https://a.example/icon.png' };
+    port2._fire({ type: 'dapp-request', method: 'enable', requestId: 'live', payload: livePayload });
+    port2._fire({ type: 'dapp-request', method: 'enable', requestId: 'live2', payload });
+    port2._fire({ type: 'dapp-live', requestIds: ['live', 'live2'] } as unknown as FiredMessage);
+    expect(hub.currentRequest.value).toMatchObject({ method: 'enable', requestId: 'live', payload: livePayload });
+    expect(hub.isVisible.value).toBe(true);
+    expect(hub.requestQueue.value).toEqual([]);
+    expect(port2.postMessage).not.toHaveBeenCalled();
+    // One approval answers both live calls, and nothing is sent for the dead one.
+    hub.approve(true);
+    expect(port2.postMessage.mock.calls.map(([msg]) => msg)).toEqual([
+      { type: 'dapp-response', requestId: 'live', data: true, error: null },
+      { type: 'dapp-response', requestId: 'live2', data: true, error: null },
+    ]);
+    expect(hub.currentRequest.value).toBe(null);
+  });
+
+  it('a live enable takes the queued place of the dead one it waited on', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub(); // the wallet is locked: everything waits in the queue
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead2', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'live', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'signTx', requestId: 'r1', payload: {} });
+    port._fire({ type: 'dapp-live', requestIds: ['live', 'r1'] } as unknown as FiredMessage);
+    expect(hub.requestQueue.value.map((r) => r.requestId)).toEqual(['live', 'r1']);
+    hub.setOverlayReady(true);
+    expect(hub.currentRequest.value?.requestId).toBe('live');
+  });
+
   it('rejectQueued removes one queued item without disturbing currentRequest', async () => {
     const { initDappRequestHub, hub } = await import('./dappRequestHub');
     await initDappRequestHub();
