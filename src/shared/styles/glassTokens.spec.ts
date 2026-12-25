@@ -239,4 +239,15 @@ describe('card surfaces and concentric corners', () => {
     expect(glassCss).toMatch(/\.glass-tier\) :is\(\.glass-panel[^{]*\{\s*--g-r-in: inherit;\s*border-radius: var\(--g-r-in\);/);
     expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
   });
+
+  it('no line of an outlined field runs through its floating label', () => {
+    // Every rule that shows or colours the notch's top piece leaves out active fields.
+    const notchTop = [...compat.matchAll(/^.*\.v-field__outline__notch::before.*$/gm)].map(([line]) => line);
+    expect(notchTop.length).toBeGreaterThan(0);
+    for (const line of notchTop) expect(line).toContain(':not(.v-field--active)');
+    // A shadow on the field itself cannot stop at the notch.
+    for (const [, selector, body] of compat.matchAll(/([^{}]*\.v-field--variant-outlined[^{}]*)\{([^}]*)\}/g)) {
+      expect(body, selector).not.toContain('box-shadow');
+    }
+  });
 });
