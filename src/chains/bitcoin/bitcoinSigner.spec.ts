@@ -59,6 +59,12 @@ describe('signPsbtWithMnemonic', () => {
     expect(signerKeys(signed)).toEqual([receive.toString('hex'), change.toString('hex')]);
   });
 
+  it('signs a coin past the first 20 change addresses that names no path', () => {
+    const late = pubkeyAt(1, 43);
+
+    expect(signerKeys(signPsbtWithMnemonic(spending(late).toHex(), PHRASE, 'Testnet'))).toEqual([late.toString('hex')]);
+  });
+
   it('does the same on an added account, with that account’s keys', () => {
     const change = pubkeyAt(1, 0, 1);
 

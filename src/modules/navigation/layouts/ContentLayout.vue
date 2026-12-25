@@ -194,10 +194,13 @@
                         :legacy-count="legacyCount"
                         :vault-deposit-count="vaultDepositCount"
                         :vault-backups="vaultBackupRows"
+                        :earn-notices="earnNotices"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
                         @vault-deposit="openClosedVaultDeposit()"
                         @vault-backup="openVaultBackup($event)"
+                        @earn="openEarnClaim($event)"
+                        @earn-read="markEarnRead()"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -372,6 +375,7 @@ import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVa
 import { useBackupReminders } from '@/modules/gerovault/backup/useBackupReminders';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
+import { useEarnNotices, type EarnNotice } from '@/modules/earn/useEarnNotices';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
@@ -622,7 +626,14 @@ function onSheetScroll() {
 notifyInboxStore.init();
 // Announcements from Gero count with it: the bell is one place, whatever put a row there.
 announcementsStore.init();
-const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread());
+// So do the claims waiting on Earn. Reading one here takes it off the Earn menu item's count.
+const { notices: earnNotices, unread: earnUnread, pathOf: earnPathOf, markRead: markEarnRead } = useEarnNotices();
+const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread() + earnUnread.value);
+function openEarnClaim(id: EarnNotice['id']) {
+  notificationsMenu.value = false;
+  markEarnRead(id);
+  vmProxy.$router.push(earnPathOf(id));
+}
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
 function openNotifySettings() {
   notificationsMenu.value = false;

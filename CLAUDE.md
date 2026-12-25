@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Detailed rules live in `.claude/rules/` and load when you read or edit a matching file. Read the one that
 covers your task before you plan it, even if no matching file is open yet: `state-storage`, `utxo-proofs`,
 `i18n`, `cip113`, `dapp-staked`, `nft-market`, `cip20`, `gerovault-signing`, `gerovault-proposals`,
-`multi-account`, `submit-api`, `bitcoin-speed-up`, `midnight`, `tax-view`, `agent-connector`, `announcements`, `usage-counters`,
+`multi-account`, `submit-api`, `bitcoin-speed-up`, `bitcoin-walletconnect`, `midnight`, `tax-view`, `agent-connector`, `announcements`, `usage-counters`,
 `feature-flags` (read it before adding or reading a flag), `build-and-store`, `design-system`.
 
 <!-- Maintainers: this file loads in every session, so keep it under 200 lines. Put a new rule in the

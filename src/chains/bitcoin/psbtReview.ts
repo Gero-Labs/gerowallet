@@ -100,19 +100,21 @@ export function parsePsbt(psbt: string, network: string): bitcoin.Psbt {
 
 /**
  * The receive and change addresses the account's xpub derives (the set the
- * signer has keys for). Empty without a usable xpub.
+ * signer has keys for), the first 20 of each unless `depth` says more. Empty
+ * without a usable xpub.
  */
 export function bitcoinDerivedAddresses(
   accountXpub: string | undefined,
   addressType: string | undefined,
   network: string,
+  depth?: Parameters<typeof deriveBitcoinAddressSetFromXpubs>[2],
 ): BitcoinDerivedAddresses {
   const receive = new Set<string>();
   const change = new Set<string>();
   if (accountXpub) {
     try {
       const type = (addressType || 'segwit').toLowerCase() as BitcoinAddressTypeName;
-      const { derivationMap } = deriveBitcoinAddressSetFromXpubs({ [type]: accountXpub }, network);
+      const { derivationMap } = deriveBitcoinAddressSetFromXpubs({ [type]: accountXpub }, network, depth);
       for (const [address, info] of Object.entries(derivationMap)) (info.chain === 1 ? change : receive).add(address);
     } catch {
       // not an account xpub: nothing derives
@@ -131,11 +133,12 @@ export function bitcoinOwnAddresses(
   addressType: string | undefined,
   network: string,
   utxos: ReadonlyArray<{ address?: string }> = [],
+  depth?: Parameters<typeof deriveBitcoinAddressSetFromXpubs>[2],
 ): Set<string> {
   const own = new Set<string>();
   if (accountXpub) {
     const type = (addressType || 'segwit').toLowerCase() as BitcoinAddressTypeName;
-    for (const address of deriveBitcoinAddressSetFromXpubs({ [type]: accountXpub }, network).addresses) own.add(address);
+    for (const address of deriveBitcoinAddressSetFromXpubs({ [type]: accountXpub }, network, depth).addresses) own.add(address);
   }
   for (const utxo of utxos) if (utxo.address) own.add(utxo.address);
   return own;

@@ -51,8 +51,8 @@
 
       <div class="btc-balance__address">
         <span class="t-label">{{ $t('common.address') }}</span>
-        <span class="btc-balance__address-value g-mono">{{ baseAddress }}</span>
-        <CopyButton x-small :value="baseAddress" />
+        <span class="btc-balance__address-value g-mono">{{ receiveAddress }}</span>
+        <CopyButton x-small :value="receiveAddress" />
       </div>
     </template>
   </div>
@@ -68,6 +68,7 @@ import { Network } from '@/models/types';
 import networks from '@/utils/networks';
 import filters from '@/shared/utils/filters';
 import { formatBtc, formatSats } from '@/shared/utils/format';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import bitcoinLogo from '@/assets/bitcoin-logo.svg';
@@ -79,7 +80,9 @@ const { waiting: priceWaiting } = useBtcPriceWait();
 
 const refreshing = ref(false);
 
-const baseAddress = computed(() => loggedWallet.value?.baseAddress ?? '');
+// The address Receive opens on; the wallet's first one until it is known
+const addresses = useBitcoinAddressUse();
+const receiveAddress = computed(() => addresses.value?.receive[addresses.value.nextReceive] ?? loggedWallet.value?.baseAddress ?? '');
 
 const ticker = computed(() =>
   networks.resolveCurrencyTicker(loggedWallet.value?.chain, loggedWallet.value?.network)

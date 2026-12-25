@@ -7,7 +7,7 @@
   >
     <v-card class="liquid-glass remote-signing-card" rounded="lg">
       <v-card-title class="d-flex align-center px-4 pt-4 pb-2">
-        <v-icon start color="var(--g-accent)" class="mr-2">mdi-cellphone-link</v-icon>
+        <v-icon start color="var(--g-text-0)" class="mr-2">mdi-cellphone-link</v-icon>
         <span class="rs-title">{{ $t('crossDevice.settings.title') }}</span>
         <v-spacer />
         <v-btn icon variant="text" size="small" @click="$emit('close')"><v-icon>mdi-close</v-icon></v-btn>

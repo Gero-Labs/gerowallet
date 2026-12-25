@@ -50,3 +50,18 @@ describe('sanitizeTrusted preserves the full TrustedDevice across a reload', () 
     expect('hasSigningKey' in out['x']).toBe(false);
   });
 });
+
+describe('sanitizeTrusted keeps what a pinned device said it can show', () => {
+  it('keeps showsAgentRequests true and false, and drops a value that is no boolean', () => {
+    const out = sanitizeTrusted({
+      a: { deviceId: 'a', pubKey: 'k1', showsAgentRequests: true },
+      b: { deviceId: 'b', pubKey: 'k2', showsAgentRequests: false },
+      c: { deviceId: 'c', pubKey: 'k3', showsAgentRequests: 'yes' },
+      d: { deviceId: 'd', pubKey: 'k4' },
+    });
+    expect(out['a'].showsAgentRequests).toBe(true);
+    expect(out['b'].showsAgentRequests).toBe(false);
+    expect('showsAgentRequests' in out['c']).toBe(false);
+    expect('showsAgentRequests' in out['d']).toBe(false);
+  });
+});

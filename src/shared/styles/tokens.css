@@ -172,6 +172,7 @@
   --g-field-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
   --g-field-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --g-field-rim: rgba(255, 255, 255, 0.18);
+  --g-field-rim-lit: rgba(255, 255, 255, 0.28); /* the rim over the highlight: an outlined field's top edge */
 
   /* Buttons (2026-12-10: pill, rim-lit). GButton and .geroButton read them. The tinted
      tiers (the gradient CTA, destructive) are a sheen over their fill, a 1px edge, an
@@ -509,6 +510,7 @@
   --g-field-glass: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78));
   --g-field-highlight: inset 0 1px 0 rgba(255, 255, 255, 1);
   --g-field-rim: rgba(15, 26, 36, 0.22);
+  --g-field-rim-lit: rgba(15, 26, 36, 0.22);
   --g-btn-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 60%);
   --g-btn-edge: rgba(15, 26, 36, 0.06);
   --g-btn-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.35);

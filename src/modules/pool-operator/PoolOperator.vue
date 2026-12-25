@@ -104,7 +104,7 @@
           <v-dialog v-model="showLiveDialog" max-width="700px">
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title glv-dialog-title">
-                <v-icon size="16" :color="liveNode?.type === 'bp' ? 'warning' : 'primary'" class="mr-2">{{ liveNode?.type === 'bp' ? 'mdi-shield-star' : 'mdi-access-point' }}</v-icon>
+                <v-icon size="16" color="var(--g-text-0)" class="mr-2">{{ liveNode?.type === 'bp' ? 'mdi-shield-star' : 'mdi-access-point' }}</v-icon>
                 <span class="glv-title-name">{{ liveNode?.name }}</span>
                 <span class="glv-title-tag">{{ liveNode?.type === 'bp' ? 'Core' : 'Relay' }}</span>
                 <span v-if="liveNode?.data?.nodeVersion" class="glv-title-dim">{{ liveNode.data.nodeVersion }}</span>
@@ -131,7 +131,7 @@
           <v-dialog v-model="showPeersDialog" max-width="650px">
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title">
-                <v-icon color="info" class="mr-2">mdi-lan</v-icon>
+                <v-icon color="var(--g-text-0)" class="mr-2">mdi-lan</v-icon>
                 {{ $t('common.labelValue', { label: $t('poolOperator.networkPeers'), value: peersNode?.name ?? '' }) }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="showPeersDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -150,7 +150,7 @@
           <v-dialog v-model="showKesRotation" max-width="550px" persistent>
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title">
-                <v-icon color="warning" class="mr-2">mdi-key-change</v-icon>
+                <v-icon color="var(--g-text-0)" class="mr-2">mdi-key-change</v-icon>
                 {{ $t('poolOperator.kesRotation') }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="showKesRotation = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -189,7 +189,7 @@
         <v-dialog v-model="showUpdateDialog" max-width="600px" scrollable>
           <v-card class="spo-dialog">
             <v-card-title class="spo-dialog-title">
-              <v-icon color="primary" class="mr-2">{{ isRegistered ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}</v-icon>
+              <v-icon color="var(--g-text-0)" class="mr-2">{{ isRegistered ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}</v-icon>
               {{ isRegistered ? $t('poolOperator.updatePool') : $t('poolOperator.registerPool') }}
               <v-spacer />
               <v-btn icon variant="text" size="small" @click="showUpdateDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -204,7 +204,7 @@
         <v-dialog v-model="showRetireDialog" max-width="500px">
           <v-card class="spo-dialog">
             <v-card-title class="spo-dialog-title">
-              <v-icon color="error" class="mr-2">mdi-power</v-icon>
+              <v-icon color="var(--g-text-0)" class="mr-2">mdi-power</v-icon>
               {{ $t('poolOperator.retirePool') }}
               <v-spacer />
               <v-btn icon variant="text" size="small" @click="showRetireDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>

@@ -124,6 +124,10 @@ describe('signingAddresses', () => {
     expect(ADDRESSES[0]).toMatchObject({ chain: 0, index: 0 });
     expect(ADDRESSES[20]).toMatchObject({ chain: 1, index: 0 });
   });
+
+  it('reaches as deep as the wallet has used', () => {
+    expect(signingAddresses(XPUB, 'segwit', 'Testnet', { 0: 30, 1: 20 })[29]).toMatchObject({ chain: 0, index: 29 });
+  });
 });
 
 describe('verdictView', () => {

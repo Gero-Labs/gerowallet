@@ -5,7 +5,7 @@ import * as Vue from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const env = vi.hoisted(() => ({ status: null as unknown, asked: 0, pair: vi.fn(), activity: vi.fn(), remove: vi.fn(), setEnabled: vi.fn(), flag: { on: true } }));
+const env = vi.hoisted(() => ({ status: null as unknown, asked: 0, pair: vi.fn(), activity: vi.fn(), remove: vi.fn(), setEnabled: vi.fn(), setName: vi.fn(), flag: { on: true } }));
 
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('./agentAccessClient', async (original) => ({
@@ -19,6 +19,7 @@ vi.mock('./agentAccessClient', async (original) => ({
     pair: env.pair,
     remove: env.remove,
     setScopes: vi.fn(),
+    setName: env.setName,
     activity: env.activity,
   }),
 }));
@@ -45,6 +46,11 @@ vi.mock('@/shared/components/InfoTooltip.vue', () => ({ default: { template: '<s
 import AgentWalletPage from './AgentWalletPage.vue';
 import AgentDashboard from './AgentDashboard.vue';
 import AgentAccessSettingsRow from './AgentAccessSettingsRow.vue';
+import AgentPairDialog from './AgentPairDialog.vue';
+import us from '@/plugins/i18n/us';
+import de from '@/plugins/i18n/de';
+import es from '@/plugins/i18n/es';
+import jp from '@/plugins/i18n/jp';
 import { AgentAccessError, type AgentAccessStatus } from './agentAccessClient';
 import { networkNames } from './useAgentAccess';
 import { walletStore } from '@/stores/walletStore';
@@ -56,7 +62,7 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   walletId: 7,
   canPair: true,
   pairings: [{
-    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting',
+    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting', name: null,
     scopes: { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false },
   }],
   networks: ['Preprod'],
@@ -367,5 +373,178 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     await pairButton(view)!.trigger('click');
     await flushPromises();
     expect(view.find('.agent-access-error').text()).toBe(text);
+  });
+});
+
+// The approval route: a paired app has a name its owner gives it, which their phone shows when the
+// app asks for a payment. The worker says whether names are offered (`naming`).
+describe('the name of a paired app', () => {
+  /** The input of a Vuetify field, wherever the test id landed. */
+  const input = (view: VueWrapper, id: string) => {
+    const found = view.get(`[data-test="${id}"]`);
+    return (found.element.tagName === 'INPUT' ? found : found.get('input')) as ReturnType<VueWrapper['get']>;
+  };
+  const valueOf = (view: VueWrapper, id: string) => (input(view, id).element as HTMLInputElement).value;
+  const choose = async (view: VueWrapper, name: string) => {
+    await view.findAll('.agent-access-app').find(app => app.text() === name)!.trigger('click');
+  };
+  const done = async (view: VueWrapper) => {
+    await view.findAll('button').find(b => b.text() === 'common.done')!.trigger('click');
+    await flushPromises();
+  };
+  async function pairing(shown: AgentAccessStatus) {
+    env.pair.mockResolvedValueOnce({ code: 'temporary-example', pairing: { id: 'aabbccdd' } });
+    env.setName.mockResolvedValue({ pairing: {} });
+    const view = await render(shown, true);
+    await pairButton(view)!.trigger('click');
+    await flushPromises();
+    return view;
+  }
+  const named = (name: string | null, over: Partial<AgentAccessStatus> = {}) => {
+    const base = status();
+    return status({ naming: true, pairings: [{ ...base.pairings[0], name }], ...over });
+  };
+
+  it('is asked for when the app is paired: suggested from the picked app, and saved on Done', async () => {
+    const view = await pairing(status({ naming: true }));
+    expect(valueOf(view, 'agent-app-name')).toBe('Claude Desktop');
+    await choose(view, 'Claude Code');
+    expect(valueOf(view, 'agent-app-name')).toBe('Claude Code');
+    // Another app is named by its owner: nothing is suggested.
+    await choose(view, 'settings.agentAccess.pairAppOther');
+    expect(valueOf(view, 'agent-app-name')).toBe('');
+    await choose(view, 'Claude Code');
+    await done(view);
+    expect(env.setName.mock.calls).toEqual([['aabbccdd', 'Claude Code']]);
+    expect(view.find('[data-test="agent-app-name"]').exists()).toBe(false);
+  });
+
+  it('keeps what the owner typed when they pick another app afterwards', async () => {
+    const view = await pairing(status({ naming: true }));
+    await input(view, 'agent-app-name').setValue('  Work assistant ');
+    await choose(view, 'Claude Code');
+    expect(valueOf(view, 'agent-app-name')).toBe('  Work assistant ');
+    await done(view);
+    expect(env.setName.mock.calls).toEqual([['aabbccdd', 'Work assistant']]);
+  });
+
+  it('names nothing when the field is left empty, or the dialog is closed any other way', async () => {
+    const empty = await pairing(status({ naming: true }));
+    await input(empty, 'agent-app-name').setValue('   ');
+    await done(empty);
+    expect(env.setName).not.toHaveBeenCalled();
+
+    const closed = await pairing(status({ naming: true }));
+    closed.findComponent(AgentPairDialog).vm.$emit('close');
+    await flushPromises();
+    expect(closed.findComponent(AgentPairDialog).exists()).toBe(false);
+    expect(env.setName).not.toHaveBeenCalled();
+  });
+
+  it('has no place in the dialog while names are not offered, and Done names nothing', async () => {
+    const view = await pairing(status());
+    expect(view.find('[data-test="agent-app-name"]').exists()).toBe(false);
+    await done(view);
+    expect(env.setName).not.toHaveBeenCalled();
+  });
+
+  // The field sits between the picker and the steps for every app, and Done stays the only way
+  // out at the bottom: picking another app changes neither the dialog's parts nor its footer.
+  it('keeps the dialog\'s parts and its footer whichever app is picked', async () => {
+    const view = await pairing(status({ naming: true }));
+    const parts = () => Array.from(view.get('.dialog .v-card-text').element.children, child => child.tagName + '.' + child.className.split(' ')[0]);
+    const first = parts();
+    for (const app of ['Claude Code', 'settings.agentAccess.pairAppOther', 'Claude Desktop']) {
+      await choose(view, app);
+      expect(parts()).toEqual(first);
+      expect(view.find('[data-test="agent-app-name"]').exists()).toBe(true);
+      expect(view.findAll('.v-card-actions button').map(button => button.text())).toEqual(['common.done']);
+    }
+    // The steps keep the room of the longest set, as before the name field.
+    expect(view.find('.agent-access-steps').exists()).toBe(true);
+  });
+
+  it('is what the apps list calls the app, and an app without one keeps "Assistant <id>"', async () => {
+    const withName = await render(named('Claude Desktop'), true);
+    expect(withName.get('.client-title').text()).toContain('Claude Desktop');
+    expect(withName.get('.client-title').text()).not.toContain('settings.agentAccess.pairingName');
+    const without = await render(named(null), true);
+    expect(without.get('.client-title').text()).toContain('settings.agentAccess.pairingName');
+    // In Settings too, where existing pairings stay listed.
+    env.flag.on = false;
+    const row = await render(named('Claude Desktop', { flag: false }));
+    expect(row.text()).toContain('Claude Desktop');
+  });
+
+  it('can be changed on the apps list, and taken away by saving an empty one', async () => {
+    env.setName.mockResolvedValue({ pairing: {} });
+    const view = await render(named('Claude Desktop'), true);
+    await view.get('[data-test="agent-rename"]').trigger('click');
+    expect(valueOf(view, 'agent-rename-name')).toBe('Claude Desktop');
+    await input(view, 'agent-rename-name').setValue(' Work Claude ');
+    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    await flushPromises();
+    expect(env.setName.mock.calls).toEqual([['aabbccdd', 'Work Claude']]);
+    expect(view.find('[data-test="agent-rename-name"]').exists()).toBe(false);
+
+    await view.get('[data-test="agent-rename"]').trigger('click');
+    await input(view, 'agent-rename-name').setValue('');
+    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    await flushPromises();
+    expect(env.setName.mock.calls.at(-1)).toEqual(['aabbccdd', '']);
+  });
+
+  it('offers no Rename while names are not offered', async () => {
+    const view = await render(status(), true);
+    expect(view.find('[data-test="agent-rename"]').exists()).toBe(false);
+  });
+
+  it('says so when the worker refuses a name', async () => {
+    env.setName.mockRejectedValueOnce(new AgentAccessError('BAD_NAME'));
+    const view = await render(named(null), true);
+    await view.get('[data-test="agent-rename"]').trigger('click');
+    await input(view, 'agent-rename-name').setValue('x');
+    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    await flushPromises();
+    expect(view.get('.agent-access-error').text()).toBe('settings.agentAccess.errors.badName');
+  });
+
+  it('has its texts in all four languages, each in its own words', () => {
+    const keys = ['agentWallet.appNameHelp', 'settings.agentAccess.errors.badName'] as const;
+    const english = us as Record<string, string>;
+    for (const key of keys) {
+      expect(english[key]).toBeTruthy();
+      for (const language of [de, es, jp] as Record<string, string>[]) {
+        expect(language[key]).toBeTruthy();
+        expect(language[key]).not.toBe(english[key]);
+      }
+    }
+    for (const language of [us, de, es, jp] as Record<string, string>[]) {
+      expect(language['settings.agentAccess.errors.badName']).toContain('{count}');
+    }
+  });
+});
+
+// With the approval route on, where a request asks is the owner's setting "Ask me on" on the
+// Payments tab. The pairing's `phone` permission is retired: not drawn, on or off.
+describe('the phone permission while the approval route is on', () => {
+  const withPhone = (on: boolean, over: Partial<AgentAccessStatus> = {}) => {
+    const base = status();
+    return status({ pairings: [{ ...base.pairings[0], scopes: { ...base.pairings[0].scopes, propose: true, phone: on } }], phoneApproval: true, ...over });
+  };
+
+  it('is drawn as before while the route is off, for a pairing that holds it', async () => {
+    const view = await render(withPhone(true), true);
+    expect(offered(view, 'phone')).toBe(true);
+    expect(view.text()).toContain('agentWallet.proposals.phoneScopeHelp');
+  });
+
+  it('is not drawn while the route is on, whether the pairing holds it or not, and neither is its help', async () => {
+    for (const on of [true, false]) {
+      const view = await render(withPhone(on, { naming: true, phoneShowsRequests: true }), true);
+      expect(offered(view, 'phone')).toBe(false);
+      expect(offered(view, 'propose')).toBe(true);
+      expect(view.text()).not.toContain('agentWallet.proposals.phoneScopeHelp');
+    }
   });
 });

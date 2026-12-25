@@ -11,7 +11,8 @@ export const CARDANO_PREVIEW = 'cip34:0-2';
 // ---- Bitcoin (BIP-122) ----
 // First 32 hex chars of genesis block hash
 export const BITCOIN_MAINNET = 'bip122:000000000019d6689c085ae165831e93';
-export const BITCOIN_TESTNET = 'bip122:000000000933ea01ad0ee984209779ba';
+// The wallet's Testnet is Testnet4, not Testnet3 (000000000933ea01…)
+export const BITCOIN_TESTNET = 'bip122:00000000da84f2bafbbc53dee25a72ae';
 
 // ---- Chain info mappings ----
 interface GeroChainInfo {
@@ -72,6 +73,7 @@ export const BITCOIN_METHODS = [
   'getAccountAddresses',
   'signPsbt',
   'signMessage',
+  'sendTransfer',
 ];
 
 export const BITCOIN_EVENTS = [

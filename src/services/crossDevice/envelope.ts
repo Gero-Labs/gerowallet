@@ -12,6 +12,13 @@
 //
 // Subjects (utf8 bytes, signed with the device relay Ed25519 key):
 //   SIGN_REQUEST:  gero-xdev/v1|SIGN_REQUEST|<reqId>|<nonce>|<from>|<stakeAddress or empty>|<expiresAt>|<blake2b256hex(rawUnsignedCborBytes)>
+//   SIGN_REQUEST with an `origin` (who asked; protocol.ts `SignOrigin`), and only then:
+//                  gero-xdev/v2|SIGN_REQUEST|<the same six fields>|<origin.kind>|<origin.requestId>|<blake2b256hex(utf8(origin.name))>
+//     (The name is hashed, so no character in it can shift a field. A request without
+//      an origin is the v1 line above, byte for byte. An approver that predates v2
+//      rebuilds the v1 subject, fails the signature and drops the request: a marked
+//      request is never shown as an ordinary one, and its origin can be neither
+//      added, changed nor stripped in transit.)
 //   SIGN_RESPONSE: gero-xdev/v1|SIGN_RESPONSE|<reqId>|<nonce>|<deviceId>|<decision>|<blake2b256hex(rawWitnessBytes) or empty when rejected>
 //   PAIR_CONFIRM:  gero-xdev/v1|PAIR_CONFIRM|<from>|<pubKey>|<to>|<nonce>|<stakeAddress>
 //     (QR pairing. Unlike SIGN_*, `to` is INSIDE the subject: it binds the scanned
@@ -27,10 +34,12 @@
 
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
-import type { SignRequest, SignResponse, PairConfirm, PairAck } from './protocol';
+import { isSignOrigin, type SignRequest, type SignResponse, type PairConfirm, type PairAck } from './protocol';
 
 /** Domain-separation + version tag that prefixes every signing subject. */
 export const CROSS_DEVICE_SUBJECT_VERSION = 'gero-xdev/v1';
+/** The tag of a SIGN_REQUEST that carries an `origin`, and of nothing else. */
+export const CROSS_DEVICE_SUBJECT_VERSION_ORIGIN = 'gero-xdev/v2';
 
 function bytesToHex(bytes: Uint8Array): string {
   let hex = '';
@@ -74,8 +83,7 @@ type UnsignedMessage = UnsignedRequest | UnsignedResponse | UnsignedPairConfirm 
  */
 export function buildSubject(msg: UnsignedMessage): string {
   if (msg.type === 'SIGN_REQUEST') {
-    return [
-      CROSS_DEVICE_SUBJECT_VERSION,
+    const fields = [
       'SIGN_REQUEST',
       msg.reqId,
       msg.nonce,
@@ -83,6 +91,16 @@ export function buildSubject(msg: UnsignedMessage): string {
       msg.stakeAddress ?? '',
       String(msg.expiresAt),
       cborHash(msg.unsignedCbor),
+    ];
+    if (msg.origin === undefined) return [CROSS_DEVICE_SUBJECT_VERSION, ...fields].join('|');
+    // Signing throws and verifying answers false: a malformed origin has no subject.
+    if (!isSignOrigin(msg.origin)) throw new Error('Invalid SIGN_REQUEST origin');
+    return [
+      CROSS_DEVICE_SUBJECT_VERSION_ORIGIN,
+      ...fields,
+      msg.origin.kind,
+      msg.origin.requestId,
+      blake2b256Hex(new TextEncoder().encode(msg.origin.name)),
     ].join('|');
   }
   if (msg.type === 'PAIR_ACK') {

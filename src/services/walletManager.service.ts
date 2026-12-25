@@ -55,6 +55,8 @@ import {
   soleSignerDeviceId,
   hasProofServingDevice,
   isServingProofsTo,
+  noteDeviceCapabilities as trustNoteCapabilities,
+  signersShowAgentRequests,
   setServeProofs as trustSetServeProofs,
   setDeviceServeProofs as trustSetDeviceServeProofs,
   REQUIRE_PROOF_TO_PAIR,
@@ -600,6 +602,7 @@ export class WalletManager {
         // Fallback only: seed the store from the Esplora poller. When WS is enabled
         // (default) the gero-sync catch-up loads UTxOs/txs after connect() below.
         // A failed read does not stop the login: the periodic poll reads again.
+        await walletBg.loadBitcoinWatchDepth();
         await walletBg.syncBitcoinWalletComplete();
       }
 
@@ -1721,6 +1724,33 @@ export class WalletManager {
   }
 
   /**
+   * Whether a SIGN_REQUEST that says who asked (an AI app's payment request) may be sent
+   * for this wallet: every paired signing phone said it verifies and shows one. From the
+   * pinned list, so it holds for a locked phone too. A hint about what to SEND: a phone
+   * that cannot read such a request drops it, and the request then goes unanswered.
+   */
+  phoneShowsAgentRequests(): boolean {
+    return signersShowAgentRequests(this.remoteSigning);
+  }
+
+  /**
+   * Keeps what the relay's snapshot says the pinned devices can do, and stores it when
+   * it changed. Nothing is stored for a wallet whose settings were not read (their
+   * place is then held by the defaults, which pin no device).
+   */
+  private async noteCrossDeviceCapabilities(devices: readonly DeviceInfo[]): Promise<void> {
+    const next = trustNoteCapabilities(this.remoteSigning, devices);
+    if (next === this.remoteSigning) return;
+    this.remoteSigning = next;
+    try {
+      await this.persistRemoteSigning();
+    } catch (e) {
+      // Kept in memory; the next snapshot that differs from what is stored writes again.
+      debugLog('cross-device: storing device capabilities failed', e);
+    }
+  }
+
+  /**
    * Why the relay would not carry this browser's cross-device frames right now, or
    * null. A relay that enforces registrations drops frames from and to a session it
    * did not register and answers nothing (relayRegistration.ts), so pairing is not
@@ -1829,6 +1859,8 @@ export class WalletManager {
         },
         now,
       );
+      // What the phone said about itself when it registered, a moment before this frame.
+      this.remoteSigning = trustNoteCapabilities(this.remoteSigning, this.crossDevice?.getDevices() ?? []);
       await this.persistRemoteSigning();
       this.lastPairedDevice = { deviceId: frame.from, label, at: Date.now() };
       debugLog('QR pair: pinned', frame.from, `(${label})`);
@@ -2049,6 +2081,7 @@ export class WalletManager {
       },
       Math.floor(Date.now() / 1000),
     );
+    this.remoteSigning = trustNoteCapabilities(this.remoteSigning, [found]);
     await this.persistRemoteSigning();
     return this.remoteSigning;
   }
@@ -2093,6 +2126,7 @@ export class WalletManager {
       // The registration or its ack was lost: the same challenge signs it again.
       onRegistrationStalled: () => this.xdevSession.register({ force: true }),
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
+      onDevices: (devices) => void this.noteCrossDeviceCapabilities(devices),
       ...createLocalProverServingOptions(profile, {
         isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),
         isServingEnabled: (id) => isServingProofsTo(this.remoteSigning, id),

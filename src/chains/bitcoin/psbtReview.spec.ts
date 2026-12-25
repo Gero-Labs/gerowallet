@@ -202,6 +202,15 @@ describe('bitcoinOwnAddresses', () => {
   });
 });
 
+describe('a wallet that uses more than 20 addresses', () => {
+  it('knows its later addresses when told how deep they reach', () => {
+    const late = addressOf(pubkeyAt(1, 27));
+    expect(bitcoinDerivedAddresses(XPUB, 'segwit', NETWORK).change.has(late)).toBe(false);
+    expect(bitcoinDerivedAddresses(XPUB, 'segwit', NETWORK, 28).change.has(late)).toBe(true);
+    expect(bitcoinOwnAddresses(XPUB, 'segwit', NETWORK, [], { 0: 20, 1: 28 }).has(late)).toBe(true);
+  });
+});
+
 describe('satsToBtcString', () => {
   it('formats exactly', () => {
     expect(satsToBtcString(123_456_789n)).toBe('1.23456789');

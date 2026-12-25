@@ -52,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { chainAvailable, networkAvailable } from '@/shared/utils/walletAvailability';
@@ -145,17 +145,17 @@ const selectNet = (net: NetworkInfo): void => {
   commit(net);
 };
 
-// Turning dev mode off while on a testnet snaps back to a live mainnet.
-watch(
-  () => props.devMode,
-  (dev) => {
-    if (!dev && currentIsTestnet.value) {
-      const fam = families.value.find(f => f.name === activeFamily.value);
-      const main = fam?.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
-      commit(main || networks.networks[0]);
-    }
-  },
-);
+// With dev mode off no testnet may stay selected: the pills that would show it are hidden.
+// That holds when it is turned off, and when the step opens on a testnet (hovering a wallet
+// in the sign-in list previews its network). A chain with no live mainnet falls back to Cardano.
+const leaveTestnet = (): void => {
+  if (props.devMode || !currentIsTestnet.value) return;
+  const fam = families.value.find(f => f.name === activeFamily.value);
+  const main = fam?.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
+  commit(main || networks.networks[0]);
+};
+watch(() => props.devMode, leaveTestnet);
+onMounted(leaveTestnet);
 </script>
 
 <style scoped lang="scss">

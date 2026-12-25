@@ -12,6 +12,7 @@
 // as the rest of the bridge.
 
 import { sha256 } from '@noble/hashes/sha2.js';
+import { AGENT_REQUEST_CAP, deviceHasCap } from './protocol';
 
 export type SigningPolicy = 'ask' | 'require_remote';
 
@@ -64,6 +65,16 @@ export interface TrustedDevice {
    * prover. Absent = off — an existing pin does not start serving on upgrade.
    */
   serveProofs?: boolean;
+  /**
+   * What this device last said about itself in the relay's snapshot: it verifies a
+   * SIGN_REQUEST that says who asked and shows it in full (`AGENT_REQUEST_CAP`).
+   * Kept on the pin because a locked phone is not in the live snapshot, and that is
+   * when a request is sent to it. Self-declared and unsigned: it decides which form
+   * of a request is SENT, never what is allowed. A device that said yes and cannot
+   * drops the request, and the requester's own fallback follows. Absent = it never
+   * said so.
+   */
+  showsAgentRequests?: boolean;
 }
 
 export interface RemoteSigningSettings {
@@ -130,6 +141,37 @@ export function pairedSigners(settings: RemoteSigningSettings): TrustedDevice[] 
  */
 export function hasPairedSigner(settings: RemoteSigningSettings): boolean {
   return pairedSigners(settings).length > 0;
+}
+
+/**
+ * Whether a request that says who asked may be sent: a signing device is paired, and
+ * EVERY paired signer said it shows such a request (`showsAgentRequests`). One that
+ * did not would drop it, so with any such signer the plain request is sent instead.
+ */
+export function signersShowAgentRequests(settings: RemoteSigningSettings): boolean {
+  const signers = pairedSigners(settings);
+  return signers.length > 0 && signers.every((d) => d.showsAgentRequests === true);
+}
+
+/**
+ * Takes over what the relay's snapshot says the pinned devices can show. Only a device
+ * whose key equals its pin counts; one that is not in the snapshot keeps what it last
+ * said. Returns the SAME object when nothing changed, so a caller stores only a change.
+ */
+export function noteDeviceCapabilities(
+  settings: RemoteSigningSettings,
+  devices: ReadonlyArray<{ deviceId: string; pubKey: string; caps?: unknown }>,
+): RemoteSigningSettings {
+  let next: Record<string, TrustedDevice> | null = null;
+  for (const device of devices) {
+    const pinned = settings.trustedDevices[device.deviceId];
+    if (!pinned || pinned.pubKey !== device.pubKey) continue;
+    const shows = deviceHasCap(device, AGENT_REQUEST_CAP);
+    if ((pinned.showsAgentRequests === true) === shows) continue;
+    next = next ?? { ...settings.trustedDevices };
+    next[device.deviceId] = { ...pinned, showsAgentRequests: shows };
+  }
+  return next ? { ...settings, trustedDevices: next } : settings;
 }
 
 /**

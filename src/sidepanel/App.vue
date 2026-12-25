@@ -69,8 +69,11 @@
         surface="sidepanel"
         :open="showNotifications"
         :legacy-count="legacyCount"
+        :earn-notices="earnNotices"
         @close="showNotifications = false"
         @legacy="openDashboardCollectibles()"
+        @earn="openEarnClaim($event)"
+        @earn-read="markEarnRead()"
         @settings="openDashboardSettings('notifications')"
       />
     </BottomSheet>
@@ -105,7 +108,7 @@ import { walletStore } from '@/stores/walletStore';
 import { loginFromPanel } from './services/panelLogin';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import MiniLayout from './layouts/MiniLayout.vue';
 import NoWalletScreen from './components/NoWalletScreen.vue';
 import WalletSelector from './components/WalletSelector.vue';
@@ -122,6 +125,8 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
 import GlassLensDefs from '@/shared/components/glass/GlassLensDefs.vue';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
+import { EARN_HOME } from '@/modules/earn/earnNav';
+import { useEarnNotices, type EarnNotice } from '@/modules/earn/useEarnNotices';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
@@ -166,6 +171,16 @@ const showNotifications = ref(false);
 // logged wallet is Cardano mainnet.
 const { count: legacyCount, refresh: refreshLegacyListings } = useLegacyListings();
 watch(showNotifications, (isOpen) => { if (isOpen) void refreshLegacyListings(); });
+// Claims waiting on Earn, in the bell. Staking has a page in the panel; the rest opens in the dashboard.
+const { notices: earnNotices, pathOf: earnPathOf, markRead: markEarnRead } = useEarnNotices();
+function openEarnClaim(id: EarnNotice['id']) {
+  showNotifications.value = false;
+  markEarnRead(id);
+  const path = earnPathOf(id);
+  if (path === '/staking') void router.push(path);
+  else if (path === EARN_HOME) void router.push('/earn');
+  else void openFullDashboard(`#${path}`, true);
+}
 // When set, a full-screen pre-switch unlock overlay is shown for this target MPC
 // wallet — we authenticate it (Google + passkey/password) BEFORE switching, so the
 // current wallet stays active until the switch actually completes.
@@ -181,6 +196,7 @@ const dappRequestPending = computed(() => !!hub.currentRequest.value || hub.requ
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
 const proofServerNoticeOpen = ref(false);
 const route = useRoute();
+const router = useRouter();
 const isLocked = computed(() => walletStore.isLocked);
 
 // A window the worker opened for an AI assistant's unlock request (agentBridge/service.ts

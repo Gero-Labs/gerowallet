@@ -7,7 +7,8 @@
  *     recipient and an amount, never transaction bytes, and answer an id and a status. Neither can
  *     sign or submit: the signer and the submitter are used only below.
  *   - `owner` is what a Gero page reaches (`AGENT_PROPOSALS`, extension pages only): list, approve
- *     with the spending password, ask the paired phone, reject, set limits.
+ *     with the spending password, ask the paired phone, reject, set limits, choose where requests
+ *     ask, and, for a PassKey wallet, fetch a request's stored bytes and hand back its signatures.
  *
  * Rules:
  *   - Nothing an assistant says is shown or signed. The transaction is built by Nexus as Send's
@@ -35,19 +36,43 @@
  *     the payment stays unresolved and stays counted.
  *   - With the `phone` permission a request for an address on the owner's list of allowed
  *     recipients goes to their paired phone as soon as it is built. The phone decodes and shows
- *     the transaction itself, but it shortens the address and cannot say that an assistant asked,
- *     so an address the assistant chose freely is shown in Gero first, in full. The setting's
- *     text tells the owner so.
+ *     the transaction itself, but the plain request shortens the address on one of the phone apps
+ *     and cannot say that an assistant asked, so an address the assistant chose freely is shown
+ *     in Gero first, in full. The setting's text tells the owner so.
+ *   - Where the request can say who asked (`phone.origin`: the approval route is on, and every
+ *     paired signing phone said it verifies and shows such a request, with the address whole and
+ *     the name the owner gave the paired app), it does, and then an address the owner did not
+ *     list may go straight to the phone too. The mark is asked for again right before a request
+ *     leaves: if it is gone by then, an unlisted address opens in Gero after all.
+ *   - With the approval route on (`routeOn`), WHERE a request asks is the owner's own setting,
+ *     "Ask me on" (`route.ts`: Auto, Computer, Phone, Both; stored per wallet, the default
+ *     computed), and the two lines above no longer decide it: the pairing's `phone` permission is
+ *     ignored, and the list of allowed recipients is only what its name says. The phone is asked
+ *     by itself only where it shows the request in full; one that does not is never pushed to,
+ *     though the owner can still send it the plain request from Gero. A request is looked at
+ *     again whenever the worker has a reason to (`look`), from its stored creation time, so
+ *     Auto's step to the phone survives a worker restart; it is sent to the phone by itself at
+ *     most once. A signing policy that leaves only the phone wins over the setting, and one that
+ *     cannot be read lets this computer approve nothing.
+ *   - A PassKey wallet has no spending password: its key is opened by a PassKey prompt in a Gero
+ *     page. With the approval route on it approves on this computer too. The page is handed the
+ *     bytes stored for the request (`transaction`), signs them with the wallet's ordinary signer,
+ *     and hands back a witness set (`witness`). This module never sees key material, and takes
+ *     that witness set exactly as it takes the phone's: only signatures by the request's own keys
+ *     over the stored transaction count (`requiredSignatures`), and `finish` asks everything
+ *     again. Whatever a page signs instead is not used.
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
-  AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS,
+  AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
 } from './config';
+import { defaultAskMode, isAskMode, modeInForce, route, type AskMode, type Presence, type RouteInput } from './route';
 import type { AgentKv, WalletRef } from './pairings';
 import type { AgentErrorCode, AgentResponseBody } from './protocol';
+import { isSignOrigin, type SignOrigin } from '@/services/crossDevice/protocol';
 import { assembleSigned, type OwnInput, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
 import { AgentSettingsError } from './settings';
-import { proposalLimitsKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords } from './walletRecords';
+import { proposalLimitsKey, proposalRouteKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords } from './walletRecords';
 
 export type ProposalState =
   | 'awaiting' // waits for the owner
@@ -94,10 +119,32 @@ export interface ProposalRecord {
   settledAt?: number;
   /** When the owner approved it (it was stored as leaving). */
   approvedAt?: number;
+  /**
+   * When it was first sent to the owner's phone, by the route or by the owner. A request is sent
+   * there by itself only while this is absent.
+   */
+  phoneAsked?: number;
+  /** No computer window was opened. If this listener is lost, the next worker owes one fallback. */
+  phoneOnly?: true;
+}
+
+/**
+ * The setting "Ask me on" as a page is told it (approval route on). `mode` is the mode in force:
+ * the owner's choice, or the default while they have not chosen, or the one device that can be
+ * used when the other cannot. `computer` and `phone` say whether each can be used, and why not:
+ * the wallet cannot approve here (`wallet`), its signing policy leaves only the phone (`policy`)
+ * or cannot be read (`policy_unknown`); no signing phone is paired (`none`), or the paired
+ * phone's app does not show a request in full (`old`).
+ */
+export interface RouteView {
+  mode: AskMode;
+  chosen: AskMode | null;
+  computer: 'ok' | 'wallet' | 'policy' | 'policy_unknown';
+  phone: 'ok' | 'none' | 'old';
 }
 
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
-export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot'>;
+export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
 
 export interface ProposalLimits {
   /** Most one payment may send, in the coin's smallest unit. Null: no limit. */
@@ -121,6 +168,11 @@ export interface ProposalWallet extends WalletRef {
    * PassKey wallet, which has none: only the owner's phone approves, and it signs with its own copy.
    */
   password: boolean;
+  /**
+   * Whether a PassKey prompt in a Gero page opens its key (a PassKey wallet). With the approval
+   * route on, such a wallet approves on this computer through the page (`transaction`, `witness`).
+   */
+  passkey: boolean;
   syncing: boolean;
 }
 
@@ -134,6 +186,18 @@ export interface ProposalDeps {
   kv: AgentKv;
   now: () => number;
   newId: () => string;
+  /**
+   * The approval route's flag (`AGENT_ROUTE_FLAG`). Off, a request goes where it always went:
+   * Gero's window, or the phone under the pairing's permission for a listed address.
+   */
+  routeOn: () => Promise<boolean>;
+  /** Whether the owner is at the computer now (`chrome.idle`). */
+  presence: () => Promise<Presence>;
+  /**
+   * Runs `work` once after `ms`. Kept in worker memory only: what it was for is found again from
+   * the stored requests whenever the worker looks (`look`).
+   */
+  later: (work: () => void, ms: number) => void;
   /** The proposals flag (`AGENT_PROPOSALS_FLAG`). */
   flagOn: () => Promise<boolean>;
   /** The logged wallet when it is unlocked and served by the connector, else null. */
@@ -172,13 +236,47 @@ export interface ProposalDeps {
   phone: {
     /** Remote signing is on for the wallet and a signing device is paired. */
     available: () => boolean;
+    /** Every paired signing phone said it shows a request in full (who asked, the whole address). */
+    shows: () => boolean;
     /**
      * The open wallet's rule, read reliably now. Only `not_required` lets the spending password
      * approve. It may read the wallet's own database, so it is never awaited inside this
      * module's store step.
      */
     rule: (walletId: number) => Promise<TrustedDeviceRule>;
-    request: (unsignedCbor: string) => Promise<PhoneAnswer>;
+    /**
+     * Who asked, as a request to the phone may say it now (`createPhoneOrigin`), or null when
+     * the request must go as the plain one: the approval route is off, or a paired signing phone
+     * did not say it shows a request that says who asked. It may read the pairing store, so it
+     * is never awaited inside this module's store step.
+     */
+    origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
+    /** One request to the phone. With an `origin` it is the marked request, else today's. */
+    request: (unsignedCbor: string, origin: SignOrigin | null) => Promise<PhoneAnswer>;
+  };
+}
+
+/**
+ * Builds `ProposalDeps['phone'].origin`: who a request to the phone says asked, or null.
+ *   - `routeOn`: the approval route's flag (`AGENT_ROUTE_FLAG`).
+ *   - `phoneShows`: every paired signing phone of the open wallet said it verifies and shows a
+ *     request that says who asked. A phone that did not would drop it.
+ *   - `pairingName`: the name the owner gave the pairing; null when they gave none, undefined
+ *     when the pairing is gone.
+ * The name is the owner's own, never anything an assistant said. Without one the name is empty,
+ * and the phone says an AI app asked. Anything a phone would refuse (`isSignOrigin`) is null.
+ */
+export function createPhoneOrigin(deps: {
+  routeOn: () => Promise<boolean>;
+  phoneShows: () => boolean;
+  pairingName: (pairingId: string) => Promise<string | null | undefined>;
+}): ProposalDeps['phone']['origin'] {
+  return async (pairingId, proposalId) => {
+    if ((await deps.routeOn()) !== true || deps.phoneShows() !== true) return null;
+    const name = await deps.pairingName(pairingId);
+    if (name === undefined) return null;
+    const origin = { kind: 'agent', name: name ?? '', requestId: proposalId };
+    return isSignOrigin(origin) ? origin : null;
   };
 }
 
@@ -190,6 +288,8 @@ const DAY_MS = 24 * 60 * 60_000;
 const UNSEEN_GRACE_MS = 10 * 60_000;
 /** When a row counts against the 24 hours: from its approval once approved, until then from when it was asked for. */
 const countedAt = (record: ProposalRecord): number => record.approvedAt ?? record.createdAt;
+/** The most a witness set a page hands back may be, in hex characters: far above any plain payment's. */
+const MAX_WITNESS_HEX = 16_384;
 /** A phone's reasons that mean it could not show this transaction (out of step, or unreadable). */
 const PHONE_CANNOT_SHOW: readonly string[] = ['unsupported_tx', 'decode_failed', 'network_mismatch', 'wallet_unsynced'];
 
@@ -217,7 +317,7 @@ function isRecord(value: unknown): value is ProposalRecord {
 }
 
 function viewOf(record: ProposalRecord): ProposalView {
-  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, ...view } = record;
+  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, phoneOnly: _only, ...view } = record;
   return view;
 }
 
@@ -322,19 +422,32 @@ export function createProposals(deps: ProposalDeps) {
    * Rows of another wallet that had this id are dropped. Inside it only the private store is
    * awaited: anything else would end the store's transaction early. Written only when it changed.
    */
-  function update<T>(wallet: WalletRef, work: (records: ProposalRecord[]) => T | Promise<T>): Promise<T> {
-    return deps.kv.transaction(async () => {
+  async function update<T>(wallet: WalletRef, work: (records: ProposalRecord[]) => T | Promise<T>): Promise<T> {
+    const reopen: string[] = [];
+    const result = await deps.kv.transaction(async () => {
       const stored = await deps.kv.get<unknown>(proposalsKey(wallet.id));
       // Taken before anything below changes the rows it was read into.
       const before = stored === undefined ? '[]' : JSON.stringify(stored);
       const records = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.walletId === wallet.id && r.walletKey === wallet.key);
       const open = openWallet(wallet);
       settle(records, open ? { through: open.syncing ? null : deps.historyThrough() } : null);
-      const result = await work(records);
+      const value = await work(records);
+      // A read can settle a lost listener before the alarm runs. Consume the fallback
+      // in that same write, after checking for rejection or expiry, and notify only after commit.
+      for (const record of records) {
+        if (!record.phoneOnly || record.phone === 'waiting') continue;
+        if (record.state === 'awaiting') {
+          if (!open || !(await deps.flagOn())) continue;
+          reopen.push(record.id);
+        }
+        delete record.phoneOnly;
+      }
       const next = trimmed(records);
       if (JSON.stringify(next) !== before) await deps.kv.set(proposalsKey(wallet.id), next);
-      return result;
+      return value;
     });
+    if (reopen.length && openWallet(wallet)) reopen.forEach(id => deps.notify(id));
+    return result;
   }
 
   /** The wallet's records, settled. A read is the same one step, so it never writes over a change. */
@@ -373,6 +486,54 @@ export function createProposals(deps: ProposalDeps) {
   /** Why the spending password may not approve under a rule that is not `not_required`. */
   const policyStop = (rule: TrustedDeviceRule): string => (rule === 'required' ? 'PHONE_REQUIRED' : 'POLICY_UNKNOWN');
 
+  /**
+   * Whether this computer can approve for the wallet at all: its key opens here, with the
+   * spending password, or (approval route on) with a PassKey prompt in a Gero page.
+   */
+  const approvesHere = (wallet: ProposalWallet, routed: boolean): boolean => wallet.password || (routed && wallet.passkey);
+
+  /** The owner's choice of where requests ask; null while they have not chosen, or the entry is no mode. */
+  async function chosenMode(walletId: number): Promise<AskMode | null> {
+    const stored = await deps.kv.get<unknown>(proposalRouteKey(walletId));
+    return isAskMode(stored) ? stored : null;
+  }
+
+  /** Which of the two devices can be asked for the wallet now, and why not (`RouteView`). */
+  async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone'>> {
+    const rule = await ruleOf(wallet.id);
+    return {
+      // Asked only while the approval route is on.
+      computer: !approvesHere(wallet, true) ? 'wallet' : rule === 'required' ? 'policy' : rule === 'unknown' ? 'policy_unknown' : 'ok',
+      phone: !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok',
+    };
+  }
+
+  /** The setting as a page is told it. */
+  async function routeView(wallet: ProposalWallet): Promise<RouteView> {
+    const [chosen, usable] = await Promise.all([chosenMode(wallet.id), devices(wallet)]);
+    const mode = modeInForce(chosen ?? defaultAskMode(deps.phone.available()), { phone: usable.phone === 'ok', computer: usable.computer === 'ok' });
+    return { mode, chosen, ...usable };
+  }
+
+  /**
+   * Where a stored request asks now (approval route on). The phone can be used for THIS request
+   * only if it can also be told who asked (`origin`): the pairing still there, the phone showing it.
+   * Where the owner is counts only under Auto, so a browser that cannot say reads as "here".
+   */
+  async function routeInput(wallet: ProposalWallet, record: Pick<ProposalRecord, 'id' | 'pairingId' | 'createdAt'>): Promise<RouteInput> {
+    const [chosen, usable, origin, presence] = await Promise.all([
+      chosenMode(wallet.id), devices(wallet), originOf(record.pairingId, record.id),
+      deps.presence().then(state => (state === 'idle' || state === 'locked' ? state : 'active'), (): Presence => 'active'),
+    ]);
+    return {
+      setting: chosen ?? defaultAskMode(deps.phone.available()),
+      phoneUsable: usable.phone === 'ok' && origin !== null,
+      computerUsable: usable.computer === 'ok',
+      presence,
+      waitedMs: deps.now() - record.createdAt,
+    };
+  }
+
   /** Ends a request found in the step that reads it: what it was allowed by is gone. */
   function over(record: ProposalRecord): void {
     record.state = 'rejected';
@@ -386,25 +547,28 @@ export function createProposals(deps: ProposalDeps) {
    * This is the one step that lets signed bytes leave, so everything that allowed the request is
    * asked here once more, whoever approved: signing took a while (a password typed, or minutes on
    * a phone), and in it the proposals flag, the pairing, the owner's signing policy or their
-   * limits may have changed. `by` is how the owner approved: a password approval is not used
-   * while their policy leaves only a trusted device. Resolves with null when the payment left,
+   * limits may have changed. `by` is where the owner approved: an approval on this computer is
+   * not used while their policy leaves only a trusted device. Resolves with null when the payment left,
    * else with why it did not (the codes a Gero page is told).
    */
-  async function finish(wallet: WalletRef, record: ProposalRecord, signatures: Map<string, string>, by: 'password' | 'phone'): Promise<string | null> {
+  async function finish(wallet: WalletRef, record: ProposalRecord, signatures: Map<string, string>, by: 'password' | 'passkey' | 'phone' | 'routedPhone'): Promise<string | null> {
     // Held before it is stored as leaving and until its outcome is stored: a read in between sees
     // `submitting` with its submission under way, and does not call it uncertain.
     hold(record.id);
     try {
       // Asked outside the store step (see `pairingNow`, `phone.rule`), immediately before it.
       const pairing = await deps.pairingNow(record.pairingId);
-      const rule = by === 'password' ? await ruleOf(wallet.id) : 'not_required';
+      const rule = by === 'password' || by === 'passkey' ? await ruleOf(wallet.id) : 'not_required';
       let signed = '';
       const stop = await update(wallet, async (records) => {
         const found = records.find(r => r.id === record.id);
         if (!found || found.state !== 'awaiting' || found.reviewId !== record.reviewId) return 'EXPIRED';
+        if (!(await deps.flagOn())) return 'NOT_AVAILABLE';
+        // These two paths exist only under the approval route. Password and plain phone
+        // approvals must continue to work when the route is off.
+        if ((by === 'passkey' || by === 'routedPhone') && !(await deps.routeOn().catch(() => false))) return 'NOT_AVAILABLE';
         const open = openWallet(wallet);
         if (!open) return 'WRONG_WALLET';
-        if (!(await deps.flagOn())) return 'NOT_AVAILABLE';
         if (!open.supported) return 'WALLET_NOT_SUPPORTED';
         if (rule !== 'not_required') return policyStop(rule);
         // A pairing that may no longer propose, or limits that now refuse this payment (or cannot
@@ -445,6 +609,12 @@ export function createProposals(deps: ProposalDeps) {
     }
   }
 
+  /** Who a request to the phone may say asked, now. A reader that fails marks nothing. */
+  const originOf = (pairingId: string, proposalId: string): Promise<SignOrigin | null> => deps.phone.origin(pairingId, proposalId).then(
+    origin => origin ?? null,
+    () => null,
+  );
+
   /** Ends one open proposal: what it was allowed by is gone. */
   function end(wallet: WalletRef, proposalId: string): Promise<void> {
     return update(wallet, (records) => {
@@ -454,42 +624,75 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
-   * One request to the phone for an open proposal. Resolves when the phone answered or did not.
-   * `directFor` names the pairing of a request sent as soon as the proposal was built, with no
-   * window on the computer. That is allowed only while the pairing holds the phone permission
-   * NOW: building took a moment, and an owner who took the permission away in it gets the request
-   * in Gero, in full, as they asked. If a direct request brings no usable answer the window opens
-   * after all, so the owner is not left with a proposal nobody told them about; a request they
-   * started in Gero needs no second window.
+   * One request to the phone for an open proposal of `pairingId`. Resolves when the phone
+   * answered or did not. Without `sent` it is the owner's own "Send to my phone" in Gero. With
+   * it, the worker sends the request by itself, and what allowed that is asked again NOW, right
+   * before it leaves (building, or waiting, took a while):
+   *   - the pairing may still propose, or the request is over;
+   *   - without `input`: the pairing must still hold the `phone` permission (the rule while the
+   *     approval route is off), or the request opens in Gero, in full, as its owner asked;
+   *   - with `input`: the request must be able to say who asked (`phone.origin`), because only then
+   *     does the phone show it in full. If the mark is gone by now (the phone's pin changed, the
+   *     flag went off), Gero's window opens instead;
+   *   - `reopen`: Gero's window was not opened for this request. If the phone brings no usable
+   *     answer it opens after all, so the owner is not left with a request nobody told them of.
+   * The request says who asked whenever it can, the owner's own included.
    */
-  async function askPhone(wallet: WalletRef, proposalId: string, directFor?: string): Promise<void> {
+  async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, sent?: { input?: RouteInput; reopen: boolean }): Promise<void> {
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
-    const direct = directFor !== undefined;
     try {
-      if (directFor !== undefined) {
-        const current = await deps.pairingNow(directFor);
+      if (sent) {
+        const current = await deps.pairingNow(pairingId);
         if (!current) {
           await end(wallet, proposalId);
           return;
         }
-        if (!current.phone) {
+        if (!sent.input && !current.phone) {
           deps.notify(proposalId);
           return;
         }
       }
-      const record = await update(wallet, (records) => {
+      const origin = await originOf(pairingId, proposalId);
+      const dispatch = await update(wallet, async (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return null;
+        // Two looks may have selected this row before either got here. Only the owner
+        // may retry a request that has already gone to the phone.
+        if (sent && found.phoneAsked !== undefined) return null;
+        if (!(await deps.flagOn()) || !openWallet(wallet)) return null;
+        let openHere = false;
+        if (sent?.input) {
+          // Presence, pairing and origin were asynchronous. Read the setting and flags
+          // in the store step that claims the first automatic send.
+          if (!origin || !(await deps.routeOn())) return 'computer' as const;
+          const chosen = await chosenMode(wallet.id);
+          const where = route({
+            ...sent.input, setting: chosen ?? defaultAskMode(deps.phone.available()),
+            phoneUsable: deps.phone.available() && deps.phone.shows(),
+            waitedMs: deps.now() - found.createdAt,
+          });
+          if (where === 'computer') return 'computer' as const;
+          openHere = sent.reopen && where === 'both';
+        }
         found.phone = 'waiting';
-        return { ...found };
+        found.phoneAsked ??= deps.now();
+        if (sent?.reopen && !openHere) found.phoneOnly = true;
+        else delete found.phoneOnly;
+        return { record: { ...found }, openHere };
       });
-      if (!record) return;
+      if (!dispatch || !openWallet(wallet)) return;
+      if (dispatch === 'computer') {
+        if (sent?.reopen) deps.notify(proposalId);
+        return;
+      }
+      const { record, openHere } = dispatch;
+      if (openHere) deps.notify(proposalId);
       let note: PhoneNote | null = 'no_answer';
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
-        const answer = await deps.phone.request(record.txCbor);
+        const answer = await deps.phone.request(record.txCbor, origin);
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -506,23 +709,55 @@ export function createProposals(deps: ProposalDeps) {
         // The answer took a while. `finish` uses an approval only for what is still allowed now;
         // one it does not use (answered meanwhile in Gero, expired, or no longer allowed) ends
         // the request if it is still open.
-        const stop = await finish(wallet, record, signatures, 'phone').catch(() => 'EXPIRED');
+        const stop = await finish(wallet, record, signatures, sent?.input ? 'routedPhone' : 'phone').catch(() => 'EXPIRED');
         if (stop && stop !== 'EXPIRED') await end(wallet, proposalId);
         return;
       }
-      const stillOpen = await update(wallet, (records) => {
+      await update(wallet, (records) => {
         const found = records.find(r => r.id === proposalId);
-        if (!found || found.state !== 'awaiting') return false;
-        if (refused) {
-          over(found);
-          return false;
-        }
-        if (note) found.phone = note;
-        return true;
+        if (!found || found.state !== 'awaiting') return;
+        if (refused) over(found);
+        else if (note) found.phone = note;
       });
-      if (direct && stillOpen) deps.notify(proposalId);
     } finally {
       onPhone.delete(proposalId);
+    }
+  }
+
+  /**
+   * Puts a request that was just stored where the owner's setting says (approval route on):
+   * Gero's window, the phone, or both. Asked here for now under Auto, it is looked at again once
+   * it has waited `AGENT_ROUTE_AUTO_PUSH_MS`; that timer is only a prompt, `look` decides.
+   */
+  async function place(wallet: ProposalWallet, record: ProposalRecord): Promise<void> {
+    // Where to ask could not be worked out: here, where the owner sees the request in full.
+    const input = await routeInput(wallet, record).catch(() => null);
+    const where = input ? route(input) : 'computer';
+    if (input && where !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: where === 'phone' }).catch(() => undefined);
+    if (where !== 'phone') deps.notify(record.id);
+    if (where === 'computer') {
+      const wait = Math.max(0, record.createdAt + AGENT_ROUTE_AUTO_PUSH_MS - deps.now());
+      deps.later(() => {
+        void look(wallet).catch(() => undefined);
+      }, wait);
+    }
+  }
+
+  /**
+   * Looks again at the open wallet's waiting requests (approval route on): one that was never
+   * sent to the phone, and whose route now includes it, is sent there. That is Auto's step after
+   * `AGENT_ROUTE_AUTO_PUSH_MS`, counted from the request's stored creation time, and what moves
+   * a request when the owner changes the setting. Called by the timer `place` set, by the page's
+   * and the assistant's reads, and by the worker's alarm, so a restarted worker does it too.
+   * Gero's window is open for such a request already, or was: no second one is opened.
+   */
+  async function look(ref: WalletRef): Promise<void> {
+    const wallet = openWallet(ref);
+    if (!wallet || !(await deps.flagOn()) || !(await deps.routeOn())) return;
+    const waiting = (await load(wallet)).filter(r => r.state === 'awaiting' && r.phoneAsked === undefined && !onPhone.has(r.id));
+    for (const record of waiting) {
+      const input = await routeInput(wallet, record).catch(() => null);
+      if (input && route(input) !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: false }).catch(() => undefined);
     }
   }
 
@@ -536,9 +771,11 @@ export function createProposals(deps: ProposalDeps) {
     if (lovelace === null || typeof args['to'] !== 'string') return fail('BAD_REQUEST');
     const wallet = openWallet(ref);
     if (!wallet) return fail('WALLET_NOT_ALLOWED');
-    // A wallet no spending password opens is approved for on the phone only: with no phone to
-    // ask, nothing could approve the request, so none is taken.
-    if (!wallet.supported || (!wallet.password && !deps.phone.available())) return fail('WALLET_NOT_SUPPORTED');
+    // Whether the owner's setting decides where this request asks, read once for the request.
+    const routed = await deps.routeOn().catch(() => false);
+    // A wallet this computer cannot approve for is approved for on the phone only: with no phone
+    // to ask, nothing could approve the request, so none is taken.
+    if (!wallet.supported || (!approvesHere(wallet, routed) && !deps.phone.available())) return fail('WALLET_NOT_SUPPORTED');
     const to = payableAddress(args['to'], wallet.networkId);
     if (!to) return fail('BAD_RECIPIENT');
 
@@ -625,11 +862,18 @@ export function createProposals(deps: ProposalDeps) {
     });
     if (late) return fail(late);
 
-    // Straight to the phone only for an address the owner listed. The phone shortens the address
-    // and cannot say an assistant asked, so one the assistant chose is shown in Gero first.
-    // `pairing.phone` is what held when the request came in: `askPhone` asks what holds now.
-    if (pairing.phone && listed && deps.phone.available()) void askPhone(wallet, record.id, pairing.id).catch(() => undefined);
-    else deps.notify(record.id);
+    if (routed) {
+      // The owner's setting decides where it asks. The pairing's `phone` permission is not looked at.
+      await place(wallet, record);
+    } else {
+      // Straight to the phone only for an address the owner listed, for a pairing they allowed.
+      // The plain request shortens the address and cannot say an assistant asked, so an address
+      // the assistant chose is shown in Gero first. `pairing.phone` is what held when the request
+      // came in: `askPhone` asks what holds now.
+      const straight = pairing.phone && listed && deps.phone.available();
+      if (straight) void askPhone(wallet, record.id, pairing.id, { reopen: true }).catch(() => undefined);
+      else deps.notify(record.id);
+    }
     return { ok: true, result: { proposalId: record.id, status: STATUS.awaiting, expiresInSeconds: AGENT_PROPOSAL_TTL_MS / 1000 } };
   }
 
@@ -640,6 +884,8 @@ export function createProposals(deps: ProposalDeps) {
     const wallet = openWallet(ref);
     if (!wallet) return fail('WALLET_NOT_ALLOWED');
     const record = (await load(wallet)).find(r => r.id === args['proposalId'] && r.pairingId === pairing.id);
+    // An assistant that asks how its request is doing is a reason to look at it again.
+    void look(wallet).catch(() => undefined);
     if (!record) return fail('NO_PROPOSAL');
     // Its id is told once the network answered or the answer was lost, not while it is being sent.
     const sent = ['submitted', 'confirmed', 'uncertain', 'failed'].includes(record.state);
@@ -669,9 +915,34 @@ export function createProposals(deps: ProposalDeps) {
       } catch {
         limitsUnreadable = true;
       }
-      return { flag, supported: wallet!.supported, password: wallet!.password, proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable, phone: await phone() };
+      // The setting, while the approval route is on; null while it is off, and the page draws none.
+      const routed = await deps.routeOn().catch(() => false);
+      const routeNow = routed ? await routeView(wallet!) : null;
+      return {
+        flag, supported: wallet!.supported, password: wallet!.password,
+        // Whether the page may offer a PassKey approval here: a PassKey wallet, and the route on.
+        passkey: routed && wallet!.passkey,
+        proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable,
+        phone: await phone(), route: routeNow,
+      };
     }
-    if (action === 'list') return listed();
+    if (action === 'list') {
+      // The page reads the list every few seconds while it is open: a reason to look again.
+      void look(wallet).catch(() => undefined);
+      return listed();
+    }
+
+    // Where requests ask: the owner's own choice, one of the four modes, or null for "not chosen".
+    if (action === 'askOn') {
+      if (!(await deps.routeOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      const mode = data['mode'];
+      if (mode === null) await deps.kv.remove(proposalRouteKey(wallet.id));
+      else if (isAskMode(mode)) await deps.kv.set(proposalRouteKey(wallet.id), mode);
+      else throw new AgentSettingsError('BAD_REQUEST');
+      // A request that waits here goes where the new setting says.
+      void look(wallet).catch(() => undefined);
+      return listed();
+    }
 
     if (action === 'limits') {
       let limits: ProposalLimits;
@@ -707,7 +978,7 @@ export function createProposals(deps: ProposalDeps) {
       return listed();
     }
 
-    if (action !== 'approve' && action !== 'phone') throw new AgentSettingsError('BAD_REQUEST');
+    if (action !== 'approve' && action !== 'phone' && action !== 'transaction' && action !== 'witness') throw new AgentSettingsError('BAD_REQUEST');
     if (!flag) throw new AgentSettingsError('NOT_AVAILABLE');
     if (!wallet.supported) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     const record = (await load(wallet)).find(r => r.id === proposalId);
@@ -722,12 +993,49 @@ export function createProposals(deps: ProposalDeps) {
       if (!deps.phone.available()) throw new AgentSettingsError('PHONE_UNAVAILABLE');
       if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');
       // Not awaited: the phone may take minutes, and the page reads the list meanwhile.
-      void askPhone(wallet, proposalId).catch(() => undefined);
+      void askPhone(wallet, proposalId, record.pairingId).catch(() => undefined);
+      return listed();
+    }
+
+    // A PassKey wallet's approval on this computer. The page signs, because the PassKey prompt
+    // that opens the key runs in a page: it fetches the bytes stored for this review
+    // (`transaction`), has the wallet's ordinary signer sign them, and hands the witness set back
+    // (`witness`). Neither message carries key material. What comes back is taken exactly as the
+    // phone's answer is: only signatures by this request's own keys over the STORED transaction
+    // count, so a page that signed anything else has approved nothing, and `finish` asks once
+    // more what allows the payment. Only with the approval route on, for a PassKey wallet, and
+    // never against a policy that leaves only the phone or cannot be read.
+    if (action === 'transaction' || action === 'witness') {
+      if (!(await deps.routeOn().catch(() => false))) throw new AgentSettingsError('NOT_AVAILABLE');
+      if (!wallet.passkey) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
+      const allowed = await ruleOf(wallet.id);
+      if (allowed !== 'not_required') throw new AgentSettingsError(policyStop(allowed));
+      // The bytes are no secret (they go on chain), and the page is already shown what they pay.
+      if (action === 'transaction') return { txCbor: record.txCbor };
+      const witness = data['witnessSetCbor'];
+      if (typeof witness !== 'string' || witness.length === 0 || witness.length > MAX_WITNESS_HEX || !/^(?:[0-9a-f]{2})+$/i.test(witness)) {
+        throw new AgentSettingsError('BAD_REQUEST');
+      }
+      if (busy.has(proposalId)) throw new AgentSettingsError('BUSY');
+      hold(proposalId);
+      let handed: Map<string, string>;
+      try {
+        try {
+          handed = await requiredSignatures(record.txCbor, witness, new Set(record.signers));
+        } catch {
+          throw new AgentSettingsError('SIGN_FAILED');
+        }
+      } finally {
+        release(proposalId);
+      }
+      const held = await finish(wallet, record, handed, 'passkey');
+      if (held) throw new AgentSettingsError(held);
       return listed();
     }
 
     // No spending password opens this wallet's key (a PassKey wallet): whatever a page sends as
-    // one, the signer is not asked. Its requests are approved on the phone.
+    // one, the signer is not asked. Its requests are approved on the phone, or here with a
+    // PassKey prompt (above).
     if (!wallet.password) throw new AgentSettingsError('WALLET_NOT_SUPPORTED');
     // Before the password is even asked of the signer: a rule that cannot be read holds it back
     // like one that requires a trusted device.
@@ -753,10 +1061,11 @@ export function createProposals(deps: ProposalDeps) {
     return listed();
   }
 
-  /** A wallet is being deleted: its proposals and limits go with it. */
+  /** A wallet is being deleted: its proposals, limits and setting go with it. */
   async function forgetWallet(walletId: number): Promise<void> {
     await deps.kv.remove(proposalsKey(walletId));
     await deps.kv.remove(proposalLimitsKey(walletId));
+    await deps.kv.remove(proposalRouteKey(walletId));
   }
 
   /** Ends every proposal still waiting for the owner that `which` names, in every wallet's list. */
@@ -785,7 +1094,7 @@ export function createProposals(deps: ProposalDeps) {
    */
   const cancelAll = (): Promise<void> => cancel(() => true);
 
-  return { propose, status, owner, forgetWallet, cancelPairing, cancelAll };
+  return { propose, status, owner, look, forgetWallet, cancelPairing, cancelAll };
 }
 
 export type Proposals = ReturnType<typeof createProposals>;

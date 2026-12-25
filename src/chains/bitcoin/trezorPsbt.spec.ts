@@ -91,6 +91,26 @@ describe('trezorSignTransactionParams', () => {
     expect(output).toEqual({ address: deriveBitcoinAddress(testnetAccount().xpub, 'Testnet', 'segwit', 0, 1), amount: '29000', script_type: 'PAYTOADDRESS' });
   });
 
+  it('names a late change address by its path, from the path the PSBT gives it', () => {
+    const psbt = new bitcoin.Psbt({ network: bitcoin.networks.testnet })
+      .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: segwit(keyAt(84, 1, 0, 0, 0)), value: 30_000 } })
+      .addOutput({ address: FOREIGN, value: 20_000 })
+      .addOutput({
+        script: segwit(keyAt(84, 1, 0, 1, 47)), value: 9_000,
+        bip32Derivation: [{ masterFingerprint: NodeBuffer.alloc(4), pubkey: keyAt(84, 1, 0, 1, 47), path: "m/84'/1'/0'/1/47" }],
+      });
+
+    expect(trezorSignTransactionParams(psbt, testnetAccount()).outputs[1]).toEqual({ address_n: "m/84'/1'/0'/1/47", amount: '9000', script_type: 'PAYTOWITNESS' });
+  });
+
+  it('spends a late coin a dApp gave no path for, when told how deep the wallet\'s coins sit', () => {
+    const psbt = new bitcoin.Psbt({ network: bitcoin.networks.testnet })
+      .addInput({ hash: '11'.repeat(32), index: 0, witnessUtxo: { script: segwit(keyAt(84, 1, 0, 1, 25)), value: 30_000 } })
+      .addOutput({ address: FOREIGN, value: 29_000 });
+
+    expect(trezorSignTransactionParams(psbt, { ...testnetAccount(), depth: 26 }).inputs[0].address_n).toBe("m/84'/1'/0'/1/25");
+  });
+
   it('uses the Taproot script types and the mainnet coin on a mainnet Taproot account', () => {
     const xpub = deriveBitcoinAccountXpub(PHRASE, 'Mainnet', 'taproot');
     const psbt = new bitcoin.Psbt()

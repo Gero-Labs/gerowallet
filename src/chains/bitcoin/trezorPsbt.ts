@@ -15,15 +15,14 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import type { Params, SignTransaction } from '@trezor/connect-webextension';
 import {
-  DEFAULT_BITCOIN_GAP_LIMIT,
   bitcoinAccountPath,
   deriveBitcoinAddressSetFromXpubs,
   type BitcoinAddressTypeName,
   type BitcoinHardwareAccount,
 } from './bitcoinKeyManager';
+import { psbtDerivationDepth } from './bitcoinAddressUse';
 import { getBitcoinNetwork, spentAddress } from './bitcoinPsbtBuilder';
 import { trezorCoin } from './bitcoinPaths';
-import { BITCOIN_WATCHED_TYPE_COUNT, maxBitcoinWatchDepth } from './bitcoinWatchDepth';
 
 export { parseBitcoinPsbt } from './bitcoinPsbtBuilder';
 
@@ -37,23 +36,6 @@ const SCRIPT_TYPES = {
   taproot: { spend: 'SPENDTAPROOT', change: 'PAYTOTAPROOT' },
 } as const satisfies Record<BitcoinAddressTypeName, object>;
 
-/**
- * How deep to derive the account's addresses for `psbt`: the default gap limit, or deeper
- * when an input's BIP32 path names a later index (a coin the grown watched set found),
- * never past the deepest the watched set can reach. The path only sets how far to look:
- * an input still has to spend an address the account's xpub derives.
- */
-function derivationDepth(psbt: bitcoin.Psbt): number {
-  let deepest = DEFAULT_BITCOIN_GAP_LIMIT;
-  for (const input of psbt.data.inputs) {
-    for (const { path } of [...(input.bip32Derivation ?? []), ...(input.tapBip32Derivation ?? [])]) {
-      const index = Number(path.split('/').pop());
-      if (Number.isSafeInteger(index) && index >= 0) deepest = Math.max(deepest, index + 1);
-    }
-  }
-  return Math.min(deepest, maxBitcoinWatchDepth(BITCOIN_WATCHED_TYPE_COUNT));
-}
-
 /** The `TrezorConnect.signTransaction` request for `psbt`, which may spend only the account's own coins. */
 export function trezorSignTransactionParams(psbt: bitcoin.Psbt, account: BitcoinHardwareAccount): Params<SignTransaction> {
   const addressType = (account.addressType || 'segwit') as BitcoinAddressTypeName;
@@ -61,7 +43,7 @@ export function trezorSignTransactionParams(psbt: bitcoin.Psbt, account: Bitcoin
   if (!scriptTypes) throw new Error(`Unknown address type: ${addressType}`);
   const network = getBitcoinNetwork(account.network);
   const accountPath = bitcoinAccountPath(account.network, addressType, account.accountIndex);
-  const own = deriveBitcoinAddressSetFromXpubs({ [addressType]: account.xpub }, account.network, derivationDepth(psbt)).derivationMap;
+  const own = deriveBitcoinAddressSetFromXpubs({ [addressType]: account.xpub }, account.network, psbtDerivationDepth(psbt, account.depth)).derivationMap;
   const pathOf = (address: string) => `${accountPath}/${own[address].chain}/${own[address].index}`;
 
   const inputs = psbt.txInputs.map((txInput, i): TrezorInput => {

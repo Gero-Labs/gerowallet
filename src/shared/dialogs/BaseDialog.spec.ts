@@ -95,3 +95,21 @@ describe('BaseDialog keyboard focus (issue 1594)', () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+describe('BaseDialog header icon', () => {
+  it('draws an icon in the one theme colour, whatever colour a caller asks for', async () => {
+    const { wrapper } = setup();
+    await wrapper.setProps({ isOpen: true, icon: 'mdi-lock-outline', iconColor: 'warning' } as Record<string, unknown>);
+    expect(wrapper.find('.g-list-icon v-icon-stub').attributes('color')).toBe('var(--g-text-0)');
+  });
+
+  it('paints a one-colour image through a mask, and shows a picture as it is', async () => {
+    const { wrapper } = setup();
+    await wrapper.setProps({ isOpen: true, img: 'data:image/svg+xml,x', imgMono: true });
+    expect(wrapper.find('.base-dialog-img-mask').exists()).toBe(true);
+    expect(wrapper.find('v-img-stub').exists()).toBe(false);
+    await wrapper.setProps({ imgMono: false });
+    expect(wrapper.find('.base-dialog-img-mask').exists()).toBe(false);
+    expect(wrapper.find('v-img-stub').exists()).toBe(true);
+  });
+});

@@ -33,6 +33,9 @@ export interface PsbtBuildOptions {
   /** Change address (required if change output will be created) */
   changeAddress: string;
 
+  /** Where the change address sits in `account`, so a signer and Speed up know the output as change */
+  changeAt?: Pick<ChangeAddress, 'chain' | 'index'>;
+
   /** Coin selection strategy */
   strategy?: CoinSelectionStrategy;
 
@@ -90,6 +93,13 @@ export interface PsbtAccount {
   path: string;
   /** The wallet's master key fingerprint (8 hex characters), when Gero knows it */
   masterFingerprint?: string;
+}
+
+/** One of the account's own addresses, for the change of a send. */
+export interface ChangeAddress {
+  address: string;
+  chain: 0 | 1;
+  index: number;
 }
 
 /**
@@ -157,26 +167,43 @@ export function utxoToPsbtInput(
   // master fingerprint and the key's full path from the master key
   if (account && utxo.derivationChain !== undefined && utxo.derivationIndex !== undefined) {
     try {
-      const accountNode = HDKey.fromExtendedKey(account.xpub);
-      const masterFingerprint = /^[0-9a-f]{8}$/i.test(account.masterFingerprint ?? '')
-        ? Buffer.from(account.masterFingerprint!, 'hex')
-        : UNKNOWN_MASTER_FINGERPRINT;
-      const path = `${account.path}/${utxo.derivationChain}/${utxo.derivationIndex}`;
-      const childNode = accountNode.derive(`m/${utxo.derivationChain}/${utxo.derivationIndex}`);
-      if (childNode.publicKey && isTaprootScript(witnessUtxo.script)) {
-        // BIP86 key-path output: the x-only child key is its internal key
-        const internalKey = Buffer.from(childNode.publicKey.subarray(1, 33));
-        input.tapInternalKey = internalKey;
-        input.tapBip32Derivation = [{ masterFingerprint, pubkey: internalKey, path, leafHashes: [] }];
-      } else if (childNode.publicKey) {
-        input.bip32Derivation = [{ masterFingerprint, pubkey: Buffer.from(childNode.publicKey), path }];
-      }
+      Object.assign(input, keyPathOf(witnessUtxo.script, account, utxo.derivationChain, utxo.derivationIndex));
     } catch (e) {
       console.warn('Failed to add bip32Derivation to PSBT input:', e);
     }
   }
 
   return input;
+}
+
+type KeyPath = Pick<PsbtInputData, 'bip32Derivation' | 'tapInternalKey' | 'tapBip32Derivation'>;
+
+/** The key and full path of the account's address at `chain`/`index`, as a PSBT input or output names it. */
+function keyPathOf(script: Uint8Array, account: PsbtAccount, chain: number, index: number): KeyPath {
+  const masterFingerprint = /^[0-9a-f]{8}$/i.test(account.masterFingerprint ?? '')
+    ? Buffer.from(account.masterFingerprint!, 'hex')
+    : UNKNOWN_MASTER_FINGERPRINT;
+  const path = `${account.path}/${chain}/${index}`;
+  const { publicKey } = HDKey.fromExtendedKey(account.xpub).derive(`m/${chain}/${index}`);
+  if (!publicKey) return {};
+  if (!isTaprootScript(script)) return { bip32Derivation: [{ masterFingerprint, pubkey: Buffer.from(publicKey), path }] };
+  // BIP86 key-path output: the x-only child key is its internal key
+  const internalKey = Buffer.from(publicKey.subarray(1, 33));
+  return { tapInternalKey: internalKey, tapBip32Derivation: [{ masterFingerprint, pubkey: internalKey, path, leafHashes: [] }] };
+}
+
+/**
+ * The change output of a send. It names its key path: that is how a hardware wallet knows it as
+ * change and does not list it as a payment, and how Speed up knows it later (replacementTx.ts).
+ */
+export function changeOutput(
+  change: string | ChangeAddress,
+  value: number,
+  network: bitcoin.Network,
+  account?: PsbtAccount,
+): { script: Buffer; value: number } & KeyPath {
+  const script = bitcoin.address.toOutputScript(typeof change === 'string' ? change : change.address, network);
+  return { script, value, ...(typeof change !== 'string' && account && keyPathOf(script, account, change.chain, change.index)) };
 }
 
 /**
@@ -277,10 +304,8 @@ export function buildPsbt(
 
   // Add change output if needed
   if (selection.changeAmount > BigInt(0)) {
-    psbt.addOutput({
-      address: options.changeAddress,
-      value: Number(selection.changeAmount),
-    });
+    const change = options.changeAt ? { address: options.changeAddress, ...options.changeAt } : options.changeAddress;
+    psbt.addOutput(changeOutput(change, Number(selection.changeAmount), bitcoinNetwork, options.account));
   }
 
   // Validate transaction balance
@@ -333,7 +358,7 @@ export function buildPsbt(
  * @param utxos Available UTXOs
  * @param recipientAddress Recipient Bitcoin address
  * @param amount Amount to send in satoshis
- * @param changeAddress Change address
+ * @param change Change address, with its place in the account when known
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
@@ -345,7 +370,7 @@ export function buildSimpleSendPsbt(
   utxos: IUnifiedUtxo[],
   recipientAddress: string,
   amount: bigint,
-  changeAddress: string,
+  change: string | ChangeAddress,
   feeRate: number,
   network: string,
   account?: PsbtAccount,
@@ -358,6 +383,7 @@ export function buildSimpleSendPsbt(
     },
   ];
 
+  const changeAddress = typeof change === 'string' ? change : change.address;
   const params: IBuildTxParams = {
     outputs,
     utxos,
@@ -368,6 +394,7 @@ export function buildSimpleSendPsbt(
   const options: PsbtBuildOptions = {
     feeRate,
     changeAddress,
+    ...(typeof change !== 'string' && { changeAt: { chain: change.chain, index: change.index } }),
     rbfEnabled: true, // Enable RBF by default
     account,
     ...(typeof locktime === 'number' ? { locktime } : { antiFeeSniping: locktime }),
