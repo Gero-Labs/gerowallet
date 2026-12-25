@@ -242,8 +242,13 @@ describe('card surfaces and concentric corners', () => {
 
   it('draws the rim of filled fields above the highlight, so the top edge shows', () => {
     const shadows = [...compat.matchAll(/box-shadow: ([^;]*var\(--g-field-highlight\)[^;]*);/g)].map(([, value]) => value);
-    expect(shadows).toHaveLength(2);
-    for (const value of shadows) expect(value).toMatch(/^inset 0 0 0 1(\.5)?px .*, var\(--g-field-highlight\)$/);
+    expect(shadows).toEqual(['inset 0 0 0 1px var(--g-field-rim), var(--g-field-highlight)']);
+  });
+
+  it('draws the focus and error ring on the outline, which carries the field colour', () => {
+    const rings = [...compat.matchAll(/([^{}]*)\{[^{}]*box-shadow: inset[^;]*currentColor[^}]*\}/g)].map(([, selector]) => selector.trim());
+    expect(rings).toHaveLength(2);
+    for (const selector of rings) expect(selector).toMatch(/> \.v-field__outline$/);
   });
 
   it('clips the loading bar to the whole field, without blocking clicks on it', () => {
