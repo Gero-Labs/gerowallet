@@ -49,10 +49,9 @@ it.each([['Mainnet', 'ADA'], ['Preprod', 'tADA']])('shows a %s wallet its prices
   try {
     await flushPromises();
     const button = (key: string) => page.findAll('button').find(b => b.text().includes(key))!;
-    // The price, the fee and the total of the review, and the unit of the limit field.
+    // The price, the fee and the total of the review.
     expect(page.text()).toContain('2 ' + ticker);
     expect(page.text()).toContain('2.2 ' + ticker);
-    expect(page.get('[data-test="agent-limit"]').text()).toContain(ticker);
     // No amount of a Mainnet wallet reads as test ADA.
     if (ticker === 'ADA') expect(page.text()).not.toMatch(/\d tADA/);
     await button('agentWallet.approve').trigger('click');
@@ -108,36 +107,17 @@ it.each(['flag off', 'wrong password', 'replacement offer'])('stops before signi
 async function openPanel() {
   const page = mount(AgentCheckout, { props: { walletId: 7, now: Date.now() }, global: { plugins: [createTestVuetify()] } });
   await flushPromises();
-  const form = page.get('[data-test="agent-limit"]');
-  const save = async (text: string) => {
-    await form.get('input').setValue(text);
-    await form.trigger('submit');
-    await flushPromises();
-  };
-  return { page, form, save };
+  return { page };
 }
 
-it('names no built-in amount, and lets the owner set, change and remove the purchase limit', async () => {
-  env.checkout.mockReset().mockResolvedValue(idle);
-  const { page, form, save } = await openPanel();
+// The purchase limit is set in the settings for all apps (`AgentSettingsDialog.spec.ts`). This tab
+// holds no field for it: it only judges an offer by the limit in effect.
+it('holds no field for the purchase limit', async () => {
+  env.checkout.mockReset().mockResolvedValue({ ...idle, limit: '25500000' });
+  const { page } = await openPanel();
   try {
-    expect((form.get('input').element as HTMLInputElement).value).toBe('');
-    env.checkout.mockResolvedValueOnce({ ...idle, limit: '25500000' });
-    await save('25.5');
-    expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: '25500000' });
-    expect((form.get('input').element as HTMLInputElement).value).toBe('25.5');
-    // Not an amount: nothing is sent, and the field says why.
-    const calls = env.checkout.mock.calls.length;
-    for (const text of ['abc', '0', '-3', '1.0000001', '1e3']) {
-      await save(text);
-      expect(page.text()).toContain('agentWallet.limitInvalid');
-    }
-    expect(env.checkout.mock.calls.length).toBe(calls);
-    // Emptied: no limit.
-    env.checkout.mockResolvedValueOnce(idle);
-    await save('');
-    expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: null });
-    expect(page.text()).not.toContain('agentWallet.limitInvalid');
+    expect(page.find('[data-test="agent-limit"]').exists()).toBe(false);
+    expect(page.findAll('input[inputmode=decimal]')).toHaveLength(0);
   } finally {
     page.unmount();
   }
@@ -157,89 +137,69 @@ it('says when an offer costs more than the limit, and offers no approval', async
 
 const settled = { txId: 'body', merchant: 'merchant.example', amount: '2000000', fee: '200000', at: Date.now(), state: 'settled' as const };
 
-it('keeps what was just bought on screen when the limit is saved afterwards', async () => {
+it('keeps what was just bought on screen when the settings save a limit afterwards', async () => {
   // The service's answer comes once, with the payment, and is stored nowhere.
   env.checkout.mockReset().mockResolvedValue({ ...idle, receipt: settled, content: 'one-time pass' });
-  const { page, save } = await openPanel();
+  const { page } = await openPanel();
   try {
     expect(page.get('pre').text()).toBe('one-time pass');
+    // The settings for all apps saved a limit: the checkout is read again, and the answer stays.
     env.checkout.mockResolvedValueOnce({ ...idle, limit: '5000000', receipt: settled });
-    await save('5');
-    expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: '5000000' });
+    await page.setProps({ revision: 1 });
+    await flushPromises();
+    expect(env.checkout).toHaveBeenLastCalledWith(7, 'checkout');
     expect(page.get('pre').text()).toBe('one-time pass');
     // Another payment's receipt is another purchase: the old answer is not shown under it.
     env.checkout.mockResolvedValueOnce({ ...idle, limit: null, receipt: { ...settled, txId: 'later' } });
-    await save('');
+    await page.setProps({ revision: 2 });
+    await flushPromises();
     expect(page.find('pre').exists()).toBe(false);
   } finally {
     page.unmount();
   }
 });
 
-it('never lets an unsaved limit stand in for the one in effect', async () => {
-  env.checkout.mockReset().mockResolvedValue(idle);
-  const { page, form, save } = await openPanel();
-  const approve = () => page.findAll('button').find(button => button.text().includes('agentWallet.approve'))!;
+it('judges the offer on screen by the limit in effect once the settings saved one', async () => {
+  env.checkout.mockReset().mockResolvedValue(pending);
+  const { page } = await openPanel();
+  const approve = () => page.findAll('button').find(button => button.text().includes('agentWallet.approve'));
   try {
-    // The save fails: the worker still holds no limit.
-    env.checkout.mockRejectedValueOnce(new Error('offline'));
-    await save('1');
-    expect(page.text()).toContain('common.somethingWentWrong');
-    // A 2 tADA offer is checked next, which clears that error. The field still reads 1.
-    env.checkout.mockResolvedValueOnce(pending);
-    await page.get('input[type=url]').setValue(offer.url);
-    await page.findAll('form').find(item => item.attributes('data-test') !== 'agent-limit')!.trigger('submit');
+    expect(approve()).toBeDefined();
+    expect(page.text()).not.toContain('agentWallet.overLimit');
+    // A limit under this 2 tADA offer was saved in the settings: the worker builds no payment for
+    // it any more, and the tab says why instead of offering the approval it showed before.
+    env.checkout.mockResolvedValueOnce({ offer, draft: null, receipt: null, limit: '1000000' });
+    await page.setProps({ revision: 1 });
     await flushPromises();
-    expect((form.get('input').element as HTMLInputElement).value).toBe('1');
-    expect(page.text()).not.toContain('common.somethingWentWrong');
-    // The page says that 1 is not in effect, and holds the approval back until that is settled.
-    expect(page.text()).toContain('agentWallet.limitUnsavedNone');
-    expect(approve().attributes('disabled')).toBeDefined();
-    // Undoing the edit settles it: what is in effect is what the field shows.
-    await form.get('input').setValue('');
-    expect(page.text()).not.toContain('agentWallet.limitUnsavedNone');
-    expect(approve().attributes('disabled')).toBeUndefined();
-    // With a limit saved, an unsaved edit names the one in effect.
-    env.checkout.mockResolvedValueOnce({ ...pending, limit: '3000000' });
-    await save('3');
-    expect(approve().attributes('disabled')).toBeUndefined();
-    await form.get('input').setValue('9');
-    expect(page.text()).toContain('agentWallet.limitUnsaved');
-    expect(page.text()).not.toContain('agentWallet.limitUnsavedNone');
-    expect(approve().attributes('disabled')).toBeDefined();
+    expect(page.text()).toContain('agentWallet.overLimit');
+    expect(approve()).toBeUndefined();
   } finally {
     page.unmount();
   }
 });
 
-it('lets the owner set the limit again when the stored one cannot be read', async () => {
+it('says so when the stored limit cannot be read, and pays nothing', async () => {
   env.checkout.mockReset().mockRejectedValueOnce(Object.assign(new Error('LIMIT_UNREADABLE'), { code: 'LIMIT_UNREADABLE' }));
-  const { page, save } = await openPanel();
+  const { page } = await openPanel();
   try {
     expect(page.text()).toContain('agentWallet.limitUnreadable');
-    env.checkout.mockResolvedValueOnce(idle);
-    await save('');
-    expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: null });
-    expect(page.text()).not.toContain('agentWallet.limitUnreadable');
+    expect(page.findAll('button').some(button => button.text().includes('agentWallet.approve'))).toBe(false);
   } finally {
     page.unmount();
   }
 });
 
-it('requires a retry after a checkout error before the saved limit can be changed', async () => {
+it('asks for a retry after a checkout error, and reads the checkout again', async () => {
   const limited = { ...pending, limit: '3000000' };
   env.checkout.mockReset().mockResolvedValueOnce(limited).mockRejectedValueOnce(Error('UNAVAILABLE')).mockResolvedValue(limited);
   const { page, submit } = await openReview();
   try {
-    const form = () => page.find('[data-test="agent-limit"]');
-    expect((form().get('input').element as HTMLInputElement).value).toBe('3');
     await submit();
     expect(page.text()).toContain('agentWallet.checkPayment');
-    expect(form().exists()).toBe(false);
     await page.findAll('button').find(button => button.text().includes('common.retry'))!.trigger('click');
     await flushPromises();
-    expect((form().get('input').element as HTMLInputElement).value).toBe('3');
-    expect(form().get('button').attributes('disabled')).toBeDefined();
+    expect(env.checkout).toHaveBeenLastCalledWith(7, 'checkout', expect.anything());
+    expect(page.text()).not.toContain('agentWallet.checkPayment');
     expect(env.checkout.mock.calls.some(([, action]) => action === 'limit')).toBe(false);
   } finally {
     page.unmount();

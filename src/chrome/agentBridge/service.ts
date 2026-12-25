@@ -386,6 +386,8 @@ const settings = createAgentSettings({
   proposals: proposals.owner,
   cancelProposals: proposals.cancelPairing,
   cancelAllProposals: proposals.cancelAll,
+  forgetProposalSettings: proposals.forgetPairing,
+  keepProposalSettings: proposals.keepPairings,
   proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
   phoneAvailable: () => proposalExternals?.phone.available() === true,
   routeFlagOn,
