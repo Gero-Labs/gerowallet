@@ -240,6 +240,12 @@ describe('card surfaces and concentric corners', () => {
     expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
   });
 
+  it('draws the rim of filled fields above the highlight, so the top edge shows', () => {
+    const shadows = [...compat.matchAll(/box-shadow: ([^;]*var\(--g-field-highlight\)[^;]*);/g)].map(([, value]) => value);
+    expect(shadows).toHaveLength(2);
+    for (const value of shadows) expect(value).toMatch(/^inset 0 0 0 1(\.5)?px .*, var\(--g-field-highlight\)$/);
+  });
+
   it('clips the loading bar to the whole field, without blocking clicks on it', () => {
     const [, body] = compat.match(/\.v-field > \.v-field__loader \{([^}]*)\}/) ?? [];
     expect(body).toContain('inset: 0;');

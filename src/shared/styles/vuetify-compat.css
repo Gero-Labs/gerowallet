@@ -247,12 +247,13 @@
     border-top-color: var(--g-field-rim-lit);
   }
   /* Filled and solo: no underline; the rim is drawn inside, and turns to the field's colour
-     while focused or in error. */
+     while focused or in error. It comes before the highlight, which would cover its top edge:
+     in light mode the highlight is solid white. */
   :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled) {
-    box-shadow: var(--g-field-highlight), inset 0 0 0 1px var(--g-field-rim);
+    box-shadow: inset 0 0 0 1px var(--g-field-rim), var(--g-field-highlight);
   }
   :is(.v-application, .v-overlay-container) .v-field:is(.v-field--variant-filled, .v-field--variant-solo, .v-field--variant-solo-filled):is(.v-field--focused, .v-field--error) {
-    box-shadow: var(--g-field-highlight), inset 0 0 0 1.5px currentColor;
+    box-shadow: inset 0 0 0 1.5px currentColor, var(--g-field-highlight);
   }
   :is(.v-application, .v-overlay-container) .v-field--variant-filled > .v-field__outline::before,
   :is(.v-application, .v-overlay-container) .v-field--variant-filled > .v-field__outline::after {
