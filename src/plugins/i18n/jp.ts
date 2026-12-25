@@ -6869,6 +6869,7 @@ export default {
   "wallet.finalize": "手続きを完了",
   "wallet.grantPermission": "権限を許可",
   "wallet.moonpayNoAddress": "ウォレットのアドレスがまだ読み込まれていません。しばらくしてからもう一度お試しください。",
+  "wallet.moonpayRegionRestricted": "お住まいの地域では購入と売却をご利用いただけません。",
   "wallet.moonpaySigningWarning": "支払いURLの署名を利用できません。MoonPayで署名エラーが表示される場合があります。バックエンドの設定をご確認ください。",
   "wallet.hardwarePromptHint": "デバイスで承認または拒否すると完了します。",
   "wallet.hardwarePromptStep": "{device}でのトランザクションの承認を待っています。",
