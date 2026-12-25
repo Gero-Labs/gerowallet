@@ -691,6 +691,13 @@ onBeforeUnmount(() => {
 }
 .rs-title { font-size: 20px; font-weight: 600; color: var(--g-text-1); }
 .rs-row { padding: 6px 0; }
+/* A row is a text beside a switch. The text takes what is left and wraps in it. */
+.rs-row > .flex-grow-1 { min-width: 0; }
+/* The switch keeps its own width. As a flex item Vuetify's input grows and shrinks with the row
+   (`.v-input { flex: 1 1 auto }`, and its control column may shrink to nothing), so beside a long
+   text it was squeezed and its track stuck out past the dialog's edge, cut off. */
+.rs-row :deep(.v-switch),
+.rs-serve :deep(.v-switch) { flex: 0 0 auto; }
 .rs-label { font-size: 14px; font-weight: 600; color: var(--g-text-1); }
 .rs-hint { font-size: 12px; color: var(--g-text-3); line-height: 1.35; }
 .rs-radio-title { font-size: 14px; color: var(--g-text-1); }
@@ -699,7 +706,6 @@ onBeforeUnmount(() => {
 /* XDP serving: the docker command is a literal the user retypes, so it gets the
    mono face; the per-device row sits under the device meta as a sub-control. */
 .rs-serve-note { margin-top: 6px; font-family: var(--g-font-mono); word-break: break-all; }
-.rs-serve :deep(.v-input--switch) { flex: 0 0 auto; }
 .rs-device {
   padding: 10px 12px;
   border: 1px solid var(--g-hairline-1);
