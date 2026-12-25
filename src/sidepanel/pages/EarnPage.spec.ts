@@ -6,7 +6,7 @@ const spies = vi.hoisted(() => ({ push: vi.fn(), openFullDashboard: vi.fn() }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: spies.push }) }));
 vi.mock('@/shared/utils/openFullDashboard', () => ({ openFullDashboard: spies.openFullDashboard }));
 vi.mock('@/modules/earn/EarnHub.vue', () => ({
-  default: { name: 'EarnHub', emits: ['open', 'navigate'], template: '<section data-test="hub" />' },
+  default: { name: 'EarnHub', emits: ['open', 'navigate', 'withdraw'], template: '<section data-test="hub" />' },
 }));
 
 import EarnPage from './EarnPage.vue';
@@ -29,7 +29,8 @@ describe('side panel Earn page', () => {
     const hub = mount(EarnPage).getComponent({ name: 'EarnHub' });
     hub.vm.$emit('navigate', '/cashback');
     hub.vm.$emit('open', 'realfi');
-    expect(spies.openFullDashboard.mock.calls).toEqual([['#/cashback', true], ['#/realfi?tab=realfi', true]]);
+    hub.vm.$emit('withdraw');
+    expect(spies.openFullDashboard.mock.calls).toEqual([['#/cashback', true], ['#/realfi?tab=realfi', true], ['#/staking', true]]);
     expect(spies.push).not.toHaveBeenCalled();
   });
 });

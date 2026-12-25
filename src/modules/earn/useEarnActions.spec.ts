@@ -132,4 +132,121 @@ describe('useEarnActions', () => {
     expect(api.claimable).toHaveBeenCalledTimes(2);
     expect(state.count.value).toBe(1);
   });
+
+  it('stops counting a claim once it was read, and keeps it listed', async () => {
+    store.account = { ...staked, withdrawable_amount: '12400000' };
+    api.claimable.mockResolvedValue([{ symbol: 'ADA', amount: 3.5 }]);
+    const state = await start();
+    state.markRead('staking');
+    await flushPromises();
+    expect(state.count.value).toBe(1);
+    expect(state.claims.value.map((c) => [c.id, c.unread])).toEqual([['staking', false], ['cashback', true]]);
+    state.markRead();
+    await flushPromises();
+    expect(state.count.value).toBe(0);
+    store.loggedWallet = wallet({ id: 2 });
+    await flushPromises();
+    expect(state.count.value).toBe(2);
+  });
+
+  it('does not count read rewards again as they grow or load, but counts new ones after a withdrawal', async () => {
+    const rewards = async (lovelace: string) => {
+      store.account = { ...staked, withdrawable_amount: lovelace };
+      await flushPromises();
+    };
+    await rewards('12400000');
+    const state = await start();
+    state.markRead();
+    for (const same of ['15000000', '0', '15000000']) {
+      await rewards(same);
+      expect(state.count.value).toBe(0);
+    }
+    await rewards('0');
+    await rewards('13000000');
+    expect(state.count.value).toBe(1);
+  });
+
+  it('counts rewards after a withdrawal even when they are more than the ones read', async () => {
+    const mine = { ...staked, walletId: 1, rewards_sum: '90000000' };
+    store.account = { ...mine, withdrawable_amount: '1500000' };
+    const state = await start();
+    state.markRead();
+    // A placeholder account while the real one loads is not a withdrawal.
+    store.account = { ...mine, rewards_sum: '0', withdrawable_amount: '0' };
+    await flushPromises();
+    store.account = { ...mine, withdrawable_amount: '1600000' };
+    await flushPromises();
+    expect(state.count.value).toBe(0);
+    store.account = { ...mine, withdrawable_amount: '0' };
+    await flushPromises();
+    store.account = { ...mine, withdrawable_amount: '1700000' };
+    await flushPromises();
+    expect(state.count.value).toBe(1);
+  });
+
+  it('does not count read rewards again when the vote delegate changes', async () => {
+    store.account = { ...staked, withdrawable_amount: '5000000' };
+    const state = await start();
+    state.markRead();
+    store.account = { ...staked, drep_id: '', withdrawable_amount: '5000000' };
+    await flushPromises();
+    expect(state.staking.value?.kind).toBe('locked');
+    expect(state.count.value).toBe(0);
+  });
+
+  it('ignores the last wallet\'s account while a switch is under way', async () => {
+    store.account = { ...staked, walletId: 1, withdrawable_amount: '5000000' };
+    const state = await start();
+    state.markRead();
+    store.account = { ...staked, walletId: 2, withdrawable_amount: '90000000' };
+    await flushPromises();
+    store.account = { ...staked, walletId: 1, withdrawable_amount: '5000000' };
+    await flushPromises();
+    expect(state.count.value).toBe(0);
+  });
+
+  it('counts more cashback, and cashback that comes after a claim, as new', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const answer = async (rows: unknown[]) => {
+      vi.setSystemTime(Date.now() + 16_000);
+      api.claimable.mockResolvedValue(rows);
+      state.refreshIfOld();
+      await flushPromises();
+    };
+    api.claimable.mockResolvedValue([{ symbol: 'ADA', amount: 3 }]);
+    const state = await start();
+    state.markRead();
+    await answer([{ symbol: 'ADA', amount: 3 }]);
+    expect(state.count.value).toBe(0);
+    await answer([{ symbol: 'ADA', amount: 4 }]);
+    expect(state.count.value).toBe(1);
+    state.markRead();
+    await answer([]);
+    await answer([{ symbol: 'ADA', amount: 1 }]);
+    expect(state.count.value).toBe(1);
+  });
+
+  it('counts another RealFi unstake that opens, and Gero Drops again after a claim', async () => {
+    const project = { projectId: 1, name: 'GERO', policyId: 'aa', assetNameHex: 'bb', decimals: 6, total: 5n, epochs: [] };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const reread = async () => {
+      vi.setSystemTime(Date.now() + 16_000);
+      state.refreshIfOld();
+      await flushPromises();
+    };
+    api.slot = 100;
+    api.drops = true;
+    api.getOrders.mockResolvedValue([unstake]);
+    api.balances.mockResolvedValue({ projects: [project], claimFeeLovelace: 0 });
+    const state = await start();
+    state.markRead();
+    expect(state.count.value).toBe(0);
+    api.getOrders.mockResolvedValue([unstake, { ...unstake, txHash: 'cc' }]);
+    api.balances.mockResolvedValue({ projects: [], claimFeeLovelace: 0 });
+    await reread();
+    expect(state.count.value).toBe(1);
+    api.balances.mockResolvedValue({ projects: [project], claimFeeLovelace: 0 });
+    await reread();
+    expect(state.count.value).toBe(2);
+  });
 });
