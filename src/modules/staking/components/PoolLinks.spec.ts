@@ -45,7 +45,10 @@ describe('pool links', () => {
       methods: { open: () => { opened += 1; } },
       template: '<div @click="open()"><PoolLinks homepage="https://pool.example" /></div>',
     }, { global: { plugins: [createTestVuetify()], config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) } } });
-    await wrapper.get('[data-test="pool-link-website"]').trigger('click');
+    const link = wrapper.get('[data-test="pool-link-website"]');
+    // The test DOM would really open the link.
+    link.element.addEventListener('click', event => event.preventDefault());
+    await link.trigger('click');
     expect(opened).toBe(0);
   });
 });
