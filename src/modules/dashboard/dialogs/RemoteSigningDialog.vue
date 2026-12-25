@@ -67,28 +67,32 @@
             </v-radio>
           </v-radio-group>
 
-          <v-divider class="rs-divider" />
+          <!-- XDP master switch (R6). About Midnight, though it lives here: the phone's Midnight
+               transaction comes over this wallet's pairing. Shown only where it can matter
+               (`offersProving`), with the divider that sets it apart. -->
+          <template v-if="offersProving">
+            <v-divider class="rs-divider" />
 
-          <!-- XDP master switch (R6) -->
-          <div class="rs-row d-flex align-center">
-            <div class="flex-grow-1">
-              <div class="rs-label">{{ $t('crossDevice.settings.serveProofs') }}</div>
-              <div class="rs-hint">{{ $t('crossDevice.settings.serveProofsHint') }}</div>
+            <div class="rs-row d-flex align-center">
+              <div class="flex-grow-1">
+                <div class="rs-label">{{ $t('crossDevice.settings.serveProofs') }}</div>
+                <div class="rs-hint">{{ $t('crossDevice.settings.serveProofsHint') }}</div>
+              </div>
+              <v-switch
+                :model-value="serveProofs"
+                :loading="busy"
+                color="var(--g-accent)"
+                inset
+                hide-details
+                class="mt-0 ml-2"
+                @update:model-value="onToggleServeProofs"
+              />
             </div>
-            <v-switch
-              :model-value="serveProofs"
-              :loading="busy"
-              color="var(--g-accent)"
-              inset
-              hide-details
-              class="mt-0 ml-2"
-              @update:model-value="onToggleServeProofs"
-            />
-          </div>
-          <div v-if="serveProofs" class="rs-hint rs-serve-note">
-            {{ $t('crossDevice.settings.serveProofsRequirement') }}
-            <CommandBlock :command="dockerRunCommand" class="rs-command" />
-          </div>
+            <div v-if="serveProofs" class="rs-hint rs-serve-note">
+              {{ $t('crossDevice.settings.serveProofsRequirement') }}
+              <CommandBlock :command="dockerRunCommand" class="rs-command" />
+            </div>
+          </template>
 
           <v-divider class="rs-divider" />
 
@@ -336,6 +340,8 @@ import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import { walletStore } from '@/stores/walletStore';
+import { geroStore } from '@/stores/geroStore';
+import { holdsMidnightWallet } from '@/chains/midnight/midnightWallets';
 import { WalletType } from '@/models/types';
 
 const props = defineProps<{ isOpen: boolean }>();
@@ -352,6 +358,10 @@ const needsProof = computed(() => remoteSigningStore.needsProof());
 const policy = computed(() => state.settings.policy);
 // XDP: master serving switch + per-device opt-in.
 const serveProofs = computed(() => state.settings.serveProofs === true);
+// Proving for the phone is of use only to someone with a Midnight wallet, so a Gero that holds none
+// is not shown it. One that has it on always is, whatever its wallets: it must be possible to turn
+// it off. Someone with Midnight on the phone only sees it once a Midnight wallet is added here.
+const offersProving = computed(() => serveProofs.value || holdsMidnightWallet(geroStore.wallets));
 const deviceServes = (deviceId: string): boolean =>
   state.settings.trustedDevices[deviceId]?.serveProofs === true;
 // Persistent pairing gates the policy toggle (survives the phone going offline).

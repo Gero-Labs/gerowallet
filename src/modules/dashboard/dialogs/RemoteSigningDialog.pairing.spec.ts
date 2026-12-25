@@ -12,6 +12,8 @@ vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: { render:
 vi.mock('@/stores/walletStore', async () => ({
   walletStore: (await import('vue')).reactive({ loggedWallet: { id: 1, walletType: 'Normal' } }),
 }));
+// The dialog asks the wallet list whether to offer proving for the phone (not this spec's subject).
+vi.mock('@/stores/geroStore', () => ({ geroStore: { wallets: { 1: { id: 1, chain: 'Cardano' } } } }));
 vi.mock('@/stores/remoteSigningStore', async () => {
   const { reactive } = await import('vue');
   return {
