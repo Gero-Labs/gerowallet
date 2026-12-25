@@ -73,6 +73,7 @@ import {
 import { deriveBitcoinAddressSetFromXpubs } from '@/chains/bitcoin/bitcoinKeyManager';
 import { addMissingContacts } from '@/db/wallet-db';
 import { abbreviatedDescriptor, descriptorKey, type DescriptorAccount } from '@/chains/bitcoin/bitcoinDescriptor';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
 
 defineOptions({ name: 'BitcoinLabelsRow' });
@@ -88,10 +89,11 @@ const emit = defineEmits<{
   (e: 'added', walletId: number, contacts: { name: string; address: string }[]): void;
 }>();
 
-/** How many receive and change addresses are known as the account's own when a file is read. */
+/** At least how many receive and change addresses are known as the account's own when a file is read. */
 const OWN_ADDRESS_DEPTH = 100;
 
 const open = ref(false);
+const addressUse = useBitcoinAddressUse(() => open.value);
 const failed = ref(false);
 
 /** The account the labels belong to, or null when the record holds no readable account key. */
@@ -167,7 +169,10 @@ async function onFile(event: Event) {
     const text = await file.text();
     if (run !== importRun) return;
     const type = (target.addressType ?? 'segwit') as 'legacy' | 'segwit' | 'taproot';
-    const { derivationMap } = deriveBitcoinAddressSetFromXpubs({ [type]: target.xpub }, target.network, OWN_ADDRESS_DEPTH);
+    const { derivationMap } = deriveBitcoinAddressSetFromXpubs({ [type]: target.xpub }, target.network, {
+      0: Math.max(OWN_ADDRESS_DEPTH, addressUse.value?.depth[0] ?? 0),
+      1: Math.max(OWN_ADDRESS_DEPTH, addressUse.value?.depth[1] ?? 0),
+    });
     const result = readLabelFile({
       text,
       network: target.network,

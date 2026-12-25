@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const { deriveBitcoinAddress } = vi.hoisted(() => ({
   deriveBitcoinAddress: vi.fn((_xpub: string, _network: string, type: string, chain: number, index: number) => `tb-${type}-${chain}-${index}`),
 }));
-vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ deriveBitcoinAddress }));
+vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({ deriveBitcoinAddress, DEFAULT_BITCOIN_GAP_LIMIT: 20 }));
 vi.mock('qr-code-styling', () => ({
   default: class {
     append(): void {}
@@ -20,7 +20,7 @@ vi.mock('qr-code-styling', () => ({
     }
   },
 }));
-vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: null as unknown, keys: null }) }));
+vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ loggedWallet: null as unknown, keys: null, transactions: [] as unknown[], utxos: [] as unknown[] }) }));
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: Vue.reactive({ addresses: {} }) }));
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyTicker: () => 'tBTC', resolveGovernanceSupport: () => false } }));
 vi.mock('@/utils/assets', () => ({ default: { qrCodeSvg: '', geroLogo: '', geroNoTextBitcoin: '', geroNoTextMidnight: '', geroNoTextSolana: '' } }));
@@ -41,9 +41,16 @@ function render(addressType: string) {
   });
 }
 
+/** The Bitcoin code loads on first use, so wait for an address rather than a tick. */
+async function shown(wrapper: ReturnType<typeof render>) {
+  await vi.waitFor(() => expect(wrapper.text()).toMatch(/tb-\w+-0-\d+/), { timeout: 5000 });
+}
+
 enableAutoUnmount(afterEach);
 afterEach(() => {
   deriveBitcoinAddress.mockClear();
+  walletStore.transactions = [] as never;
+  walletStore.utxos = [] as never;
 });
 
 describe('ReceiveDialog on a Bitcoin wallet', () => {
@@ -53,23 +60,67 @@ describe('ReceiveDialog on a Bitcoin wallet', () => {
     ['taproot', 86],
   ])('shows only the %s address, at that type’s own path', async (addressType, purpose) => {
     const wrapper = render(addressType);
-    await flushPromises();
+    await shown(wrapper);
 
     expect(wrapper.findAll('[role="tab"]')).toHaveLength(0);
-    expect(deriveBitcoinAddress.mock.calls.map(([, , type]) => type)).toEqual([addressType]);
+    expect(wrapper.text()).not.toMatch(new RegExp(`tb-(?!${addressType}-)`));
     expect(wrapper.text()).toContain(`tb-${addressType}-0-0`);
     expect(wrapper.text()).toContain(`m/${purpose}'/1'/0'/0/0`);
   });
 
   it('follows a wallet switch while it is open, so the address matches the path shown', async () => {
     const wrapper = render('segwit');
-    await flushPromises();
+    await shown(wrapper);
 
     walletStore.loggedWallet = { id: 2, chain: Blockchain.BITCOIN, network: Network.TESTNET, addressType: 'taproot', publicKey: 'xpub-taproot', accountIndex: 0 } as never;
     await flushPromises();
 
-    expect(deriveBitcoinAddress).toHaveBeenLastCalledWith('xpub-taproot', Network.TESTNET, 'taproot', 0, 0);
     expect(wrapper.text()).toContain('tb-taproot-0-0');
     expect(wrapper.text()).toContain("m/86'/1'/0'/0/0");
+  });
+
+  const paid = (...indices: number[]) => indices.map((index) => ({ inputs: [], outputs: [{ address: `tb-segwit-0-${index}` }] })) as never;
+  const button = (wrapper: ReturnType<typeof render>, label: string) => wrapper.find(`button[aria-label="${label}"]`);
+
+  it('opens on the first address after the last one used, with its own path', async () => {
+    walletStore.transactions = paid(0, 3);
+    const wrapper = render('segwit');
+    await shown(wrapper);
+
+    expect(wrapper.text()).toContain('tb-segwit-0-4');
+    expect(wrapper.text()).toContain("m/84'/1'/0'/0/4");
+  });
+
+  it('moves on when the address shown is paid, but not away from one the user picked', async () => {
+    const wrapper = render('segwit');
+    await shown(wrapper);
+    walletStore.transactions = paid(0);
+    await flushPromises();
+    expect(wrapper.text()).toContain('tb-segwit-0-1');
+
+    await button(wrapper, 'common.previous').trigger('click');
+    walletStore.transactions = paid(0, 1);
+    await flushPromises();
+    expect(wrapper.text()).toContain('tb-segwit-0-0');
+  });
+
+  it('stops where the worker surely watches, when many addresses were used one by one', async () => {
+    walletStore.transactions = paid(...Array.from({ length: 16 }, (_, i) => i));
+    const wrapper = render('segwit');
+    await shown(wrapper);
+    for (let i = 0; i < 25; i++) await button(wrapper, 'common.next').trigger('click');
+
+    // Growing at index 10 took the worker to 31; a fresh count over all 16 would say 36
+    expect(wrapper.text()).toContain('tb-segwit-0-25');
+  });
+
+  it('never steps past the addresses the wallet watches', async () => {
+    const wrapper = render('segwit');
+    await shown(wrapper);
+    for (let i = 0; i < 25; i++) await button(wrapper, 'common.next').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('tb-segwit-0-19');
+    expect(button(wrapper, 'common.next').attributes('disabled')).toBeDefined();
   });
 });

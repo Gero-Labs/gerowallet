@@ -5,7 +5,7 @@
  */
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
-import type { PsbtAccount } from '@/chains/bitcoin/bitcoinPsbtBuilder';
+import type { ChangeAddress, PsbtAccount } from '@/chains/bitcoin/bitcoinPsbtBuilder';
 import {
   buildReplacement, minimumRate, readOriginal, SpeedUpError,
   type OriginalSend, type Replacement, type SpeedUpErrorCode,
@@ -16,8 +16,10 @@ import { MAX_FEE_RATE_SAT_VB } from '@/chains/bitcoin/bitcoinSendGuards';
 export interface SpeedUpContext {
   walletId: number;
   network: string;
-  /** The address the wallet's sends bring change back to */
-  changeAddress: string;
+  /** The wallet's first address: sends made before fresh addresses brought change back to it */
+  firstAddress: string;
+  /** Where change goes when the original had none (WalletBg.nextBitcoinChange) */
+  nextChange: ChangeAddress;
   account: PsbtAccount;
   transactions: readonly UnifiedTransaction[];
   utxos: readonly IUnifiedUtxo[];
@@ -63,7 +65,7 @@ async function findReplaceable(context: SpeedUpContext, txid: string): Promise<R
   const record = records.find((r) => r.txid === txid);
   if (!record) throw new SpeedUpError('NOT_AVAILABLE');
   if (context.transactions.some((tx) => tx.id === txid && !tx.pending)) throw new SpeedUpError('CONFIRMED');
-  const original = readOriginal(record, context.changeAddress);
+  const original = readOriginal(record, context.firstAddress);
 
   const reserved = new Set<string>();
   for (const other of records) {
@@ -96,7 +98,7 @@ function build(context: SpeedUpContext, { original, reserved }: Replaceable, fee
   return buildReplacement(original, {
     feeRate,
     network: context.network,
-    changeAddress: context.changeAddress,
+    changeAddress: context.nextChange,
     account: context.account,
     utxos: context.utxos,
     reserved,

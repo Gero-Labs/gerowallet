@@ -263,6 +263,10 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
+import { addressAnnouncer, planWcBitcoinRequest, type WcBitcoinDeps } from '@/chrome/wcBitcoin';
+import { releaseApproved } from '@/chrome/wcRelease';
+import { getBitcoinFeeEstimatorFor } from '@/chains/bitcoin/bitcoinFeeEstimator';
+import { resolveCAIP2Chain } from '@/services/walletConnect/chainUtils';
 import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
 import * as bitcoin from 'bitcoinjs-lib';
 import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
@@ -4611,7 +4615,8 @@ async function buildBitcoinSendPsbt(
     utxos as IUnifiedUtxo[],
     recipientAddress,
     BigInt(amount),
-    walletBg.baseAddress,
+    // A new address for each send's change, so its payments are not linked by it
+    await walletBg.nextBitcoinChange(),
     feeRate,
     walletBg.network,
     // Each input names its key by the wallet's master fingerprint and full path
@@ -4651,7 +4656,10 @@ async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<st
     { chain: walletBg.chain, network: walletBg.network },
     walletBg.provider
   );
-  return bitcoinApi.broadcastTransaction(txHex);
+  const txId = await bitcoinApi.broadcastTransaction(txHex);
+  // Every kind of send ends here (Payjoin and speed up too), so none can use a change address twice
+  await walletBg.noteBitcoinChange(txHex);
+  return txId;
 }
 
 async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
@@ -4733,7 +4741,7 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     let txId: string;
     try {
       // A speed up: the original may have confirmed, or been spent from, while the device signed
-      if (signedTx.replaces) await assertStillReplaceable(speedUpContext(walletBg), signedTx.replaces);
+      if (signedTx.replaces) await assertStillReplaceable(await speedUpContext(walletBg), signedTx.replaces);
       txId = await (signedTx.replaces
         ? broadcastBitcoinTx(walletBg, signedTx.txHex).catch(asSendFailed)
         : broadcastBitcoinTx(walletBg, signedTx.txHex));
@@ -4847,11 +4855,12 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
 // ── Speed up (BIP-125): replace one of the wallet's own pending sends at a higher fee ──
 
 /** What bitcoinSpeedUp.ts works from: the logged wallet and its synced state, never the page. */
-function speedUpContext(walletBg: WalletBg): SpeedUpContext {
+async function speedUpContext(walletBg: WalletBg): Promise<SpeedUpContext> {
   return {
     walletId: walletBg.id,
     network: walletBg.network,
-    changeAddress: walletBg.baseAddress,
+    firstAddress: walletBg.baseAddress,
+    nextChange: await walletBg.nextBitcoinChange(),
     account: {
       xpub: walletBg.publicKey,
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
@@ -4900,8 +4909,8 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP_QUOTE, async (request, sendRespon
   await answerSpeedUp(request, sendResponse, null, async (walletBg) => {
     const { txid, feeRates } = request.data ?? {};
     return feeRates === undefined
-      ? { available: await canSpeedUp(speedUpContext(walletBg), txid) }
-      : quoteSpeedUp(speedUpContext(walletBg), txid, feeRates);
+      ? { available: await canSpeedUp(await speedUpContext(walletBg), txid) }
+      : quoteSpeedUp(await speedUpContext(walletBg), txid, feeRates);
   });
 });
 
@@ -4910,7 +4919,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
   const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
   await answerSpeedUp(request, sendResponse, false, async (walletBg) => {
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const replacement = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const replacement = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     let signed: { txHex: string; txId: string };
     try {
       // A silent payment's output is already the real one: same inputs, same output
@@ -4928,7 +4937,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
 // The device signs in the page; BITCOIN_SUBMIT_SEND then broadcasts only this transaction.
 app.addToOptions(MessageTypes.BITCOIN_PREPARE_SPEED_UP, async (request, sendResponse) => {
   await answerSpeedUp(request, sendResponse, true, async (walletBg) => {
-    const { txid, psbtHex, fee } = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const { txid, psbtHex, fee } = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     rememberPreparedSend(String(walletBg.id), psbtHex, Date.now(), txid);
     return { psbtHex, fee };
   });
@@ -6292,6 +6301,9 @@ app.add(BITCOIN_METHOD.signPsbt, (request, sendResponse) => {
     return sendResponse({ id: request.id, error: APIError.Refused, target: TARGET, sender: SENDER.extension });
   }
 
+  // Only what a page may say: `broadcast` and `payment` are WalletConnect's (wcBitcoin.ts), and would mislead here
+  request.data = { psbtHex: request.data?.psbtHex, options: request.data?.options };
+
   // Same fast-path/whitelist split and primary(mini-gero port)/fallback(popup)
   // shape as METHOD.signTx above.
   const signPsbtReply = (opts: ReplyOpts) => {
@@ -6416,6 +6428,9 @@ app.add(BITCOIN_METHOD.signMessage, (request, sendResponse) => {
   if (!WalletStore.isWhitelisted(request.origin)) {
     return sendResponse({ id: request.id, error: APIError.Refused, target: TARGET, sender: SENDER.extension });
   }
+
+  // Only what a page may say: it signs with the connected address, never one it names
+  request.data = { message: request.data?.message, type: request.data?.type };
 
   const signMessageReply = (opts: ReplyOpts) => {
     sendResponse({ id: request.id, ...opts, target: TARGET, sender: SENDER.extension });
@@ -6545,9 +6560,9 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
     }
     // Defense-in-depth: MPC wallets are Cardano-only (chain-gated out above).
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const { message, type, password, privateKeyBytes } = request.data;
+    const { message, type, address, password, privateKeyBytes } = request.data;
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-    const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret);
+    const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret, address);
     sendResponse({ id: request.id, data: { success: true, signature }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
@@ -6692,6 +6707,68 @@ chrome.alarms.create('wc-keepalive', {
   periodInMinutes: 5,
 });
 
+/** What a WalletConnect Bitcoin request may use of the logged wallet (wcBitcoin.ts). */
+function wcBitcoinDeps(walletBg: WalletBg): WcBitcoinDeps {
+  return {
+    baseAddress: walletBg.baseAddress,
+    addressType: walletBg.addressType || 'segwit',
+    network: walletBg.network,
+    hardware: isBitcoinHardwareType(walletBg.type),
+    isOwn: (address) => walletBg.isOwnBitcoinAddress(address),
+    addresses: () => walletBg.bitcoinAccountAddresses(),
+    preparePayment: async (recipientAddress, amount) => {
+      const { medium } = await getBitcoinFeeEstimatorFor(walletBg.network).getFeeTiers();
+      return (await buildBitcoinSendPsbt(walletBg, { recipientAddress, amount, feeRate: medium })).raw.hex;
+    },
+    broadcast: async (txHex, psbtHex) => {
+      const txId = await broadcastBitcoinSend(walletBg, txHex);
+      if (psbtHex) await rememberBitcoinSend(walletBg, txHex, psbtHex, false);
+      return txId;
+    },
+  };
+}
+
+const wcBitcoinAnnouncer = addressAnnouncer(async (topic, addresses) => {
+  const { walletConnectService } = await import('@/services/walletConnect/walletConnect.service');
+  const chainId = resolveCAIP2Chain(Blockchain.BITCOIN, String(WalletStore.state.loggedWallet?.network));
+  if (chainId) await walletConnectService.emitEvent(topic, chainId, 'bip122_addressesChanged', addresses);
+});
+
+/**
+ * Tells the sessions of the open, unlocked Bitcoin wallet its addresses, if its coins changed since
+ * they were last told. `approved` is a session just approved: told even before the wallet synced.
+ */
+async function announceWcBitcoinAddresses(wcService: WalletConnectServiceInstance, approved?: string): Promise<void> {
+  try {
+    const walletBg = walletManager.getWallet();
+    const open = () => !walletStore.isLocked && walletManager.getWallet() === walletBg && walletStore.loggedWallet?.id === walletBg?.id;
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || !open()) return;
+    const utxos = (WalletStore.state.utxos ?? []) as unknown as IUnifiedUtxo[];
+    if (!approved && !utxos.length && !WalletStore.state.transactions?.length) return;
+    const topics = approved ? [approved] : wcService.getActiveSessions().map(({ topic }) => topic);
+    const own = topics.filter((topic) => sessionAuthorizesWallet(wcService.getSessionForTopic(topic), walletStore.loggedWallet));
+    if (!own.length) return;
+    const addresses = await walletBg.bitcoinAccountAddresses();
+    if (!open()) return;
+    await wcBitcoinAnnouncer.announce(own, addresses, utxos.map(({ txHash, index }) => `${txHash}:${index}`));
+  } catch (error) {
+    debugLog('WC: could not announce the Bitcoin addresses', error);
+  }
+}
+
+let wcBitcoinWatch: (() => void) | undefined;
+
+/** One watcher for the worker's life: the callbacks are set up again at every login. */
+function watchWcBitcoinAddresses(wcService: WalletConnectServiceInstance): void {
+  if (wcBitcoinWatch) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  wcBitcoinWatch = watch(() => [walletStore.utxos, walletStore.isLocked, walletStore.loggedWallet?.id], () => {
+    clearTimeout(timer);
+    // A sync sets the coins and the history one after the other
+    timer = setTimeout(() => void announceWcBitcoinAddresses(wcService), 1000);
+  });
+}
+
 /**
  * Wire up WalletConnect event callbacks after SDK initialization.
  * Handles session proposals, session requests (signing + read-only), and session deletions.
@@ -6705,6 +6782,7 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
   // Sync store on init
   updateStore().catch(() => {});
+  watchWcBitcoinAddresses(wcService);
 
   // ---- Session Proposal → mini-gero panel (if one's open) or approval popup ----
   wcService.onSessionProposal = async (proposal) => {
@@ -6774,13 +6852,19 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         }
 
         const accounts: { cardano?: string[]; bitcoin?: string[] } = {};
+        let sessionProperties: Record<string, string> | undefined;
         if (loggedWallet.chain === Blockchain.CARDANO) {
           accounts.cardano = [loggedWallet.baseAddress];
         } else if (loggedWallet.chain === Blockchain.BITCOIN) {
-          accounts.bitcoin = loggedWallet.bitcoinAddress ? [loggedWallet.bitcoinAddress] : [];
+          const walletBg = walletManager.getWallet();
+          if (!walletBg || walletBg.id !== loggedWallet.id) throw new Error('Wallet not available');
+          // The first address: the session's identity, which stays while the coins move on
+          accounts.bitcoin = [walletBg.baseAddress];
+          sessionProperties = { bip122_getAccountAddresses: JSON.stringify(await walletBg.bitcoinAccountAddresses()) };
         }
 
-        await wcService.approveSession(proposalData.id, accounts, loggedWallet.chain, loggedWallet.network);
+        const session = await wcService.approveSession(proposalData.id, accounts, loggedWallet.chain, loggedWallet.network, sessionProperties);
+        if (sessionProperties) void announceWcBitcoinAddresses(wcService, session.topic);
         answered = true;
         result = 'connected';
         await updateStore();
@@ -6816,6 +6900,8 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
     chainId: string,
     /** The Verify API verdict on this request's origin, shown with the claimed domain. */
     wcVerify: WcVerification,
+    /** Turns what the approval screen returned into the answer (Bitcoin: checks and may broadcast it) */
+    finish: (approved: unknown) => Promise<unknown> = async (approved) => approved,
   ): Promise<void> {
     const session = wcService.getSessionForTopic(topic) as { peer?: { metadata?: { url?: string; icons?: string[] } } } | null;
     const peerMeta = session?.peer?.metadata;
@@ -6825,21 +6911,27 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
     // Release a signature only if that authorization still holds now: the
     // session is live and approves the same, unlocked wallet. Otherwise the
     // peer gets an error and never sees the signature.
-    const release = async (result: unknown) => {
-      if (!authorizationStillHolds(wcService.getSessionForTopic(topic), walletAtRequest, WalletStore.state.loggedWallet, walletStore.isLocked, chainId)) {
-        await wcService.respondError(topic, id, 4100, 'Unauthorized: the session or active wallet changed during approval');
-        return;
-      }
-      await wcService.respondSuccess(topic, id, result);
-    };
+    const release = async (result: unknown) => releaseApproved(result, {
+      authorized: () => authorizationStillHolds(wcService.getSessionForTopic(topic), walletAtRequest, WalletStore.state.loggedWallet, walletStore.isLocked, chainId),
+      pending: () => wcService.isRequestPending(topic, id),
+      finish,
+      succeed: (answer) => wcService.respondSuccess(topic, id, answer),
+      fail: (message) => wcService.respondError(topic, id, 4100, message),
+      tellUser: (key) => void notifyWalletConnect(key),
+    });
 
-    if (miniGeroPorts.size > 0) {
+    // The side panel cannot reach a hardware wallet for a Bitcoin transaction; the popup can
+    const needsPopup = portMethod === 'btcSignPsbt' && isBitcoinHardwareType(walletAtRequest?.type);
+    if (miniGeroPorts.size > 0 && !needsPopup) {
+      let response: BackgroundResponse;
       try {
-        const response = await sendToMiniGero(portMethod, payload, undefined);
-        await release(response.data);
+        response = await sendToMiniGero(portMethod, payload, undefined);
       } catch (err) {
         await wcService.respondError(topic, id, 4001, errorMessage(err) || 'User rejected');
+        return;
       }
+      // Outside the catch above: an approved request is never answered as rejected
+      await release(response.data);
       return;
     }
 
@@ -7010,38 +7102,37 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
       // ---- Bitcoin methods ----
       if (isBitcoinChain(chainId)) {
-        switch (method) {
-          case 'getAccountAddresses': {
-            const addresses = loggedWallet.bitcoinAddress ? [{ address: loggedWallet.bitcoinAddress, publicKey: loggedWallet.publicKey }] : [];
-            await wcService.respondSuccess(topic, id, addresses);
-            return;
-          }
-          case 'signPsbt': {
-            const wcParams = wcRequest.params || {};
-            await routeWcSigningRequest(
-              'btcSignPsbt',
-              { psbtHex: wcParams.psbt || wcParams.psbtHex, options: wcParams.signInputs },
-              topic, id, POPUP.bitcoinSignPsbt, [470, 600], chainId, wcVerify,
-            );
-            return;
-          }
-          case 'signMessage': {
-            const wcParams = wcRequest.params || {};
-            await routeWcSigningRequest(
-              'btcSignMessage',
-              { message: wcParams.message, type: wcParams.type || 'ecdsa' },
-              topic, id, POPUP.bitcoinSignMessage, [470, 600], chainId, wcVerify,
-            );
-            return;
-          }
+        const walletBg = walletManager.getWallet();
+        if (!walletBg || walletBg.id !== loggedWallet.id) {
+          await wcService.respondError(topic, id, 4100, 'Wallet not available');
+          return;
         }
+        const plan = await planWcBitcoinRequest(method, wcRequest.params, wcBitcoinDeps(walletBg));
+        // Planning asks the network for fees: the wallet may have been switched meanwhile
+        if (walletManager.getWallet() !== walletBg || !sessionAuthorizesWallet(wcService.getSessionForTopic(topic), walletStore.loggedWallet, chainId)) {
+          await wcService.respondError(topic, id, 4100, 'Unauthorized: the active wallet changed');
+          return;
+        }
+        if (plan.kind === 'answer') {
+          await wcService.respondSuccess(topic, id, plan.result);
+        } else if (plan.kind === 'error') {
+          await wcService.respondError(topic, id, plan.code, plan.message);
+        } else {
+          const popupRoute = plan.portMethod === 'btcSignPsbt' ? POPUP.bitcoinSignPsbt : POPUP.bitcoinSignMessage;
+          await routeWcSigningRequest(
+            plan.portMethod, plan.payload,
+            topic, id, popupRoute, [470, 600], chainId, wcVerify, plan.finish,
+          );
+        }
+        return;
       }
 
       // Unknown method
       await wcService.respondError(topic, id, 4200, `Method not supported: ${method}`);
     } catch (e) {
       console.error('❌ WC session request handling failed:', e);
-      try { await wcService.respondError(topic, id, 4100, getErrorMessage(e)); } catch {}
+      // OX Agent: [javascript-sensitive-data-protection] the dApp gets a fixed text, never the wallet's own error
+      try { await wcService.respondError(topic, id, 4100, 'The request could not be completed'); } catch {}
     }
   };
 

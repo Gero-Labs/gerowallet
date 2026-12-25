@@ -139,12 +139,17 @@
                   compact
                   :aria-label="t('common.previous')"
                   :disabled="bitcoinAddressIndex === 0"
-                  @click="previousBitcoinAddress()"
+                  @click="stepBitcoinAddress(-1)"
                 >
                   <v-icon size="small">mdi-chevron-left</v-icon>
                 </GButton>
                 <span class="receive-mono g-num">{{ bitcoinAddressIndex }}</span>
-                <GButton compact :aria-label="t('common.next')" @click="nextBitcoinAddress()">
+                <GButton
+                  compact
+                  :aria-label="t('common.next')"
+                  :disabled="bitcoinAddressIndex >= lastAddressIndex"
+                  @click="stepBitcoinAddress(1)"
+                >
                   <v-icon size="small">mdi-chevron-right</v-icon>
                 </GButton>
               </div>
@@ -372,6 +377,7 @@ import { debugLog } from '@/utils/debug';
 import { solanaAccountPath } from '@/chains/solana/solanaPaths';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { useBitcoinSilentPayments } from '@/modules/dashboard/composables/useBitcoinSilentPayments';
 
 interface Segment {
@@ -435,8 +441,13 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 // alone (m/84' for SegWit): another type's addresses would come from the wrong key,
 // off the path shown, unknown to other wallets and never synced (issue 1338).
 const bitcoinAddressType = computed(() => loggedWallet.value?.addressType || 'segwit');
-const bitcoinAddressIndex = ref(0);
-const bitcoinAddress = ref('');
+const bitcoinAddresses = useBitcoinAddressUse(() => props.isOpen);
+// The arrows' pick; until then the first address after the last used one, which moves on when
+// that one is paid. Never past the watched addresses: money sent there would not show.
+const pickedAddressIndex = ref<number | null>(null);
+const lastAddressIndex = computed(() => Math.max((bitcoinAddresses.value?.receive.length ?? 0) - 1, 0));
+const bitcoinAddressIndex = computed(() => pickedAddressIndex.value ?? bitcoinAddresses.value?.nextReceive ?? 0);
+const bitcoinAddress = computed(() => bitcoinAddresses.value?.receive[bitcoinAddressIndex.value] ?? '');
 const bitcoinAmount = ref('');
 const bitcoinLabel = ref('');
 
@@ -653,28 +664,6 @@ async function copyTarget(): Promise<void> {
 
 // ---- Bitcoin --------------------------------------------------------------------
 
-async function deriveBitcoinAddress(): Promise<void> {
-  if (!loggedWallet.value || !loggedWallet.value.publicKey) {
-    console.error('No logged wallet or public key');
-    return;
-  }
-
-  try {
-    const { deriveBitcoinAddress: deriveAddress } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    bitcoinAddress.value = deriveAddress(
-      loggedWallet.value.publicKey, // xpub
-      loggedWallet.value.network,
-      bitcoinAddressType.value,
-      0, // External chain (receive addresses)
-      bitcoinAddressIndex.value,
-    );
-  } catch (error) {
-    console.error('Failed to derive Bitcoin address:', error);
-    // Empty renders the "not available" state rather than a QR of an error string.
-    bitcoinAddress.value = '';
-  }
-}
-
 function generateBitcoinUri(): string {
   let uri = `bitcoin:${bitcoinAddress.value}`;
   const params: string[] = [];
@@ -695,20 +684,8 @@ function generateBitcoinUri(): string {
   return uri;
 }
 
-async function updateBitcoinAddress(): Promise<void> {
-  await deriveBitcoinAddress();
-}
-
-function previousBitcoinAddress(): void {
-  if (bitcoinAddressIndex.value > 0) {
-    bitcoinAddressIndex.value--;
-    updateBitcoinAddress();
-  }
-}
-
-function nextBitcoinAddress(): void {
-  bitcoinAddressIndex.value++;
-  updateBitcoinAddress();
+function stepBitcoinAddress(by: 1 | -1): void {
+  pickedAddressIndex.value = Math.min(Math.max(bitcoinAddressIndex.value + by, 0), lastAddressIndex.value);
 }
 
 // ---- QR -------------------------------------------------------------------------
@@ -786,13 +763,11 @@ watch(includeChange, () => {
 });
 
 // A wallet switch while open (from the side panel or another tab) changes the
-// path shown, so derive the new wallet's address too, from index 0 as on open.
+// path shown, so show the new wallet's own next address, as on open.
 watch(
   () => [loggedWallet.value?.publicKey, bitcoinAddressType.value],
-  async () => {
-    if (!props.isOpen || !isBitcoinWallet.value) return;
-    bitcoinAddressIndex.value = 0;
-    await deriveBitcoinAddress();
+  () => {
+    pickedAddressIndex.value = null;
   },
 );
 
@@ -806,10 +781,9 @@ watch(
     showFull.value = false;
 
     if (isBitcoinWallet.value) {
-      bitcoinAddressIndex.value = 0;
+      pickedAddressIndex.value = null;
       bitcoinAmount.value = '';
       bitcoinLabel.value = '';
-      await deriveBitcoinAddress();
     } else {
       selected.value = segments.value[0]?.id ?? 'payment';
     }

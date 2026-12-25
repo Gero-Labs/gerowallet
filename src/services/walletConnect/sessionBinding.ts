@@ -16,7 +16,6 @@ interface WalletLike {
   chain?: string;
   network?: string;
   baseAddress?: string;
-  bitcoinAddress?: string;
 }
 
 /**
@@ -30,8 +29,8 @@ export function walletCaip10Account(wallet: WalletLike | null | undefined): stri
   if (!wallet?.chain || !wallet.network) return null;
   const caip2 = resolveCAIP2Chain(wallet.chain, wallet.network);
   if (!caip2) return null;
-  const address = caip2.startsWith('bip122:') ? wallet.bitcoinAddress : wallet.baseAddress;
-  return address ? buildCAIP10Account(caip2, address) : null;
+  // On Bitcoin this is the first address (0/0), which stays the account while coins move on
+  return wallet.baseAddress ? buildCAIP10Account(caip2, wallet.baseAddress) : null;
 }
 
 /** The full CAIP-10 accounts approved in the session. */

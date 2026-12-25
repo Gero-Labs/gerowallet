@@ -144,8 +144,17 @@ describe('proposalBlockMessage', () => {
   it('allows supported requirements and rejects a Bitcoin method the worker does not handle', () => {
     const cip34 = { ...ns(CARDANO_MAINNET), methods: ['cardano_signTx'], events: ['cardano_onAccountChange'] };
     expect(assessProposal({ requiredNamespaces: { cip34 } }, MAINNET).canApprove).toBe(true);
-    const bip122 = { ...ns(BITCOIN_MAINNET), methods: ['sendTransfer'] };
-    expect(assessProposal({ requiredNamespaces: { bip122 } }, { chain: 'Bitcoin', network: 'Mainnet' }).canApprove).toBe(false);
+    const bitcoin = { chain: 'Bitcoin', network: 'Mainnet' };
+    const appKit = { ...ns(BITCOIN_MAINNET), methods: ['sendTransfer', 'signMessage', 'signPsbt', 'getAccountAddresses'] };
+    expect(assessProposal({ requiredNamespaces: { bip122: appKit } }, bitcoin).canApprove).toBe(true);
+    const unknown = { ...ns(BITCOIN_MAINNET), methods: ['signTransaction'] };
+    expect(assessProposal({ requiredNamespaces: { bip122: unknown } }, bitcoin).canApprove).toBe(false);
+  });
+
+  it('names the wallet\'s Testnet by the Testnet4 genesis, not Testnet3\'s', () => {
+    const wallet = { chain: 'Bitcoin', network: 'Testnet' };
+    expect(assessProposal({ optionalNamespaces: { bip122: ns('bip122:00000000da84f2bafbbc53dee25a72ae') } }, wallet).canApprove).toBe(true);
+    expect(assessProposal({ optionalNamespaces: { bip122: ns('bip122:000000000933ea01ad0ee984209779ba') } }, wallet).canApprove).toBe(false);
   });
 
   it('has a message for no chains and no wallet', () => {

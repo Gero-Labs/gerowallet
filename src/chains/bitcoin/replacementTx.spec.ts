@@ -94,6 +94,48 @@ describe.each(['segwit', 'taproot'] as const)('a %s replacement', (type) => {
   });
 });
 
+describe.each(['segwit', 'taproot'] as const)('a %s send whose change went to a fresh address', (type) => {
+  const w = wallet(type);
+  const xpub = w.account.xpub;
+  const fresh = (index: number) => ({ address: deriveBitcoinAddress(xpub, NET, type, 1, index), chain: 1 as const, index });
+  const scriptOf = (address: string) => bitcoin.address.toOutputScript(address, bitcoin.networks.testnet);
+  function sentWithChange(coins: IUnifiedUtxo[], amount: number, index: number, to = OTHER) {
+    const psbtHex = buildSimpleSendPsbt(coins, to, BigInt(amount), fresh(index), 1, NET, w.account, 167_000).raw.hex;
+    const tx = w.sign(psbtHex);
+    return readOriginal({ txid: tx.id, network: NET, txHex: tx.hex, psbtHex, silentPayment: false, createdAt: 0 }, w.change);
+  }
+
+  it('keeps that address in the replacement, not the next fresh one', () => {
+    const original = sentWithChange([w.coin(1, 60_000)], 20_000, 4);
+    expect(original.changeIndex).toBe(1);
+    const built = buildReplacement(original, options(w, 9, { changeAddress: fresh(5) }));
+    const psbt = bitcoin.Psbt.fromHex(built.psbtHex);
+    expect(psbt.txOutputs.map((o) => o.script)).toEqual([scriptOf(OTHER), scriptOf(fresh(4).address)]);
+    // Still named by its path, so a device shows no second payment and it can be sped up again
+    const [at] = psbt.data.outputs[1].bip32Derivation ?? psbt.data.outputs[1].tapBip32Derivation!;
+    expect(at.path).toBe(`${w.account.path}/1/4`);
+    const tx = w.sign(built.psbtHex);
+    const again = readOriginal({ txid: tx.id, network: NET, txHex: tx.hex, psbtHex: built.psbtHex, silentPayment: false, createdAt: 0 }, w.change);
+    expect(again.changeIndex).toBe(1);
+  });
+
+  it('uses the next fresh address when the original had no change and a coin joins', () => {
+    const original = sentWithChange([w.coin(1, 20_000)], 19_700, 4);
+    expect(original.changeIndex).toBeNull();
+    const built = buildReplacement(original, options(w, 5, { changeAddress: fresh(5), utxos: [w.coin(6, 30_000)] }));
+    const psbt = bitcoin.Psbt.fromHex(built.psbtHex);
+    expect(psbt.txOutputs[1].script).toEqual(scriptOf(fresh(5).address));
+    expect((psbt.data.outputs[1].bip32Derivation ?? psbt.data.outputs[1].tapBip32Derivation!)[0].path).toBe(`${w.account.path}/1/5`);
+  });
+
+  it('takes nothing from a payment to the wallet itself', () => {
+    const original = sentWithChange([w.coin(1, 60_000)], 20_000, 4, w.change);
+    const tx = bitcoin.Transaction.fromHex(w.sign(buildReplacement(original, options(w, 9)).psbtHex).hex);
+    expect(tx.outs[0]).toEqual(original.tx.outs[0]);
+    expect(tx.outs[1].value).toBeLessThan(original.tx.outs[1].value);
+  });
+});
+
 describe('a replacement', () => {
   const w = wallet('segwit');
 

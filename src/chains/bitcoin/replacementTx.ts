@@ -7,12 +7,13 @@
  *   stays (BIP-326 fields included);
  * - every output but the change keeps its script and value byte for byte: the higher fee comes from
  *   the change, or from an added coin, never from what someone is paid;
+ * - change stays on the original's own change address: the pair is one payment to whoever looks;
  * - a silent payment never gets another input: its output is derived from the inputs, so the
  *   recipient would not find the money.
  */
 import * as bitcoin from 'bitcoinjs-lib';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
-import { getBitcoinNetwork, isTaprootScript, utxoToPsbtInput, type PsbtAccount } from './bitcoinPsbtBuilder';
+import { changeOutput, getBitcoinNetwork, isTaprootScript, utxoToPsbtInput, type ChangeAddress, type PsbtAccount } from './bitcoinPsbtBuilder';
 import { isProtectedUtxo, MAX_FEE_RATE_SAT_VB, MAX_FEE_SATS } from './bitcoinSendGuards';
 import { outpointsOf, type BitcoinSendRecord } from './sendRecords';
 
@@ -58,8 +59,11 @@ export interface Replacement {
 
 const sum = (values: Iterable<bigint>) => [...values].reduce((a, b) => a + b, 0n);
 
-/** Reads a record back. Anything about it that does not add up makes the send not replaceable. */
-export function readOriginal(record: BitcoinSendRecord, changeAddress: string): OriginalSend {
+/**
+ * Reads a record back. Anything about it that does not add up makes the send not replaceable.
+ * `firstAddress` is the wallet's 0/0, where change went before each send had a fresh address.
+ */
+export function readOriginal(record: BitcoinSendRecord, firstAddress: string): OriginalSend {
   const network = getBitcoinNetwork(record.network);
   let tx: bitcoin.Transaction;
   let psbt: bitcoin.Psbt;
@@ -81,8 +85,12 @@ export function readOriginal(record: BitcoinSendRecord, changeAddress: string): 
   const fee = inputTotal - sum(tx.outs.map((out) => BigInt(out.value)));
   if (fee < 0n) throw new SpeedUpError('NOT_AVAILABLE');
   // Gero puts change last, after what is paid. A lone output to oneself is the payment.
+  // Change names its key path in the PSBT (changeOutput); older sends brought it to `firstAddress`.
   const last = tx.outs.length - 1;
-  const hasChange = last > 0 && tx.outs[last].script.equals(bitcoin.address.toOutputScript(changeAddress, network));
+  const data = psbt.data.outputs[last];
+  const named = !!(data?.bip32Derivation?.length || data?.tapBip32Derivation?.length)
+    && psbt.txOutputs.length === tx.outs.length && tx.outs[last].script.equals(psbt.txOutputs[last].script);
+  const hasChange = last > 0 && (named || tx.outs[last].script.equals(bitcoin.address.toOutputScript(firstAddress, network)));
   return { tx, psbt, inputTotal, fee, vsize: tx.virtualSize(), changeIndex: hasChange ? last : null, silentPayment: record.silentPayment };
 }
 
@@ -116,8 +124,8 @@ export function minimumRate(original: OriginalSend): number {
 export interface ReplacementOptions {
   feeRate: number;
   network: string;
-  /** Where added change goes: the address the wallet's sends use */
-  changeAddress: string;
+  /** Where change goes when the original had none; its own change address is always kept */
+  changeAddress: string | ChangeAddress;
   account: PsbtAccount;
   /** The wallet's coins, for when the change cannot pay the higher fee */
   utxos: readonly IUnifiedUtxo[];
@@ -127,12 +135,15 @@ export interface ReplacementOptions {
 
 /** The unsigned replacement at `feeRate`, or a `SpeedUpError` saying why there is none. */
 export function buildReplacement(original: OriginalSend, options: ReplacementOptions): Replacement {
-  const { feeRate, changeAddress } = options;
+  const { feeRate } = options;
   if (!Number.isSafeInteger(feeRate) || feeRate < minimumRate(original)) throw new SpeedUpError('RATE_TOO_LOW');
   if (feeRate > MAX_FEE_RATE_SAT_VB) throw new SpeedUpError('FEE_LIMIT');
 
   const network = getBitcoinNetwork(options.network);
-  const changeScript = bitcoin.address.toOutputScript(changeAddress, network);
+  // The original's change output, key path included, or a new one: only its value is set below
+  const change = original.changeIndex === null
+    ? changeOutput(options.changeAddress, 0, network, options.account)
+    : { ...original.psbt.data.outputs[original.changeIndex], script: original.tx.outs[original.changeIndex].script, value: 0 };
   const paid = original.tx.outs.filter((_, i) => i !== original.changeIndex);
   const paidTotal = sum(paid.map((out) => BigInt(out.value)));
   const paidScripts = paid.map((out) => out.script);
@@ -142,7 +153,7 @@ export function buildReplacement(original: OriginalSend, options: ReplacementOpt
   const settle = (added: IUnifiedUtxo[]): { fee: bigint; change: bigint } | null => {
     const inputs = [...inputScriptsOf(original), ...added.map(scriptOf)];
     const available = original.inputTotal + sum(added.map((u) => BigInt(u.value))) - paidTotal;
-    const withChange = BigInt(maxVsize(inputs, [...paidScripts, changeScript]) * feeRate);
+    const withChange = BigInt(maxVsize(inputs, [...paidScripts, change.script]) * feeRate);
     if (available - withChange >= DUST_SATS) return { fee: withChange, change: available - withChange };
     // What is left is too small to be an output: it goes to the fee, as for a send. An added
     // coin must bring change back, so it is never spent on the fee whole.
@@ -190,6 +201,6 @@ export function buildReplacement(original: OriginalSend, options: ReplacementOpt
   });
   for (const utxo of added) psbt.addInput(utxoToPsbtInput(utxo, network, RBF_SEQUENCE, options.account));
   for (const out of paid) psbt.addOutput({ script: out.script, value: out.value });
-  if (settled.change > 0n) psbt.addOutput({ script: changeScript, value: Number(settled.change) });
+  if (settled.change > 0n) psbt.addOutput({ ...change, value: Number(settled.change) });
   return { psbtHex: psbt.toHex(), fee: settled.fee, addedCoin: added.length > 0 };
 }
