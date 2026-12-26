@@ -391,6 +391,11 @@
               </v-expansion-panels>
             </div>
 
+            <!-- Proving for the phone: this computer's proof server at the service of the
+                 paired phone. Its own card whatever mode this wallet proves in; it draws
+                 nothing where Remote signing is not released. -->
+            <PhoneProvingCard class="ps-card" />
+
             <!-- Recent proving activity: only wallet-side proving (local or
                  zkPaaS) is instrumented (remote/cloud proving runs entirely
                  inside the Nexus sidecar, invisible to the wallet) - see
@@ -483,6 +488,7 @@ import GeroProverCard from '@/modules/midnight/GeroProverCard.vue';
 import BrowserProverCard from '@/modules/midnight/BrowserProverCard.vue';
 import ProvingEngineChooser from '@/modules/midnight/ProvingEngineChooser.vue';
 import ProverSpeedCompare from '@/modules/midnight/ProverSpeedCompare.vue';
+import PhoneProvingCard from '@/modules/midnight/PhoneProvingCard.vue';
 import { helperErrorCopyKey } from '@/chains/midnight/geroProverState';
 import ShieldedProvingConsentDialog from '@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue';
 import { midnightStore } from '@/stores/midnightStore';

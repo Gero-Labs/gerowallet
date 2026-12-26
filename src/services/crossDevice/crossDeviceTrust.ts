@@ -154,6 +154,15 @@ export function signersShowAgentRequests(settings: RemoteSigningSettings): boole
 }
 
 /**
+ * The paired signers that have not said they show such a request: the ones that keep
+ * `signersShowAgentRequests` from being true. For telling the owner WHICH device it is (a
+ * phone whose app is not updated, or an old pairing nobody removed), never for a decision.
+ */
+export function signersNotShowingAgentRequests(settings: RemoteSigningSettings): TrustedDevice[] {
+  return pairedSigners(settings).filter((d) => d.showsAgentRequests !== true);
+}
+
+/**
  * Takes over what the relay's snapshot says the pinned devices can show. Only a device
  * whose key equals its pin counts; one that is not in the snapshot keeps what it last
  * said. Returns the SAME object when nothing changed, so a caller stores only a change.

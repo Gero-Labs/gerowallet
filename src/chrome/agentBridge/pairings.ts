@@ -9,7 +9,7 @@
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_IDLE_TTL_MS, AGENT_PAIRING_NAME_MAX, AGENT_PAIRING_TOUCH_MS, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
 import { AGENT_PORT_MAX, AGENT_PORT_MIN, deriveMacKey, isAgentPort, PAIRING_SECRET_BYTES, pairingCode, toHex } from './protocol';
 import { isWalletBinding } from './walletBinding';
-import { PAIRING_PREFIX, pairingKeysForWallet } from './walletRecords';
+import { PAIRING_PREFIX, pairingKeysForWallet, sharedScopesKey } from './walletRecords';
 
 /**
  * What a pairing may do. Each is a separate tick on the pairing screen. `unlock` lets the assistant
@@ -74,6 +74,14 @@ export interface PairingRecord {
    * says asked for it, so it is only ever written from a Gero page (`AGENT_SET_NAME`).
    */
   name?: string;
+  /**
+   * Its permissions are the wallet's permissions for all apps (`sharedScopesKey`): `scopes` holds
+   * a copy of them, rewritten whenever the owner changes those, so every gate still reads
+   * `scopes` alone. Absent: the app has its own, as every pairing made before apps followed
+   * anything does. Set when a pairing is made; dropped the moment the owner changes one of its
+   * permissions; set again when they put it back on the permissions for all apps.
+   */
+  shared?: true;
 }
 
 /**
@@ -116,6 +124,8 @@ export interface PairingView {
   scopes: AgentScopes;
   /** The name the owner gave it, or null. */
   name: string | null;
+  /** Whether its permissions are the wallet's permissions for all apps, and follow them. */
+  shared: boolean;
 }
 
 export interface AgentKv {
@@ -133,7 +143,7 @@ export type CreatePairingResult =
 function viewOf(record: PairingRecord): PairingView {
   return {
     id: record.id, port: record.port, createdAt: record.createdAt, usedAt: record.usedAt, lastUsedAt: record.lastUsedAt,
-    walletIds: [...record.walletIds], scopes: { ...record.scopes }, name: record.name ?? null,
+    walletIds: [...record.walletIds], scopes: { ...record.scopes }, name: record.name ?? null, shared: record.shared === true,
   };
 }
 
@@ -152,6 +162,8 @@ function isRecord(value: unknown): value is PairingRecord {
     && isWalletBinding(r.walletKey)
     // Absent on a row written before pairings had names.
     && (r.name === undefined || typeof r.name === 'string')
+    // Absent on a row written before apps followed the permissions for all apps.
+    && (r.shared === undefined || typeof r.shared === 'boolean')
     && !!r.scopes && typeof r.scopes === 'object'
     && AGENT_SCOPE_KEYS.every((key) => {
       const value = (r.scopes as Record<string, unknown>)[key];
@@ -164,13 +176,44 @@ function isRecord(value: unknown): value is PairingRecord {
  * its name only if that is a name as `pairingName` writes one: anything else reads as none.
  */
 function normalized(record: PairingRecord): PairingRecord {
-  const { name: stored, ...rest } = record;
+  const { name: stored, shared, ...rest } = record;
   const name = stored !== undefined && stored !== '' && pairingName(stored) === stored ? stored : undefined;
   return {
     ...rest, lastUsedAt: record.lastUsedAt ?? null, scopes: { ...DEFAULT_SCOPES, unlock: false, ...record.scopes },
     ...(name === undefined ? {} : { name }),
+    // Anything but an exact yes reads as "its own".
+    ...(shared === true ? { shared } : {}),
   };
 }
+
+/**
+ * A whole set of permissions as a page sends it or as it is stored: every known permission, each
+ * a boolean, and nothing else. Null for anything else. The phone permission is never part of the
+ * permissions for all apps: it is retired where requests are routed by the owner's setting, and
+ * elsewhere it has rules of its own that only one app's own permissions can meet.
+ */
+function wholeScopes(value: unknown): AgentScopes | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const given = value as Record<string, unknown>;
+  if (Object.keys(given).length !== AGENT_SCOPE_KEYS.length) return null;
+  const scopes = { ...DEFAULT_SCOPES };
+  for (const key of AGENT_SCOPE_KEYS) {
+    if (typeof given[key] !== 'boolean') return null;
+    scopes[key] = given[key] as boolean;
+  }
+  scopes.phone = false;
+  return scopes;
+}
+
+const sameScopes = (a: AgentScopes, b: AgentScopes): boolean => AGENT_SCOPE_KEYS.every(key => a[key] === b[key]);
+/** Whether `next` gives anything `now` does not hold. */
+const widens = (now: AgentScopes, next: AgentScopes): boolean => AGENT_SCOPE_KEYS.some(key => next[key] && !now[key]);
+
+/**
+ * Asked before a pairing is given more: `pairing` as it is now, `next` what it would hold. It
+ * refuses by throwing, and nothing is written then.
+ */
+export type MayWiden = (pairing: PairingView & { walletKey: string }, next: AgentScopes) => Promise<void>;
 
 /** A pairing no assistant used within its window, or for `AGENT_PAIRING_IDLE_TTL_MS` since, is dropped. */
 function expired(record: PairingRecord, now: number): boolean {
@@ -221,6 +264,11 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
     if (!isRecord(value) || keyOf(value.id) !== key || expired(value, deps.now())) await kv.remove(key);
   }
 
+  /** The wallet's permissions for all apps; the first-pairing ones while none are stored, or the entry is no such set. */
+  async function readShared(walletId: number): Promise<AgentScopes> {
+    return wholeScopes(await kv.get<unknown>(sharedScopesKey(walletId))) ?? { ...DEFAULT_SCOPES };
+  }
+
   async function all(): Promise<PairingRecord[]> {
     const { live, stale } = await scan();
     if (stale.length > 0) {
@@ -248,11 +296,18 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return record;
     },
 
+    /** The wallet's permissions for all apps: what a new app starts with, and what a following app holds. */
+    sharedScopes(walletId: number): Promise<AgentScopes> {
+      return readShared(walletId);
+    },
+
     /**
      * Makes a pairing for the logged wallet. The code is returned once, to be shown once; only the
-     * key derived from it is kept.
+     * key derived from it is kept. It starts with the wallet's permissions for all apps and
+     * follows them; `allow` names what may be given right now (a permission whose own switch is
+     * off is left out, and the app still follows).
      */
-    create(wallet: WalletRef | null): Promise<CreatePairingResult> {
+    create(wallet: WalletRef | null, allow: (scope: AgentScope) => boolean = () => true): Promise<CreatePairingResult> {
       return exclusive<CreatePairingResult>(async () => {
         if (!wallet || !Number.isSafeInteger(wallet.id) || !isWalletBinding(wallet.key)) return { ok: false, code: 'NO_WALLET' };
         const { live: existing, stale } = await scan();
@@ -276,7 +331,10 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
           walletIds: [wallet.id],
           walletKey: wallet.key,
           scopes: { ...DEFAULT_SCOPES },
+          shared: true,
         };
+        const shared = await readShared(wallet.id);
+        for (const key of AGENT_SCOPE_KEYS) record.scopes[key] = shared[key] && allow(key);
         await kv.set(keyOf(id), record);
         const code = pairingCode(port, id, secret);
         secret.fill(0);
@@ -324,10 +382,13 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      */
     async removeForWallet(walletId: number, keepKey?: string): Promise<string[]> {
       const toGo = async () => pairingKeysForWallet(await kv.entries(PAIRING_PREFIX), walletId, keepKey);
-      if ((await toGo()).length === 0) return [];
+      // With no identity to keep, the wallet itself is going: its permissions for all apps go too.
+      const whole = keepKey === undefined;
+      if (!whole && (await toGo()).length === 0) return [];
       return exclusive(async () => {
         const keys = await toGo();
         for (const key of keys) await kv.remove(key);
+        if (whole) await kv.remove(sharedScopesKey(walletId));
         // A row is stored under its own id: the key names the pairing even when the row is broken.
         return keys.map(key => key.slice(PAIRING_PREFIX.length));
       });
@@ -341,8 +402,11 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
      * it is when this change is written. Asked before the queue, a request that overlaps one taking
      * the same permission away would see it still on, count as giving nothing, and then turn it
      * back on unasked.
+     *
+     * A change here makes the permissions the app's own: it stops following the wallet's
+     * permissions for all apps, whatever it was changed to.
      */
-    async setScopes(id: string, patch: unknown, mayWiden: (pairing: PairingView & { walletKey: string }) => Promise<void>): Promise<PairingView | null> {
+    async setScopes(id: string, patch: unknown, mayWiden: MayWiden): Promise<PairingView | null> {
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
       const changes = Object.entries(patch);
       for (const [key, value] of changes) {
@@ -351,12 +415,64 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
       return exclusive(async () => {
         const record = await read(id);
         if (!record) return null;
-        if (changes.some(([key, value]) => value === true && !record.scopes[key as AgentScope])) await mayWiden({ ...viewOf(record), walletKey: record.walletKey });
         const scopes = { ...record.scopes };
         for (const [key, value] of changes) scopes[key as AgentScope] = value as boolean;
-        const next = { ...record, scopes };
+        if (widens(record.scopes, scopes)) await mayWiden({ ...viewOf(record), walletKey: record.walletKey }, scopes);
+        const { shared: _followed, ...rest } = record;
+        const next: PairingRecord = { ...rest, scopes };
         await kv.set(keyOf(id), next);
         return viewOf(next);
+      });
+    },
+
+    /**
+     * Puts a pairing (back) on its wallet's permissions for all apps: it takes them as they are
+     * now and follows them from here on. `mayWiden` is asked, as for any change, when they hold
+     * more than the pairing does. A row that is gone stays gone: null.
+     */
+    followShared(id: string, mayWiden: MayWiden): Promise<{ view: PairingView; lost: AgentScope[] } | null> {
+      return exclusive(async () => {
+        const record = await read(id);
+        const walletId = record?.walletIds[0];
+        if (!record || walletId === undefined) return null;
+        const scopes = await readShared(walletId);
+        if (widens(record.scopes, scopes)) await mayWiden({ ...viewOf(record), walletKey: record.walletKey }, scopes);
+        const next: PairingRecord = { ...record, scopes, shared: true };
+        await kv.set(keyOf(id), next);
+        // What joining took away, judged against the row this step read: the caller ends what was asked under it.
+        return { view: viewOf(next), lost: AGENT_SCOPE_KEYS.filter(key => record.scopes[key] && !scopes[key]) };
+      });
+    },
+
+    /**
+     * Sets the wallet's permissions for all apps, and rewrites every live pairing of that wallet
+     * that follows them. Answers the stored set and the ids of the pairings it changed; null for
+     * anything that is no whole set of permissions, or no wallet.
+     *
+     * `mayWidenAll` is asked when the set itself would hold more than it does (it is what the next
+     * app starts with, follower or none), and `mayWiden` about every follower that would gain
+     * something, all before anything is written: one refusal, and nothing changes, the stored
+     * set included. `lostPropose` names the followers that lost the permission to propose.
+     */
+    setSharedScopes(
+      wallet: WalletRef, raw: unknown, mayWiden: MayWiden,
+      mayWidenAll: (now: AgentScopes, next: AgentScopes) => Promise<void> = async () => undefined,
+    ): Promise<{ scopes: AgentScopes; changed: string[]; lostPropose: string[] } | null> {
+      const scopes = wholeScopes(raw);
+      if (!scopes || !Number.isSafeInteger(wallet.id) || !isWalletBinding(wallet.key)) return Promise.resolve(null);
+      return exclusive(async () => {
+        const now = await readShared(wallet.id);
+        if (widens(now, scopes)) await mayWidenAll(now, { ...scopes });
+        const followers = (await scan()).live.filter(record => record.shared === true && namesWallet(record, wallet) && !sameScopes(record.scopes, scopes));
+        for (const record of followers) {
+          if (widens(record.scopes, scopes)) await mayWiden({ ...viewOf(record), walletKey: record.walletKey }, { ...scopes });
+        }
+        await kv.set(sharedScopesKey(wallet.id), scopes);
+        for (const record of followers) await kv.set(keyOf(record.id), { ...record, scopes: { ...scopes } });
+        return {
+          scopes, changed: followers.map(record => record.id),
+          lostPropose: followers.filter(record => record.scopes.propose && !scopes.propose).map(record => record.id),
+        };
       });
     },
   };

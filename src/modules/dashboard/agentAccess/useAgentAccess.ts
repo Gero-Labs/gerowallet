@@ -171,6 +171,16 @@ export function useAgentAccess(dashboard = false) {
     }
   }
 
+  /**
+   * Something was saved past `run` (a settings dialog sends its own requests): no poll that
+   * started before it may put the old state back, and the state is read again now.
+   */
+  async function changed() {
+    ++revision;
+    settingsChanged.value++;
+    await refresh();
+  }
+
   async function toggle(on: boolean) {
     if (on && !(flag.value && status.value?.flag)) return;
     return run('toggle', async () => {
@@ -268,6 +278,7 @@ export function useAgentAccess(dashboard = false) {
     remove,
     rename,
     setScope,
+    changed,
     refresh,
     unavailable,
     incomplete,

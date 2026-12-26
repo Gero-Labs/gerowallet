@@ -9,7 +9,7 @@ import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { ActivityEntry } from '@/chrome/agentBridge/activity';
 import type { LinkState } from '@/chrome/agentBridge/link';
 import type { AgentScopes, PairingView } from '@/chrome/agentBridge/pairings';
-import type { ProposalLimits, ProposalView, RouteView } from '@/chrome/agentBridge/proposals';
+import type { AppSettings, ProposalLimits, ProposalView, RouteView } from '@/chrome/agentBridge/proposals';
 import type { AskMode } from '@/chrome/agentBridge/route';
 
 /** What the worker answers to every proposal action of the owner (`proposals.ts` `owner`). */
@@ -30,6 +30,11 @@ export interface ProposalsState {
   phone: { available: boolean; required: boolean; unknown: boolean };
   /** The setting "Ask me on", while the approval route is on; absent or null while it is off. */
   route?: RouteView | null;
+  /**
+   * The limits and the setting above are every app's. These are the apps that have their own, by
+   * pairing id; an app that is not here uses the ones above.
+   */
+  apps?: Record<string, AppSettings>;
 }
 
 export interface AgentAccessStatus {
@@ -40,6 +45,11 @@ export interface AgentAccessStatus {
   walletId: number | null;
   /** Whether a pairing can be made for the open wallet (unlocked, on a served chain and network). */
   canPair: boolean;
+  /**
+   * The open wallet's permissions for all apps: what a newly paired app starts with, and what an
+   * app holds whose `shared` says it follows them. Null with no wallet open.
+   */
+  sharedScopes?: AgentScopes | null;
   pairings: (PairingView & { link: LinkState })[];
   networks: string[];
   /** The bridge versions the worker accepts (`min`) and asks people to install (`recommended`). */
@@ -75,7 +85,15 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
       fields: { url?: string; txId?: string; reviewId?: string; witnesses?: string; limit?: string | null } = {}) =>
       call<Checkout>('AGENT_RESEARCH', { walletId, action, ...fields }),
     proposals: (walletId: number, action: 'list' | 'approve' | 'phone' | 'reject' | 'limits' | 'askOn' | 'witness',
-      fields: { proposalId?: string; reviewId?: string; password?: string; limits?: ProposalLimits; mode?: AskMode | null; witnessSetCbor?: string } = {}) =>
+      fields: {
+        proposalId?: string; reviewId?: string; password?: string; witnessSetCbor?: string;
+        /** With `limits` or `mode`: that one app's own. Without it: the wallet's, for every app that has none. */
+        pairingId?: string;
+        /** Null, with `pairingId`, takes the app's own limits away: it uses the wallet's again. */
+        limits?: ProposalLimits | null;
+        /** Null: not chosen (the wallet's setting), or, with `pairingId`, the same as all apps. */
+        mode?: AskMode | null;
+      } = {}) =>
       call<ProposalsState>('AGENT_PROPOSALS', { walletId, action, ...fields }),
     /** The bytes the worker stored for a PassKey wallet's open request, for the page to sign with a PassKey prompt. */
     proposalBytes: (walletId: number, fields: { proposalId: string; reviewId: string }) =>
@@ -85,6 +103,10 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     pair: () => call<{ pairing: PairingView; code: string }>('AGENT_PAIR_START'),
     remove: (id: string) => call<{ removed: string }>('AGENT_REMOVE_PAIRING', { id }),
     setScopes: (id: string, scopes: Partial<AgentScopes>) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, scopes }),
+    /** Puts an app (back) on the wallet's permissions for all apps. */
+    followShared: (id: string) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, shared: true }),
+    /** Sets the open wallet's permissions for all apps: every app that follows them changes with them. */
+    setSharedScopes: (scopes: AgentScopes) => call<{ scopes: AgentScopes; changed: string[] }>('AGENT_SET_SHARED_SCOPES', { scopes }),
     /** Names a paired app, or takes its name away (empty). */
     setName: (id: string, name: string) => call<{ pairing: PairingView }>('AGENT_SET_NAME', { id, name }),
     activity: (id: string) => call<{ entries: ActivityEntry[] }>('AGENT_ACTIVITY', { id }),

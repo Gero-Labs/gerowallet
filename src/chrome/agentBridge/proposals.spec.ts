@@ -34,7 +34,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
   // `marked`: the approval route is on and the phone says it shows a request in full, so a request
   // to it says who asked (`name`: what the owner called the paired app).
   // `route`: the approval route's flag. `presence`: whether the owner is at the computer.
-  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
+  const state = { now: T0, flag: true, allowed: true, phone: true, marked: false, route: false, presence: 'active' as Presence, name: 'Claude Desktop', lacking: ['iPhone'], through: null as number | null, wallet: { ...WALLET, networkId: 0, supported: true, password: true, passkey: false, syncing: false } as ReturnType<ProposalDeps['wallet']>, ids: 0, confirmed: new Set<string>() };
 
   const cborFor = (to: string, lovelace: bigint, slot: number) => Serialization.Transaction.fromCore({
     id: Cardano.TransactionId('0'.repeat(64)),
@@ -87,7 +87,7 @@ async function setup(options: { funds?: bigint; phone?: Partial<ProposalDeps['ph
     confirmed: txId => state.confirmed.has(txId),
     historyThrough: () => state.through,
     notify,
-    phone: { available: () => true, shows: () => state.marked, rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
+    phone: { available: () => true, shows: () => state.marked, lacking: () => (state.marked ? [] : state.lacking), rule: async () => 'not_required', origin, request: phoneRequest, ...options.phone },
   };
   const proposals = createProposals(deps);
   const propose = (args: unknown = { to: RECIPIENT, amount: '2000000' }, pairing = PAIRING) => proposals.propose(pairing, WALLET, args);
@@ -704,7 +704,7 @@ describe('a request to the phone says who asked, where the phone shows it', () =
 
 describe('the owner chooses where a request asks (Ask me on)', () => {
   type Listed = Awaited<ReturnType<Awaited<ReturnType<typeof setup>>['list']>> & {
-    route: { mode: AskMode; chosen: AskMode | null; computer: string; phone: string } | null;
+    route: { mode: AskMode; chosen: AskMode | null; computer: string; phone: string; lacking: string[] } | null;
   };
   /** The approval route on, with a phone that shows a request in full, and the mode the owner chose (or none). */
   async function routed(mode?: AskMode, options: Parameters<typeof setup>[0] = {}) {
@@ -731,9 +731,27 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('is Computer until a signing phone is paired and Auto from then on, while the owner has not chosen', async () => {
     const none = await routed(undefined, { phone: { available: () => false } });
-    expect(await routeOf(none)).toEqual({ mode: 'computer', chosen: null, computer: 'ok', phone: 'none' });
+    expect(await routeOf(none)).toEqual({ mode: 'computer', chosen: null, computer: 'ok', phone: 'none', lacking: [] });
     const paired = await routed();
-    expect(await routeOf(paired)).toEqual({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok' });
+    expect(await routeOf(paired)).toEqual({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', lacking: [] });
+  });
+
+  it('names the paired devices that hold the phone back, cleaned and bounded, and none while the phone can be asked', async () => {
+    const t = await routed();
+    t.state.marked = false;
+    expect(await routeOf(t)).toMatchObject({ phone: 'old', lacking: ['iPhone'] });
+    // A label is what the device called itself when it was paired: nothing in it may restyle the
+    // line it is shown in, a long one is cut, and a list is not endless.
+    t.state.lacking = ['  iPhone\u202E of Adam\n', 'x'.repeat(100), '', 'c', 'd', 'e', 'f', 'g'];
+    const told = (await routeOf(t))!.lacking;
+    expect(told).toEqual(['iPhone of Adam', 'x'.repeat(40), 'c', 'd', 'e']);
+    // No phone at all is another reason, and names nothing.
+    const none = await routed(undefined, { phone: { available: () => false } });
+    expect(await routeOf(none)).toMatchObject({ phone: 'none', lacking: [] });
+    // A reader that fails names nothing: the general text is shown.
+    const broken = await routed(undefined, { phone: { lacking: () => { throw new Error('store'); } } });
+    broken.state.marked = false;
+    expect(await routeOf(broken)).toMatchObject({ phone: 'old', lacking: [] });
   });
 
   it('keeps the owner\'s choice, and only theirs: the default is never stored', async () => {
@@ -1053,7 +1071,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
   it('never pushes to a phone that does not show the request in full, and still lets the owner send it the plain one', async () => {
     const t = await routed('phone');
     t.state.marked = false;
-    expect(await routeOf(t)).toEqual({ mode: 'computer', chosen: 'phone', computer: 'ok', phone: 'old' });
+    expect(await routeOf(t)).toEqual({ mode: 'computer', chosen: 'phone', computer: 'ok', phone: 'old', lacking: ['iPhone'] });
     const id = await t.proposed();
     await t.tick(AGENT_ROUTE_AUTO_PUSH_MS * 3);
     expect(t.phoneRequest).not.toHaveBeenCalled();
@@ -1067,7 +1085,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('a signing policy that requires the phone wins over the setting', async () => {
     const t = await routed('computer', { phone: { rule: async () => 'required' } });
-    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy', phone: 'ok' });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy', phone: 'ok', lacking: [] });
     await t.proposed();
     await t.flush();
     expect(t.notify).not.toHaveBeenCalled();
@@ -1076,7 +1094,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
   it('a signing policy that cannot be read lets this computer approve nothing: the phone is asked, or Gero says why', async () => {
     const t = await routed('computer', { phone: { rule: async () => 'unknown' } });
-    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy_unknown', phone: 'ok' });
+    expect(await routeOf(t)).toEqual({ mode: 'phone', chosen: 'computer', computer: 'policy_unknown', phone: 'ok', lacking: [] });
     const id = await t.proposed();
     await t.flush();
     expect(t.phoneRequest).toHaveBeenCalledTimes(1);
@@ -1084,7 +1102,7 @@ describe('the owner chooses where a request asks (Ask me on)', () => {
 
     // No phone that can be asked: the request waits in Gero, and the password approves nothing.
     const alone = await routed('both', { phone: { rule: async () => { throw new Error('store closed'); }, available: () => false } });
-    expect(await routeOf(alone)).toEqual({ mode: 'computer', chosen: 'both', computer: 'policy_unknown', phone: 'none' });
+    expect(await routeOf(alone)).toEqual({ mode: 'computer', chosen: 'both', computer: 'policy_unknown', phone: 'none', lacking: [] });
     const other = await alone.proposed();
     await alone.flush();
     expect(alone.notify.mock.calls).toEqual([[other]]);
@@ -1586,5 +1604,222 @@ describe('payment authorization and settlement across asynchronous operations', 
     await approve(t, id);
     expect(await t.status(id)).toMatchObject({ status: 'uncertain' });
     expect(poll).not.toMatchObject({ status: 'submitted' });
+  });
+});
+
+describe('one app\'s own settings beside the settings for all apps', () => {
+  type Own = { askOn: AskMode | null; limits: { perPayment: string | null; perDay: string | null; recipients: string[] } | null; limitsUnreadable: boolean };
+  type Listed = { apps: Record<string, Own>; limits: unknown; route: { mode: AskMode; chosen: AskMode | null } | null; proposals: Array<Record<string, unknown>> };
+  const APP = PAIRING.id;
+  const LIMITS = { perPayment: null, perDay: null, recipients: [] as string[] };
+  const listOf = async (t: Awaited<ReturnType<typeof setup>>) => (await t.list()) as unknown as Listed;
+  const stateOf = async (t: Awaited<ReturnType<typeof setup>>, id: string) => (await listOf(t)).proposals.find(p => p['id'] === id)?.['state'];
+
+  it('judges an app that has its own limits by them, and every other app by the shared ones', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: { ...LIMITS, perPayment: '5000000' } });
+    // 2 is over the shared 1 and under this app's own 5.
+    expect(await t.propose()).toMatchObject({ ok: true });
+    expect(await t.propose(undefined, other(1))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    const listed = await listOf(t);
+    expect(listed.limits).toEqual({ ...LIMITS, perPayment: '1000000' });
+    expect(listed.apps).toEqual({ [APP]: { askOn: null, limits: { ...LIMITS, perPayment: '5000000' }, limitsUnreadable: false } });
+  });
+
+  it('lets an app\'s own limits be "no limit" while the shared ones hold the others', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: LIMITS });
+    expect(t.kv.data.get(`agentAccess:proposalLimits:7:${APP}`)).toEqual(LIMITS);
+    expect(await t.propose()).toMatchObject({ ok: true });
+    expect(await t.propose(undefined, other(1))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+  });
+
+  it('puts an app back on the shared limits when its own are taken away', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: { ...LIMITS, perPayment: '5000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: null });
+    expect(t.kv.data.has(`agentAccess:proposalLimits:7:${APP}`)).toBe(false);
+    expect((await listOf(t)).apps).toEqual({});
+    expect(await t.propose()).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+  });
+
+  it('counts the 24 hours of an app with its own limits apart: the apps on the shared limits share one allowance', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perDay: '3000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: { ...LIMITS, perDay: '3000000' } });
+    // The app with its own limits asks for 2 of its own 3.
+    await t.proposed();
+    // That is nothing against the shared 3: another app still has all of it.
+    await t.proposed(undefined, other(1));
+    // And a third app shares what the second one left: 2 + 2 is over 3.
+    expect(await t.propose(undefined, other(2))).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+  });
+
+  it('does not charge an app with its own limits for what the others asked for', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', pairingId: APP, limits: { ...LIMITS, perDay: '3000000' } });
+    await t.proposed(undefined, other(1));
+    await t.proposed(undefined, other(2));
+    expect(await t.propose()).toMatchObject({ ok: true });
+  });
+
+  it('refuses everything for an app whose own limits cannot be read, and only for it', async () => {
+    const t = await setup();
+    await t.kv.set(`agentAccess:proposalLimits:7:${APP}`, { perPayment: 'lots' });
+    expect(await t.propose()).toEqual({ ok: false, code: 'OWNER_LIMIT' });
+    expect(await t.propose(undefined, other(1))).toMatchObject({ ok: true });
+    expect((await listOf(t)).apps).toEqual({ [APP]: { askOn: null, limits: null, limitsUnreadable: true } });
+    // Saving them again puts it right.
+    await owner(t, { action: 'limits', pairingId: APP, limits: LIMITS });
+    expect((await listOf(t)).apps[APP]).toMatchObject({ limits: LIMITS, limitsUnreadable: false });
+  });
+
+  it('ends an app\'s open request that its new own limits refuse, and no other app\'s', async () => {
+    const t = await setup();
+    const mine = await t.proposed();
+    const theirs = await t.proposed(undefined, other(1));
+    await owner(t, { action: 'limits', pairingId: APP, limits: { ...LIMITS, perPayment: '1000000' } });
+    expect(await stateOf(t, mine)).toBe('rejected');
+    expect(await stateOf(t, theirs)).toBe('awaiting');
+  });
+
+  it('ends an app\'s open request that the shared limits refuse once its own are taken away', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+    await owner(t, { action: 'limits', pairingId: APP, limits: LIMITS });
+    const id = await t.proposed();
+    await owner(t, { action: 'limits', pairingId: APP, limits: null });
+    expect(await stateOf(t, id)).toBe('rejected');
+  });
+
+  it('saving the shared limits leaves the open request of an app with its own limits alone', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', pairingId: APP, limits: LIMITS });
+    const id = await t.proposed();
+    await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+    expect(await stateOf(t, id)).toBe('awaiting');
+  });
+
+  it('asks the app\'s own limits again, as they are then, in the step that lets a payment leave', async () => {
+    const t = await setup();
+    await owner(t, { action: 'limits', pairingId: APP, limits: LIMITS });
+    const id = await t.proposed();
+    // Written past the owner's save, which would have ended the request: the last look must catch it.
+    await t.kv.set(`agentAccess:proposalLimits:7:${APP}`, { ...LIMITS, perPayment: '1000000' });
+    expect(await codeOf(owner(t, { action: 'approve', proposalId: id, reviewId: await t.reviewOf(id), password: 'correct' }))).toBe('EXPIRED');
+    expect(t.submit).not.toHaveBeenCalled();
+  });
+
+  it('takes only limits, and only for a pairing id', async () => {
+    const t = await setup();
+    expect(await codeOf(owner(t, { action: 'limits', pairingId: APP, limits: { perPayment: '-1', perDay: null, recipients: [] } }))).toBe('BAD_REQUEST');
+    for (const bad of ['', 'all', '../7', 7, {}, '0A0B0C0D']) {
+      expect(await codeOf(owner(t, { action: 'limits', pairingId: bad, limits: LIMITS }))).toBe('BAD_REQUEST');
+    }
+    // Without a pairing id the shared limits cannot be "taken away": that is said with empty ones.
+    expect(await codeOf(owner(t, { action: 'limits', limits: null }))).toBe('BAD_REQUEST');
+  });
+
+  describe('Ask me on', () => {
+    async function routed() {
+      const t = await setup();
+      t.state.route = true;
+      t.state.marked = true;
+      return t;
+    }
+
+    it('asks where the app\'s own setting says, and every other app where the shared one says', async () => {
+      const t = await routed();
+      await owner(t, { action: 'askOn', mode: 'computer' });
+      await owner(t, { action: 'askOn', pairingId: APP, mode: 'phone' });
+      expect(t.kv.data.get(`agentAccess:askOn:7:${APP}`)).toBe('phone');
+      const mine = await t.proposed();
+      await t.flush();
+      expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+      expect(t.notify).not.toHaveBeenCalled();
+      const theirs = await t.proposed(undefined, other(1));
+      await t.flush();
+      expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+      expect(t.notify.mock.calls).toEqual([[theirs]]);
+      expect(mine).not.toBe(theirs);
+      const listed = await listOf(t);
+      expect(listed.route).toMatchObject({ mode: 'computer', chosen: 'computer' });
+      expect(listed.apps).toEqual({ [APP]: { askOn: 'phone', limits: null, limitsUnreadable: false } });
+    });
+
+    it('goes back to the shared setting when the app\'s own is taken away', async () => {
+      const t = await routed();
+      await owner(t, { action: 'askOn', mode: 'computer' });
+      await owner(t, { action: 'askOn', pairingId: APP, mode: 'phone' });
+      await owner(t, { action: 'askOn', pairingId: APP, mode: null });
+      expect(t.kv.data.has(`agentAccess:askOn:7:${APP}`)).toBe(false);
+      expect(t.kv.data.get('agentAccess:askOn:7')).toBe('computer');
+      const id = await t.proposed();
+      await t.flush();
+      expect(t.phoneRequest).not.toHaveBeenCalled();
+      expect(t.notify.mock.calls).toEqual([[id]]);
+    });
+
+    it('reads a stored entry that is no mode as none of its own', async () => {
+      const t = await routed();
+      await owner(t, { action: 'askOn', mode: 'computer' });
+      await t.kv.set(`agentAccess:askOn:7:${APP}`, 'everywhere');
+      expect((await listOf(t)).apps).toEqual({});
+      await t.proposed();
+      await t.flush();
+      expect(t.phoneRequest).not.toHaveBeenCalled();
+    });
+
+    it('is not taken while the approval route is off, or for anything that is no pairing id', async () => {
+      const off = await setup();
+      expect(await codeOf(owner(off, { action: 'askOn', pairingId: APP, mode: 'phone' }))).toBe('NOT_AVAILABLE');
+      const t = await routed();
+      expect(await codeOf(owner(t, { action: 'askOn', pairingId: 'all', mode: 'phone' }))).toBe('BAD_REQUEST');
+      expect(await codeOf(owner(t, { action: 'askOn', pairingId: APP, mode: 'desktop' }))).toBe('BAD_REQUEST');
+    });
+  });
+
+  describe('what is kept', () => {
+    async function withOwn() {
+      const t = await setup();
+      t.state.route = true;
+      await owner(t, { action: 'limits', limits: { ...LIMITS, perPayment: '1000000' } });
+      await owner(t, { action: 'askOn', mode: 'computer' });
+      for (const id of [APP, other(1).id]) {
+        await owner(t, { action: 'limits', pairingId: id, limits: LIMITS });
+        await owner(t, { action: 'askOn', pairingId: id, mode: 'phone' });
+      }
+      return t;
+    }
+    const keys = (t: Awaited<ReturnType<typeof setup>>) => [...t.kv.data.keys()].filter(key => /:(proposalLimits|askOn):/.test(key)).sort();
+
+    it('goes with its pairing, and only with it', async () => {
+      const t = await withOwn();
+      await t.proposals.forgetPairing(APP);
+      expect(keys(t)).toEqual([
+        'agentAccess:askOn:7', `agentAccess:askOn:7:${other(1).id}`,
+        'agentAccess:proposalLimits:7', `agentAccess:proposalLimits:7:${other(1).id}`,
+      ]);
+    });
+
+    it('goes with its wallet, and not with a wallet whose id only starts the same', async () => {
+      const t = await withOwn();
+      await t.kv.set(`agentAccess:proposalLimits:77:${APP}`, LIMITS);
+      await t.kv.set(`agentAccess:askOn:77:${APP}`, 'phone');
+      await t.proposals.forgetWallet(WALLET.id);
+      expect(keys(t)).toEqual([`agentAccess:askOn:77:${APP}`, `agentAccess:proposalLimits:77:${APP}`]);
+    });
+
+    it('is dropped for every pairing that is not there any more', async () => {
+      const t = await withOwn();
+      await t.proposals.keepPairings([other(1).id]);
+      expect(keys(t)).toEqual([
+        'agentAccess:askOn:7', `agentAccess:askOn:7:${other(1).id}`,
+        'agentAccess:proposalLimits:7', `agentAccess:proposalLimits:7:${other(1).id}`,
+      ]);
+    });
   });
 });

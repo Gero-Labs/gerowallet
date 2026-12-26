@@ -128,6 +128,8 @@ import { transactionFromSignRequest } from '@/chrome/signTxRequest';
 import { AGENT_PROPOSAL_PHONE_TTL_MS } from '@/chrome/agentBridge/config';
 import { readTrustedDeviceRule } from '@/chrome/agentBridge/proposalWiring';
 import { hasPairedSigner } from '@/services/crossDevice/crossDeviceTrust';
+import { createPhoneProving } from '@/services/crossDevice/phoneProving';
+import { readRemoteSigningSettings, saveRemoteSigningSettings } from '@/services/crossDevice/crossDeviceSettings';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
 import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
@@ -3465,6 +3467,8 @@ startAgentBridge({
       rule: walletId => readTrustedDeviceRule(walletId, walletManager.getRemoteSigningSettings()),
       // Whether the request may say who asked: every paired signing phone said it shows that.
       showsAgentRequests: () => walletManager.phoneShowsAgentRequests(),
+      // And which paired devices have not said so, for the settings to name them.
+      lackingAgentRequests: () => walletManager.phonesLackingAgentRequests(),
       // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
       // phone decodes and shows the transaction itself, and answers with a witness set or a no.
       // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);
@@ -4152,22 +4156,39 @@ app.addToOptions(MessageTypes.SET_CROSS_DEVICE_POLICY, async (request, sendRespo
   }
 });
 
-app.addToOptions(MessageTypes.SET_SERVE_PROOFS_ENABLED, async (request, sendResponse) => {
-  if (refuseSettingsWhileLocked(request, sendResponse)) return;
+// "Prove for your phone" (XDP serving: the master switch and one per paired device). Shown and
+// changed only in a MIDNIGHT wallet's settings, though it is kept with that wallet's Cardano twin,
+// whose phone pairing the proving runs over (`phoneProving.ts`). Extension pages only.
+const phoneProving = createPhoneProving({
+  openMidnight: async () => {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.MIDNIGHT) return null;
+    try {
+      return { network: walletBg.network, cardanoXpub: (await walletBg.getMidnightWalletKeys()).cardanoXpub };
+    } catch {
+      // A record with no derived keys names no Cardano side: the page says there is no wallet to pair.
+      return { network: walletBg.network };
+    }
+  },
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  read: readRemoteSigningSettings,
+  save: saveRemoteSigningSettings,
+});
+
+app.addToOptions(MessageTypes.GET_PHONE_PROVING, async (request, sendResponse) => {
   try {
-    const settings = await walletManager.setServeProofsEnabled(!!request.data?.enabled);
-    sendResponse(crossDeviceReply(request.id, { success: true, settings }));
+    sendResponse(crossDeviceReply(request.id, { success: true, proving: await phoneProving.get() }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
 });
 
-app.addToOptions(MessageTypes.SET_DEVICE_SERVE_PROOFS, async (request, sendResponse) => {
+app.addToOptions(MessageTypes.SET_PHONE_PROVING, async (request, sendResponse) => {
   if (refuseSettingsWhileLocked(request, sendResponse)) return;
   try {
-    const deviceId = String(request.data?.deviceId ?? '');
-    const settings = await walletManager.setDeviceServeProofs(deviceId, !!request.data?.enabled);
-    sendResponse(crossDeviceReply(request.id, { success: true, settings }));
+    const deviceId = typeof request.data?.deviceId === 'string' ? request.data.deviceId : undefined;
+    const proving = await phoneProving.set({ enabled: request.data?.enabled === true, deviceId });
+    sendResponse(crossDeviceReply(request.id, { success: true, proving }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }

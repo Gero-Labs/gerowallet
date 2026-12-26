@@ -197,6 +197,13 @@ export interface FeatureFlags {
   // Default OFF, only an exact true shows them. Gates the UI only; nothing in the worker reads it:
   // an imported transaction is signed by the ordinary SIGN_TX, under every guard of WalletBg.signTx.
   isDeveloperToolsEnabled: boolean;
+  // "Prove for your phone" (Cross-Device Proving): this computer's proof server proves a paired
+  // phone's Midnight transactions. Default OFF, only an exact true opens it, and it stays off
+  // until the relay forwards the proving frames and the phone apps ask for a proof: until then the
+  // switch would promise what nothing does. Off, the card on a Midnight wallet's Proof server page
+  // is hidden, and the worker, which reads it from the private-store mirror
+  // (midnightProvingFlags.ts), advertises no prover and serves no proof whatever is stored.
+  isPhoneProvingEnabled: boolean;
   // BIP-352 silent payment RECEIVING on a Bitcoin software wallet (the sp1… address on Receive, the
   // scan key in the SUBSCRIBE). Default OFF, only an exact true opens it, and it stays off until
   // gero-sync's scanner is deployed. The worker reads it from the mirror (enable, SUBSCRIBE).
@@ -314,6 +321,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isTaxViewEnabled: false,
     isEternlImportEnabled: false,
     isDeveloperToolsEnabled: false,
+    isPhoneProvingEnabled: false,
     isBtcSilentPaymentsEnabled: false,
     isBitcoinPayjoinEnabled: false,
     isFestiveLookEnabled: false,
@@ -478,6 +486,8 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
     // The developer tools stay HIDDEN until the service says true, exactly.
     featureFlagsState.flags.isDeveloperToolsEnabled = (featureFlagService.getFlag('isDeveloperToolsEnabled', false) as unknown) === true;
+    // Proving for the phone stays HIDDEN and unserved until the service says true, exactly.
+    featureFlagsState.flags.isPhoneProvingEnabled = (featureFlagService.getFlag('isPhoneProvingEnabled', false) as unknown) === true;
     // Silent payment receiving stays CLOSED until the service says true, exactly.
     featureFlagsState.flags.isBtcSilentPaymentsEnabled = (featureFlagService.getFlag('isBtcSilentPaymentsEnabled', false) as unknown) === true;
     // Payjoin on Bitcoin Send stays OFF until the service says true, exactly.
@@ -674,6 +684,11 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isDeveloperToolsEnabled', (newValue) => {
       featureFlagsState.flags['isDeveloperToolsEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isPhoneProvingEnabled', (newValue) => {
+      featureFlagsState.flags['isPhoneProvingEnabled'] = newValue === true;
+      // The worker reads it from the mirror (midnightProvingFlags.ts): keep it in step.
+      persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('isBtcSilentPaymentsEnabled', (newValue) => {
       featureFlagsState.flags['isBtcSilentPaymentsEnabled'] = newValue === true;
@@ -1165,6 +1180,15 @@ export const featureFlagsStore = {
   },
 
   /**
+   * "Prove for your phone" (default false, and false until the flags load; only an exact true
+   * shows it). Held back until the relay and the phone apps can use it. The worker reads the same
+   * flag from the mirror and serves nothing while it is off.
+   */
+  isPhoneProvingEnabled(): boolean {
+    return featureFlagsState.flags.isPhoneProvingEnabled === true;
+  },
+
+  /**
    * BIP-352 silent payment receiving on a Bitcoin software wallet (default false, and false until
    * the flags load; only an exact true opens it).
    */
@@ -1254,6 +1278,7 @@ export const featureFlagsStore = {
       isTaxViewEnabled: false,
     isEternlImportEnabled: false,
     isDeveloperToolsEnabled: false,
+    isPhoneProvingEnabled: false,
     isBtcSilentPaymentsEnabled: false,
       isBitcoinPayjoinEnabled: false,
       isFestiveLookEnabled: false,

@@ -22,6 +22,8 @@ import { bootstrapCrossDeviceSigning } from '@/services/crossDevice/crossDeviceB
 // inside it; nothing it reaches imports this service.
 import { DEFAULT_LOCAL_PROOF_SERVER_URL_LEDGER9 } from '@/chains/midnight/midnightConfig';
 import { createLocalProverServingOptions, localProverProfile } from '@/services/crossDevice/localProverProfile';
+import { provingGates } from '@/services/crossDevice/phoneProving';
+import { phoneProvingOffered } from '@/chains/midnight/midnightProvingFlags';
 import type { CrossDeviceSigning } from '@/services/crossDevice/crossDeviceSigning.service';
 import {
   readRemoteSigningSettings,
@@ -53,12 +55,9 @@ import {
   trustDevice as trustAddDevice,
   untrustDevice as trustRemoveDevice,
   soleSignerDeviceId,
-  hasProofServingDevice,
-  isServingProofsTo,
   noteDeviceCapabilities as trustNoteCapabilities,
+  signersNotShowingAgentRequests,
   signersShowAgentRequests,
-  setServeProofs as trustSetServeProofs,
-  setDeviceServeProofs as trustSetDeviceServeProofs,
   REQUIRE_PROOF_TO_PAIR,
   requiresRemoteForSend,
   type RemoteSigningSettings,
@@ -149,6 +148,9 @@ export class WalletManager {
   // The wallet whose settings `remoteSigning` was READ from, or null: nothing read yet, or the
   // read failed and `remoteSigning` holds the disabled defaults, which say nothing about the rule.
   private remoteSigningReadFor: number | null = null;
+  // "Prove for your phone" is released (`isPhoneProvingEnabled`), as the flag mirror said when the
+  // cross-device bridge was last built: at login and whenever the bridge is rebuilt.
+  private phoneProvingReleased = false;
   // Stable relay-auth identity for this browser install (persisted), so pins made
   // by a sibling device survive a re-login instead of churning every session.
   private crossDeviceIdentity: StoredDeviceIdentity | null = null;
@@ -1734,6 +1736,14 @@ export class WalletManager {
   }
 
   /**
+   * The paired signing devices that have not said so, by the label each was pinned with:
+   * what keeps `phoneShowsAgentRequests` false. Only for telling the owner which device it is.
+   */
+  phonesLackingAgentRequests(): string[] {
+    return signersNotShowingAgentRequests(this.remoteSigning).map((device) => device.label);
+  }
+
+  /**
    * Keeps what the relay's snapshot says the pinned devices can do, and stores it when
    * it changed. Nothing is stored for a wallet whose settings were not read (their
    * place is then held by the defaults, which pin no device).
@@ -1965,34 +1975,9 @@ export class WalletManager {
     return this.remoteSigning;
   }
 
-  /**
-   * XDP master switch. No re-bootstrap: the prove service reads the gate live,
-   * exactly like the signing trust predicates. Re-registers so siblings learn
-   * about the capability change without waiting for a reconnect.
-   */
-  async setServeProofsEnabled(serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetServeProofs(this.remoteSigning, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /** XDP per-device switch. */
-  async setDeviceServeProofs(deviceId: string, serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetDeviceServeProofs(this.remoteSigning, deviceId, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /**
-   * Re-publish DEVICE_REGISTER so `hasProver` reflects the toggles now. The
-   * relay upserts by deviceId, so a repeat register is idempotent.
-   */
-  private reAdvertiseProver(): void {
-    // Through the session so the frame carries the socket's current challenge (§5.3).
-    this.xdevSession.register({ force: true });
-  }
+  // The XDP serving switches ("Prove for your phone") are not changed here: they are shown only
+  // in a Midnight wallet, where this Cardano wallet is not the open one, and written straight to
+  // its stored settings (`phoneProving.ts`). They are read with the rest at this wallet's login.
 
   /**
    * XDP: is the local proof server reachable? Always the LOCAL url, never the
@@ -2101,6 +2086,7 @@ export class WalletManager {
    */
   private async createCrossDeviceBridge(serverFlagOn: boolean) {
     if (!this.crossDeviceIdentity) return null;
+    this.phoneProvingReleased = await phoneProvingOffered();
     const { midnightStore } = await import('@/stores/midnightStore');
     // Capture one server profile and URL for the bridge lifetime. A settings
     // change disposes this bridge before advertising the replacement.
@@ -2128,8 +2114,8 @@ export class WalletManager {
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
       onDevices: (devices) => void this.noteCrossDeviceCapabilities(devices),
       ...createLocalProverServingOptions(profile, {
-        isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),
-        isServingEnabled: (id) => isServingProofsTo(this.remoteSigning, id),
+        // The owner's switches, and only while "Prove for your phone" is released.
+        ...provingGates(() => this.phoneProvingReleased, () => this.remoteSigning),
         checkProverHealth: () => this.checkLocalProverHealth(localUrl),
         prove: (payload) => this.proveForPeer(payload, localUrl),
       }),
