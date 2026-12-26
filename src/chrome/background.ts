@@ -47,6 +47,7 @@ import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
 import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
+import { createWorkerStart } from '@/chrome/workerStart';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
@@ -324,11 +325,10 @@ chrome.storage.local.get('openMiniGeroOnClick', (result) => {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
   }
 });
-let resolveBooted: () => void = () => {};
-/** Wallets loaded, the store hydrated and the active wallet logged in. NOTIFY_* answers wait
- *  for this (capped), so a Settings tab opened right after an extension reload does not get an
- *  empty state from a worker that is still starting. */
-const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+/** Over once the wallets are loaded, the store is hydrated and the active wallet is logged in.
+ *  NOTIFY_* answers wait for this (`booted`, capped), so a Settings tab opened right after an
+ *  extension reload does not get an empty state from a worker that is still starting. */
+const workerStart = createWorkerStart();
 
 /**
  * Settles once this worker start has dealt with the session it restored from storage: true when
@@ -340,7 +340,7 @@ const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; }
  */
 let settleSessionChecked: (ok: boolean) => void = () => {};
 const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
-const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
+const booted = workerStart.booted;
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
 async function isStoredWallet(id: unknown): Promise<boolean> {
@@ -449,7 +449,7 @@ loadWallets().then(async () => {
     settleSessionChecked(true);
   }
 }).finally(() => {
-  resolveBooted();
+  workerStart.finish();
   // Reached without an answer above: the start failed part-way. A second call changes nothing.
   settleSessionChecked(false);
 }).catch((e) => console.warn('⚠️ worker boot failed:', e));
@@ -1282,8 +1282,7 @@ app.add(METHOD.enable, (request, sendResponse) => {
     answer.then(reply, failed);
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet) {
+  const coldStartEnable = () => {
     // Cold start: open the panel so the user can log in, then continue the
     // enable flow. Mirrors the popupLogin machinery (login wait, 5 min cap)
     // instead of returning AccountNotSet before any UI ever opens.
@@ -1320,17 +1319,28 @@ app.add(METHOD.enable, (request, sendResponse) => {
     // Repeated enable() calls while logged out share one login and one prompt;
     // a call made after the login joins it through routeEnable.
     cardanoEnableGate.join(tabId, origin, coldStart).then(reply, failed);
-    return true;
-  }
+  };
 
-  routeEnable();
+  const route = () => {
+    if (!walletManager.getWallet()) return coldStartEnable();
+    routeEnable();
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not a logged-out user,
+  // and the site may be connected already, so nothing opens before the login is done.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) starting.then(route).catch(failed);
+  else route();
 
   // IMPORTANT: Return true so that Chrome knows we'll call sendResponse asynchronously
   return true;
 });
 
 app.add(METHOD.isEnabled, (request, sendResponse) => {
-  isWhitelisted(request.origin)
+  // The connected sites are the open wallet's: a starting worker may not have read them yet.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  (starting ?? Promise.resolve())
+    .then(() => isWhitelisted(request.origin))
     .then((whitelisted) => {
       sendResponse({
         id: request.id,
