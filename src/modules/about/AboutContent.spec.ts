@@ -46,15 +46,19 @@ describe('About content', () => {
     expect(CHROME_WEB_STORE_ABOUT_URL).toContain('utm_source=ext_about');
   });
 
-  it('resolves every bundled brand mark, so no icon renders with an empty src', () => {
+  it('resolves every bundled brand mark, as a mask that takes the link colour on hover', () => {
     const marks = COMMUNITY_LINKS.filter((link) => !link.icon.startsWith('mdi-'));
     expect(marks.length).toBeGreaterThan(0);
     for (const link of marks) {
       expect((assets as unknown as Record<string, string>)[link.icon], link.icon).toBeTruthy();
     }
     const wrapper = show();
-    for (const img of wrapper.findAll('.about-social img')) {
-      expect(img.attributes('src')).toBeTruthy();
+    // An <img> keeps its own colour, so its icon would not light up on hover with the others.
+    expect(wrapper.findAll('.about-social img')).toHaveLength(0);
+    const drawn = wrapper.findAll<HTMLElement>('.about-social__mark');
+    expect(drawn).toHaveLength(marks.length);
+    for (const mark of drawn) {
+      expect(mark.element.style.maskImage).toMatch(/^url\(.+\)$/);
     }
   });
 
