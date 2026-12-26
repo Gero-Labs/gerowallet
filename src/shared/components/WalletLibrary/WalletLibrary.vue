@@ -261,8 +261,6 @@ const categoryError = ref('');
 const deleting = ref<WalletCategory | null>(null);
 const groupDomId = (id: string | null) => `wallet-category-${id || 'uncategorized'}`;
 const networkIcon = (wallet: Wallet) => networks.resolveNetwork(wallet.chain, wallet.network)?.icon || '';
-// A hardware wallet is named by its icon (walletTypeIcon), so the network line does not repeat it.
-const walletKind = (wallet: Wallet) => wallet.type === WalletType.Google ? wallet.type : '';
 const walletTypeIcons: Record<string, string> = {
   [WalletType.Ledger]: assets.ledgerSvg,
   [WalletType.Keystone]: assets.keystoneSvg,
@@ -270,6 +268,8 @@ const walletTypeIcons: Record<string, string> = {
   [WalletType.Google]: assets.googleSvg,
 };
 const walletTypeIcon = (wallet: Wallet) => wallet.type === WalletType.Google && wallet.encryptionMethod !== 'mpc' ? '' : walletTypeIcons[wallet.type] || '';
+// The icon names the wallet type, so the network line says it only for a Google wallet without one.
+const walletKind = (wallet: Wallet) => wallet.type === WalletType.Google && !walletTypeIcon(wallet) ? wallet.type : '';
 const shortAddress = (address: string) => address.length > 30 ? `${address.slice(0, 15)}\u2026${address.slice(-10)}` : address;
 const matchedAddress = (wallet: LibraryWallet): string => {
   const term = (query.value || '').trim().toLowerCase();

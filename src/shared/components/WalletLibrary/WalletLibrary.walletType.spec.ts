@@ -1,5 +1,5 @@
-// A hardware wallet's row names its device with the icon only: the line under the name says
-// the chain and the network, and does not repeat the device.
+// A row with a wallet type icon (hardware device or Google) names the type with that icon only:
+// the line under the name says the chain and the network, and does not repeat it.
 import { describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createTestVuetify } from '@test/helpers/vuetify';
@@ -59,6 +59,12 @@ describe('WalletLibrary wallet type', () => {
     const row = mountRow(type);
     expect(row.get('.wallet-network').text()).toBe(NETWORK_LINE);
     expect(row.get('.wallet-hardware').attributes()).toMatchObject({ alt: type, title: type });
+  });
+
+  it('shows a Google wallet that has an icon the same way', () => {
+    const row = mountRow(WalletType.Google, { encryptionMethod: 'mpc' });
+    expect(row.get('.wallet-network').text()).toBe(NETWORK_LINE);
+    expect(row.get('.wallet-hardware').attributes()).toMatchObject({ alt: WalletType.Google, title: WalletType.Google });
   });
 
   it('still names a Google wallet that has no icon', () => {
