@@ -60,7 +60,7 @@ describe('CIP-30 enable wiring', () => {
   });
 
   it('the logged-out path honours a Decline and shares one login prompt', () => {
-    const coldStart = body.slice(body.indexOf('if (!currentWallet) {'));
+    const coldStart = body.slice(body.indexOf('const coldStartEnable = () => {'));
     const declinedCheck = coldStart.indexOf('cardanoEnableGate.declined(tabId, origin)');
     expect(declinedCheck).toBeGreaterThan(-1);
     expect(declinedCheck).toBeLessThan(coldStart.indexOf('openSidebar('));

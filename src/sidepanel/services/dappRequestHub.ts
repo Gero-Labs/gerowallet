@@ -53,10 +53,12 @@ const seenRequestIds = new Set<string>();
 // Duplicate enable() calls from the SAME origin coalesce onto one prompt.
 // dApps (e.g. DexHunter) fire enable() several times on load; each gets a
 // distinct requestId, so without this every call stacked its own Connection
-// Request. Here: origin -> requestIds of the duplicates waiting on the primary
-// prompt's answer. When the primary is approved/rejected they all get the same
-// response — approving once connects, no prompt spam.
-const coalescedEnables = new Map<string, string[]>();
+// Request. Here: origin -> the duplicates waiting on the primary prompt's
+// answer. When the primary is approved/rejected they all get the same response —
+// approving once connects, no prompt spam. The whole request is kept, not only
+// its id: when the primary is dropped unanswered (dropRequestsNotLive), the next
+// duplicate becomes the prompt.
+const coalescedEnables = new Map<string, DAppRequest[]>();
 
 /**
  * The feature a request counts as in the anonymous usage counters: a connection, a signature or a
@@ -91,14 +93,25 @@ function originOf(req: DAppRequest): string {
 // origin, mirroring respond()'s dedupe-set eviction rules.
 function drainCoalescedEnables(origin: string, data: DAppResponseData, error: string | null) {
   if (!origin) return;
-  const ids = coalescedEnables.get(origin);
-  if (!ids) return;
+  const waiting = coalescedEnables.get(origin);
+  if (!waiting) return;
   coalescedEnables.delete(origin);
-  for (const id of ids) {
-    const delivered = safePost({ type: 'dapp-response', requestId: id, data, error });
-    if (!delivered) pendingResponses.push({ requestId: id, data, error });
-    else seenRequestIds.delete(id);
+  for (const { requestId } of waiting) {
+    const delivered = safePost({ type: 'dapp-response', requestId, data, error });
+    if (!delivered) pendingResponses.push({ requestId, data, error });
+    else seenRequestIds.delete(requestId);
   }
+}
+
+// The duplicate that takes over from a dropped enable; the others keep waiting,
+// now on this one.
+function takeNextCoalescedEnable(dropped: DAppRequest): DAppRequest | undefined {
+  if (dropped.method !== 'enable') return undefined;
+  const origin = originOf(dropped);
+  const waiting = coalescedEnables.get(origin);
+  const next = waiting?.shift();
+  if (waiting?.length === 0) coalescedEnables.delete(origin);
+  return next;
 }
 
 // An enable for this origin already prompting or queued? Then a new enable is a
@@ -156,9 +169,9 @@ function connect() {
     if (message.method === 'enable') {
       const origin = originOf(message);
       if (hasPendingEnable(origin)) {
-        const ids = coalescedEnables.get(origin) ?? [];
-        ids.push(message.requestId);
-        coalescedEnables.set(origin, ids);
+        const waiting = coalescedEnables.get(origin) ?? [];
+        waiting.push(message);
+        coalescedEnables.set(origin, waiting);
         return;
       }
     }
@@ -241,21 +254,30 @@ function respond(requestId: string, data: DAppResponseData, error: string | null
  * queued here that is not named died with a restarted worker: the dApp already
  * got an error, and an answer would go nowhere, so the prompt is dropped
  * instead of asking the user to approve a request no one is waiting for.
+ *
+ * The re-delivery comes first, so a live enable may already be waiting on a dead
+ * prompt of its site: it takes that prompt's place, or it would never be shown
+ * and the site would wait forever.
  */
 function dropRequestsNotLive(live: Set<string>) {
-  const dead = (id: string) => !live.has(id);
-  for (const r of requestQueue.value) if (dead(r.requestId)) seenRequestIds.delete(r.requestId);
-  requestQueue.value = requestQueue.value.filter((r) => !dead(r.requestId));
-  for (const [origin, ids] of coalescedEnables) {
-    const kept = ids.filter((id) => !dead(id));
-    for (const id of ids) if (dead(id)) seenRequestIds.delete(id);
+  const keep = (r: DAppRequest) => {
+    if (live.has(r.requestId)) return true;
+    seenRequestIds.delete(r.requestId);
+    return false;
+  };
+  // The duplicates first, so only a live one can take a dropped prompt's place.
+  for (const [origin, waiting] of coalescedEnables) {
+    const kept = waiting.filter(keep);
     if (kept.length) coalescedEnables.set(origin, kept);
     else coalescedEnables.delete(origin);
   }
-  if (currentRequest.value && dead(currentRequest.value.requestId)) {
-    seenRequestIds.delete(currentRequest.value.requestId);
+  requestQueue.value = requestQueue.value.flatMap((r) => (keep(r) ? r : takeNextCoalescedEnable(r) ?? []));
+  const current = currentRequest.value;
+  if (current && !keep(current)) {
     currentRequest.value = null;
     isVisible.value = false;
+    const next = takeNextCoalescedEnable(current);
+    if (next) requestQueue.value.unshift(next);
     promoteNext();
   }
 }
