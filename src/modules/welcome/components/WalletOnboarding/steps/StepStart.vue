@@ -133,6 +133,7 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 
@@ -209,14 +210,15 @@ const keyGeroSvg = assets.keyGeroSvg;
 const pairSvg = assets.pairGeroSvg;
 const googleGlyph = assets.googleOutlineSvg; // outlined Google "G" — masked/tinted to match the other line glyphs
 
-// Method icons take the selected network's accent gradient (lighter -> base),
-// matching the per-network logo gradients.
+// On dark, method icons take the selected network's accent gradient (lighter -> base),
+// matching the per-network logo gradients. Those stops are too pale to see on light, where
+// every chain takes its accent.
 const NET_GRADIENTS: Record<string, string> = {
   'Cardano': 'linear-gradient(160deg, #00eaef, #0ca3fb)',
   'Bitcoin': 'linear-gradient(160deg, #ffd279, #f7931a)',
 };
 const methodBg = computed(
-  () => NET_GRADIENTS[localNetwork.value?.blockchain || ''] || 'var(--v-primary-base)',
+  () => (resolvedTheme.value === 'dark' && NET_GRADIENTS[localNetwork.value?.blockchain || '']) || 'var(--g-accent)',
 );
 const glyphStyle = (url: string): Record<string, string> => ({
   '-webkit-mask-image': `url("${url}")`,
