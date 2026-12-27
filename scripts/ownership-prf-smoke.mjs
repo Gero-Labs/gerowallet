@@ -141,7 +141,7 @@ try {
   await page.getByRole('button', { name: /Create your first wallet|Get Started/i }).first().click();
   await page.getByRole('button', { name: 'Cardano', exact: true }).click();
   const preprod = page.getByRole('button', { name: 'Preprod', exact: true });
-  if (!await preprod.isVisible()) await page.getByText('Testnet Networks', { exact: true }).click();
+  await page.locator('[data-test="network-testnet"]').click();
   await preprod.click();
   await page.getByRole('button', { name: /^Create Wallet/ }).click();
   await page.getByRole('button', { name: 'Continue', exact: true }).last().click();
