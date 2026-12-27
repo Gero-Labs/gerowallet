@@ -28,7 +28,7 @@ vi.mock('@/modules/portfolio/components/AdaPriceHeroCard.vue', () => ({ default:
 vi.mock('@/modules/portfolio/components/FundingCard.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/modules/portfolio/components/PerkTeasers.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/BalanceSection.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('../components/QuickActions.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('../components/QuickActions.vue', () => ({ default: { name: 'QuickActions', emits: ['action'], template: '<div />' } }));
 vi.mock('@/modules/dashboard/components/MidnightNoticeSlot.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/FeaturedCarousel.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/MiniDustGauge.vue', () => ({ default: { template: '<div />' } }));
@@ -38,7 +38,8 @@ vi.mock('../components/TokenList.vue', () => ({ default: { name: 'TokenList', em
 vi.mock('../components/BottomSheet.vue', () => ({
   default: { props: ['modelValue', 'title', 'height'], template: '<div v-if="modelValue"><slot /></div>' },
 }));
-vi.mock('../components/flows/SendSheet.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('../components/flows/SendSheet.vue', () => ({ default: { name: 'SendSheet', props: ['modelValue'], template: '<div />' } }));
+vi.mock('../components/flows/BitcoinSendSheet.vue', () => ({ default: { name: 'BitcoinSendSheet', props: ['modelValue'], template: '<div />' } }));
 vi.mock('../components/flows/MidnightSendSheet.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/flows/ReceiveSheet.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/flows/SwapSheet.vue', () => ({ default: { template: '<div />' } }));
@@ -48,6 +49,7 @@ vi.mock('../components/flows/ProgrammableSendSheet.vue', () => ({
 }));
 
 import HomePage from './HomePage.vue';
+import { walletStore } from '@/stores/walletStore';
 
 enableAutoUnmount(afterEach);
 
@@ -113,6 +115,44 @@ describe('side-panel token sheet', () => {
     expect(breakdown.get('[data-test="dapp-staked-available"]').text()).toBe('5.00 ADA');
     expect(breakdown.text()).toContain('2.61 ADA');
     expect(breakdown.text()).toContain('dappStaked.adaUnstakeHint');
+  });
+});
+
+describe('side-panel home of a Bitcoin wallet', () => {
+  const btc = { unit: 'bitcoin', policy_id: '', name: 'tBTC', ticker: 'tBTC', quantity: 247_197, decimals: 8, price: 100_000 };
+  afterEach(() => { Object.assign(walletStore, { loggedWallet: { chain: 'Cardano', network: 'Preprod' }, bitcoinBalance: undefined }); });
+
+  it('counts the coins as one holding, and shows them to the satoshi in the sheet', async () => {
+    Object.assign(walletStore, { loggedWallet: { chain: 'Bitcoin', network: 'Testnet' }, bitcoinBalance: { available: 0n, total: 247_197n, locked: 0n } });
+    const wrapper = await openSheet(btc);
+    expect(wrapper.get('.section-header').text()).toBe('miniGero.tokens1');
+    // Was cut to six decimals, "0.002472 tBTC".
+    expect(detailRow(wrapper, 'miniGero.balance')).toBe('miniGero.balance0.00247197 tBTC');
+    expect(detailRow(wrapper, 'miniGero.value')).toBe('miniGero.value$247.20');
+  });
+
+  it('counts none for an empty wallet', async () => {
+    Object.assign(walletStore, { loggedWallet: { chain: 'Bitcoin', network: 'Testnet' }, bitcoinBalance: { available: 0n, total: 0n, locked: 0n } });
+    expect((await openSheet(btc)).get('.section-header').text()).toBe('miniGero.tokens');
+  });
+
+  it('opens the Bitcoin send, never the Cardano one', async () => {
+    Object.assign(walletStore, { loggedWallet: { id: 1, chain: 'Bitcoin', network: 'Testnet' }, bitcoinBalance: { available: 0n, total: 247_197n, locked: 0n } });
+    const wrapper = await openSheet(btc);
+    wrapper.getComponent({ name: 'QuickActions' }).vm.$emit('action', 'send');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.getComponent({ name: 'BitcoinSendSheet' }).props('modelValue')).toBe(true);
+    expect(wrapper.getComponent({ name: 'SendSheet' }).props('modelValue')).toBe(false);
+  });
+
+  it('closes the Bitcoin send when another wallet logs in', async () => {
+    Object.assign(walletStore, { loggedWallet: { id: 1, chain: 'Bitcoin', network: 'Testnet' }, bitcoinBalance: { available: 0n, total: 247_197n, locked: 0n } });
+    const wrapper = await openSheet(btc);
+    wrapper.getComponent({ name: 'QuickActions' }).vm.$emit('action', 'send');
+    await wrapper.vm.$nextTick();
+    Object.assign(walletStore, { loggedWallet: { id: 2, chain: 'Bitcoin', network: 'Testnet' } });
+    await wrapper.vm.$nextTick();
+    expect(wrapper.getComponent({ name: 'BitcoinSendSheet' }).props('modelValue')).toBe(false);
   });
 });
 
