@@ -49,7 +49,7 @@ const MIDNIGHT_SWAP_TABS: NavTab[] = [
 
 export function useMiniNavigation() {
   const route = useRoute();
-  const { isMidnight, isSolana, networkInfo } = useChainContext();
+  const { isBitcoin, isMidnight, isSolana, networkInfo } = useChainContext();
   const { count: earnCount } = useEarnActions();
 
   const navTabs = computed<NavTab[]>(() => {
@@ -65,6 +65,8 @@ export function useMiniNavigation() {
       // gets no swap button rather than a dead one. The isSwapEnabled
       // maintenance gate is handled inside SwapSheet.
       if (tab.name === 'swap') return !!networkInfo.value?.swapSupport;
+      // The Market page lists Cardano tokens (router.ts keeps a Bitcoin wallet off it too).
+      if (tab.name === 'market') return !isBitcoin.value;
       return true;
     }).map((tab) => (tab.name === 'earn' ? { ...tab, count: earnCount.value } : tab));
   });
