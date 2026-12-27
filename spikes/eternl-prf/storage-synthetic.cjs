@@ -288,7 +288,7 @@ async function run() {
     await page.bringToFront();
     await q('.onb-hero__actions button').first().click();
     await q('.method-list').waitFor();
-    await q('.dev-switch').click();
+    await q('[data-test=network-testnet]').click();
     await q('.net-pill')
       .filter({ hasText: /Preview/ })
       .click();
