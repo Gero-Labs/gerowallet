@@ -123,9 +123,9 @@
           <div class="tx-amount-col text-right">
             <div
               class="text-body-2 font-weight-medium"
-              :class="Number(tx.ada) >= 0 ? 'accent-text' : 'error-text'"
+              :class="isSelfTransfer(tx) ? 'grey--text' : Number(tx.ada) >= 0 ? 'accent-text' : 'error-text'"
             >
-              {{ Number(tx.ada) >= 0 ? '+' : '' }}{{ formatAda(tx.ada) }}
+              {{ formatTxAmount(tx.ada) }}
             </div>
             <div v-if="tx.pending" class="text-caption warning--text">Pending</div>
           </div>
@@ -154,13 +154,14 @@ import type { MidnightTransaction } from '@/chains/midnight/midnightTypes';
 import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import type { StoredTransaction, TxAsset } from '@/models/transaction.types';
 import { isCardanoTx } from '@/models/transaction.types';
-import filters from '@/shared/utils/filters';
 import TxDetailSheet from '../components/flows/TxDetailSheet.vue';
 import GNote from '@/shared/components/GNote.vue';
+import { useTxAmount } from '../composables/useTxAmount';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 
 const { t } = useTranslation();
+const { formatTxAmount, isSelfTransfer } = useTxAmount();
 
 const showTxDetail = ref(false);
 const selectedTx = shallowRef<StoredTransaction | null>(null);
@@ -285,6 +286,7 @@ function sentTokens(assets?: TxAsset[]): boolean {
 function getTxIcon(tx: StoredTransaction): string {
   const adaAmount = Number(tx.ada);
   if (hasCertificates(tx)) return 'mdi-vote';
+  if (isSelfTransfer(tx)) return 'mdi-swap-horizontal';
   if (adaAmount > 0) return 'mdi-arrow-bottom-left';
   if (adaAmount < 0) return 'mdi-arrow-top-right';
   // Token-only
@@ -295,6 +297,7 @@ function getTxIcon(tx: StoredTransaction): string {
 function getTxIconClass(tx: StoredTransaction): string {
   const adaAmount = Number(tx.ada);
   if (hasCertificates(tx)) return 'icon-stake';
+  if (isSelfTransfer(tx)) return 'icon-neutral';
   if (adaAmount > 0) return 'icon-receive';
   if (adaAmount < 0) return 'icon-send';
   if (receivedTokens(tx.assets)) return 'icon-receive';
@@ -305,6 +308,7 @@ function getTxLabel(tx: StoredTransaction): string {
   if (hasCertificates(tx)) {
     return 'Staking Operation';
   }
+  if (isSelfTransfer(tx)) return t('transactions.selfTransfer');
   const adaAmount = Number(tx.ada);
   const hasSentTokens = sentTokens(tx.assets);
   const hasReceivedTokens = receivedTokens(tx.assets);
@@ -316,10 +320,6 @@ function getTxLabel(tx: StoredTransaction): string {
   if (hasReceivedTokens) return t('transactions.receivedTokens');
   if (hasSentTokens) return t('transactions.sentTokens');
   return 'Transaction';
-}
-
-function formatAda(lovelace: number | string): string {
-  return filters.toCurrency(Number(lovelace));
 }
 
 function formatTimestamp(timestamp: number): string {

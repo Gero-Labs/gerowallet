@@ -106,3 +106,26 @@ describe('TxDetailSheet flow diagram button', () => {
     expect(flowButton(wrapper).exists()).toBe(false);
   });
 });
+
+describe('TxDetailSheet of a Bitcoin transaction', () => {
+  const btcTx = (overrides: Record<string, unknown> = {}) =>
+    tx({ ada: -1_141, fee: 141, type: 'send', body: undefined, assets: [], utxo: undefined, ...overrides });
+  beforeEach(() => { walletStore.loggedWallet = { chain: Blockchain.BITCOIN, network: Network.TESTNET } as never; });
+
+  it('shows the amount and the network fee in bitcoin, not ada', async () => {
+    const wrapper = await mountSheet(btcTx());
+    expect(wrapper.find('.tx-amount').text()).toBe('−0.00001141 tBTC');
+    expect(wrapper.find('.fee-text').text()).toBe('0.00000141 tBTC');
+    expect(wrapper.text()).not.toContain('₳');
+  });
+
+  it('shows a received amount with a plus', async () => {
+    const wrapper = await mountSheet(btcTx({ ada: 250_000, type: 'receive' }));
+    expect(wrapper.find('.tx-amount').text()).toBe('+0.00250000 tBTC');
+  });
+
+  it('names a transfer to itself', async () => {
+    const wrapper = await mountSheet(btcTx({ ada: -141, type: 'self' }));
+    expect(wrapper.find('.tx-status').text()).toBe('transactions.selfTransfer');
+  });
+});
