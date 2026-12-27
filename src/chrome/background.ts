@@ -5126,6 +5126,9 @@ app.add(SOLANA_METHOD.connect, (request, sendResponse) => {
   const reply = (opts: ReplyOpts) => sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   void (async (): Promise<ReplyOpts> => {
     if (!(await isSolanaDappEnabled())) return { error: SOLANA_NOT_AVAILABLE };
+    // A worker that just started has not logged its wallet back in: that is not "no Solana wallet".
+    const starting = workerStart.pending(() => !!walletManager.getWallet());
+    if (starting) await starting;
     const active = solanaDappWallet();
     if ('error' in active) return { error: active.error };
     const { wallet } = active;
@@ -8834,89 +8837,100 @@ app.add(MIDNIGHT_METHOD.connect, (request, sendResponse) => {
     sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
-    return true;
-  }
-  // A locked wallet must not connect (or silently stay connected — see
-  // requireMidnightWallet's doc comment for why an already-whitelisted origin
-  // is still a risk here): report Disconnected rather than proceeding.
-  if (walletStore.isLocked) {
-    reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
-    return true;
-  }
-  // The connector spec only formally standardizes 'mainnet' as a well-known
-  // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
-  // aren't governed by a canonical registry across dapps/wallets. But our
-  // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
-  // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
-  // dapp using the same SDK convention — would send. Reject on ANY mismatch
-  // against the active wallet's actual network, not just a mainnet-specific
-  // special case: silently accepting e.g. a 'preprod' request while the
-  // wallet is on 'preview' would connect the dapp to the wrong chain without
-  // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
-  // asking for it is refused like any other mismatch. Better to over-reject an
-  // unusual-but-valid networkId string than to silently cross-connect networks.
-  if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
-    reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
-    return true;
-  }
+  const route = () => {
+    const currentWallet = walletManager.getWallet();
+    if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
+      return;
+    }
+    // A locked wallet must not connect (or silently stay connected — see
+    // requireMidnightWallet's doc comment for why an already-whitelisted origin
+    // is still a risk here): report Disconnected rather than proceeding.
+    if (walletStore.isLocked) {
+      reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
+      return;
+    }
+    // The connector spec only formally standardizes 'mainnet' as a well-known
+    // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
+    // aren't governed by a canonical registry across dapps/wallets. But our
+    // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
+    // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
+    // dapp using the same SDK convention — would send. Reject on ANY mismatch
+    // against the active wallet's actual network, not just a mainnet-specific
+    // special case: silently accepting e.g. a 'preprod' request while the
+    // wallet is on 'preview' would connect the dapp to the wrong chain without
+    // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
+    // asking for it is refused like any other mismatch. Better to over-reject an
+    // unusual-but-valid networkId string than to silently cross-connect networks.
+    if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
+      reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
+      return;
+    }
 
-  if (WalletStore.isWhitelisted(origin)) {
-    reply({ data: true });
-    return true;
-  }
+    if (WalletStore.isWhitelisted(origin)) {
+      reply({ data: true });
+      return;
+    }
 
-  const tabId = send.tab?.id;
-  if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
-    reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
-    return true;
-  }
-  if (typeof tabId !== 'number') {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
-    return true;
-  }
+    const tabId = send.tab?.id;
+    if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
+      reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
+      return;
+    }
+    if (typeof tabId !== 'number') {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
+      return;
+    }
 
-  // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
-  const connectPayload = promptSite(origin, send);
+    // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
+    const connectPayload = promptSite(origin, send);
 
-  // Parked until this tab's panel connects (parkMidnightRequest): opened now
-  // when the dapp's gesture allows it, otherwise the badge and a notification
-  // ask the user to open it. No timeout: the panel may sit on the lock screen.
-  // A second connect() from the same tab and site joins the parked prompt.
-  void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
-      .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
-        const approval = readConnectApproval(response);
-        // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
-        if (!approval) return { data: false };
-        // The account the user picked, switched to first when it isn't the logged one.
-        if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
-        return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
-      })
-      .catch((err): ReplyOpts => {
-        // Fallback code is deliberately NOT Rejected: Rejected must only ever
-        // come from a genuinely-parsed JSON round-trip of the panel's own
-        // explicit rejectMidnightConnect() (see midnightError() in
-        // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
-        // unparseable/unexpected rejection (a bug, a future refactor that
-        // makes sendToMiniGero reject with a plain Error) must NOT be able
-        // to masquerade as a user decision just because Rejected happened to
-        // be convenient as a fallback value.
-        const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
-        if (midnightErr.code === MidnightErrorCode.Rejected) {
-          recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
-          // The denial holds for the tab (hasMidnightPermissionDenial): another
-          // site's connect already parked in it gets the same answer now
-          // instead of a second prompt later.
-          settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
-            code: MidnightErrorCode.PermissionRejected,
-            reason: 'User already declined this connection request this session',
-          });
-        }
-        return { error: midnightErr };
-      }))
-    .then(reply);
+    // Parked until this tab's panel connects (parkMidnightRequest): opened now
+    // when the dapp's gesture allows it, otherwise the badge and a notification
+    // ask the user to open it. No timeout: the panel may sit on the lock screen.
+    // A second connect() from the same tab and site joins the parked prompt.
+    void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
+        .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
+          const approval = readConnectApproval(response);
+          // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
+          if (!approval) return { data: false };
+          // The account the user picked, switched to first when it isn't the logged one.
+          if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
+          return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
+        })
+        .catch((err): ReplyOpts => {
+          // Fallback code is deliberately NOT Rejected: Rejected must only ever
+          // come from a genuinely-parsed JSON round-trip of the panel's own
+          // explicit rejectMidnightConnect() (see midnightError() in
+          // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
+          // unparseable/unexpected rejection (a bug, a future refactor that
+          // makes sendToMiniGero reject with a plain Error) must NOT be able
+          // to masquerade as a user decision just because Rejected happened to
+          // be convenient as a fallback value.
+          const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
+          if (midnightErr.code === MidnightErrorCode.Rejected) {
+            recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
+            // The denial holds for the tab (hasMidnightPermissionDenial): another
+            // site's connect already parked in it gets the same answer now
+            // instead of a second prompt later.
+            settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
+              code: MidnightErrorCode.PermissionRejected,
+              reason: 'User already declined this connection request this session',
+            });
+          }
+          return { error: midnightErr };
+        }))
+      .then(reply);
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not "no Midnight wallet",
+  // and its lock and connected sites are not known yet either, so every check runs after the login.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) {
+    starting.then(route).catch(() => reply({
+      error: midnightApiError(MidnightErrorCode.InternalError, 'Failed to complete the connection request'),
+    }));
+  } else route();
 
   return true; // async
 });
