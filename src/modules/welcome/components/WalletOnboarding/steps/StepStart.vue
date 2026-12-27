@@ -1,9 +1,9 @@
 <template>
   <div class="step-start">
-    <div class="step-scroll">
+    <div class="step-choices">
     <!-- Imports add every wallet in the file on the network recorded with it, whatever is chosen
          below, so they sit apart from the chain and method choice as one compact row. -->
-    <div v-if="!walletStore.isLocked" class="import-row mb-3">
+    <div v-if="!walletStore.isLocked" class="import-row">
       <span class="t-label">{{ $t('walletImport.importRow') }}</span>
       <div class="import-row__actions">
         <GButton tier="tertiary" compact class="gero-archive" @click="openArchive(false)">
@@ -21,12 +21,11 @@
       :eternl="archiveFromEternl" @close="closeArchive" @pair="pairFromArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
-    <NetworkSelector :network="localNetwork" :dev-mode="devMode" @change="onNetworkChange" />
+    <NetworkSelector :network="localNetwork" @change="onNetworkChange" />
 
-    <v-divider class="my-3" style="border-color: var(--g-hairline-1);" />
-
-    <!-- ── Method (stacked selectable cards) ───────────────── -->
-    <div class="t-label mb-2">{{ $t('welcome.onboardingStepMethod') }}</div>
+    <!-- ── Method (selectable cards, two to a row) ─────────── -->
+    <div class="start-choice">
+    <div class="t-label start-choice__label">{{ $t('welcome.onboardingStepMethod') }}</div>
     <div class="method-list">
       <button
         type="button"
@@ -60,14 +59,13 @@
         class="method-card glass-tier"
         :class="{ 'method-card--active': selectedMethod === 'pair', 'method-card--disabled': !pairSupported }"
         :disabled="!pairSupported"
+        :title="pairSupported ? undefined : pairDescription"
         @click="selectedMethod = 'pair'"
       >
         <span class="method-card__icon"><span class="method-card__glyph" :style="glyphStyle(pairSvg)" /></span>
         <span class="method-card__text">
           <span class="method-card__title t-body-lg">{{ $t('welcome.pairHardwareWallet') }}</span>
-          <span class="method-card__desc t-body-sm">
-            {{ pairSupported ? $t('welcome.pairHardwareWalletDescription') : $t('welcome.pairNotSupportedOnNetwork', { network: localNetwork ? localNetwork.title : '' }) }}
-          </span>
+          <span class="method-card__desc t-body-sm">{{ pairDescription }}</span>
         </span>
       </button>
 
@@ -77,6 +75,7 @@
         class="method-card glass-tier"
         :class="{ 'method-card--active': selectedMethod === 'google', 'method-card--disabled': !googleWalletSupported }"
         :disabled="!googleWalletSupported"
+        :title="googleWalletSupported ? undefined : $t('welcome.googleWalletNotSupportedOnNetwork')"
         @click="selectedMethod = 'google'"
       >
         <span class="method-card__icon"><span class="method-card__glyph" :style="glyphStyle(googleGlyph)" /></span>
@@ -88,16 +87,23 @@
         </span>
       </button>
     </div>
+    </div>
 
-    <!-- Dev builds only: watch a user-supplied address (read-only, no keys) -->
-    <div v-if="watchVisible && !importOnly" class="watch-dev">
-      <div class="t-label mb-2">{{ $t('welcome.watchDevTitle') }}</div>
-      <div class="watch-dev__row">
+    </div>
+
+    <!-- Navigation, pinned to the bottom of the card -->
+    <div class="onboarding-actions d-flex">
+      <!-- On a narrow window the wallet list gives its place to this card (Welcome.vue), so the way back is here. -->
+      <GButton v-if="importOnly || canCancel" tier="secondary" class="cancel-import" :class="{ 'cancel-import--narrow': !importOnly }" @click="$emit('exit-import')">{{ $t('common.cancel') }}</GButton>
+      <!-- Dev builds only: watch a user-supplied address (read-only, no keys). It sits in the
+           action row, so it never adds height to the choices above. -->
+      <div v-if="watchVisible && !importOnly" class="watch-dev">
         <v-text-field
           v-model="watchAddress"
           density="compact"
           variant="outlined"
           hide-details
+          :aria-label="$t('welcome.watchDevTitle')"
           :placeholder="$t('welcome.watchDevPlaceholder')"
           class="watch-dev__field"
         />
@@ -108,13 +114,6 @@
           @click="onWatchSubmit()"
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
-    </div>
-
-    </div>
-
-    <!-- Navigation (footer — outside the scroll region above) -->
-    <div class="onboarding-actions d-flex">
-      <GButton v-if="importOnly" tier="secondary" class="cancel-import" @click="$emit('exit-import')">{{ $t('common.cancel') }}</GButton>
       <v-spacer />
       <GButton tier="primary" :disabled="!selectedMethod" @click="onContinue()" class="step-next">{{ $t('common.continue') }}</GButton>
     </div>
@@ -133,6 +132,7 @@ import GeroStore from '@/stores/geroStore';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import GButton from '@/shared/components/GButton/GButton.vue';
+import { useTranslation } from '@/shared/composables/useTranslation';
 import { trackFunnel, trackNetworkChosen } from '@/services/usageCounters/trackFunnel';
 import { isValidSolanaAddress } from '@/chains/solana/solanaKeyManager';
 
@@ -178,13 +178,14 @@ watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
   showArchive.value = false;
   showSources.value = false;
 }, { flush: 'sync' });
-const props = defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean }>();
+const props = defineProps<{ network: NetworkInfo; importOnly?: boolean; canCancel?: boolean }>();
 const emit = defineEmits<{
   (e: 'exit-import'): void;
   (e: 'change', n: NetworkInfo): void;
   (e: 'select', method: Method): void;
 }>();
 
+const { t } = useTranslation();
 const localNetwork = ref<NetworkInfo>(props.network);
 // Keep in sync when the parent changes the network externally (e.g. hovering a
 // wallet in the left list flows back down as a new prop).
@@ -192,6 +193,10 @@ watch(() => props.network, (n) => { localNetwork.value = n; });
 
 const selectedMethod = ref<Method | null>(null);
 const pairSupported = computed(() => !!localNetwork.value?.supportedHardware);
+/** Also the card's title while it cannot be picked: a short window hides the descriptions. */
+const pairDescription = computed(() => (pairSupported.value
+  ? t('welcome.pairHardwareWalletDescription')
+  : t('welcome.pairNotSupportedOnNetwork', { network: localNetwork.value?.title ?? '' })));
 
 // Google wallet (MPC "Sign in with Google") — ships DARK behind a feature flag
 // until audited, and only reconstructs a Cardano root key today (Plan D).
@@ -253,9 +258,8 @@ function pairFromArchive(network: NetworkInfo): void {
 // ── Dev-only watch wallet ────────────────────────────────────────────────
 // Read-only wallet from a user-supplied base address — for inspecting what a
 // user sees given their address. `import.meta.env.DEV` is baked at build
-// time, so the whole block is compiled out of production builds; the runtime
-// devMode toggle additionally hides it behind the "Developer networks"
-// switch. Cardano-family chains and Solana (where the address is the public key).
+// time, so the whole block is compiled out of production builds.
+// Cardano-family chains and Solana (where the address is the public key).
 const vmProxy = getCurrentInstance()?.proxy;
 const router = vmProxy?.$router;
 const watchAddress = ref('');
@@ -263,7 +267,6 @@ const watchLoading = ref(false);
 const watchVisible = computed(
   () =>
     import.meta.env.DEV &&
-    !!props.devMode &&
     localNetwork.value?.blockchain !== Blockchain.BITCOIN &&
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
@@ -312,27 +315,27 @@ const onWatchSubmit = async (): Promise<void> => {
 </script>
 
 <style scoped lang="scss">
-/* Fill the onboarding body and split into a scrollable content region plus a
-   pinned action footer. The scrollbar lives on .step-scroll (content only), so
-   the CONTINUE row sits below/outside it instead of scrolling with the list. */
+/* The choices, then the action row pinned to the bottom of the card. This step never
+   scrolls. The --start-* values, and what they are on a short window, are set in one place:
+   .onboarding-content--start in WalletOnboarding.vue. */
 .step-start {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
+  container: start / inline-size;
 }
 
-.step-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
+.step-choices {
+  flex: 1 0 auto;
+  padding-bottom: var(--start-gap);
 }
 
 .step-start .onboarding-actions {
-  flex-shrink: 0;
-  margin-top: 0;
-  padding-top: var(--g-s-4);
+  align-items: center;
+  padding-top: var(--start-gap);
   border-top: 1px solid var(--g-hairline-1);
+}
+
+.cancel-import--narrow { display: none; }
+@media (max-width: 1023px) {
+  .cancel-import--narrow { display: inline-grid; }
 }
 
 .import-row {
@@ -340,6 +343,7 @@ const onWatchSubmit = async (): Promise<void> => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--g-s-1) var(--g-s-3);
+  margin-bottom: var(--start-gap-tight);
 }
 .import-row__actions {
   display: flex;
@@ -347,9 +351,17 @@ const onWatchSubmit = async (): Promise<void> => {
   gap: var(--g-s-2);
 }
 .method-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-2);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* Equal rows, tall enough for two lines of description: "not supported on this network"
+     is longer than the text it replaces, and must not push Continue down. */
+  grid-auto-rows: minmax(var(--start-card-height), 1fr);
+  gap: var(--start-gap-inner, var(--g-s-2));
+}
+
+/* An odd last method takes the whole row instead of leaving a hole beside it. */
+.method-card:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .method-card {
@@ -358,7 +370,7 @@ const onWatchSubmit = async (): Promise<void> => {
   gap: var(--g-s-3);
   width: 100%;
   text-align: left;
-  padding: var(--g-s-2) var(--g-s-4);
+  padding: var(--start-card-pad, var(--g-s-2)) var(--g-s-4);
   cursor: pointer;
   transition: border-color var(--g-dur-fast) var(--g-ease), background-color var(--g-dur-fast) var(--g-ease);
 }
@@ -410,26 +422,40 @@ const onWatchSubmit = async (): Promise<void> => {
 .method-card__title {
   line-height: 1.25;
 }
+@media (max-height: 519px), (max-height: 679px) and (max-width: 751px) {
+  .method-card__title { font-size: 14px; }
+}
 
 /* "Beta" beside a card's title: quiet, and its own element so no translation is joined. */
 .method-card__desc {
+  display: var(--start-desc);
   margin-top: 2px;
   line-height: 1.35;
 }
 
-.watch-dev {
-  margin-top: var(--g-s-4);
-  padding-top: var(--g-s-3);
-  border-top: 1px solid var(--g-hairline-1);
+/* A narrow card, and then one with room for the names only. */
+@container start (max-width: 560px) {
+  .method-card {
+    gap: var(--g-s-2);
+    padding-inline: var(--g-s-3);
+  }
+}
+@container start (max-width: 400px) {
+  .method-list { grid-auto-rows: minmax(56px, 1fr); }
+  .method-card__icon,
+  .method-card__desc { display: none; }
 }
 
-.watch-dev__row {
+.watch-dev {
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
+  flex: 0 1 380px;
+  min-width: 0;
 }
 
 .watch-dev__field {
   flex: 1 1 auto;
+  min-width: 0;
 }
 </style>
