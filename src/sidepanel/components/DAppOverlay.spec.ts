@@ -655,6 +655,40 @@ describe('dApp Bitcoin PSBT: signing waits on the review', () => {
     expect(mocks.approve).toHaveBeenCalledExactlyOnceWith('signed');
   });
 
+  it('cannot sign a WalletConnect payment the website stopped waiting for', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const wcExpiresAt = Date.now() + 5_000;
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, broadcast: true, payment: true, wcExpiresAt } } as never;
+    const wrapper = render();
+    expect(button(wrapper, 'sign')).toBeDefined();
+
+    vi.advanceTimersByTime(6_000);
+    await nextTick();
+    expect(button(wrapper, 'sign')).toBeUndefined();
+    expect(wrapper.find('[data-label="miniGero.spendingPassword"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('walletConnect.requestExpired');
+
+    await wrapper.get('[data-test="request-notice-action"]').trigger('click');
+    expect(mocks.reject).toHaveBeenCalledOnce();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+
+  it('drops a signature still being made when the website stops waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const pending = deferred<unknown>();
+    mocks.send.mockReturnValue(pending.promise);
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, wcExpiresAt: Date.now() + 5_000 } } as never;
+    const wrapper = render();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="bitcoin-psbt-output"]').exists()).toBe(true));
+    await signPassword(wrapper);
+    await flushPromises();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(6_000);
+    pending.resolve({ data: { success: true, signedHex: 'signed' } });
+    await flushPromises();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+
   it('says that a payment a dApp asks for is sent once signed', async () => {
     overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, broadcast: true, payment: true } } as never;
     const wrapper = render();

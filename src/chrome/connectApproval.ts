@@ -29,6 +29,11 @@ export function isConnectApproval(response: { data?: unknown } | null | undefine
 /** Side-panel methods whose approval may name an account to connect. */
 const CONNECT_METHODS = new Set(['enable', 'midnight_connect', 'solana_connect']);
 
+/** A side-panel method that connects a site or a WalletConnect dApp, rather than signing for a wallet. */
+export function isConnectMethod(method: string): boolean {
+  return CONNECT_METHODS.has(method) || method === 'wcSessionProposal';
+}
+
 /**
  * The side panel refuses an approval answered after the active wallet changed.
  * One is let through: a connect approval naming the account that is active now.

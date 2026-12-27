@@ -68,6 +68,41 @@ describe('walletConnectService pairing errors', () => {
   });
 });
 
+describe('logout and the next login', () => {
+  beforeEach(() => {
+    init.mockReset();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it('ends every session but keeps the one WalletKit, which the next login uses', async () => {
+    vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
+    const disconnectSession = vi.fn().mockResolvedValue(undefined);
+    const pair = vi.fn().mockResolvedValue(undefined);
+    const on = vi.fn();
+    init.mockResolvedValue({ on, pair, disconnectSession, getActiveSessions: () => ({ a: {}, b: {} }) });
+    const service = await freshService();
+    await service.initialize();
+    const listeners = on.mock.calls.length;
+
+    await service.disconnectAllSessions();
+    expect(disconnectSession.mock.calls.map(([{ topic }]) => topic)).toEqual(['a', 'b']);
+
+    await service.initialize();
+    await service.pair(URI);
+    expect(init).toHaveBeenCalledOnce();
+    expect(on).toHaveBeenCalledTimes(listeners);
+    expect(pair).toHaveBeenCalledOnce();
+  });
+
+  it('the service offers no way to drop a running WalletKit: a second one would answer the same requests', async () => {
+    expect(await freshService()).not.toHaveProperty('destroy');
+  });
+});
+
 describe('walletConnectService.approveSession', () => {
   const MAINNET = 'cip34:1-764824073';
   const ADDR = 'addr1qexample';
@@ -146,6 +181,9 @@ describe('walletConnectService.approveSession', () => {
     await service.initialize();
     expect([1, 2, 3, 4].map((id) => service.isRequestPending('t', id))).toEqual([true, false, true, false]);
     expect(service.isRequestPending('other', 1)).toBe(false);
+    // In milliseconds, for the approval screens; nothing when the request names no deadline
+    expect(service.requestExpiresAt('t', 1)).toBe(at(60).request.expiryTimestamp * 1000);
+    expect([3, 4].map((id) => service.requestExpiresAt('t', id))).toEqual([undefined, undefined]);
   });
 });
 

@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { admitPanelPort, attachPanelPort, panelLiveRequestIds, settlePanelMessage, type PanelChannel, type PanelPendingEntry } from './dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds, rejectOtherWalletRequests, settlePanelMessage, type PanelChannel, type PanelPendingEntry } from './dappPanelSettlement';
 
 function pendingWith(entry: Partial<PanelPendingEntry> = {}) {
   const resolve = vi.fn();
@@ -196,5 +198,62 @@ describe('panelLiveRequestIds', () => {
     const pending = new Map<string, PanelPendingEntry>([['a', entry(7)], ['b', entry(8)], ['c', entry(NaN)]]);
     expect(panelLiveRequestIds(pending, 7)).toEqual(['a', 'c']);
     expect(panelLiveRequestIds(pending, 9)).toEqual(['c']);
+  });
+});
+
+describe('a wallet switch rejects the signing requests of the wallet left behind', () => {
+  function setup() {
+    const resolves: Record<string, ReturnType<typeof vi.fn>> = {};
+    const pending = new Map<string, PanelPendingEntry>();
+    const add = (id: string, entry: Partial<PanelPendingEntry>) => {
+      const resolve = vi.fn();
+      resolves[id] = resolve;
+      pending.set(id, { resolve, tabId: 7, method: 'signTx', walletId: 1, ...entry });
+    };
+    add('shown', {});
+    add('walletConnect', { tabId: NaN, method: 'btcSignPsbt' });
+    add('otherTab', { tabId: 8, method: 'signData' });
+    add('ofNewWallet', { walletId: 2 });
+    add('noWallet', { walletId: undefined });
+    add('connect', { method: 'enable' });
+    add('pairing', { tabId: NaN, method: 'wcSessionProposal' });
+    const posted: Record<number, unknown[]> = { 7: [], 8: [] };
+    const ports = new Map([7, 8].map((tab) => [tab, { postMessage: (message: unknown) => posted[tab].push(message) } as unknown as chrome.runtime.Port]));
+    const onSettled = vi.fn();
+    return { channel: { ports, pending, activeWalletId: () => 2, onSettled } as PanelChannel, resolves, posted, onSettled };
+  }
+  const kept = ['ofNewWallet', 'noWallet', 'connect', 'pairing'];
+
+  it('answers each with an error once, and every panel drops its prompt', () => {
+    const { channel, resolves, posted, onSettled } = setup();
+    rejectOtherWalletRequests(channel);
+    rejectOtherWalletRequests(channel);
+    for (const id of ['shown', 'walletConnect', 'otherTab']) {
+      expect(resolves[id]).toHaveBeenCalledExactlyOnceWith({ error: 'wallet_changed_during_request' });
+    }
+    for (const id of kept) expect(resolves[id]).not.toHaveBeenCalled();
+    expect([...channel.pending.keys()]).toEqual(kept);
+    expect(posted[7]).toEqual([{ type: 'dapp-live', requestIds: kept }]);
+    expect(posted[8]).toEqual([{ type: 'dapp-live', requestIds: ['pairing'] }]);
+    expect(onSettled).toHaveBeenCalledOnce();
+  });
+
+  it('answers nothing while no wallet is open: the same one may come back', () => {
+    const { channel, posted } = setup();
+    rejectOtherWalletRequests({ ...channel, activeWalletId: () => undefined });
+    expect(channel.pending.size).toBe(7);
+    expect(posted[7]).toEqual([]);
+  });
+
+  it('still answers when a panel is gone', () => {
+    const { channel, resolves } = setup();
+    channel.ports.set(7, { postMessage: () => { throw new Error('disconnected port'); } } as unknown as chrome.runtime.Port);
+    expect(() => rejectOtherWalletRequests(channel)).not.toThrow();
+    expect(resolves['shown']).toHaveBeenCalledOnce();
+  });
+
+  it('runs in the worker the moment the open wallet changes', () => {
+    const source = readFileSync(join(__dirname, 'background.ts'), 'utf8');
+    expect(source).toContain("watch(() => walletStore.loggedWallet?.id, () => rejectOtherWalletRequests(panelChannel), { flush: 'sync' });");
   });
 });

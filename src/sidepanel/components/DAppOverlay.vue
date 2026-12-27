@@ -52,8 +52,10 @@
       <!-- WalletConnect requests: the domain below is the peer's own claim. -->
       <WcVerifyNotice v-if="!wcProposal" :verification="currentRequest.payload?.wcVerify" class="mb-2" />
 
+      <RequestNotice v-if="wcExpired" icon="mdi-clock-alert-outline" :text="$t('walletConnect.requestExpired')" :action="$t('common.close')" @action="rejectSign()" />
+
       <!-- DApp Connect -->
-      <div v-if="currentRequest.method === 'enable'" class="dapp-connect">
+      <div v-else-if="currentRequest.method === 'enable'" class="dapp-connect">
         <!-- Favicon + domain -->
         <div class="dapp-identity mb-4">
           <div class="favicon-wrapper">
@@ -1317,7 +1319,7 @@
          time-critical value are never scrolled out of view on a long
          decoded transaction. Other methods (enable/signData/midnight_*) have
          short enough content that this wasn't the ergonomics problem. -->
-    <template v-else-if="currentRequest && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
+    <template v-else-if="currentRequest && !wcExpired && (currentRequest.method === 'signTx' || currentRequest.method === 'signTxs' || currentRequest.method === 'btcSignPsbt')" #footer>
       <template v-if="currentRequest.method === 'signTx'">
         <template v-if="walletType === WalletType.Normal || walletType === WalletType.Google">
           <div class="action-buttons">
@@ -1474,6 +1476,8 @@ import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, wal
 import { geroStore } from '@/stores/geroStore';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
+import RequestNotice from '@/shared/components/RequestNotice.vue';
+import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';
 import { readWcVerification, wcRiskUrl } from '@/services/walletConnect/verifyContext';
 import { useConnectAccount } from '@/shared/composables/useConnectAccount';
 import SolanaSignControls from './SolanaSignControls.vue';
@@ -1530,6 +1534,8 @@ interface ApprovalPayload {
   cip45Authorization?: Cip45Authorization;
   /** WalletConnect requests: the Verify API verdict on the claimed `website`. */
   wcVerify?: unknown;
+  /** When the dApp stops waiting for a WalletConnect request, in milliseconds */
+  wcExpiresAt?: number;
   data?: {
     data?: string;
     options?: { encoding?: MidnightSignDataEncoding };
@@ -2589,9 +2595,12 @@ const keystoneUrTypes = computed(() => (
 // several computeds above reference them, so declaring them here (late) is a
 // temporal-dead-zone crash in setup(). Do not move them back down.
 
+// A WalletConnect request its website gave up on: no signing, and one still being made is dropped.
+const wcExpired = useWcRequestExpired(() => currentRequest.value?.payload?.wcExpiresAt);
+
 const approval = useApprovalFreshness(
   () => [currentRequest.value, loggedWallet.value?.id, loggedWallet.value?.chain, loggedWallet.value?.network, loggedWallet.value?.webAuthnCredentialId],
-  () => !!currentRequest.value && !!loggedWallet.value && !WalletStore.state.isLocked,
+  () => !!currentRequest.value && !!loggedWallet.value && !WalletStore.state.isLocked && !wcExpired.value,
   () => { showKeystoneDialog.value = false; keystoneApprovalCurrent = null; keystoneSigningRequest = null; spendingPassword.value = ''; },
 );
 
