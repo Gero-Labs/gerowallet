@@ -5,6 +5,7 @@ paths:
   - "src/chrome/background.ts"
   - "src/shared/composables/useBitcoinAddressUse.ts"
   - "src/modules/dashboard/dialogs/ReceiveDialog.vue"
+  - "src/sidepanel/components/flows/ReceiveSheet.vue"
 ---
 
 # Bitcoin addresses (BIP-44 change and receive)
@@ -15,5 +16,5 @@ paths:
 - **Speed up keeps the original's change address.** A fresh one is used only when the original had no change.
 - **Derive as deep as the coins and paths reach, never the first 20 only**: `psbtDerivationDepth()` for devices, `coinDerivationDepth()` for reviews, `findBitcoinDerivation()` for one address, `bitcoinAddressUse()` for the account.
 - **Without Gero Sync, history is read before coins**: history says how deep the used addresses reach. An address emptied by a send is not a gap.
-- **Pages read `useBitcoinAddressUse()`.** Receive and the balance card show the same address: the first after the last used one.
+- **Pages read `useBitcoinAddressUse()`.** Receive (dashboard and side panel) and the balance card show the same address: the first after the last used one.
 - **`baseAddress` (0/0) stays the wallet's fixed address** for dApps, WalletConnect and Buy/Sell. It is not where change or new receipts go, so its balance is not the wallet's.

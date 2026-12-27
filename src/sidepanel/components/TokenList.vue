@@ -57,8 +57,8 @@
   </div>
 
   <div v-else class="token-list glass-panel table-frost">
-    <!-- ADA pinned at top (hidden on a truly empty wallet) -->
-    <div v-if="!isEmpty" class="token-item ada-row" @click="handleSelect(adaToken)">
+    <!-- The chain's own coin (ADA, BTC) pinned at top (hidden on a truly empty wallet) -->
+    <div v-if="!isEmpty" class="token-item ada-row" @click="handleSelect(nativeToken)">
       <div class="token-left">
         <v-avatar size="36" class="token-avatar ada-avatar">
           <img :src="nativeLogo" :alt="nativeTicker" />
@@ -69,15 +69,15 @@
             <v-icon size="x-small" color="primary" class="ml-1" style="margin-top: -2px">mdi-check-decagram</v-icon>
           </div>
           <div class="token-amount text-caption grey--text">
-            {{ hideBalances ? '••••••' : formattedAdaBalance }}
+            {{ hideBalances ? '••••••' : formattedNativeBalance }}
           </div>
           <!-- The ADA above locked with dApp staking positions: shown, never sendable. -->
           <template v-if="!hideBalances">
             <DappStakedChip
-              v-for="part in adaToken.stakedInDapps ?? []"
+              v-for="part in nativeToken.stakedInDapps ?? []"
               :key="part.dappName"
               :dapp-name="part.dappName"
-              :balance="wholeUnits(adaToken, part.quantity)"
+              :balance="wholeUnits(nativeToken, part.quantity)"
               :ticker="nativeTicker"
               class="token-staked-chip"
             />
@@ -85,19 +85,19 @@
         </div>
       </div>
       <div class="token-right">
-        <!-- In plain ADA the value is the amount on the left. -->
-        <template v-if="!showsPlainAda()">
-          <div class="token-value text-body-2" v-if="adaFiatValue">
-            {{ hideBalances ? `${getCurrencySymbol()}•••` : formatValue(adaFiatValue) }}
+        <!-- In plain ADA the value of ADA is the amount on the left. -->
+        <template v-if="isBitcoin || !showsPlainAda()">
+          <div class="token-value text-body-2" v-if="nativeFiatValue">
+            {{ hideBalances ? `${getCurrencySymbol()}•••` : formatValue(nativeFiatValue) }}
           </div>
           <div class="token-value text-body-2 grey--text" v-else>--</div>
         </template>
         <div
-          v-if="adaPriceChange !== null"
+          v-if="nativePriceChange !== null"
           class="token-change text-caption"
-          :class="adaPriceChange >= 0 ? 'green-text' : 'red-text'"
+          :class="nativePriceChange >= 0 ? 'green-text' : 'red-text'"
         >
-          {{ adaPriceChange >= 0 ? '+' : '' }}{{ adaPriceChange.toFixed(2) }}%
+          {{ nativePriceChange >= 0 ? '+' : '' }}{{ nativePriceChange.toFixed(2) }}%
         </div>
       </div>
     </div>
@@ -185,8 +185,8 @@
       {{ $t(programmableListFootnoteKey()) }}
     </div>
 
-    <!-- Empty state: only a truly empty wallet (0 ADA, no tokens) reaches here,
-         so the ADA row is hidden and this stands alone — no contradiction. -->
+    <!-- Empty state: only a truly empty wallet (no ADA or BTC, no tokens) reaches here,
+         so the pinned row is hidden and this stands alone — no contradiction. -->
     <div v-if="isEmpty" class="empty-state">
       <v-icon size="40" color="var(--g-text-3)">mdi-wallet-outline</v-icon>
       <div class="text-body-2 grey--text mt-2">{{ $t('miniGero.noTokens') }}</div>
@@ -202,6 +202,7 @@ import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { resolveIcon, applyTokenImageOverride } from '@/shared/utils/resolver';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
+import { BITCOIN_UNIT, useBitcoinHolding } from '../composables/useBitcoinHolding';
 import { getTokenByUnit, useMarketData } from '@/modules/market/composables/useMarketData';
 import assetsUtil from '@/utils/assets';
 import networks from '@/utils/networks';
@@ -212,7 +213,7 @@ import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
 import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { midnightTokenMeta } from '@/chains/midnight/midnightTokenRegistry';
 import TokenSunsetBadge from '@/shared/components/TokenSunsetBadge.vue';
-import { formatMoney, formatTokenQuantity } from '@/shared/utils/format';
+import { formatBtc, formatMoney, formatTokenQuantity } from '@/shared/utils/format';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, withStakedLovelace } from '../composables/listedTokens';
@@ -354,16 +355,19 @@ const hasProgrammableHoldings = computed(() => {
 const hideBalances = computed(() => walletStore.config?.hideBalances || false);
 const { adaData } = useMarketData();
 
+const { isBitcoin, sats: bitcoinSats, priceUsd: btcPriceUsd, change24h: btcChange24h } = useBitcoinHolding();
+
 const adaPrice = computed(() => adaData.value?.priceUsd || priceStore.adaUsd?.lastPrice || 0);
 
 // ADA balance from UTXOs (in lovelace) — shared composable
 const { adaLovelace: adaBalanceLovelace } = useAdaLovelace();
 
 // Spendable plus what is staked in dApps (adaToken), as the dashboard's ADA row counts it.
-const adaBalanceAda = computed(() => wholeUnits(adaToken.value, rowTotalQuantity(adaToken.value)));
+const nativeBalance = computed(() => wholeUnits(nativeToken.value, rowTotalQuantity(nativeToken.value)));
 
-const formattedAdaBalance = computed(() => {
-  const val = adaBalanceAda.value;
+const formattedNativeBalance = computed(() => {
+  if (isBitcoin.value) return formatBtc(bitcoinSats.value);
+  const val = nativeBalance.value;
   if (val === 0) return '0';
   return val.toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -371,7 +375,8 @@ const formattedAdaBalance = computed(() => {
   });
 });
 
-const adaFiatValue = computed(() => adaBalanceAda.value * adaPrice.value);
+const nativeFiatValue = computed(() => nativeBalance.value * nativeToken.value.price);
+const nativePriceChange = computed(() => nativeToken.value.change);
 
 const adaPriceChange = computed<number | null>(() => {
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
@@ -392,6 +397,22 @@ const adaToken = computed(() => withStakedLovelace({
   change: adaPriceChange.value,
 }, walletStore.dappStaked));
 
+const bitcoinToken = computed(() => ({
+  unit: BITCOIN_UNIT,
+  policy_id: '',
+  name: nativeTicker.value,
+  ticker: nativeTicker.value,
+  img: nativeLogo.value,
+  quantity: Number(bitcoinSats.value),
+  decimals: 8,
+  verified: true,
+  price: btcPriceUsd.value,
+  change: btcChange24h.value,
+}));
+
+// The pinned row: the coin of the wallet's own chain.
+const nativeToken = computed<typeof adaToken.value>(() => (isBitcoin.value ? bitcoinToken.value : adaToken.value));
+
 // walletStore.tokens (enriched with img, verified, isScam from resolver) plus the CIP-113
 // holdings and the tokens staked in dApps, filtered by the rule HomePage's header count uses too
 // (listedTokens). The rows are copies: the store's records, which Send reads, are untouched.
@@ -406,9 +427,9 @@ const filteredTokens = computed(() =>
   ).sort((a: TokenLike, b: TokenLike) => getTokenFiatValue(b) - getTokenFiatValue(a)),
 );
 
-// A truly empty wallet holds no ADA and no other tokens. In that case we hide
-// the pinned ADA-0 row and show a single empty state instead of a "0" holding.
-const isEmpty = computed(() => rowTotalQuantity(adaToken.value) === 0 && filteredTokens.value.length === 0);
+// A truly empty wallet holds no ADA (or BTC) and no other tokens. In that case we hide
+// the pinned 0 row and show a single empty state instead of a "0" holding.
+const isEmpty = computed(() => rowTotalQuantity(nativeToken.value) === 0 && filteredTokens.value.length === 0);
 
 function getTokenImg(token: TokenLike): string {
   const name = token.metadata?.ticker || token.name || token.metadata?.name;

@@ -77,6 +77,13 @@ describe('background wiring (source tripwire)', () => {
     expect(proposal).toContain('wcVerificationQuery(wcVerify)');
   });
 
+  it('both approval screens are told when the dApp stops waiting, and a dApp cannot set that itself', () => {
+    const route = source.slice(source.indexOf('async function routeWcSigningRequest('), source.indexOf('wcService.onSessionRequest = async'));
+    expect(route).toContain('const wcExpiresAt = wcService.requestExpiresAt(topic, id);');
+    expect(route).toMatch(/const payload = \{ \.\.\.data,[^}]*wcExpiresAt \}/);
+    expect(route).toContain('wcExpires: String(wcExpiresAt)');
+  });
+
   it('every request is assessed, scams refused first, and each signing route carries the verdict', () => {
     expect(request).toContain('assessWcVerification(event.verifyContext)');
     expect(request.indexOf("wcVerify.state === 'scam'")).toBeLessThan(request.indexOf("case 'cardano_getBalance'"));

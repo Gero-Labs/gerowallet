@@ -520,8 +520,7 @@ describe('BitcoinSendDialog Ledger transport', () => {
     transportSwitch().vm.$emit('update:modelValue', true);
     await settle();
     await wrapper.setProps({ modelValue: false });
-    await wrapper.setProps({ modelValue: true });
-    await settle();
+    await toConfirm(); // closing cleared the form, so the next Send starts at the recipient
     expect(transportSwitch().props('modelValue')).toBe(false);
   });
 

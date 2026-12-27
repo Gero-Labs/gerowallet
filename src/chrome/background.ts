@@ -44,7 +44,7 @@ import { APIError, BITCOIN_METHOD, CIP103_HARDWARE_REFUSAL_MESSAGE, CIP113_SIGN_
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
-import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds, rejectOtherWalletRequests, type PanelChannel } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { createWorkerStart } from '@/chrome/workerStart';
@@ -685,6 +685,15 @@ function syncDappRequestBadge(): void {
   applyDappRequestBadge(pendingDAppRequests.size);
 }
 
+const panelChannel: PanelChannel = {
+  ports: miniGeroPorts,
+  pending: pendingDAppRequests,
+  activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
+  onSettled: syncDappRequestBadge,
+};
+// A wallet switch declines the signing prompts of the wallet left behind.
+watch(() => walletStore.loggedWallet?.id, () => rejectOtherWalletRequests(panelChannel), { flush: 'sync' });
+
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
@@ -725,12 +734,7 @@ addWorkerConnectHandler((port) => {
   // Settles answers once, parks requests when the panel closes and re-delivers
   // them on reconnect (see attachPanelPort). The wallet-switch guard keeps an
   // approval from being honoured silently for another wallet.
-  attachPanelPort({
-    ports: miniGeroPorts,
-    pending: pendingDAppRequests,
-    activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
-    onSettled: syncDappRequestBadge,
-  }, port, tabId);
+  attachPanelPort(panelChannel, port, tabId);
 });
 
 function sendToMiniGero(method: string, payload: unknown, tabId?: number): Promise<BackgroundResponse> {
@@ -5663,9 +5667,9 @@ app.addToOptions(MessageTypes.LOGOUT, async (request, sendResponse) => {
     // Disconnect all WC sessions on logout (non-blocking)
     import('@/services/walletConnect/walletConnect.service').then(async ({ walletConnectService }) => {
       await walletConnectService.disconnectAllSessions();
-      walletConnectService.destroy();
       const { default: WCStore } = await import('@/stores/walletConnectStore');
-      WCStore.clear();
+      // Not emptied blindly: the next login may have connected a dApp meanwhile
+      WCStore.setActiveSessions(walletConnectService.getActiveSessions());
     }).catch(() => {});
 
     await walletManager.logout();
@@ -6920,7 +6924,9 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
   ): Promise<void> {
     const session = wcService.getSessionForTopic(topic) as { peer?: { metadata?: { url?: string; icons?: string[] } } } | null;
     const peerMeta = session?.peer?.metadata;
-    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify };
+    // Both approval screens stop offering to sign once the dApp stopped waiting
+    const wcExpiresAt = wcService.requestExpiresAt(topic, id);
+    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify, wcExpiresAt };
     // The wallet this request was authorized for (onSessionRequest checked it).
     const walletAtRequest = WalletStore.state.loggedWallet ? { ...WalletStore.state.loggedWallet } : null;
     // Release a signature only if that authorization still holds now: the
@@ -6952,7 +6958,11 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
     const fakeRequest = { id: `wc-${id}`, data: payload, origin: 'WalletConnect', send: { tab: { id: -1 } } };
     // The peer's claimed site, labelled as a WalletConnect claim with its verdict.
-    const popupQuery = new URLSearchParams({ website: peerMeta?.url || 'WalletConnect', ...wcVerificationQuery(wcVerify) });
+    const popupQuery = new URLSearchParams({
+      website: peerMeta?.url || 'WalletConnect',
+      ...wcVerificationQuery(wcVerify),
+      ...(wcExpiresAt !== undefined && { wcExpires: String(wcExpiresAt) }),
+    });
     const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?${popupQuery.toString()}`);
     const tab = await focusOrCreatePopup(popupURL, popupSize[0], popupSize[1]);
     const response = await Messaging.sendToPopupInternal(tab.id, fakeRequest) as BackgroundResponse;
