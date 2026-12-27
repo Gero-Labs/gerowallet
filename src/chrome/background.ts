@@ -53,6 +53,8 @@ import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
 import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
+import { ANSWER_FAILED_CODE } from '@/services/walletConnect/answerSize';
+import { cardanoUtxosAnswer } from '@/services/walletConnect/cardanoUtxosAnswer';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
 import { WC_ERROR, pairErrorKey, wcErrorCode } from '@/services/walletConnect/wcErrors';
@@ -7008,12 +7010,9 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
             return;
           }
           case 'cardano_getUtxos': {
-            const utxos = WalletStore.state.utxos as Cardano.Utxo[];
-            const collateral = WalletStore.state.collateral;
-            const wcParams = wcRequest.params || {};
-            const converted = getUtxos(wcParams.amount, wcParams.paginate, utxos, collateral);
-            const result = converted ? converted.map(u => u.toCbor()) : null;
-            await wcService.respondSuccess(topic, id, result);
+            const answer = cardanoUtxosAnswer(wcRequest.params, WalletStore.state.utxos as Cardano.Utxo[], WalletStore.state.collateral);
+            if ('error' in answer) await wcService.respondError(topic, id, ANSWER_FAILED_CODE, answer.error);
+            else await wcService.respondSuccess(topic, id, answer.result);
             return;
           }
           case 'cardano_getCollateral': {
