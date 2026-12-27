@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { poolMarginPercent } from './poolMargin';
+import { poolMarginLabel, poolMarginPercent } from './poolMargin';
 
 describe('poolMarginPercent', () => {
   it.each([
@@ -22,6 +22,14 @@ describe('poolMarginPercent', () => {
   });
 });
 
+describe('poolMarginLabel', () => {
+  it('carries the sign, and none beside the dash of an unreadable margin', () => {
+    expect(poolMarginLabel(0.015)).toBe('1.5%');
+    expect(poolMarginLabel(0)).toBe('0%');
+    expect(poolMarginLabel(null)).toBe('—');
+  });
+});
+
 describe('screens that show a pool fee', () => {
   it.each([
     ['the pool list', 'modules/staking/Staking.vue', 2],
@@ -30,7 +38,7 @@ describe('screens that show a pool fee', () => {
     ['the vault pool picker', 'modules/gerovault/staking/VaultStakingPanel.vue', 1],
   ])('%s converts the margin everywhere it shows it', (_what, path, count) => {
     const source = readFileSync(resolve(__dirname, '../..', path), 'utf8');
-    expect(source.match(/poolMarginPercent\(\w+\.margin\)/g) ?? []).toHaveLength(count);
+    expect(source.match(/poolMargin(?:Label|Percent)\(\w+\.margin\)/g) ?? []).toHaveLength(count);
     expect(source.match(/\w+\.margin\b(?!-)/g) ?? []).toHaveLength(count);
   });
 });
