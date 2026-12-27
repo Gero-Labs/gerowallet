@@ -32,7 +32,7 @@ vi.mock('@/modules/gerovault/spend/useVaultSpend', () => ({
 vi.mock('@/api/blockchain-api', () => ({
   default: {
     getPoolById: vi.fn(async () => ({ pool_id_bech32: POOL, ticker: 'GERO', name: 'Gero Wallet', ros: 2.91 })),
-    getPoolsPaginated: vi.fn(async () => ({ items: [{ pool_id_bech32: POOL, ticker: 'GERO', name: 'Gero Wallet', ros: 2.91, margin: 1, live_saturation: 41 }], meta: {} })),
+    getPoolsPaginated: vi.fn(async () => ({ items: [{ pool_id_bech32: POOL, ticker: 'GERO', name: 'Gero Wallet', ros: 2.91, margin: 0.015, live_saturation: 41 }], meta: {} })),
   },
 }));
 
@@ -100,6 +100,8 @@ describe('the vault Staking tab', () => {
     expect(wrapper.get('[data-test="vault-staking-state"]').text()).toBe('The vault is not staking');
     await wrapper.get('[data-test="vault-staking-choose"]').trigger('click');
     await flushPromises();
+    // The backend's margin is a fraction: 0.015 is a 1.5% fee.
+    expect(wrapper.get('[data-test="vault-staking-pool"]').text()).toContain('"margin":"1.5"');
     await wrapper.get('[data-test="vault-staking-pool"]').trigger('click');
     await wrapper.get('[data-test="vault-staking-propose"]').trigger('click');
     await vi.waitFor(() => expect(document.body.querySelector('[data-test="gov-sign-checked"]')).not.toBeNull());

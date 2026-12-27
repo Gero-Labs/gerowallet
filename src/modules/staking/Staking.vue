@@ -210,7 +210,7 @@
               </template>
               <template v-slot:[`item.fixed_cost`]="{ item }">
                 <span class="pool-fees-text" v-if="loggedWallet"
-                  >{{ item.margin + '%' }} /
+                  >{{ poolMarginPercent(item.margin) + '%' }} /
                   {{
                     filters.toCurrency(
                       item.fixed_cost,
@@ -321,7 +321,7 @@
                         </v-col>
                         <v-col cols="7">
                           <span class="pool-card-value" v-if="pool && loggedWallet"
-                            >{{ pool.margin + '%' }} /
+                            >{{ poolMarginPercent(pool.margin) + '%' }} /
                             {{
                               filters.toCurrency(
                                 pool.fixed_cost,
@@ -386,6 +386,7 @@ import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { walletStore } from '@/stores/walletStore';
 import stakingStore from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
+import { poolMarginPercent } from '@/shared/utils/poolMargin';
 import { setWalletConfiguration } from '@/db/wallet-db';
 
 const router = useRouter();

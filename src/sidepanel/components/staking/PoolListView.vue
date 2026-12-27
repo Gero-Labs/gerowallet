@@ -127,7 +127,7 @@
           </div>
           <div class="d-flex justify-space-between mb-1">
             <span class="text-caption grey--text">Fees</span>
-            <span class="text-caption white--text">{{ selectedPool.margin }}% / {{ formatFee(selectedPool) }}</span>
+            <span class="text-caption white--text">{{ poolMarginPercent(selectedPool.margin) }}% / {{ formatFee(selectedPool) }}</span>
           </div>
         </div>
 
@@ -149,6 +149,7 @@ import { ref, computed, toRefs, watch, onMounted } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import stakingStoreActions, { stakingStore as stakingStoreState, StakingStore } from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
+import { poolMarginPercent } from '@/shared/utils/poolMargin';
 import networks from '@/utils/networks';
 import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import BottomSheet from '../../components/BottomSheet.vue';
