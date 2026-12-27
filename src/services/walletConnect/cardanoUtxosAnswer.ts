@@ -1,7 +1,7 @@
 import { type Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import type { Paginate } from '@/models/types';
-import { filterOutCollateralFromUTxOs, getUtxos } from '@/chrome/serialization';
+import { coalesceValueQuantities, filterOutCollateralFromUTxOs, getUtxos } from '@/chrome/serialization';
 import { toTransactionUnspentOutput } from '@/shared/utils/utxoCbor';
 import { MAX_ANSWER_BYTES, answerBytes } from './answerSize';
 
@@ -15,10 +15,11 @@ function readParams(params: unknown): { amount?: string; paginate?: Paginate } {
 }
 
 /** The UTxOs with the most ADA that fit in one answer, in the wallet's own order. */
-function largestThatFit(utxos: Cardano.Utxo[]): { hexes: string[]; lovelace: bigint } {
+function largestThatFit(utxos: Cardano.Utxo[]): { hexes: string[]; total: Serialization.Value } {
   const all = utxos.map((utxo) => {
     const output = toTransactionUnspentOutput(utxo);
-    return { hex: String(output.toCbor()), coin: output.output().amount().coin(), kept: false };
+    const value = output.output().amount();
+    return { hex: String(output.toCbor()), value, coin: value.coin(), kept: false };
   });
   let room = MAX_ANSWER_BYTES - answerBytes([]);
   for (const entry of [...all].sort((a, b) => (a.coin > b.coin ? -1 : a.coin < b.coin ? 1 : 0))) {
@@ -28,7 +29,14 @@ function largestThatFit(utxos: Cardano.Utxo[]): { hexes: string[]; lovelace: big
     entry.kept = true;
   }
   const kept = all.filter((entry) => entry.kept);
-  return { hexes: kept.map((entry) => entry.hex), lovelace: kept.reduce((sum, entry) => sum + entry.coin, 0n) };
+  return { hexes: kept.map((entry) => entry.hex), total: coalesceValueQuantities(kept.map((entry) => entry.value)) };
+}
+
+/** Whether `total` holds the ADA and every token of `target`. */
+function covers(total: Serialization.Value, target: Serialization.Value): boolean {
+  const held = total.multiasset();
+  return total.coin() >= target.coin()
+    && [...(target.multiasset() ?? [])].every(([asset, quantity]) => (held?.get(asset) ?? 0n) >= quantity);
 }
 
 /**
@@ -46,7 +54,7 @@ export function cardanoUtxosAnswer(
   const result = usual.map((utxo) => String(utxo.toCbor()));
   if (paginate || answerBytes(result) <= MAX_ANSWER_BYTES) return { result };
 
-  const { hexes, lovelace } = largestThatFit(filterOutCollateralFromUTxOs(utxos, collateral));
-  if (amount && lovelace < Serialization.Value.fromCbor(HexBlob(amount)).coin()) return { error: AMOUNT_NEEDS_PAGES };
+  const { hexes, total } = largestThatFit(filterOutCollateralFromUTxOs(utxos, collateral));
+  if (amount && !covers(total, Serialization.Value.fromCbor(HexBlob(amount)))) return { error: AMOUNT_NEEDS_PAGES };
   return { result: hexes };
 }

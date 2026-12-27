@@ -72,6 +72,17 @@ describe('cardanoUtxosAnswer', () => {
     expect(cardanoUtxosAnswer({ amount: amount(9000n * ADA) }, many, undefined as unknown as Cardano.Utxo)).toEqual({ result: null });
   });
 
+  it('counts the tokens of an amount too, not only its ADA', () => {
+    const asset = Cardano.AssetId(`${POLICY}58`);
+    const target = (quantity: bigint) => ({ amount: String(Serialization.Value.fromCore({ coins: 500n * ADA, assets: new Map([[asset, quantity]]) }).toCbor()) });
+    // Held with little ADA, it is left out of what fits; held with a lot, it is sent.
+    const small = [...many, utxo(5000, ADA, new Map([[asset, 5n]]))];
+    const large = [...many, utxo(5000, 50n * ADA, new Map([[asset, 5n]]))];
+    expect(cardanoUtxosAnswer(target(5n), small, undefined as unknown as Cardano.Utxo)).toEqual({ error: expect.stringContaining('pages') });
+    expect(coins(result(target(5n), large))).toContain(50n * ADA);
+    expect(cardanoUtxosAnswer(target(6n), large, undefined as unknown as Cardano.Utxo)).toEqual({ error: expect.stringContaining('pages') });
+  });
+
   it('never cuts a page short, whether it is asked for by name or by position', () => {
     const page = { page: 1, limit: 1000 };
     const all = everything(many);
