@@ -148,3 +148,37 @@ describe('walletConnectService.approveSession', () => {
     expect(service.isRequestPending('other', 1)).toBe(false);
   });
 });
+
+describe('walletConnectService answers', () => {
+  beforeEach(() => {
+    init.mockReset();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  async function answered(result: unknown): Promise<unknown> {
+    vi.stubEnv('VITE_WALLETCONNECT_PROJECT_ID', 'project-id-4242');
+    const respondSessionRequest = vi.fn();
+    init.mockResolvedValue({ on: vi.fn(), respondSessionRequest, getActiveSessions: () => ({}) });
+    const service = await freshService();
+    await service.initialize();
+    await service.respondSuccess('topic', 7, result);
+    expect(respondSessionRequest).toHaveBeenCalledTimes(1);
+    return respondSessionRequest.mock.calls[0][0];
+  }
+
+  it('sends an answer the relay carries as it is', async () => {
+    const result = Array.from({ length: 383 }, () => 'a'.repeat(195)); // 198 bytes each in a list
+    expect(await answered(result)).toEqual({ topic: 'topic', response: { id: 7, result, jsonrpc: '2.0' } });
+    expect(await answered(null)).toEqual({ topic: 'topic', response: { id: 7, result: null, jsonrpc: '2.0' } });
+  });
+
+  it('answers with an error when the relay would refuse the message', async () => {
+    const error = { code: -32000, message: 'The answer is too large for WalletConnect. Ask for it in smaller pages.' };
+    const result = Array.from({ length: 384 }, () => 'a'.repeat(195));
+    expect(await answered(result)).toEqual({ topic: 'topic', response: { id: 7, error, jsonrpc: '2.0' } });
+  });
+});
