@@ -30,7 +30,7 @@ vi.mock('@/modules/portfolio/components/PerkTeasers.vue', () => ({ default: { te
 vi.mock('../components/BalanceSection.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/QuickActions.vue', () => ({ default: { name: 'QuickActions', emits: ['action'], template: '<div />' } }));
 vi.mock('@/modules/dashboard/components/MidnightNoticeSlot.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('../components/FeaturedCarousel.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('../components/FeaturedCarousel.vue', () => ({ default: { name: 'FeaturedCarousel', template: '<div />' } }));
 vi.mock('../components/MiniDustGauge.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/MiniProofServerWidget.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('../components/MiniSiteActivity.vue', () => ({ default: { template: '<div />' } }));
@@ -153,6 +153,20 @@ describe('side-panel home of a Bitcoin wallet', () => {
     Object.assign(walletStore, { loggedWallet: { id: 2, chain: 'Bitcoin', network: 'Testnet' } });
     await wrapper.vm.$nextTick();
     expect(wrapper.getComponent({ name: 'BitcoinSendSheet' }).props('modelValue')).toBe(false);
+  });
+});
+
+describe('side-panel Cashback card', () => {
+  afterEach(() => { Object.assign(walletStore, { loggedWallet: { chain: 'Cardano', network: 'Preprod' }, account: null }); });
+  const cardShown = async (chain: string, network: string) => {
+    Object.assign(walletStore, { loggedWallet: { chain, network }, account: { controlled_amount: '5000000' } });
+    return (await openSheet(lockRow())).findComponent({ name: 'FeaturedCarousel' }).exists();
+  };
+
+  it('is offered where the Cashback page opens, never on Bitcoin', async () => {
+    expect(await cardShown('Cardano', 'Mainnet')).toBe(true);
+    expect(await cardShown('Bitcoin', 'Mainnet')).toBe(false);
+    expect(await cardShown('Bitcoin', 'Testnet')).toBe(false);
   });
 });
 

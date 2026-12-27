@@ -52,7 +52,8 @@
       <!-- Midnight: compact DUST battery replaces the (Cardano-centric) carousel -->
       <MiniDustGauge v-if="isMidnight" :class="{ 'g-stale': midnightRefreshing }" />
       <MiniProofServerWidget v-if="isMidnight" />
-      <FeaturedCarousel v-else />
+      <!-- Cashback: only where the dashboard opens its page, so not on Bitcoin -->
+      <FeaturedCarousel v-if="showCashback" />
 
       <div class="section-header">
         <span class="text-subtitle-2 white--text font-weight-bold">
@@ -203,6 +204,7 @@ import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter'
 import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import { amountDecimals } from '@/shared/utils/displayCurrency';
 import { formatBalance, formatBtc, formatMoney } from '@/shared/utils/format';
+import { cashbackAvailable } from '@/modules/earn/earnAvailability';
 import FeaturedCarousel from '../components/FeaturedCarousel.vue';
 import MiniDustGauge from '../components/MiniDustGauge.vue';
 import MiniProofServerWidget from '../components/MiniProofServerWidget.vue';
@@ -272,6 +274,7 @@ function openProgrammableSend() {
   showProgrammableSend.value = true;
 }
 
+const showCashback = computed(() => cashbackAvailable(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network));
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
 // One reason Midnight Send is held, if it is: update required, the network
