@@ -90,13 +90,7 @@ Three databases:
 
 **Force a feature flag on.** The SSE flag service cannot run in an MV3 worker, so the background reads flags only from the `featureFlags` mirror in `chrome.storage.local`. Write that key directly.
 
-**Watch-only wallet** - reproduce a user's view from just a base address. Needs both `import.meta.env.DEV` (so a dev build) and the runtime Developer-networks toggle, which lives in the options page's `localStorage`:
-
-```js
-localStorage.setItem('gero:devNetworks', 'true');  // then reload
-```
-
-Hidden for Bitcoin and Midnight.
+**Watch-only wallet** - reproduce a user's view from just a base address. Needs `import.meta.env.DEV` (so a dev build): the address field is in the bottom row of Get Started, on Mainnet and on Testnet. Hidden for Bitcoin and Midnight.
 
 **Local governance data without a backend**: `node scripts/dev/governance-dev-proxy.mjs` serves `/api/governance/*` from anonymous Koios in Nexus DTO shape on `:8787`.
 

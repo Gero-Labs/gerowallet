@@ -93,6 +93,7 @@ export interface NetworkInfo {
   blockchain: string;
   network: string;
   comingSoon?: boolean;  // Network shown but not yet selectable
+  testnetNote?: string;  // i18n key: what this testnet is good for, shown where a wallet's network is chosen
   supportedHardware: boolean;
   networkId: number;
   currencySymbol: string;
@@ -308,6 +309,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preprod',
+      testnetNote: 'welcome.networkNotePreprod',
       blockchain: Blockchain.CARDANO,
       network: Network.PREPROD,
       supportedHardware: false,
@@ -363,6 +365,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preview',
+      testnetNote: 'welcome.networkNotePreview',
       blockchain: Blockchain.CARDANO,
       network: Network.PREVIEW,
       supportedHardware: false,
