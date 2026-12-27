@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { WalletKit } from '@reown/walletkit';
 import type { WalletKitTypes } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
+import { ANSWER_FAILED_CODE, ANSWER_TOO_LARGE, MAX_ANSWER_BYTES, answerBytes } from './answerSize';
 import { ChromeStorageAdapter } from './chromeStorageAdapter';
 import {
   isCardanoChain, isBitcoinChain,
@@ -224,8 +225,13 @@ class WalletConnectService {
 
   // ---- Session Request Response ----
 
+  /** Sends the answer, or an error in its place when the relay would refuse a message that large. */
   async respondSuccess(topic: string, id: number, result: unknown): Promise<void> {
     if (!this.walletKit) throw new Error('WalletConnect not initialized');
+    if (answerBytes(result) > MAX_ANSWER_BYTES) {
+      await this.respondError(topic, id, ANSWER_FAILED_CODE, ANSWER_TOO_LARGE);
+      return;
+    }
     await this.walletKit.respondSessionRequest({
       topic,
       response: { id, result, jsonrpc: '2.0' },
