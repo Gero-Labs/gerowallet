@@ -10,6 +10,9 @@ const h = vi.hoisted(() => ({
   disconnectDapp: vi.fn(),
   push: vi.fn(),
   agentEnabled: false,
+  wcEnabled: false,
+  cip45Enabled: false,
+  cip45: null as unknown as { session: { dappName: string; dappUrl: string } | null },
   // The chains the network registry says the AI assistant connector serves.
   servedChains: ['Cardano'],
   store: null as unknown as { loggedWallet: { id: number; chain: string }; connectedDapps: { id: string; domain: string }[] },
@@ -21,8 +24,12 @@ vi.mock('@/stores/walletStore', async () => {
   return { default: { disconnectDapp: h.disconnectDapp }, walletStore: h.store };
 });
 vi.mock('@/stores/walletConnectStore', () => ({ walletConnectState: reactive({ activeSessions: [] }) }));
-vi.mock('@/stores/cip45Store', () => ({ cip45State: reactive({ session: null }) }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isWalletConnectEnabled: () => false, isCip45Enabled: () => false, isAgentAccessEnabled: () => h.agentEnabled } }));
+vi.mock('@/stores/cip45Store', async () => {
+  const { reactive: r } = await import('vue');
+  h.cip45 = r({ session: null });
+  return { cip45State: h.cip45 };
+});
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isWalletConnectEnabled: () => h.wcEnabled, isCip45Enabled: () => h.cip45Enabled, isAgentAccessEnabled: () => h.agentEnabled } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/services/cip45/cip45.service', () => ({ cip45Service: { disconnect: vi.fn(), removePairing: vi.fn() } }));
 vi.mock('@/modules/walletconnect/dialogs/WalletConnectPairDialog.vue', () => ({ default: { render: () => null } }));
@@ -46,6 +53,10 @@ afterEach(() => {
   h.agentEnabled = false;
   h.servedChains = ['Cardano'];
   h.store.loggedWallet.chain = 'Cardano';
+  h.store.connectedDapps = [{ id: 'd1', domain: 'https://app.example' }];
+  h.wcEnabled = false;
+  h.cip45Enabled = false;
+  h.cip45.session = null;
 });
 
 function mountTab() {
@@ -131,5 +142,29 @@ describe('ConnectedDappsTab: AI assistant access', () => {
     row.vm.$emit('manage');
     expect(wrapper.emitted('close')).toHaveLength(1);
     expect(h.push).toHaveBeenCalledWith('/agentic-wallet');
+  });
+});
+
+describe('ConnectedDappsTab: what each chain is offered', () => {
+  const DAPPS = 'Connected DApps';
+  const WC = 'WalletConnect Sessions';
+  const CIP45 = 'CIP-45 Connections';
+  const session = { dappName: 'Example', dappUrl: 'https://app.example' };
+  const titles = () => mountTab().findAll('h3').map(title => title.text());
+
+  it.each([
+    ['Cardano: everything, an empty dApp list too', { chain: 'Cardano', dapps: 0, wc: true, session: null }, [DAPPS, WC, CIP45]],
+    ['Bitcoin: WalletConnect alone', { chain: 'Bitcoin', dapps: 0, wc: true, session: null }, [WC]],
+    ['Bitcoin: a connected dApp stays removable', { chain: 'Bitcoin', dapps: 1, wc: true, session: null }, [DAPPS, WC]],
+    ['Bitcoin: an open CIP-45 session stays removable', { chain: 'Bitcoin', dapps: 0, wc: true, session }, [WC, CIP45]],
+    ['Bitcoin without WalletConnect: never a blank tab', { chain: 'Bitcoin', dapps: 0, wc: false, session: null }, [DAPPS]],
+    ['Midnight: its dApps, not Cardano\'s CIP-45', { chain: 'Midnight', dapps: 0, wc: true, session: null }, [DAPPS, WC]],
+  ])('%s', (_what, given, expected) => {
+    h.cip45Enabled = true;
+    h.wcEnabled = given.wc;
+    h.cip45.session = given.session;
+    h.store.loggedWallet.chain = given.chain;
+    h.store.connectedDapps = given.dapps ? [{ id: 'd1', domain: 'https://app.example' }] : [];
+    expect(titles()).toEqual(expected);
   });
 });
