@@ -174,7 +174,7 @@
 
         <!-- Proportional risk friction: quiet when Shield says low/medium/
              unverified (the badge above is enough); blocking only on "high". -->
-        <div v-if="txRiskBadge && txRiskBadge.label === 'high'" class="tx-decode-failed-banner mb-3">
+        <div v-if="shieldBadge?.label === 'high'" class="tx-decode-failed-banner mb-3">
           <v-icon color="error" size="20" class="mr-2">mdi-shield-alert-outline</v-icon>
           <div class="tx-expired-text">
             <div class="tx-expired-title">{{ $t('signTx.highRiskTitle') }}</div>
@@ -1433,6 +1433,8 @@ import BitcoinPsbtReview from '@/shared/components/BitcoinPsbtReview.vue';
 import { useBitcoinPsbtReview } from '@/shared/composables/useBitcoinPsbtReview';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
 import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
+import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
+import { shieldRiskBadge } from '@/shared/utils/approvalCues';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import { Messaging } from '@/chrome/messaging';
 import { SolanaDappErrorCode, bytesFromWire, encodeSolanaPanelError } from '@/chains/solana/solanaDappProtocol';
@@ -1448,6 +1450,7 @@ import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import { MessageTypes } from '@/models/MessageTypes';
 import WalletStore from '@/stores/walletStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { priceStore } from '@/stores/priceStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { showsPlainAda } from '@/shared/utils/adaDisplay';
@@ -1458,7 +1461,7 @@ import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import filters from '@/shared/utils/filters';
 import { friendlyDappTxError } from '@/shared/utils/txErrors';
 import cardanoShieldApi from '@/api/cardano-shield-api';
-import { DappScore, type TxScanResponse } from '@/models/cardano-shield-types';
+import type { TxScanResponse } from '@/models/cardano-shield-types';
 import ledgerUtils from '@/shared/utils/ledger';
 import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, walletDisplayName } from '@/shared/utils/walletAccount';
 import { geroStore } from '@/stores/geroStore';
@@ -2257,7 +2260,7 @@ const signTxBlocked = computed(() =>
   || (!!approvalSummary.value?.requiresForeignValueAck && !foreignValueAck.value)
   || (!!approvalSummary.value?.requiresMarketAck && !marketAck.value)
   || (inputsMisreported.value && !inputsMisreportedAck.value)
-  || (txRiskBadge.value?.label === 'high' && !highRiskAck.value)
+  || (shieldBadge.value?.label === 'high' && !highRiskAck.value)
 );
 
 // Wallet-switch mid-request: background.ts already refuses to honor a
@@ -2283,29 +2286,14 @@ watch(loggedWallet, (newWallet, oldWallet) => {
 const txRisk = ref<TxScanResponse | null>(null);
 const txRiskLoading = ref(false);
 
-/**
- * Map the API score to a badge config. The score field may come back as a numeric
- * enum (0/1/2), a string ('low'/'medium'/'high'), or 'unknown' on scan failure —
- * handle all forms defensively. Always returns SOMETHING when a scan completed,
- * including a neutral "unverified" state, so the user always sees a Cardano Shield
- * indicator in the header.
- */
-const txRiskBadge = computed<{ color: string; icon: string; label: string } | null>(() => {
-  if (!txRisk.value) return null;
-  const score = txRisk.value.score as unknown;
-  const scoreStr = String(score ?? '').toLowerCase();
-  const isHigh = score === DappScore.high || scoreStr === 'high' || score === 2;
-  const isMedium = score === DappScore.medium || scoreStr === 'medium' || score === 1;
-  const isLow = score === DappScore.low || scoreStr === 'low' || score === 0;
-  // CSS var, not a Vuetify theme name: riskBadge.color feeds both a v-icon
-  // :color (which accepts var(--...)) AND an inline :style color/border-color
-  // on the badge, where a theme name like 'error' would be invalid CSS.
-  if (isHigh) return { color: 'var(--g-error)', icon: 'mdi-shield-alert', label: 'high' };
-  if (isMedium) return { color: 'var(--g-warning)', icon: 'mdi-shield-half-full', label: 'medium' };
-  if (isLow) return { color: 'var(--g-success)', icon: 'mdi-shield-check', label: 'low' };
-  // Scan completed but score is 'unknown' or unrecognized → show neutral state
-  return { color: 'var(--g-text-3)', icon: 'mdi-shield-outline', label: 'unverified' };
-});
+// Cardano Shield's verdict once a scan completed, "unverified" when it gave none.
+const shieldBadge = computed(() => (txRisk.value ? shieldRiskBadge(txRisk.value.score) : null));
+// What the header shows: Shield's verdict, raised by what the wallet reads in the transaction.
+const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
+  inputsMisreported: inputsMisreported.value,
+  ownUtxos: provenOwnUtxos.value,
+  registry: tokenMetadataStore.tokens,
+})));
 
 // Watch the current request: when it becomes a signTx, kick off a Cardano Shield scan
 watch(

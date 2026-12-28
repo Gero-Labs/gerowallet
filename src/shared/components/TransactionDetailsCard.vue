@@ -17,7 +17,7 @@
               {{ t(`signTx.risk.${riskBadge.label}`) }}
             </span>
           </template>
-          <span>{{ t(`signTx.risk.${riskBadge.label}Tooltip`) }}</span>
+          <span>{{ t(`signTx.risk.${riskBadge.label}${riskBadge.source === 'gero' ? 'Own' : ''}Tooltip`) }}</span>
         </v-tooltip>
         <v-progress-circular
           v-else-if="riskLoading"
@@ -229,6 +229,8 @@ export interface TxDetailsRiskBadge {
   icon: string;
   /** Matches signTx.risk.* i18n keys: low | medium | high | unverified. */
   label: string;
+  /** 'gero' when the wallet's own checks found it, not Cardano Shield (approvalRisk.ts). */
+  source?: 'gero';
 }
 
 const props = withDefaults(defineProps<{

@@ -81,7 +81,11 @@
         </TransactionCard>
         <v-row no-gutters style="flex: none; position: relative;">
           <v-col cols="12" class="justify-center text-center">
-            <TransactionRisk :risk="typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score" :loading="loading" />
+            <TransactionRisk
+              :risk="ownFinding ? txRiskBadge?.label : typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score"
+              :loading="loading && !ownFinding"
+              :own="ownFinding"
+            />
           </v-col>
           <div style="position: absolute; bottom: 0; right: 0;">
             <CopyButton x-small :value="request?.data ? request?.data.tx : ''" :title="'CBOR'"></CopyButton>
@@ -329,6 +333,7 @@ import TransactionDetailsCard from '@/shared/components/TransactionDetailsCard.v
 import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
 import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
+import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
@@ -336,6 +341,7 @@ import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { networkStore } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { coalesceValueQuantities } from '@cardano-sdk/core';
@@ -549,9 +555,16 @@ onBeforeUnmount(() => {
 // elsewhere none does, and "Unverified" would read as a scan that failed. A scan that answers with
 // nothing reads as unverified, never as no verdict.
 const shieldScanRuns = ref(false);
-const txRiskBadge = computed(() =>
+const shieldBadge = computed(() =>
   shieldScanRuns.value && !loading.value ? shieldRiskBadge(risks.value?.score) : null,
 );
+// What the header and the gauge show: Shield's verdict, raised by what the wallet reads in the transaction.
+const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
+  inputsMisreported: inputsMisreported.value,
+  ownUtxos: provenOwnUtxos.value,
+  registry: tokenMetadataStore.tokens,
+})));
+const ownFinding = computed(() => txRiskBadge.value?.source === 'gero');
 
 const txAutoSubmit = computed(() => {
   return config.value?.txAutoSubmit;
