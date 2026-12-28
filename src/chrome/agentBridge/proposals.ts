@@ -94,7 +94,12 @@ export type ProposalState =
 export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
 
 /** How a request to the phone went, for the page. */
-export type PhoneNote = 'waiting' | 'no_answer' | 'cannot_show';
+/**
+ * Where a request stands with the owner's phone. `unreachable`: the relay could not wake the
+ * phone (no push route, a muted wallet, no single phone to name); the request is still open for
+ * it, should the owner open the app there, and Gero was opened on this computer meanwhile.
+ */
+export type PhoneNote = 'waiting' | 'unreachable' | 'no_answer' | 'cannot_show';
 
 export interface ProposalRecord {
   id: string;
@@ -285,7 +290,7 @@ export interface ProposalDeps {
      */
     origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
     /** One request to the phone. With an `origin` it is the marked request, else today's. */
-    request: (unsignedCbor: string, origin: SignOrigin | null) => Promise<PhoneAnswer>;
+    request: (unsignedCbor: string, origin: SignOrigin | null, onUnreachable?: () => void) => Promise<PhoneAnswer>;
   };
 }
 
@@ -789,7 +794,9 @@ export function createProposals(deps: ProposalDeps) {
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
-        const answer = await deps.phone.request(record.txCbor, origin);
+        const answer = await deps.phone.request(record.txCbor, origin, () => {
+          void phoneUnreachable(wallet, proposalId).catch(() => undefined);
+        });
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -819,6 +826,18 @@ export function createProposals(deps: ProposalDeps) {
     } finally {
       onPhone.delete(proposalId);
     }
+  }
+
+  /**
+   * The relay could not wake the phone. The request stays open for it, and the owner must not be
+   * left with nothing: the note says so, and a request that had opened no window on this computer
+   * opens Gero here now (the write's own fallback for `phoneOnly`, as after "no answer").
+   */
+  async function phoneUnreachable(wallet: WalletRef, proposalId: string): Promise<void> {
+    await update(wallet, (records) => {
+      const found = records.find(r => r.id === proposalId);
+      if (found?.state === 'awaiting' && found.phone === 'waiting') found.phone = 'unreachable';
+    });
   }
 
   /**

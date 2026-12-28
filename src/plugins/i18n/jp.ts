@@ -6027,6 +6027,7 @@ export default {
   "agentWallet.proposals.approveTitle": "この支払いを承認",
   "agentWallet.proposals.approvePhone": "スマートフォンで承認",
   "agentWallet.proposals.phoneWaiting": "スマートフォンの応答を待っています。スマートフォンでGeroを開いて、確認と承認を行ってください。",
+  "agentWallet.proposals.phoneUnreachable": "スマートフォンに通知できませんでした。スマートフォンでGeroを開いてこのリクエストを受け取るか、ここで承認してください。",
   "agentWallet.proposals.phoneNoAnswer": "スマートフォンから応答がありませんでした。もう一度試すか、ここで承認してください。",
   "agentWallet.proposals.phoneCannotShow": "スマートフォンでこの支払いを表示できませんでした。スマートフォンでGeroを開き、同期が終わってからもう一度お試しください。",
   "agentWallet.proposals.unsupported": "このウォレットでは、まだ支払いリクエストを承認できません。送信パスワードまたはパスキーで開くウォレットでご利用いただけます。",

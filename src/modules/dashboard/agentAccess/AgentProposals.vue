@@ -159,6 +159,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const sent: readonly ProposalState[] = ['submitting', 'submitted', 'confirmed', 'uncertain', 'failed'];
 const phoneText: Record<PhoneNote, string> = {
   waiting: 'agentWallet.proposals.phoneWaiting',
+  unreachable: 'agentWallet.proposals.phoneUnreachable',
   no_answer: 'agentWallet.proposals.phoneNoAnswer',
   cannot_show: 'agentWallet.proposals.phoneCannotShow',
 };

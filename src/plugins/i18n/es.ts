@@ -6135,6 +6135,7 @@ export default {
   'agentWallet.proposals.approveTitle': 'Aprobar este pago',
   'agentWallet.proposals.approvePhone': 'Aprobar en mi teléfono',
   'agentWallet.proposals.phoneWaiting': 'Esperando a tu teléfono. Abre Gero allí para revisar y aprobar.',
+  'agentWallet.proposals.phoneUnreachable': 'No se pudo avisar a tu teléfono. Abre Gero en tu teléfono para recibir esta solicitud, o aprueba aquí.',
   'agentWallet.proposals.phoneNoAnswer': 'Tu teléfono no respondió. Inténtalo de nuevo o aprueba aquí.',
   'agentWallet.proposals.phoneCannotShow': 'Tu teléfono no pudo mostrar este pago. Abre Gero en tu teléfono, espera a que se sincronice e inténtalo de nuevo.',
   'agentWallet.proposals.unsupported': 'Esta billetera aún no puede aprobar solicitudes de pago. Funcionan con una billetera que abres con una contraseña de gasto o una clave de acceso.',

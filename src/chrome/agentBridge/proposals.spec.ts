@@ -1878,3 +1878,48 @@ describe('the owner is alerted to a waiting request', () => {
     expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
   });
 });
+
+describe('the phone cannot be woken (the relay says so)', () => {
+  const routed = async (unreachableThen: 'never' | 'approves') => {
+    const t = await setup();
+    Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+    t.phoneRequest.mockImplementation(async (txCbor: string, _origin: unknown, onUnreachable?: () => void) => {
+      onUnreachable?.();
+      if (unreachableThen === 'never') return new Promise<PhoneAnswer>(() => undefined);
+      return { decision: 'approved', witnessSetCbor: await t.witness(txCbor, true) };
+    });
+    return t;
+  };
+
+  it('opens Gero here at once for a request that went to the phone only, and keeps it open for the phone', async () => {
+    const t = await routed('never');
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    expect(t.notify).toHaveBeenCalledWith(id);
+    const [shown] = (await t.list()).proposals;
+    expect(shown).toMatchObject({ id, state: 'awaiting', phone: 'unreachable' });
+    // Reading it again opens nothing more, and the assistant is told only that it waits.
+    await t.list();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+  });
+
+  it('opens no second window where Gero was opened already (asked on both)', async () => {
+    const t = await routed('never');
+    await owner(t, { action: 'askOn', mode: 'both' });
+    t.state.presence = 'active';
+    await t.proposed();
+    await t.flush();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    expect((await t.list()).proposals[0]).toMatchObject({ phone: 'unreachable' });
+  });
+
+  it('still takes the phone\'s approval when the phone comes back', async () => {
+    const t = await routed('approves');
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+  });
+});

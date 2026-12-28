@@ -6601,6 +6601,7 @@ export default {
   'agentWallet.proposals.approveTitle': 'Diese Zahlung freigeben',
   'agentWallet.proposals.approvePhone': 'Auf meinem Handy freigeben',
   'agentWallet.proposals.phoneWaiting': 'Warte auf dein Handy. Öffne Gero dort, um die Zahlung zu prüfen und freizugeben.',
+  'agentWallet.proposals.phoneUnreachable': 'Dein Handy konnte nicht benachrichtigt werden. Öffne Gero auf dem Handy, um die Anfrage zu erhalten, oder gib sie hier frei.',
   'agentWallet.proposals.phoneNoAnswer': 'Dein Handy hat nicht geantwortet. Versuche es erneut oder gib die Zahlung hier frei.',
   'agentWallet.proposals.phoneCannotShow': 'Dein Handy konnte diese Zahlung nicht anzeigen. Öffne Gero auf dem Handy, warte auf die Synchronisierung und versuche es erneut.',
   'agentWallet.proposals.unsupported': 'Dieses Wallet kann Zahlungsanfragen noch nicht freigeben. Das geht mit einem Wallet, das du mit einem Ausgabepasswort oder einem Passkey öffnest.',

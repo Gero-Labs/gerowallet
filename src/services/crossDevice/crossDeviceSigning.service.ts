@@ -104,6 +104,13 @@ export interface RequestSignatureInput {
    * any other drops the request. A malformed one sends nothing (`sign_failed`).
    */
   origin?: SignOrigin;
+  /**
+   * Called once when the relay says it reached nobody and could send no wake
+   * (`WAKE_UNAVAILABLE`: no push route for the target, a muted wallet, or no target named).
+   * The request is not over: a named target that comes back within the wake window still
+   * gets it. For the caller to ask its owner another way meanwhile. What it throws is dropped.
+   */
+  onUnreachable?: () => void;
 }
 
 export interface CrossDeviceSigning {
@@ -201,7 +208,7 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
   // reqId. onWake fires when the relay reports the target offline (WAKE_PENDING).
   const waiting = new Map<
     string,
-    { resolve: (d: SignDecision) => void; timer: ReturnType<typeof setTimeout> | null; onWake?: () => void }
+    { resolve: (d: SignDecision) => void; timer: ReturnType<typeof setTimeout> | null; onWake?: () => void; onUnreachable?: () => void }
   >();
   const requestHandlers = new Set<SignRequestHandler>();
   // Cancel callbacks for in-flight requestSignature calls (incl. their wake-poll
@@ -251,6 +258,17 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       // the desktop would just sit on its ttl and reject 'expired' with no breadcrumb.
       log(`WAKE_PENDING reqId=${String(reqId)} matched=${matched} awaiting=[${[...waiting.keys()].join(',')}]`);
       if (typeof reqId === 'string') waiting.get(reqId)?.onWake?.();
+      return;
+    }
+    // Relay control frame (unsigned): the request reached nobody and no wake could be sent
+    // (no push route for the target, a muted wallet, or no target named). Acted on only for a
+    // reqId we are awaiting. Like WAKE_PENDING it can only change how long and where we wait:
+    // signing still needs the phone's verified SIGN_RESPONSE.
+    if (raw && typeof raw === 'object' && (raw as { type?: unknown }).type === 'WAKE_UNAVAILABLE') {
+      const reqId = (raw as { reqId?: unknown }).reqId;
+      const matched = typeof reqId === 'string' && waiting.has(reqId);
+      log(`WAKE_UNAVAILABLE reqId=${String(reqId)} reason=${String((raw as { reason?: unknown }).reason)} matched=${matched}`);
+      if (typeof reqId === 'string') waiting.get(reqId)?.onUnreachable?.();
       return;
     }
 
@@ -414,7 +432,7 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
               }
               currentReqId = req.reqId;
               const timer = setTimeout(() => finish({ decision: 'rejected', reason: 'expired' }), ttlMs);
-              waiting.set(req.reqId, { resolve: finish, timer, onWake });
+              waiting.set(req.reqId, { resolve: finish, timer, onWake, onUnreachable });
             },
           },
         );
@@ -459,6 +477,23 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
         };
         void check(); // in case it is already back online
         pollTimer = setInterval(() => { void check(); }, wakePollMs);
+      }
+
+      // Relay reported that it reached nobody and sent no wake. The caller is told once, so it
+      // can ask its owner another way. A named target is then waited for exactly as after a
+      // wake: the owner may open the app on the phone themselves, and gets the request then.
+      let toldUnreachable = false;
+      function onUnreachable(): void {
+        if (done) return;
+        if (!toldUnreachable) {
+          toldUnreachable = true;
+          try {
+            input.onUnreachable?.();
+          } catch {
+            // The caller's own trouble: the request goes on.
+          }
+        }
+        onWake();
       }
 
       void issue();

@@ -6201,6 +6201,7 @@ export default {
   'agentWallet.proposals.approveTitle': 'Approve this payment',
   'agentWallet.proposals.approvePhone': 'Approve on my phone',
   'agentWallet.proposals.phoneWaiting': 'Waiting for your phone. Open Gero there to review and approve.',
+  'agentWallet.proposals.phoneUnreachable': 'Your phone could not be notified. Open Gero on your phone to get this request, or approve here.',
   'agentWallet.proposals.phoneNoAnswer': 'Your phone did not answer. Try again, or approve here.',
   'agentWallet.proposals.phoneCannotShow': 'Your phone could not show this payment. Open Gero on your phone, let it sync, then try again.',
   'agentWallet.proposals.unsupported': 'This wallet cannot approve payment requests yet. They work with a wallet you open with a spending password or a passkey.',

@@ -448,3 +448,11 @@ it('in Gero Mini keeps the same review and buttons for a request that waits', as
   expect(button('miniGero.reject')).toBeTruthy();
   expect(button('miniGero.approve')).toBeTruthy();
 });
+
+it('says when the phone could not be notified, and still offers every way to answer', async () => {
+  await show(listed({ proposals: [{ ...open, phone: 'unreachable' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneUnreachable');
+  // Not "waiting": the phone can be asked again, and this computer approves as usual.
+  expect(button('agentWallet.proposals.approvePhone')?.attributes('disabled')).toBeUndefined();
+  expect(button('miniGero.approve')).toBeTruthy();
+});

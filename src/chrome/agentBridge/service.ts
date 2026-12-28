@@ -370,7 +370,7 @@ const proposals = createProposals({
         return pairing ? pairing.name ?? null : undefined;
       },
     }),
-    request: (unsignedCbor, origin) => proposalExternals ? proposalExternals.phone.request(unsignedCbor, origin) : notStarted(),
+    request: (unsignedCbor, origin, onUnreachable) => proposalExternals ? proposalExternals.phone.request(unsignedCbor, origin, onUnreachable) : notStarted(),
   },
   notify: openProposal,
   alert: proposalAlerts.changed,

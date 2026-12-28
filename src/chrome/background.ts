@@ -3494,7 +3494,8 @@ startAgentBridge({
       // phone decodes and shows the transaction itself, and answers with a witness set or a no.
       // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);
       // proposals pass one only for a phone that shows it. A page's own request never carries one.
-      request: async (unsignedCbor, origin) => {
+      // `onUnreachable`: the relay could not wake the phone, so the request opens here meanwhile.
+      request: async (unsignedCbor, origin, onUnreachable) => {
         const signing = walletManager.getCrossDeviceSigning();
         if (!signing) return { decision: 'rejected', reason: 'unavailable' };
         if (dappSignRefusal(unsignedCbor)) return { decision: 'rejected', reason: 'unsupported_tx' };
@@ -3504,6 +3505,7 @@ startAgentBridge({
           ttlMs: AGENT_PROPOSAL_PHONE_TTL_MS,
           to: walletManager.getDefaultCrossDeviceTarget() || undefined,
           ...(origin ? { origin } : {}),
+          ...(onUnreachable ? { onUnreachable } : {}),
         });
       },
     },
