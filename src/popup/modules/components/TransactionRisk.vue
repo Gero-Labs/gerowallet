@@ -30,9 +30,9 @@
     </div>
     <div id="risk-powered">
       <span>{{ $t('common.poweredBy') }}</span>
-      <a class="cardano-shield-logo" href="https://cardanoshield.com/" target="_blank">
+      <span class="cardano-shield-logo">
         <img :alt="t('common.cardanoShield')" :src="assets.cardanoShieldBigLogo" style="height: 30px" />
-      </a>
+      </span>
     </div>
   </div>
 </template>
@@ -184,10 +184,5 @@ const label = computed(() => {
 .cardano-shield-logo {
   margin-bottom: 2px;
   opacity: 0.8;
-  transition: opacity 0.3s ease;
-}
-
-.cardano-shield-logo:hover {
-  opacity: 1;
 }
 </style>
