@@ -50,12 +50,14 @@ import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { createWorkerStart } from '@/chrome/workerStart';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
+import { pinRequestConsent } from '@/chrome/requestConsent';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
 import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { ANSWER_FAILED_CODE } from '@/services/walletConnect/answerSize';
 import { cardanoUtxosAnswer } from '@/services/walletConnect/cardanoUtxosAnswer';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
+import { refusedWhileLocked } from '@/services/walletConnect/lockedRequests';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
 import { WC_ERROR, pairErrorKey, wcErrorCode } from '@/services/walletConnect/wcErrors';
 import { PairingProgress, requestProposalDecision, WC_PROGRESS, type PairingStage } from '@/services/walletConnect/pairingProgress';
@@ -6975,6 +6977,12 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         return;
       }
 
+      // Wallet reads stay closed behind the lock screen, as on the injected connector (refuseWhileLocked).
+      if (walletStore.isLocked && refusedWhileLocked(method)) {
+        await wcService.respondError(topic, id, 4100, 'Wallet is locked');
+        return;
+      }
+
       const { isCardanoChain, isBitcoinChain } = await import('@/services/walletConnect/chainUtils');
 
       // ---- Cardano read-only methods ----
@@ -7106,6 +7114,11 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         // Planning asks the network for fees: the wallet may have been switched meanwhile
         if (walletManager.getWallet() !== walletBg || !sessionAuthorizesWallet(wcService.getSessionForTopic(topic), walletStore.loggedWallet, chainId)) {
           await wcService.respondError(topic, id, 4100, 'Unauthorized: the active wallet changed');
+          return;
+        }
+        // ... or locked
+        if (walletStore.isLocked && refusedWhileLocked(method)) {
+          await wcService.respondError(topic, id, 4100, 'Wallet is locked');
           return;
         }
         if (plan.kind === 'answer') {
@@ -8804,6 +8817,24 @@ function requireMidnightWallet(): ReturnType<typeof walletManager.getWallet> | n
   return wallet;
 }
 
+/** Whether the wallet, its network, the lock state and the site's permission are still those the request was admitted with. */
+function pinMidnightConsent(origin: string): () => boolean {
+  return pinRequestConsent(() => {
+    const wallet = walletManager.getWallet();
+    return {
+      walletId: wallet?.id,
+      network: wallet?.network,
+      locked: walletStore.isLocked,
+      connected: WalletStore.isWhitelisted(origin),
+    };
+  });
+}
+
+/** The answer when that no longer holds: the result is not handed to the site. */
+function midnightConsentLost() {
+  return { error: midnightApiError(MidnightErrorCode.Disconnected, 'The site was disconnected, or the wallet changed or locked, before the request was answered') };
+}
+
 /**
  * Approve/open a Midnight dapp connection. Routes EXCLUSIVELY through the
  * mini-gero side panel (`parkMidnightRequest`), deliberately with NO popup
@@ -9072,6 +9103,7 @@ app.add(MIDNIGHT_METHOD.getShieldedBalances, async (request, sendResponse) => {
     sendResponse({ id: request.id, error: midnightApiError(MidnightErrorCode.Disconnected, 'No Midnight wallet connected'), target: TARGET, sender: SENDER.extension });
     return;
   }
+  const consentHolds = pinMidnightConsent(request.origin);
   const reply = (data?: unknown, error?: ReturnType<typeof midnightApiError>) =>
     sendResponse({ id: request.id, data, error, target: TARGET, sender: SENDER.extension });
   try {
@@ -9098,6 +9130,10 @@ app.add(MIDNIGHT_METHOD.getShieldedBalances, async (request, sendResponse) => {
       // `=== false`: this tsconfig does not narrow a boolean discriminant in an else branch.
       if (outcome.ok === false) {
         reply(undefined, midnightApiError(outcome.code, outcome.reason));
+        return;
+      }
+      if (!consentHolds()) {
+        reply(undefined, midnightConsentLost().error);
         return;
       }
       reply(outcome.balances);
@@ -9358,8 +9394,9 @@ app.add(MIDNIGHT_METHOD.signData, (request, sendResponse) => {
   const signDataPayload = { data, ...promptSite(origin, send) };
 
   // Parked until this tab's panel connects, as connect above.
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.signData, signDataPayload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data }))
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost()))
     .catch(err => reply({
       // Same reasoning as connect's catch above: the fallback must not be
       // Rejected, or a dapp branching on error.code === 'Rejected' would
@@ -9527,6 +9564,10 @@ app.add(MIDNIGHT_METHOD.balanceSealedTransaction, (request, sendResponse) => {
       midnightActions.recordSiteActivity(origin, { type: 'funding' });
       await parkMidnightRequest(MIDNIGHT_METHOD.balanceUnsealedTransaction, payload, tabId)
         .then((response: BackgroundResponse) => {
+          if (!sameWalletStill()) {
+            reply(midnightConsentLost());
+            return;
+          }
           // Answer first: a failure to record the activity must not turn a built transaction into an error.
           reply({ data: response.data }); // response.data === { tx }
           midnightActions.recordSiteActivity(origin, { type: 'funding-done' });
@@ -9888,8 +9929,9 @@ app.add(MIDNIGHT_METHOD.makeIntent, (request, sendResponse) => {
     },
     ...promptSite(origin, send),
   };
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.makeIntent, payload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data })) // response.data === { tx }
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost())) // response.data === { tx }
     .catch(err => reply({
       // Never Rejected on internal/panel failure (only a real user decline,
       // or the panel's InsufficientFunds after a failed build, arrives coded).
@@ -9939,8 +9981,9 @@ app.add(MIDNIGHT_METHOD.makeTransfer, (request, sendResponse) => {
   const makeTransferPayload = { data: { ...(data as object), desiredOutputs: validation.outputs }, ...promptSite(origin, send) };
 
   // Parked until this tab's panel connects, as connect and makeIntent.
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.makeTransfer, makeTransferPayload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data })) // response.data === { tx }
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost())) // response.data === { tx }
     .catch(err => reply({
       // Never Rejected on internal/panel failure (only a real user decline
       // arrives as the panel's own Rejected) — same reasoning as signData.
