@@ -399,6 +399,11 @@ export function createProposals(deps: ProposalDeps) {
     else busy.delete(id);
   };
   const onPhone = new Set<string>();
+  // Requests of the approval route whose place is still being decided by THIS worker. Such a row
+  // is stored with `phoneOnly` from the start, so no page brings it up by itself before the worker
+  // has said it asks here; while it is in this set the fallback for `phoneOnly` leaves it alone.
+  // A restart forgets the set, and the next read then opens Gero here: the fallback it is owed.
+  const routing = new Set<string>();
   // When each pairing was last turned away by the owner's limits, or by funds it may not know of.
   // In worker memory, like the unlock prompt's: a restart forgets it, which at worst gives one
   // more guess. Cleared when the owner saves their limits: that is their answer, not a guess.
@@ -420,8 +425,10 @@ export function createProposals(deps: ProposalDeps) {
         record.state = 'expired';
         record.settledAt = record.expiresAt;
         delete record.phone;
-      } else if (record.state === 'awaiting' && record.phone === 'waiting' && !onPhone.has(record.id)) {
+      } else if (record.state === 'awaiting' && (record.phone === 'waiting' || record.phone === 'unreachable') && !onPhone.has(record.id)) {
         // A request this worker no longer waits for (it was restarted): its answer reaches nobody.
+        // `unreachable` too is a request still out for a phone; left standing it would keep the
+        // owner's "Send to my phone" off until the proposal ran out.
         record.phone = 'no_answer';
       } else if (record.state === 'submitting' && !busy.has(record.id)) {
         // Signed bytes may have left before the worker stopped.
@@ -479,7 +486,7 @@ export function createProposals(deps: ProposalDeps) {
       // A read can settle a lost listener before the alarm runs. Consume the fallback
       // in that same write, after checking for rejection or expiry, and notify only after commit.
       for (const record of records) {
-        if (!record.phoneOnly || record.phone === 'waiting') continue;
+        if (!record.phoneOnly || record.phone === 'waiting' || routing.has(record.id)) continue;
         if (record.state === 'awaiting') {
           if (!open || !(await deps.flagOn())) continue;
           reopen.push(record.id);
@@ -744,21 +751,33 @@ export function createProposals(deps: ProposalDeps) {
    * The request says who asked whenever it can, the owner's own included.
    */
   async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, sent?: { input?: RouteInput; reopen: boolean }): Promise<void> {
-    if (onPhone.has(proposalId)) return;
+    if (onPhone.has(proposalId)) {
+      routing.delete(proposalId);
+      return;
+    }
     onPhone.add(proposalId);
     try {
       if (sent) {
-        const current = await deps.pairingNow(pairingId);
+        const current = await deps.pairingNow(pairingId).catch((error: unknown) => {
+          routing.delete(proposalId);
+          throw error;
+        });
         if (!current) {
+          routing.delete(proposalId);
           await end(wallet, proposalId);
           return;
         }
         if (!sent.input && !current.phone) {
+          routing.delete(proposalId);
           deps.notify(proposalId);
           return;
         }
       }
-      const origin = await originOf(pairingId, proposalId);
+      const origin = await originOf(pairingId, proposalId).catch((error: unknown) => {
+        routing.delete(proposalId);
+        throw error;
+      });
+      // The step that decides: after it the row says where it is, so its route is no longer open.
       const dispatch = await update(wallet, async (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return null;
@@ -770,14 +789,20 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.input) {
           // Presence, pairing and origin were asynchronous. Read the setting and flags
           // in the store step that claims the first automatic send.
-          if (!origin || !(await deps.routeOn())) return 'computer' as const;
+          if (!origin || !(await deps.routeOn())) {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
           const chosen = await chosenMode(wallet.id, pairingId);
           const where = route({
             ...sent.input, setting: chosen ?? defaultAskMode(deps.phone.available()),
             phoneUsable: deps.phone.available() && deps.phone.shows(),
             waitedMs: deps.now() - found.createdAt,
           });
-          if (where === 'computer') return 'computer' as const;
+          if (where === 'computer') {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
           openHere = sent.reopen && where === 'both';
         }
         found.phone = 'waiting';
@@ -785,7 +810,7 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.reopen && !openHere) found.phoneOnly = true;
         else delete found.phoneOnly;
         return { record: { ...found }, openHere };
-      });
+      }).finally(() => routing.delete(proposalId));
       if (!dispatch || !openWallet(wallet)) return;
       if (dispatch === 'computer') {
         if (sent?.reopen) deps.notify(proposalId);
@@ -854,7 +879,16 @@ export function createProposals(deps: ProposalDeps) {
     // Where to ask could not be worked out: here, where the owner sees the request in full.
     const input = await routeInput(wallet, record).catch(() => null);
     const where = input ? route(input) : 'computer';
+    // It asks here: the row says so before anything is opened, so a page may bring it up.
+    if (where !== 'phone') {
+      await update(wallet, (records) => {
+        const found = records.find(r => r.id === record.id);
+        if (found) delete found.phoneOnly;
+      }).catch(() => undefined);
+    }
+    // `askPhone` ends the routing itself, in the step that writes where the request is.
     if (input && where !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: where === 'phone' }).catch(() => undefined);
+    else routing.delete(record.id);
     if (where !== 'phone') deps.notify(record.id);
     if (where === 'computer') {
       const wait = Math.max(0, record.createdAt + AGENT_ROUTE_AUTO_PUSH_MS - deps.now());
@@ -976,18 +1010,32 @@ export function createProposals(deps: ProposalDeps) {
       to, amount: lovelace.toString(), fee: verified.fee.toString(), txCbor, txId: verified.txId,
       signers: [...verified.signers], validUntilSlot, validUntilAt: now + AGENT_PROPOSAL_VALIDITY_MS,
       reviewId: deps.newId(), createdAt: now, expiresAt: now + AGENT_PROPOSAL_TTL_MS, state: 'awaiting',
+      // Where it asks is decided after the write (the owner's presence is asked for). Until then
+      // the row says "not on this computer", so a page that lists it in that moment brings up
+      // nothing by itself; `place` takes the mark off when the request asks here.
+      ...(routed ? { phoneOnly: true as const } : {}),
     };
+    if (routed) routing.add(record.id);
     // Judged again in the step that writes: two requests at the same moment cannot both pass.
     const late = await update(wallet, async (records) => {
       const code = await refusal(records);
       if (!code) records.push(record);
       return code;
+    }).catch((error: unknown) => {
+      routing.delete(record.id);
+      throw error;
     });
-    if (late) return fail(late);
+    if (late) {
+      routing.delete(record.id);
+      return fail(late);
+    }
 
     if (routed) {
       // The owner's setting decides where it asks. The pairing's `phone` permission is not looked at.
-      await place(wallet, record);
+      await place(wallet, record).catch((error: unknown) => {
+        routing.delete(record.id);
+        throw error;
+      });
     } else {
       // Straight to the phone only for an address the owner listed, for a pairing they allowed.
       // The plain request shortens the address and cannot say an assistant asked, so an address

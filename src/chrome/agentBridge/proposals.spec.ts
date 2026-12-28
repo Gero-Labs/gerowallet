@@ -1973,3 +1973,39 @@ describe('what a page is told about where a request asks', () => {
     expect(after).not.toHaveProperty('phoneOnly');
   });
 });
+
+it('lets the owner retry when the worker restarted during a named phone reconnect wait', async () => {
+  const t = await setup();
+  Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+  t.phoneRequest.mockImplementationOnce(async (_tx: string, _origin: unknown, onUnreachable?: () => void) => {
+    onUnreachable?.();
+    return new Promise<PhoneAnswer>(() => undefined);
+  });
+  const id = await t.proposed();
+  await t.flush();
+  expect((await t.list()).proposals[0]).toMatchObject({ id, phone: 'unreachable' });
+  const restarted = createProposals(t.deps);
+  t.state.now += 185_000;
+  await restarted.look(WALLET);
+  const list = await restarted.owner({ walletId: WALLET.id, action: 'list' });
+  expect(list).toMatchObject({ proposals: [{ id, state: 'awaiting', phone: 'no_answer' }] });
+  expect(t.notify).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a phone-only request out of automatic desktop presentation while its route is being resolved', async () => {
+  const t = await setup();
+  Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+  await owner(t, { action: 'askOn', mode: 'phone' });
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<'idle'>();
+  t.deps.presence = () => { entered.resolve(); return pending.promise; };
+  t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => undefined));
+  const creating = t.proposed();
+  await entered.promise;
+  const snapshot = await t.list();
+  pending.resolve('idle');
+  const id = await creating;
+  await t.flush();
+  expect((await t.list()).proposals[0]).toMatchObject({ id, phoneOnly: true });
+  expect(snapshot.proposals.filter(p => p['state'] === 'awaiting' && !p['phoneOnly'])).toHaveLength(0);
+});

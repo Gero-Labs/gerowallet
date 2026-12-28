@@ -213,8 +213,8 @@ const masked = (item: ProposalView) => balancesHidden.value && !revealed.value.h
 function reveal(item: ProposalView) {
   revealed.value = new Set([...revealed.value, item.id]);
 }
-// Hidden again: what was shown is covered again.
-watch(balancesHidden, (hidden) => { if (hidden) revealed.value = new Set(); });
+// Hidden again: what was shown is covered again, an open confirmation included (`canApprove`).
+watch(balancesHidden, (hidden) => { if (hidden) revealed.value = new Set(); }, { flush: 'sync' });
 
 function close() {
   password.value = '';
@@ -226,7 +226,9 @@ function close() {
 const canApprove = computed(() => {
   const item = review.value;
   const current = state.value;
-  return !!item && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
+  // A request whose details are covered ("Hide balances") is not approved: turning that on, here
+  // or in another window, closes an open confirmation and takes its approval back.
+  return !!item && !masked(item) && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
     && !!current?.flag && current.supported && !current.phone.required && (current.password || !!current.passkey)
     && open.value.some(p => p.id === item.id && p.reviewId === item.reviewId);
 });

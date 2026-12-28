@@ -482,3 +482,15 @@ it('draws nothing about a payment while balances are hidden, until its owner ask
   // The answered request stays covered.
   expect(page.find('[data-test="proposals-recent"]').text()).not.toContain(ADDRESS);
 });
+
+it('covers an open confirmation when hide balances is enabled in another window', async () => {
+  const { reactive } = await import('vue');
+  env.config = reactive({ hideBalances: false });
+  await show();
+  await button('miniGero.approve')!.trigger('click');
+  expect(page.get('.dialog').text()).toContain(ADDRESS);
+  env.config.hideBalances = true;
+  await flushPromises();
+  expect(page.find('[data-test="proposal-hidden"]').exists()).toBe(true);
+  expect(page.text()).not.toContain(ADDRESS);
+});
