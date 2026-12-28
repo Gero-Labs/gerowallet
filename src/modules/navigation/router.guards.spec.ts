@@ -18,13 +18,13 @@ vi.mock('vue-router', async importOriginal => {
 vi.mock('@/stores/walletStore', () => ({ default: { state: state.wallet }, walletStore: state.wallet }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = { state: { isInitialized: true }, ...Object.fromEntries([
-    'GeroCard', 'GoMining', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess', 'DeveloperTools',
+    'GeroCard', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess', 'DeveloperTools',
   ].map(key => [`is${key}Enabled`, () => state.enabled])) };
   return { default: flags, featureFlagsStore: flags };
 });
 vi.mock('@/utils/networks', () => ({ default: {
   ...Object.fromEntries([
-    'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'GoMining', 'Ordinals', 'Thorchain', 'Lightning', 'RealFi',
+    'Cashback', 'Governance', 'Staking', 'Swap', 'Transactions', 'GeroCard', 'Ordinals', 'RealFi',
   ].map(key => [`resolve${key}Support`, () => state.supported])),
   // The Agentic Wallet route asks the registry which chains the connector serves.
   resolveAgentAccessChain: (chain: string) => chain === 'Cardano',
@@ -102,7 +102,7 @@ describe('production options router guards', () => {
     expect(router.currentRoute.value.path).toBe('/');
     state.supported = true;
     state.enabled = false;
-    await router.push('/thorchain');
+    await router.push('/ordinals');
     expect(router.currentRoute.value.path).toBe('/');
     await router.push('/missing/deep/path');
     expect(router.currentRoute.value.path).toBe('/');
@@ -132,6 +132,30 @@ describe('production options router guards', () => {
     await router.push('/mempool');
     expect(router.currentRoute.value.fullPath).toBe('/');
     expect(router.getRoutes().some(route => route.name === 'mempool')).toBe(false);
+  });
+  it('sends a saved link to the removed GoMining page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/gomining');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'gomining')).toBe(false);
+  });
+  it('sends a saved link to the removed Thorchain Swap page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/thorchain');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'thorchain')).toBe(false);
+  });
+  it('sends a saved link to the removed Lightning page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/lightning');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'lightning')).toBe(false);
+  });
+  it('sends a saved link to the removed Sign and verify page to the dashboard', async () => {
+    state.wallet.loggedWallet = { chain: Blockchain.BITCOIN, network: 'mainnet' };
+    await router.push('/sign-message');
+    expect(router.currentRoute.value.fullPath).toBe('/');
+    expect(router.getRoutes().some(route => route.name === 'bitcoinMessage')).toBe(false);
   });
   it('redirects the retired /market route to the dashboard market view', async () => {
     state.wallet.loggedWallet = { chain: Blockchain.CARDANO, network: 'mainnet' };

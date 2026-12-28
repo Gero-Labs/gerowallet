@@ -27,7 +27,7 @@ describe('sentences that templates used to join', () => {
     expect(en('bitcoin.psbtReview.walletReceives', { amount: '0.001', ticker: 'BTC' })).toBe('Your wallet receives: 0.001 BTC');
     expect(en('gerovault.detail.sync.summary', { state: 'Up to date', read: 'updated 40s ago' })).toBe('Sync: Up to date, updated 40s ago');
     expect(en('gerovault.payout.rowProblem', { row: 'Row 2 can\'t be paid:', problem: 'it needs an address and an ADA amount.' })).toBe('Row 2 can\'t be paid: it needs an address and an ADA amount.');
-    expect(en('lightning.expiryMinutes', { minutes: 60 })).toBe('60 min');
+    expect(en('midnight.swap.minutes', { n: 60 })).toBe('60 min');
     expect(en('poolOperator.retiringInEpoch', { epoch: 512 })).toBe('Retiring Epoch 512');
     expect(en('common.labelValue', { label: 'Available', value: '12 ADA' })).toBe('Available: 12 ADA');
     expect(en('common.labelColon', { label: 'Network' })).toBe('Network:');
@@ -39,7 +39,7 @@ describe('sentences that templates used to join', () => {
     expect(ja('navigation.betaVersionNotice', { beta: 'ベータ版', link: 'Geroダッシュボード' })).toBe('これはベータ版です。正式版はGeroダッシュボード（Chromeウェブストア）から入手できます。');
     expect(ja('welcome.agreeToTermsLink', { terms: '利用規約' })).toBe('利用規約を読み、同意します。');
     expect(ja('gerovault.payout.rowProblem', { row: '2行目は支払えません：', problem: 'アドレスとADAの数量が必要です。' })).toBe('2行目は支払えません：アドレスとADAの数量が必要です。');
-    expect(ja('lightning.expiryMinutes', { minutes: 60 })).toBe('60分');
+    expect(ja('midnight.swap.minutes', { n: 60 })).toBe('60分');
     expect(ja('common.labelValue', { label: '利用可能', value: '12 ADA' })).toBe('利用可能：12 ADA');
     expect(ja('common.labelColon', { label: 'ネットワーク' })).toBe('ネットワーク：');
   });

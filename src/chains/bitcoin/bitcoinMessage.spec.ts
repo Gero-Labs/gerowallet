@@ -20,7 +20,6 @@ import {
   outputScriptFor,
   signBip137,
   signBip322Simple,
-  signBitcoinMessage,
   verifyBitcoinMessage,
   type MessageKey,
 } from './bitcoinMessage';
@@ -111,11 +110,11 @@ describe('signing', () => {
 
   it('signs a testnet address the same way', () => {
     const address = addressOf(key, 'taproot', bitcoin.networks.testnet);
-    expect(verifyBitcoinMessage(address, 'm', signBitcoinMessage('m', key, 'taproot')).status).toBe('valid');
+    expect(verifyBitcoinMessage(address, 'm', signBip322Simple('m', key, 'taproot')).status).toBe('valid');
   });
 
   it('signs legacy addresses with BIP-137', () => {
-    const sig = signBitcoinMessage('hello', key, 'legacy');
+    const sig = signBip137('hello', key);
     expect(Buffer.from(sig, 'base64')).toHaveLength(65);
     expect(verifyBitcoinMessage(addressOf(key, 'legacy'), 'hello', sig)).toEqual({ status: 'valid', format: 'bip137' });
     expect(verifyBitcoinMessage(addressOf(key, 'legacy'), 'hellO', sig).status).toBe('invalid');

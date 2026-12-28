@@ -6588,33 +6588,6 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
   }
 });
 
-app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse) => {
-  try {
-    const walletBg = walletManager.getWallet();
-    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
-      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const { address, message, password, privateKeyBytes } = request.data ?? {};
-    if (typeof address !== 'string' || typeof message !== 'string') {
-      sendResponse({ id: request.id, data: { success: false, error: 'Invalid request' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-    try {
-      const result = await walletBg.signBitcoinMessageWithAddress(
-        address, message, typeof password === 'string' ? password : undefined, prfSecret,
-      );
-      sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
-    } finally {
-      prfSecret?.fill(0);
-    }
-  } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
-  }
-});
-
 // BIP-352 silent payment receiving (Receive screen). The page gets the address and a count,
 // never a key; turning it on opens the phrase with the spending password or PassKey.
 app.addToOptions(MessageTypes.BITCOIN_SP_STATUS, async (request, sendResponse) => {

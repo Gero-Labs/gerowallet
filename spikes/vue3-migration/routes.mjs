@@ -30,9 +30,9 @@ export function ownership(file) {
   let rationale;
   if (securityNames.test(name) || /^src\/modules\/(authentication|welcome|cip45|walletconnect)\//.test(file) || /^src\/popup\/modules\//.test(file)) {
     primary = 'V08'; rationale = 'Authentication, onboarding, backup, device pairing or approval boundary; preserve cancellation and authorization semantics.';
-  } else if (tradingNames.test(name) || /^src\/modules\/(swap|thorchain|realfi)\//.test(file) || /\/(perps|flows\/SwapSheet)\//.test(file) || file.includes('/components/perps/')) {
+  } else if (tradingNames.test(name) || /^src\/modules\/(swap|realfi)\//.test(file) || /\/(perps|flows\/SwapSheet)\//.test(file) || file.includes('/components/perps/')) {
     primary = 'V10'; rationale = 'Trading, perpetuals, vaults or earn integration; preserve host/widget contracts and financial flow parity.';
-  } else if (/^src\/modules\/(assets|market|transactions|portfolio|mempool|ordinals|lightning)\//.test(file) || /^src\/sidepanel\/pages\/(Home|Market|Activity)Page.vue$/.test(file) || /^src\/sidepanel\/components\/(BalanceSection|TokenList|QuickActions|MiniDustGauge|flows\/(Send|Receive|MidnightSend|TxDetail)Sheet)\.vue$/.test(file) || /^src\/shared\/components\/(TransactionDetails|TransactionDetailsCard|MidnightSendTimeline|TokenSelector|SelectTokenDialog|TradingViewChart|VueHighcharts)\.vue$/.test(file)) {
+  } else if (/^src\/modules\/(assets|market|transactions|portfolio|mempool|ordinals)\//.test(file) || /^src\/sidepanel\/pages\/(Home|Market|Activity)Page.vue$/.test(file) || /^src\/sidepanel\/components\/(BalanceSection|TokenList|QuickActions|MiniDustGauge|flows\/(Send|Receive|MidnightSend|TxDetail)Sheet)\.vue$/.test(file) || /^src\/shared\/components\/(TransactionDetails|TransactionDetailsCard|MidnightSendTimeline|TokenSelector|SelectTokenDialog|TradingViewChart|VueHighcharts)\.vue$/.test(file)) {
     primary = 'V09'; rationale = 'Asset, balance, amount, send/receive, history or market surface; preserve financial display and transaction selection behavior.';
   } else if (/^src\/modules\/dashboard\//.test(file)) {
     if (/^(?:SettingsDialog|AdvancedSettingsTab|ProfileTab|ProfilePictureDialog|NotificationsTab|SubmitApi|ContactsTab|StakingCard|RewardsChart|CashbackCard)/.test(name)) {

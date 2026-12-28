@@ -13,7 +13,7 @@ import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import {
-  MAX_MESSAGE_BYTES, addressOutputScript, outputScriptFor, signBip137, signBip322Simple, signBitcoinMessage, signingFormatFor,
+  signBip137, signBip322Simple,
 } from '@/chains/bitcoin/bitcoinMessage';
 import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED, CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 import {
@@ -3260,38 +3260,6 @@ export class WalletBg {
     const state = await readSilentPaymentState(this.id);
     const scan = !!state && state.network === this.network && await silentPaymentsReceiveOffered();
     return { extraAddresses, silentPayments: scan && state ? subscribeFieldOf(state) : null };
-  }
-
-  /**
-   * Sign a message with one of this wallet's own watched addresses (the Sign and verify
-   * screen): BIP-322 simple for SegWit and Taproot, BIP-137 for legacy P2PKH. The address
-   * must be in the set the worker derives from the wallet's own account key; its path comes
-   * from there, never from the request.
-   */
-  async signBitcoinMessageWithAddress(
-    address: string,
-    message: string,
-    password?: string,
-    prfSecret?: Uint8Array,
-  ): Promise<{ signature: string; format: 'bip322-simple' | 'bip137' }> {
-    const { derivationMap } = this.deriveBitcoinAddressSet();
-    const info = Object.prototype.hasOwnProperty.call(derivationMap, address) ? derivationMap[address] : undefined;
-    if (!info) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
-    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
-
-    const seed = await this.openBitcoinSeed(password, prfSecret);
-    await this.assertBitcoinAccount(seed);
-    const node = deriveBitcoinRootKey(seed).derive(
-      bitcoinAddressPath(this.network, info.addressType, this.accountIndex, info.chain === 1, info.index),
-    );
-    if (!node.privateKey || !node.publicKey) throw new Error('Failed to derive signing key');
-    const key = { privateKey: node.privateKey, publicKey: node.publicKey };
-    // The key must pay the address asked for, or the signature would prove another one
-    if (!outputScriptFor(key, info.addressType).equals(addressOutputScript(address) ?? Buffer.alloc(0))) {
-      throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
-    }
-    return { signature: signBitcoinMessage(message, key, info.addressType), format: signingFormatFor(info.addressType) };
   }
 
   /**
