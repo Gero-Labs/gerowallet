@@ -11,6 +11,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { copySensitiveText } from '@/shared/utils/sensitiveClipboard';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const props = defineProps({
@@ -49,6 +50,12 @@ const props = defineProps({
   avatar: {
     type: String,
     required: false,
+  },
+  /** A secret (a recovery phrase): cleared from the clipboard again after a minute. */
+  sensitive: {
+    type: Boolean,
+    required: false,
+    default: false,
   },
   /** What an icon-only button is announced as and shows on hover ("Copy to clipboard" when omitted). A titled button is named by its title. */
   label: {
@@ -94,7 +101,8 @@ const size = computed(() => {
 });
 
 const copy = async () => {
-  await navigator.clipboard.writeText(props.value)
+  if (props.sensitive) await copySensitiveText(props.value);
+  else await navigator.clipboard.writeText(props.value);
   copied.value = true
   colorB.value = 'green'
   setTimeout(() => {

@@ -6,13 +6,9 @@
         <v-card-title class="pa-0" style="color: var(--g-text-0); font-size: 14px">
           The website requested a signature
         </v-card-title>
-        <v-card flat variant="outlined" style="background-color: var(--g-well)!important;flex: 1 1 auto; overflow-y: auto; max-height: 100%; height: 0;" class="pa-2" height="157">
-          <v-card flat class="overflow-y-auto transparent" height="143">
-            <v-card-text class="dapp-sign-details pa-0">
-              {{message}}
-            </v-card-text>
-          </v-card>
-        </v-card>
+        <div class="dapp-sign-body">
+          <SignDataReview v-if="request" :payload="request.data?.payload" :address="request.data?.address" />
+        </div>
       </v-card-text>
       <v-card-actions class="justify-center pb-0 pt-3 px-0">
         <div class="flex-grow-1">
@@ -38,7 +34,7 @@
               <!-- Before signing: PassKey button -->
               <PassKeyAuthButton
                 v-if="!signature"
-                :disabled="loading"
+                :disabled="loading || payloadMalformed"
                 @success="handlePassKeyAuthSuccess"
                 @error="handlePassKeyAuthError"
                 block
@@ -87,7 +83,7 @@
                 class="geroButton"
                 @click="sign"
                 :loading="loading"
-                :disabled="!valid || loading">
+                :disabled="!valid || loading || payloadMalformed">
                 {{txAutoSubmit ? $t('wallet.signAndConfirm') : !signature ? $t('wallet.sign') : $t('common.confirm')}}
               </v-btn>
             </v-col>
@@ -195,7 +191,8 @@ import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { MessageTypes } from '@/models/MessageTypes';
 import ledger from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
-import { isHexPayload } from '@/shared/utils/reservedSigningDomains';
+import SignDataReview from '@/shared/components/SignDataReview.vue';
+import { reviewSignDataPayload } from '@/shared/utils/signDataReview';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { createKeystoneDataSignRequest, parseDataSignature } from '@/shared/utils/keystone';
 import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, secretsWalletId } from '@/shared/utils/walletAccount';
@@ -215,7 +212,8 @@ const spendingPassword = ref('');
 const privateKeyBytes = ref<Uint8Array | null>(null);
 const passwordField = ref(null);
 const request = ref(null);
-const message = ref('');
+// Not signable: the prompt cannot show what the lenient signers would sign.
+const payloadMalformed = computed(() => !!request.value && reviewSignDataPayload(request.value.data?.payload).malformed);
 // Vuetify 4 writes the form model only once an input registers. Hardware wallets
 // render none, so start from the empty-form result instead of a disabled Sign.
 const valid = ref(true);
@@ -467,7 +465,7 @@ const signAndReturnTx = async () => {
 
 const sign = () => approval.run(async () => {
   const approvalCurrent = approval.capture();
-  if (!approvalCurrent()) return;
+  if (!approvalCurrent() || payloadMalformed.value) return;
   if (!txAutoSubmit.value && signature.value) {
     await awaitFreshApproval(async () => (confirm()), approvalCurrent);
     return;
@@ -735,11 +733,6 @@ const backKeystoneScan = () => {
 const init = async () => {
   try {
     const requestData = await controller.value.requestData();
-    // Only plain hex is shown (or signed: the builder refuses anything else), so the
-    // prompt can never show a lenient decode of bytes other than the ones signed.
-    if (isHexPayload(requestData?.data?.payload)) {
-      message.value = Buffer.from(requestData.data.payload, 'hex').toString('utf-8');
-    }
     request.value = requestData;
   } catch (e) {
     console.error('[DappSignData] Error initializing:', e);
@@ -763,13 +756,9 @@ onMounted(async () => {
 });
 </script>
 <style scoped>
-.dapp-sign-details {
-  font-size: 16px;
-  font-weight: 500;
-  text-align: left;
-  line-height: 20px;
-  word-wrap: break-word;
-  white-space: pre-line;
-  color: var(--g-text-0) !important;
+.dapp-sign-body {
+  flex: 1 1 auto;
+  height: 0;
+  overflow-y: auto;
 }
 </style>

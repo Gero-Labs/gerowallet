@@ -68,7 +68,7 @@
             <v-icon start size="small">{{ revealed ? 'mdi-eye-off' : 'mdi-eye' }}</v-icon>
             {{ revealed ? t('security.mpcRevealHide') : t('security.mpcRevealShow') }}
           </v-btn>
-          <CopyButton :value="mnemonic" x-small />
+          <CopyButton :value="mnemonic" sensitive x-small />
         </div>
         <v-btn block variant="outlined" color="primary" class="mt-4" @click="handleClose">
           {{ t('security.mpcRevealDone') }}

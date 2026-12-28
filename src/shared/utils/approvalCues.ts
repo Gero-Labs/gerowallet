@@ -26,6 +26,9 @@ export const APPROVAL_WARNING_SELECTOR = [
   '.tx-network-banner',
   '[data-testid="tx-decode-failed-banner"]',
   '.tx-intent-row:has(.error--text, .warning--text, .text-error, .text-warning)',
+  // A token borrowing a verified name, in an output's asset list (in an effect row it counts too).
+  '.tx-asset-line:has([data-testid="asset-lookalike"])',
+  '.tx-intent-row:has([data-testid="asset-lookalike"])',
 ].join(', ');
 
 /** The acknowledgement boxes that hold Sign: one in each blocking banner, nothing else. */

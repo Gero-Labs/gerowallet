@@ -69,12 +69,12 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.connectRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(enableDomain).sub }}</span><b class="dapp-root">{{ splitHost(enableDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
         <!-- Homograph / punycode warning: only when the hostname actually warrants it -->
-        <div v-if="splitHost(enableDomain).suspicious" class="suspicious-host mb-3">
+        <div v-if="requestOriginSuspicious" class="suspicious-host mb-3">
           <v-icon size="14" color="warning" class="mr-1">mdi-alert-outline</v-icon>
           <span class="t-caption">{{ $t('dapp.suspiciousHostname') }}</span>
         </div>
@@ -119,7 +119,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.signTxRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -295,7 +295,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('signTxs.title') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -344,27 +344,11 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.signDataRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
-        <!-- Signing address — payload.address is signed against but was
-             previously never shown, so the user couldn't see which key attests. -->
-        <div v-if="signDataAddress" class="signing-address-row mb-2">
-          <span class="grey--text text-caption">{{ $t('signTx.signingAddress') }}</span>
-          <span class="white--text text-caption signing-address-value">{{ filters.truncate(signDataAddress) }}</span>
-        </div>
-
-        <!-- Message content -->
-        <p class="white--text text-body-2 font-weight-medium mb-2">{{ $t('navigation.signData') }}</p>
-        <div class="sign-data-message">
-          <p v-if="signDataDecodeError" class="decode-error text-caption">
-            {{ $t('signTx.malformedSignData') }}
-          </p>
-          <p v-else class="white--text text-caption" style="word-break: break-all;">
-            {{ signDataMessage }}
-          </p>
-        </div>
+        <SignDataReview :payload="signDataRawPayload" :address="currentRequest.payload?.address" />
 
         <!-- Normal wallet: password input -->
         <template v-if="(walletType === WalletType.Normal || walletType === WalletType.Google) && !isPrfWallet && !isMpcWallet">
@@ -476,7 +460,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ btcPsbtRequest?.payment ? $t('bitcoin.sendTransferRequest') : $t('bitcoin.signPsbtRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -517,7 +501,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('bitcoin.signMessageRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -582,11 +566,11 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.connectRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(enableDomain).sub }}</span><b class="dapp-root">{{ splitHost(enableDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
-        <div v-if="splitHost(enableDomain).suspicious" class="suspicious-host mb-3">
+        <div v-if="requestOriginSuspicious" class="suspicious-host mb-3">
           <v-icon size="14" color="warning" class="mr-1">mdi-alert-outline</v-icon>
           <span class="t-caption">{{ $t('dapp.suspiciousHostname') }}</span>
         </div>
@@ -622,11 +606,11 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.connectRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(enableDomain).sub }}</span><b class="dapp-root">{{ splitHost(enableDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
-        <div v-if="splitHost(enableDomain).suspicious" class="suspicious-host mb-3">
+        <div v-if="requestOriginSuspicious" class="suspicious-host mb-3">
           <v-icon size="14" color="warning" class="mr-1">mdi-alert-outline</v-icon>
           <span class="t-caption">{{ $t('dapp.suspiciousHostname') }}</span>
         </div>
@@ -665,11 +649,11 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t(isSolanaSignIn ? 'solana.dapp.signInTitle' : 'solana.dapp.signMessageTitle') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
-        <div v-if="isSolanaSignIn && splitHost(signDataDomain).suspicious" class="suspicious-host mb-3">
+        <div v-if="isSolanaSignIn && requestOriginSuspicious" class="suspicious-host mb-3">
           <v-icon size="14" color="warning" class="mr-1">mdi-alert-outline</v-icon>
           <span class="t-caption">{{ $t('dapp.suspiciousHostname') }}</span>
         </div>
@@ -712,7 +696,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('solana.dapp.signTxTitle') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -778,7 +762,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.signDataRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(signDataDomain).sub }}</span><b class="dapp-root">{{ splitHost(signDataDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -860,7 +844,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('midnight.connector.transferTitle') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(makeTransferDomain).sub }}</span><b class="dapp-root">{{ splitHost(makeTransferDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -973,7 +957,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t(balanceIsSealed ? 'midnight.connector.sealedTitle' : 'midnight.connector.balanceTitle') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(makeTransferDomain).sub }}</span><b class="dapp-root">{{ splitHost(makeTransferDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -1077,7 +1061,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('midnight.connector.intentTitle') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(makeTransferDomain).sub }}</span><b class="dapp-root">{{ splitHost(makeTransferDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -1194,7 +1178,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.privateBalanceRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(makeTransferDomain).sub }}</span><b class="dapp-root">{{ splitHost(makeTransferDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -1263,7 +1247,7 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.provingServerRequest') }}</h3>
-            <span class="dapp-url"><span class="dapp-sub">{{ splitHost(makeTransferDomain).sub }}</span><b class="dapp-root">{{ splitHost(makeTransferDomain).root }}</b></span>
+            <DappOrigin class="dapp-url" :website="requestWebsite" />
           </div>
         </div>
 
@@ -1428,12 +1412,15 @@ import { useConnectorBuildFailure } from "@/sidepanel/composables/useConnectorBu
 import type { Cip45Authorization } from '@/services/cip45/types';
 import { validateCip45Signing } from '@/services/cip45/signingAuthorization';
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { getDomain } from 'tldts';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import { useDAppOverlay, type DAppRequest } from '../composables/useDAppOverlay';
 import { useChainContext } from '../composables/useChainContext';
 import BottomSheet from './BottomSheet.vue';
+import DappOrigin from '@/shared/components/DappOrigin.vue';
+import SignDataReview from '@/shared/components/SignDataReview.vue';
+import { dappOriginParts } from '@/shared/utils/dappOrigin';
+import { reviewSignDataPayload } from '@/shared/utils/signDataReview';
 import TransactionDetailsCard, {
   type TxDetailsOutput,
   type TxDetailsWithdrawal,
@@ -1490,7 +1477,7 @@ import networks from '@/utils/networks';
 import hardwareLoading from '@/plugins/hardwareLoading';
 import KeystoneSignSheet from './KeystoneSignSheet.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
-import { decodedPayloadHexPreview, decodeSignDataPayload, type MidnightSignDataEncoding } from '@/chrome/midnightSignDataCodec';
+import { decodedPayloadHexPreview, type MidnightSignDataEncoding } from '@/chrome/midnightSignDataCodec';
 import { MidnightErrorCode } from '@/chrome/config';
 import { useMidnightWriteBlock } from '@/chains/midnight/midnightWriteGate';
 import { midnightNetworkDisplayName } from '@/api/midnightApiError';
@@ -1568,8 +1555,8 @@ const {
 watch(() => currentRequest.value?.requestId, resetConnectAccount);
 
 // Domain + method label for a queued (not-yet-shown) request, for the queue
-// strip below. Reuses the same URL-hostname extraction as enableDomain/
-// signDataDomain (identical parsing, different source object).
+// strip below. Reuses the same URL-hostname extraction as enableDomain
+// (identical parsing, different source object).
 // Method first, domain second: Spanish method labels all open with "Solicitud
 // de …", so with the domain first the ellipsis cut exactly the word that says
 // what the request is. Only the domain shrinks now.
@@ -1629,24 +1616,9 @@ const enableDomain = computed(() => {
   }
 });
 
-/**
- * Split a hostname into its de-emphasized subdomain and its registrable root,
- * so the part that actually identifies the site is the part that reads loudest.
- * `suspicious` flags punycode or non-ASCII labels, the classic homograph
- * spoof (аpple.com with a Cyrillic а renders identically to apple.com).
- */
-function splitHost(input: string): { sub: string; root: string; suspicious: boolean } {
-  if (!input) return { sub: '', root: '', suspicious: false };
-  // wcPeerUrl is a full URL; enableDomain/signDataDomain are already hostnames.
-  let host = input;
-  try {
-    if (/^[a-z]+:\/\//i.test(input)) host = new URL(input).hostname;
-  } catch { /* fall through with the raw string */ }
-  const root = getDomain(host) || host;
-  const sub = host.endsWith(root) ? host.slice(0, host.length - root.length) : '';
-  const suspicious = host.split('.').some((l) => l.startsWith('xn--')) || /[^\x00-\x7F]/.test(host);
-  return { sub, root, suspicious };
-}
+// The request's site as it was sent, scheme and port included: what DappOrigin shows.
+const requestWebsite = computed(() => String(currentRequest.value?.payload?.website || ''));
+const requestOriginSuspicious = computed(() => dappOriginParts(requestWebsite.value).suspicious);
 
 // Index of the favicon source currently being tried (advanced via @error).
 const faviconAttempt = ref(0);
@@ -1675,16 +1647,6 @@ function onFaviconError() {
     faviconFailed.value = true; // exhausted → globe fallback
   }
 }
-
-// Sign Data — domain + decoded message
-const signDataDomain = computed(() => {
-  const website = currentRequest.value?.payload?.website || '';
-  try {
-    return new URL(website).hostname;
-  } catch {
-    return website;
-  }
-});
 
 // Active-wallet computeds (WalletStore-backed). Declared HERE (early) rather
 // than lower down because a `watch(loggedWallet)` and several computeds below
@@ -1831,31 +1793,7 @@ const signDataRawPayload = computed(() => {
   const signed = currentRequest.value?.payload?.payload;
   return typeof signed === 'string' ? signed : '';
 });
-// payload.address is signed against (see signDataNormal/signDataPrf/signDataHw
-// below) but was never shown — the user could not see which key attests.
-const signDataAddress = computed(() => currentRequest.value?.payload?.address || '');
-
-const signDataDecodeError = computed(() => {
-  if (!signDataRawPayload.value) return false;
-  try {
-    decodeSignDataPayload(signDataRawPayload.value, 'hex');
-    return false;
-  } catch (e) {
-    console.error('[DApp] Malformed signData payload:', e);
-    return true;
-  }
-});
-
-const signDataMessage = computed(() => {
-  const payload = signDataRawPayload.value;
-  if (!payload || signDataDecodeError.value) return '';
-  const bytes = decodeSignDataPayload(payload, 'hex');
-  const asUtf8 = Buffer.from(bytes).toString('utf-8');
-  // Same printable-character idiom already used by decodeAssetNameHex above —
-  // show hex rather than mangled/misleading text for non-printable payloads.
-  const isPrintable = /^[\x20-\x7e\r\n\t]*$/.test(asUtf8);
-  return isPrintable ? asUtf8 : `0x${Buffer.from(bytes).toString('hex')}`;
-});
+const signDataDecodeError = computed(() => reviewSignDataPayload(signDataRawPayload.value).malformed);
 
 // ── Bitcoin: PSBT + message signing ────────────────────────────────────────
 // Password/PRF paths mirror the popup's BitcoinSignPsbt.vue/BitcoinSignMessage.vue
@@ -2591,7 +2529,7 @@ const keystoneUrTypes = computed(() => (
 ));
 
 // NOTE: walletType / isPrfWallet / loggedWallet / keys / utxos / isBT are
-// declared EARLY (right after signDataDomain) — a `watch(loggedWallet)` and
+// declared EARLY (right after requestWebsite) — a `watch(loggedWallet)` and
 // several computeds above reference them, so declaring them here (late) is a
 // temporal-dead-zone crash in setup(). Do not move them back down.
 
@@ -4501,8 +4439,6 @@ function approveWcSession() {
   line-height: 1.3;
   font-size: 14.5px;
 }
-.dapp-sub { color: var(--g-text-3); }
-.dapp-root { color: var(--g-text-1); font-weight: 600; }
 
 /* Replaces the unconditional "confirm the URL" nag: it only appears when the
    hostname actually contains punycode or non-ASCII characters. */
@@ -4831,11 +4767,6 @@ function approveWcSession() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.signing-address-value {
-  font-family: 'SFMono-Regular', Menlo, Consolas, monospace;
-  font-size: 11px;
 }
 
 .decode-error {

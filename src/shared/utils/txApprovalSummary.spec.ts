@@ -83,7 +83,34 @@ describe('buildTxApprovalSummary', () => {
     const s = buildTxApprovalSummary(tx({
       proposalProcedures: [{ deposit: 100_000_000_000n, rewardAccount: FOREIGN_REWARD, governanceAction: { __typename: Cardano.GovernanceActionType.info_action }, anchor: {} }],
     }), ctx());
-    expect(s.proposals).toEqual([{ actionType: 'info_action', depositAda: '100000.00', rewardAccount: FOREIGN_REWARD, isOwnRewardAccount: false }]);
+    expect(s.proposals).toEqual([{ actionType: 'info_action', depositAda: '100000.00', rewardAccount: FOREIGN_REWARD, isOwnRewardAccount: false, recipients: [] }]);
+  });
+
+  it('shows who a treasury withdrawal pays, and its document', () => {
+    const s = buildTxApprovalSummary(tx({
+      proposalProcedures: [{
+        deposit: 1_000_000n, rewardAccount: OWN_REWARD, anchor: { url: 'https://doc.example' },
+        governanceAction: { __typename: Cardano.GovernanceActionType.treasury_withdrawals_action, withdrawals: new Set([{ rewardAccount: FOREIGN_REWARD, coin: 7_000_000n }]), policyHash: null },
+      }],
+    }), ctx());
+    expect(s.proposals[0]).toMatchObject({ anchorUrl: 'https://doc.example', recipients: [{ account: FOREIGN_REWARD, ada: '7.00', isOwn: false }] });
+  });
+
+  it('shows the terms of a pool registration, the epoch of a retirement and the unit of a mint', () => {
+    const unit = 'ab'.repeat(28);
+    const s = buildTxApprovalSummary(tx({
+      mint: new Map([[unit, 5n]]),
+      certificates: [
+        { __typename: Cardano.CertificateType.PoolRegistration, poolParameters: { id: POOL, rewardAccount: OWN_REWARD, owners: [OWN_REWARD, FOREIGN_REWARD], pledge: 1_000_000n, cost: 340_000_000n, margin: { numerator: 1, denominator: 40 }, relays: [], vrf: '0'.repeat(64) } },
+        { __typename: Cardano.CertificateType.PoolRetirement, poolId: POOL, epoch: 700 },
+      ],
+    }), ctx());
+    expect(s.certificates[0].pool).toEqual({
+      marginPercent: '2.5', costAda: '340.00', pledgeAda: '1.00',
+      owners: [{ account: OWN_REWARD, isOwn: true }, { account: FOREIGN_REWARD, isOwn: false }],
+    });
+    expect(s.certificates[1].retirementEpoch).toBe(700);
+    expect(s.mints[0].unit).toBe(unit);
   });
 
   it('names the exact DRep and full pool id, and flags a foreign stake credential', () => {
