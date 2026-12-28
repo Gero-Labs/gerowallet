@@ -43,11 +43,7 @@ const Card = lazyPage(() => import('@/modules/wallet/GeroCard.vue'));
 const PassKeyAuth = () => import('@/modules/authentication/views/PassKeyAuth.vue');
 const LedgerBleSign = () => import('@/modules/authentication/views/LedgerBleSign.vue');
 const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue');
-const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
-const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
-const LightningLnurl = lazyPage(() => import('@/modules/lightning/LightningLnurl.vue'));
-const BitcoinMessage = lazyPage(() => import('@/modules/bitcoin-message/BitcoinMessage.vue'));
 const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue');
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
@@ -488,14 +484,10 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The GoMining page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/gomining',
-    name: 'gomining',
-    component: GoMining,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   // Babylon staking was removed (2026-12): a saved link lands on the dashboard.
   {
@@ -511,37 +503,25 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The Thorchain Swap page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/thorchain',
-    name: 'thorchain',
-    component: ThorchainSwap,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   // The Mempool Explorer page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/mempool',
     redirect: '/',
   },
+  // The Lightning & LNURL page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/lightning',
-    name: 'lightning',
-    component: LightningLnurl,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
+  // The Sign and verify page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/sign-message',
-    name: 'bitcoinMessage',
-    component: BitcoinMessage,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   {
     path: '/:pathMatch(.*)*',
@@ -568,10 +548,6 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
     case 'card':
       // Gero Card is under maintenance if feature flag is disabled
       return !featureFlagsStore.isGeroCardEnabled();
-
-    case 'gomining':
-      // GoMining is under maintenance if feature flag is disabled
-      return !featureFlagsStore.isGoMiningEnabled();
 
     case 'poolOperator':
       // Pool Operator dashboard gated by feature flag
@@ -697,13 +673,8 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // isBitcoinEnabled feature flag. The flag is the master gate for Bitcoin (it replaced
       // removing the networks.ts entries): with it OFF these must redirect to '/' even for an
       // existing BTC wallet created while it was ON, closing the direct-URL gap for
-      // #/thorchain etc. (Same AND-the-flag pattern as poolOperator below.)
-      gomining: (c, n) => networks.resolveGoMiningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
+      // #/ordinals etc. (Same AND-the-flag pattern as poolOperator below.)
       ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      lightning: (c, n) => networks.resolveLightningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      // Sign and verify a message: any Bitcoin wallet (verifying needs no key; the page says when signing is not offered).
-      bitcoinMessage: (c) => c === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
       // live values (not a hard false) so gero-sync can turn it on without a release;

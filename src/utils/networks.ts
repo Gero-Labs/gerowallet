@@ -76,10 +76,7 @@ function solanaNetwork(network: string, title: string, networkId: number, ticker
     buySupport: false,
     perpetualsSupport: false,
     geroCardSupport: false,
-    goMiningSupport: false,
     ordinalsSupport: false,
-    thorchainSupport: false,
-    lightningSupport: false,
     networkParams: {
       networkMagic: 0,
     },
@@ -93,6 +90,7 @@ export interface NetworkInfo {
   blockchain: string;
   network: string;
   comingSoon?: boolean;  // Network shown but not yet selectable
+  testnetNote?: string;  // i18n key: what this testnet is good for, shown where a wallet's network is chosen
   supportedHardware: boolean;
   networkId: number;
   currencySymbol: string;
@@ -123,10 +121,7 @@ export interface NetworkInfo {
   buySupport: boolean;
   perpetualsSupport: boolean;
   geroCardSupport: boolean;
-  goMiningSupport: boolean;
   ordinalsSupport: boolean;
-  thorchainSupport: boolean;
-  lightningSupport: boolean;
   // CIP-113 `programmable_logic_base` script hashes. A list so a rollover can overlap;
   // superseded deployments are removed on testnets and retained on mainnet until they
   // drain (see cip113Deployments.ts). Empty means CIP-113 is
@@ -284,10 +279,7 @@ export default {
       buySupport: true,
       perpetualsSupport: true,
       geroCardSupport: true,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_MAINNET,
       cip113RegistryPolicyIds: CIP113_REGISTRY_MAINNET,
       cip113GlobalScriptHashes: CIP113_GLOBAL_MAINNET,
@@ -308,6 +300,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preprod',
+      testnetNote: 'welcome.networkNotePreprod',
       blockchain: Blockchain.CARDANO,
       network: Network.PREPROD,
       supportedHardware: false,
@@ -339,10 +332,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREPROD,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREPROD,
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREPROD,
@@ -363,6 +353,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preview',
+      testnetNote: 'welcome.networkNotePreview',
       blockchain: Blockchain.CARDANO,
       network: Network.PREVIEW,
       supportedHardware: false,
@@ -394,10 +385,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREVIEW,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREVIEW,
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREVIEW,
@@ -455,12 +443,9 @@ export default {
       buySupport: true,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: true,
       // Off: the ordinals indexer (Hiro) refuses unauthenticated requests, so the
       // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
       ordinalsSupport: false,
-      thorchainSupport: true,
-      lightningSupport: true,
       networkParams: {
         networkMagic: 0xF9BEB4D9  // Bitcoin mainnet magic bytes
       }
@@ -506,12 +491,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      // GoMining's sandbox takes order payments in testnet BTC. The page asks
-      // gero-backend which network it serves and refuses any other.
-      goMiningSupport: true,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: true,
       networkParams: {
         networkMagic: 0x0709110B  // Bitcoin testnet magic bytes
       }
@@ -559,10 +539,7 @@ export default {
       zkFoldSupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0  // Midnight uses Substrate; magic bytes don't apply
       }
@@ -605,10 +582,7 @@ export default {
       zkFoldSupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0
       }
@@ -650,10 +624,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0
       }
@@ -743,29 +714,11 @@ export default {
     }
     return this.resolveNetwork(chain, network)?.realFiSupport ?? false
   },
-  resolveGoMiningSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.goMiningSupport ?? false
-  },
   resolveOrdinalsSupport(chain: string, network: string): boolean {
     if (!chain || !network) {
       return false
     }
     return this.resolveNetwork(chain, network)?.ordinalsSupport ?? false
-  },
-  resolveThorchainSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.thorchainSupport ?? false
-  },
-  resolveLightningSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.lightningSupport ?? false
   },
   // Support is derived from the configured hashes rather than tracked separately.
   resolveProgrammableLogicBaseScriptHashes(chain: string, network: string): string[] {

@@ -124,7 +124,6 @@ import geroDashboardXmas from '@/assets/gero dashboards xmas.png'
 import mediumSvg from '@/assets/svg/medium.svg'
 import adLabsLogo from '@/assets/svg/ad-labs_black.svg'
 import adLabsLogoWhite from '@/assets/svg/ad-labs_white.svg'
-import gominingIcon from '@/assets/svg/gomining.svg'
 import miniModeSvg from '@/assets/svg/mini-mode.svg'
 
 export default {
@@ -287,7 +286,6 @@ export default {
   mediumSvg,
   adLabsLogo,
   adLabsLogoWhite,
-  gominingIcon,
   miniModeSvg,
 }
 

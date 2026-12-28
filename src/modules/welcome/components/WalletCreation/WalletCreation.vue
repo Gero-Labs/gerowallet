@@ -17,7 +17,8 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue';
-import { geroNoText, geroNoTextBitcoin, geroNoTextSolana } from '@/utils/assets';
+import { geroNoText } from '@/utils/assets';
+import { chainQrLogo } from '@/shared/utils/chainQrLogo';
 import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 import WalletsListLogin from '@/options/modules/welcome/components/WalletsListLogin.vue';
 import { NetworkInfo } from '@/utils/networks';
@@ -40,12 +41,7 @@ const { hasWallets } = useAvailableWallets();
 
 // Logo reacts to the selected network's brand colors. The mark alone: the version with the
 // wordmark has white lettering, which light mode hides.
-const logo = computed(() => {
-  const bc = props.selectedNetwork?.blockchain;
-  if (bc?.includes('Bitcoin')) return geroNoTextBitcoin;
-  if (bc?.includes('Solana')) return geroNoTextSolana;
-  return geroNoText;
-});
+const logo = computed(() => chainQrLogo(props.selectedNetwork?.blockchain) ?? geroNoText);
 </script>
 <style scoped>
 /* The sign-in panel is the welcome screen's frame: the glass-chrome material

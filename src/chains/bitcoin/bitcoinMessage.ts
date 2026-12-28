@@ -14,6 +14,7 @@
  * The verifier answers `unsupported` for what it cannot check (BIP-322 full and proof of
  * funds, P2WSH and P2SH scripts, Taproot script paths), never `invalid`: a signature it
  * cannot read is not a forgery.
+ * No screen verifies today: the specs check with it what Gero signs for dApps.
  */
 import * as bitcoin from 'bitcoinjs-lib';
 import * as ecc from 'tiny-secp256k1';
@@ -181,18 +182,6 @@ export function signBip322Simple(message: string, key: MessageKey, addressType: 
 export function signBip137(message: string, key: MessageKey): string {
   const { signature, recoveryId } = ecc.signRecoverable(bip137MessageHash(message), key.privateKey);
   return Buffer.concat([Buffer.from([31 + recoveryId]), Buffer.from(signature)]).toString('base64');
-}
-
-/** The format Gero signs for an address type. */
-export function signingFormatFor(addressType: SigningAddressType): BitcoinMessageFormat {
-  return addressType === 'legacy' ? 'bip137' : 'bip322-simple';
-}
-
-/** Sign `message` with `key` in the format its address type takes. */
-export function signBitcoinMessage(message: string, key: MessageKey, addressType: SigningAddressType): string {
-  return addressType === 'legacy'
-    ? signBip137(message, key)
-    : signBip322Simple(message, key, addressType);
 }
 
 // ── Verifying ───────────────────────────────────────────────────────────────

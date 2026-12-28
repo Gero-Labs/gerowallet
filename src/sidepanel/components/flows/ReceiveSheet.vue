@@ -66,11 +66,12 @@ import BottomSheet from '../BottomSheet.vue';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { useChainContext } from '../../composables/useChainContext';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import networks from '@/utils/networks';
 
 const { t } = useTranslation();
-const { themeColors, isMidnight, isSolana } = useChainContext();
+const { themeColors, isMidnight, isSolana, isBitcoin } = useChainContext();
 const primaryColor = computed(() => themeColors.value.primary);
 
 const props = defineProps<{
@@ -99,6 +100,9 @@ const midnightAddressTabs = computed(() => {
 
 const activeMidnightTab = computed(() => midnightAddressTabs.value[midnightTab.value] ?? midnightAddressTabs.value[0]);
 
+// Bitcoin: the first address after the last used one, as the dashboard's Receive and balance card show
+const bitcoinAddresses = useBitcoinAddressUse(() => props.modelValue);
+
 const receiveAddress = computed(() => {
   if (isMidnight.value) {
     return activeMidnightTab.value.value;
@@ -106,6 +110,11 @@ const receiveAddress = computed(() => {
   // Solana: one address per account, the record's public key (as ReceiveDialog).
   if (isSolana.value) {
     return walletStore.loggedWallet?.publicKey ?? '';
+  }
+  // Empty until derived: never the first address meanwhile, which may be used already.
+  if (isBitcoin.value) {
+    const addresses = bitcoinAddresses.value;
+    return addresses?.receive[addresses.nextReceive] ?? '';
   }
   // Use the first payment address (matches dashboard ReceiveDialog behavior)
   const keys = walletStore.keys;
@@ -121,6 +130,16 @@ const addressInfo = computed(() => {
   if (isSolana.value) {
     const ticker = networks.resolveCurrencyTicker(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network);
     return t('solana.receiveInfo', { ticker });
+  }
+  if (isBitcoin.value) {
+    const address = receiveAddress.value;
+    if (!address) return '';
+    // The dashboard's words for the wallet's address type; the prefix is read off the address shown
+    switch (walletStore.loggedWallet?.addressType) {
+      case 'legacy': return t('receive.legacyDescription', { prefix: address.slice(0, 1) });
+      case 'taproot': return t('receive.taprootDescription', { prefix: address.slice(0, 4) });
+      default: return t('receive.segwitDescription', { prefix: address.slice(0, 4) });
+    }
   }
   return t('miniGero.shareAddress');
 });

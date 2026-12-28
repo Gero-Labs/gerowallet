@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { WalletKit } from '@reown/walletkit';
 import type { WalletKitTypes } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
+import { ANSWER_FAILED_CODE, ANSWER_TOO_LARGE, MAX_ANSWER_BYTES, answerBytes } from './answerSize';
 import { ChromeStorageAdapter } from './chromeStorageAdapter';
 import {
   isCardanoChain, isBitcoinChain,
@@ -204,6 +205,10 @@ class WalletConnectService {
     console.log('🔗 WalletConnect: Session disconnected:', topic);
   }
 
+  /**
+   * Logout. WalletKit keeps running for the next login: it cannot be stopped, and a second one
+   * started beside it takes the same relay messages, so dApps' requests go unanswered.
+   */
   async disconnectAllSessions(): Promise<void> {
     if (!this.walletKit) return;
     const sessions = this.walletKit.getActiveSessions();
@@ -224,8 +229,13 @@ class WalletConnectService {
 
   // ---- Session Request Response ----
 
+  /** Sends the answer, or an error in its place when the relay would refuse a message that large. */
   async respondSuccess(topic: string, id: number, result: unknown): Promise<void> {
     if (!this.walletKit) throw new Error('WalletConnect not initialized');
+    if (answerBytes(result) > MAX_ANSWER_BYTES) {
+      await this.respondError(topic, id, ANSWER_FAILED_CODE, ANSWER_TOO_LARGE);
+      return;
+    }
     await this.walletKit.respondSessionRequest({
       topic,
       response: { id, result, jsonrpc: '2.0' },
@@ -234,9 +244,18 @@ class WalletConnectService {
 
   /** Whether the dApp still waits for this request's answer: not expired, and not answered yet. */
   isRequestPending(topic: string, id: number): boolean {
-    const pending = this.walletKit?.getPendingSessionRequests().find((request) => request.topic === topic && request.id === id);
-    const expiry = pending?.params.request.expiryTimestamp;
-    return !!pending && (expiry === undefined || expiry * 1000 > Date.now());
+    const expiresAt = this.requestExpiresAt(topic, id);
+    return !!this.pendingRequest(topic, id) && (expiresAt === undefined || expiresAt > Date.now());
+  }
+
+  /** When the dApp stops waiting for this request, in milliseconds. Nothing when it named no time. */
+  requestExpiresAt(topic: string, id: number): number | undefined {
+    const expiry = this.pendingRequest(topic, id)?.params.request.expiryTimestamp;
+    return expiry === undefined ? undefined : expiry * 1000;
+  }
+
+  private pendingRequest(topic: string, id: number) {
+    return this.walletKit?.getPendingSessionRequests().find((request) => request.topic === topic && request.id === id);
   }
 
   async respondError(topic: string, id: number, code: number, message: string): Promise<void> {
@@ -282,14 +301,6 @@ class WalletConnectService {
     } catch {
       // Relay reconnection is automatic
     }
-  }
-
-  // ---- Cleanup ----
-
-  destroy(): void {
-    this.walletKit = null;
-    this._initialized = false;
-    this._initError = null;
   }
 }
 

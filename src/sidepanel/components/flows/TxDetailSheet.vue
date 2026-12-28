@@ -7,7 +7,7 @@
           {{ isReceive ? 'mdi-arrow-bottom-left' : 'mdi-arrow-top-right' }}
         </v-icon>
         <div class="tx-amount" :class="isReceive ? 'accent--text' : 'error--text'">
-          {{ isReceive ? '+' : '' }}{{ formatAda(tx.ada) }}
+          {{ formatTxAmount(tx.ada) }}
         </div>
         <div class="tx-status grey--text text-caption">
           {{ txStatusLabel }}
@@ -34,9 +34,9 @@
           <span class="detail-value">{{ tx.block_height?.toLocaleString('en-US') }}</span>
         </div>
 
-        <div v-if="tx.body?.fee" class="detail-row">
+        <div v-if="fee" class="detail-row">
           <span class="detail-label">{{ $t('miniGero.fee') }}</span>
-          <span class="detail-value fee-text">{{ formatAda(tx.body?.fee) }}</span>
+          <span class="detail-value fee-text">{{ formatTxValue(fee) }}</span>
         </div>
 
         <!-- Who paid, when another wallet covered the Midnight DUST fee.
@@ -125,8 +125,12 @@ import { openTxFlowWindow } from '@/shared/utils/openTxFlowWindow';
 import filters from '@/shared/utils/filters';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { useChainContext } from '../../composables/useChainContext';
+import { useTxAmount } from '../../composables/useTxAmount';
+import { useTranslation } from '@/shared/composables/useTranslation';
 
+const { t } = useTranslation();
 const { themeColors } = useChainContext();
+const { isBitcoin, formatTxAmount, formatTxValue, isSelfTransfer } = useTxAmount();
 const primaryColor = computed(() => themeColors.value.primary);
 
 type TxAsset = {
@@ -145,8 +149,10 @@ type TxDetail = {
   block_height?: number;
   epoch_no?: number;
   // A stored Cardano row carries the SDK's TxBody, whose fee is a bigint;
-  // formatAda coerces through Number() either way.
+  // formatTxValue coerces through Number() either way.
   body?: { fee?: number | string | bigint; certificates?: unknown[] };
+  /** A Bitcoin record has no body: its fee, in satoshis, is here. */
+  fee?: number;
   assets?: TxAsset[];
   isValid?: FlowTxRecord['isValid'];
   utxo?: FlowTxRecord['utxo'];
@@ -192,11 +198,14 @@ async function loadSponsorAttribution(): Promise<void> {
 onMounted(loadSponsorAttribution);
 watch(() => props.tx?.id, loadSponsorAttribution);
 
+const fee = computed(() => (isBitcoin.value ? props.tx?.fee : props.tx?.body?.fee));
+
 const isReceive = computed(() => props.tx && Number(props.tx.ada) > 0);
 
 const txStatusLabel = computed(() => {
   if (!props.tx) return '';
   if (props.tx.pending) return 'Pending';
+  if (isSelfTransfer(props.tx)) return t('transactions.selfTransfer');
 
   const item = props.tx;
   if (item.body?.certificates?.length > 0) {
@@ -220,10 +229,6 @@ const txAssets = computed(() => {
   if (!props.tx?.assets) return [];
   return props.tx.assets.filter((a: TxAsset) => a.unit !== 'lovelace');
 });
-
-function formatAda(lovelace: number | string | bigint): string {
-  return filters.toCurrency(Number(lovelace));
-}
 
 function formatAssetQty(asset: TxAsset): string {
   const qty = Number(asset.quantity);

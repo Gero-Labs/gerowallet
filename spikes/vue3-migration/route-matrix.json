@@ -676,15 +676,11 @@
     "options:/gomining": {
       "checks": [
         {
-          "kind": "unit",
-          "ref": "src/modules/gomining/useGoMiningAccount.spec.ts"
-        },
-        {
-          "kind": "unit",
-          "ref": "src/modules/gomining/dialogs/GoMiningBuyDialog.spec.ts"
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "manual": "Mainnet Bitcoin wallet: sign in to GoMining and view the account."
+      "note": "The GoMining page was removed: redirect to the dashboard (/)."
     },
     "options:/babylon": {
       "checks": [
@@ -702,15 +698,11 @@
     "options:/thorchain": {
       "checks": [
         {
-          "kind": "unit",
-          "ref": "src/modules/thorchain/ThorchainSwap.spec.ts"
-        },
-        {
           "kind": "guards",
           "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "manual": "Quote a BTC to ADA swap on mainnet (no submit)."
+      "note": "The Thorchain Swap page was removed: redirect to the dashboard (/)."
     },
     "options:/mempool": {
       "checks": [
@@ -722,21 +714,22 @@
       "note": "The Mempool Explorer page was removed: redirect to the dashboard (/)."
     },
     "options:/lightning": {
-      "checks": [],
-      "manual": "Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment)."
+      "checks": [
+        {
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
+        }
+      ],
+      "note": "The Lightning & LNURL page was removed: redirect to the dashboard (/)."
     },
     "options:/sign-message": {
       "checks": [
         {
-          "kind": "unit",
-          "ref": "src/modules/bitcoin-message/BitcoinMessage.spec.ts"
-        },
-        {
-          "kind": "unit",
-          "ref": "src/chains/bitcoin/bitcoinMessage.spec.ts"
+          "kind": "guards",
+          "ref": "src/modules/navigation/router.guards.spec.ts"
         }
       ],
-      "manual": "Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note."
+      "note": "The Sign and verify page was removed: redirect to the dashboard (/)."
     },
     "options:/signing-ceremony": {
       "checks": [

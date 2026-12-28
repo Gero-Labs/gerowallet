@@ -44,14 +44,17 @@ import { APIError, BITCOIN_METHOD, CIP103_HARDWARE_REFUSAL_MESSAGE, CIP113_SIGN_
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
-import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds, rejectOtherWalletRequests, type PanelChannel } from '@/chrome/dappPanelSettlement';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
+import { createWorkerStart } from '@/chrome/workerStart';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
 import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
+import { ANSWER_FAILED_CODE } from '@/services/walletConnect/answerSize';
+import { cardanoUtxosAnswer } from '@/services/walletConnect/cardanoUtxosAnswer';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
 import { WC_ERROR, pairErrorKey, wcErrorCode } from '@/services/walletConnect/wcErrors';
@@ -326,11 +329,10 @@ chrome.storage.local.get('openMiniGeroOnClick', (result) => {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
   }
 });
-let resolveBooted: () => void = () => {};
-/** Wallets loaded, the store hydrated and the active wallet logged in. NOTIFY_* answers wait
- *  for this (capped), so a Settings tab opened right after an extension reload does not get an
- *  empty state from a worker that is still starting. */
-const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+/** Over once the wallets are loaded, the store is hydrated and the active wallet is logged in.
+ *  NOTIFY_* answers wait for this (`booted`, capped), so a Settings tab opened right after an
+ *  extension reload does not get an empty state from a worker that is still starting. */
+const workerStart = createWorkerStart();
 
 /**
  * Settles once this worker start has dealt with the session it restored from storage: true when
@@ -342,7 +344,7 @@ const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; }
  */
 let settleSessionChecked: (ok: boolean) => void = () => {};
 const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
-const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
+const booted = workerStart.booted;
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
 async function isStoredWallet(id: unknown): Promise<boolean> {
@@ -451,7 +453,7 @@ loadWallets().then(async () => {
     settleSessionChecked(true);
   }
 }).finally(() => {
-  resolveBooted();
+  workerStart.finish();
   // Reached without an answer above: the start failed part-way. A second call changes nothing.
   settleSessionChecked(false);
 }).catch((e) => console.warn('⚠️ worker boot failed:', e));
@@ -685,6 +687,15 @@ function syncDappRequestBadge(): void {
   applyDappRequestBadge(pendingDAppRequests.size);
 }
 
+const panelChannel: PanelChannel = {
+  ports: miniGeroPorts,
+  pending: pendingDAppRequests,
+  activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
+  onSettled: syncDappRequestBadge,
+};
+// A wallet switch declines the signing prompts of the wallet left behind.
+watch(() => walletStore.loggedWallet?.id, () => rejectOtherWalletRequests(panelChannel), { flush: 'sync' });
+
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
 
@@ -725,12 +736,7 @@ addWorkerConnectHandler((port) => {
   // Settles answers once, parks requests when the panel closes and re-delivers
   // them on reconnect (see attachPanelPort). The wallet-switch guard keeps an
   // approval from being honoured silently for another wallet.
-  attachPanelPort({
-    ports: miniGeroPorts,
-    pending: pendingDAppRequests,
-    activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
-    onSettled: syncDappRequestBadge,
-  }, port, tabId);
+  attachPanelPort(panelChannel, port, tabId);
 });
 
 function sendToMiniGero(method: string, payload: unknown, tabId?: number): Promise<BackgroundResponse> {
@@ -1284,8 +1290,7 @@ app.add(METHOD.enable, (request, sendResponse) => {
     answer.then(reply, failed);
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet) {
+  const coldStartEnable = () => {
     // Cold start: open the panel so the user can log in, then continue the
     // enable flow. Mirrors the popupLogin machinery (login wait, 5 min cap)
     // instead of returning AccountNotSet before any UI ever opens.
@@ -1322,17 +1327,28 @@ app.add(METHOD.enable, (request, sendResponse) => {
     // Repeated enable() calls while logged out share one login and one prompt;
     // a call made after the login joins it through routeEnable.
     cardanoEnableGate.join(tabId, origin, coldStart).then(reply, failed);
-    return true;
-  }
+  };
 
-  routeEnable();
+  const route = () => {
+    if (!walletManager.getWallet()) return coldStartEnable();
+    routeEnable();
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not a logged-out user,
+  // and the site may be connected already, so nothing opens before the login is done.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) starting.then(route).catch(failed);
+  else route();
 
   // IMPORTANT: Return true so that Chrome knows we'll call sendResponse asynchronously
   return true;
 });
 
 app.add(METHOD.isEnabled, (request, sendResponse) => {
-  isWhitelisted(request.origin)
+  // The connected sites are the open wallet's: a starting worker may not have read them yet.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  (starting ?? Promise.resolve())
+    .then(() => isWhitelisted(request.origin))
     .then((whitelisted) => {
       sendResponse({
         id: request.id,
@@ -5137,6 +5153,9 @@ app.add(SOLANA_METHOD.connect, (request, sendResponse) => {
   const reply = (opts: ReplyOpts) => sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   void (async (): Promise<ReplyOpts> => {
     if (!(await isSolanaDappEnabled())) return { error: SOLANA_NOT_AVAILABLE };
+    // A worker that just started has not logged its wallet back in: that is not "no Solana wallet".
+    const starting = workerStart.pending(() => !!walletManager.getWallet());
+    if (starting) await starting;
     const active = solanaDappWallet();
     if ('error' in active) return { error: active.error };
     const { wallet } = active;
@@ -5669,9 +5688,9 @@ app.addToOptions(MessageTypes.LOGOUT, async (request, sendResponse) => {
     // Disconnect all WC sessions on logout (non-blocking)
     import('@/services/walletConnect/walletConnect.service').then(async ({ walletConnectService }) => {
       await walletConnectService.disconnectAllSessions();
-      walletConnectService.destroy();
       const { default: WCStore } = await import('@/stores/walletConnectStore');
-      WCStore.clear();
+      // Not emptied blindly: the next login may have connected a dApp meanwhile
+      WCStore.setActiveSessions(walletConnectService.getActiveSessions());
     }).catch(() => {});
 
     await walletManager.logout();
@@ -6590,33 +6609,6 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
   }
 });
 
-app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse) => {
-  try {
-    const walletBg = walletManager.getWallet();
-    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
-      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const { address, message, password, privateKeyBytes } = request.data ?? {};
-    if (typeof address !== 'string' || typeof message !== 'string') {
-      sendResponse({ id: request.id, data: { success: false, error: 'Invalid request' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-    try {
-      const result = await walletBg.signBitcoinMessageWithAddress(
-        address, message, typeof password === 'string' ? password : undefined, prfSecret,
-      );
-      sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
-    } finally {
-      prfSecret?.fill(0);
-    }
-  } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
-  }
-});
-
 // BIP-352 silent payment receiving (Receive screen). The page gets the address and a count,
 // never a key; turning it on opens the phrase with the spending password or PassKey.
 app.addToOptions(MessageTypes.BITCOIN_SP_STATUS, async (request, sendResponse) => {
@@ -6926,7 +6918,9 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
   ): Promise<void> {
     const session = wcService.getSessionForTopic(topic) as { peer?: { metadata?: { url?: string; icons?: string[] } } } | null;
     const peerMeta = session?.peer?.metadata;
-    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify };
+    // Both approval screens stop offering to sign once the dApp stopped waiting
+    const wcExpiresAt = wcService.requestExpiresAt(topic, id);
+    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify, wcExpiresAt };
     // The wallet this request was authorized for (onSessionRequest checked it).
     const walletAtRequest = WalletStore.state.loggedWallet ? { ...WalletStore.state.loggedWallet } : null;
     // Release a signature only if that authorization still holds now: the
@@ -6958,7 +6952,11 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
     const fakeRequest = { id: `wc-${id}`, data: payload, origin: 'WalletConnect', send: { tab: { id: -1 } } };
     // The peer's claimed site, labelled as a WalletConnect claim with its verdict.
-    const popupQuery = new URLSearchParams({ website: peerMeta?.url || 'WalletConnect', ...wcVerificationQuery(wcVerify) });
+    const popupQuery = new URLSearchParams({
+      website: peerMeta?.url || 'WalletConnect',
+      ...wcVerificationQuery(wcVerify),
+      ...(wcExpiresAt !== undefined && { wcExpires: String(wcExpiresAt) }),
+    });
     const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?${popupQuery.toString()}`);
     const tab = await focusOrCreatePopup(popupURL, popupSize[0], popupSize[1]);
     const response = await Messaging.sendToPopupInternal(tab.id, fakeRequest) as BackgroundResponse;
@@ -7016,12 +7014,9 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
             return;
           }
           case 'cardano_getUtxos': {
-            const utxos = WalletStore.state.utxos as Cardano.Utxo[];
-            const collateral = WalletStore.state.collateral;
-            const wcParams = wcRequest.params || {};
-            const converted = getUtxos(wcParams.amount, wcParams.paginate, utxos, collateral);
-            const result = converted ? converted.map(u => u.toCbor()) : null;
-            await wcService.respondSuccess(topic, id, result);
+            const answer = cardanoUtxosAnswer(wcRequest.params, WalletStore.state.utxos as Cardano.Utxo[], WalletStore.state.collateral);
+            if ('error' in answer) await wcService.respondError(topic, id, ANSWER_FAILED_CODE, answer.error);
+            else await wcService.respondSuccess(topic, id, answer.result);
             return;
           }
           case 'cardano_getCollateral': {
@@ -8845,89 +8840,100 @@ app.add(MIDNIGHT_METHOD.connect, (request, sendResponse) => {
     sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
-    return true;
-  }
-  // A locked wallet must not connect (or silently stay connected — see
-  // requireMidnightWallet's doc comment for why an already-whitelisted origin
-  // is still a risk here): report Disconnected rather than proceeding.
-  if (walletStore.isLocked) {
-    reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
-    return true;
-  }
-  // The connector spec only formally standardizes 'mainnet' as a well-known
-  // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
-  // aren't governed by a canonical registry across dapps/wallets. But our
-  // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
-  // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
-  // dapp using the same SDK convention — would send. Reject on ANY mismatch
-  // against the active wallet's actual network, not just a mainnet-specific
-  // special case: silently accepting e.g. a 'preprod' request while the
-  // wallet is on 'preview' would connect the dapp to the wrong chain without
-  // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
-  // asking for it is refused like any other mismatch. Better to over-reject an
-  // unusual-but-valid networkId string than to silently cross-connect networks.
-  if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
-    reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
-    return true;
-  }
+  const route = () => {
+    const currentWallet = walletManager.getWallet();
+    if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
+      return;
+    }
+    // A locked wallet must not connect (or silently stay connected — see
+    // requireMidnightWallet's doc comment for why an already-whitelisted origin
+    // is still a risk here): report Disconnected rather than proceeding.
+    if (walletStore.isLocked) {
+      reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
+      return;
+    }
+    // The connector spec only formally standardizes 'mainnet' as a well-known
+    // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
+    // aren't governed by a canonical registry across dapps/wallets. But our
+    // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
+    // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
+    // dapp using the same SDK convention — would send. Reject on ANY mismatch
+    // against the active wallet's actual network, not just a mainnet-specific
+    // special case: silently accepting e.g. a 'preprod' request while the
+    // wallet is on 'preview' would connect the dapp to the wrong chain without
+    // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
+    // asking for it is refused like any other mismatch. Better to over-reject an
+    // unusual-but-valid networkId string than to silently cross-connect networks.
+    if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
+      reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
+      return;
+    }
 
-  if (WalletStore.isWhitelisted(origin)) {
-    reply({ data: true });
-    return true;
-  }
+    if (WalletStore.isWhitelisted(origin)) {
+      reply({ data: true });
+      return;
+    }
 
-  const tabId = send.tab?.id;
-  if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
-    reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
-    return true;
-  }
-  if (typeof tabId !== 'number') {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
-    return true;
-  }
+    const tabId = send.tab?.id;
+    if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
+      reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
+      return;
+    }
+    if (typeof tabId !== 'number') {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
+      return;
+    }
 
-  // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
-  const connectPayload = promptSite(origin, send);
+    // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
+    const connectPayload = promptSite(origin, send);
 
-  // Parked until this tab's panel connects (parkMidnightRequest): opened now
-  // when the dapp's gesture allows it, otherwise the badge and a notification
-  // ask the user to open it. No timeout: the panel may sit on the lock screen.
-  // A second connect() from the same tab and site joins the parked prompt.
-  void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
-      .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
-        const approval = readConnectApproval(response);
-        // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
-        if (!approval) return { data: false };
-        // The account the user picked, switched to first when it isn't the logged one.
-        if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
-        return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
-      })
-      .catch((err): ReplyOpts => {
-        // Fallback code is deliberately NOT Rejected: Rejected must only ever
-        // come from a genuinely-parsed JSON round-trip of the panel's own
-        // explicit rejectMidnightConnect() (see midnightError() in
-        // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
-        // unparseable/unexpected rejection (a bug, a future refactor that
-        // makes sendToMiniGero reject with a plain Error) must NOT be able
-        // to masquerade as a user decision just because Rejected happened to
-        // be convenient as a fallback value.
-        const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
-        if (midnightErr.code === MidnightErrorCode.Rejected) {
-          recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
-          // The denial holds for the tab (hasMidnightPermissionDenial): another
-          // site's connect already parked in it gets the same answer now
-          // instead of a second prompt later.
-          settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
-            code: MidnightErrorCode.PermissionRejected,
-            reason: 'User already declined this connection request this session',
-          });
-        }
-        return { error: midnightErr };
-      }))
-    .then(reply);
+    // Parked until this tab's panel connects (parkMidnightRequest): opened now
+    // when the dapp's gesture allows it, otherwise the badge and a notification
+    // ask the user to open it. No timeout: the panel may sit on the lock screen.
+    // A second connect() from the same tab and site joins the parked prompt.
+    void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
+        .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
+          const approval = readConnectApproval(response);
+          // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
+          if (!approval) return { data: false };
+          // The account the user picked, switched to first when it isn't the logged one.
+          if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
+          return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
+        })
+        .catch((err): ReplyOpts => {
+          // Fallback code is deliberately NOT Rejected: Rejected must only ever
+          // come from a genuinely-parsed JSON round-trip of the panel's own
+          // explicit rejectMidnightConnect() (see midnightError() in
+          // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
+          // unparseable/unexpected rejection (a bug, a future refactor that
+          // makes sendToMiniGero reject with a plain Error) must NOT be able
+          // to masquerade as a user decision just because Rejected happened to
+          // be convenient as a fallback value.
+          const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
+          if (midnightErr.code === MidnightErrorCode.Rejected) {
+            recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
+            // The denial holds for the tab (hasMidnightPermissionDenial): another
+            // site's connect already parked in it gets the same answer now
+            // instead of a second prompt later.
+            settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
+              code: MidnightErrorCode.PermissionRejected,
+              reason: 'User already declined this connection request this session',
+            });
+          }
+          return { error: midnightErr };
+        }))
+      .then(reply);
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not "no Midnight wallet",
+  // and its lock and connected sites are not known yet either, so every check runs after the login.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) {
+    starting.then(route).catch(() => reply({
+      error: midnightApiError(MidnightErrorCode.InternalError, 'Failed to complete the connection request'),
+    }));
+  } else route();
 
   return true; // async
 });

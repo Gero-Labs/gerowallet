@@ -141,7 +141,7 @@ try {
   await page.getByRole('button', { name: /Create your first wallet|Get Started/i }).first().click();
   await page.getByRole('button', { name: 'Cardano', exact: true }).click();
   const preprod = page.getByRole('button', { name: 'Preprod', exact: true });
-  if (!await preprod.isVisible()) await page.getByText('Testnet Networks', { exact: true }).click();
+  await page.locator('[data-test="network-testnet"]').click();
   await preprod.click();
   await page.getByRole('button', { name: /^Create Wallet/ }).click();
   await page.getByRole('button', { name: 'Continue', exact: true }).last().click();
@@ -208,7 +208,8 @@ try {
   const lastCheck = page.locator('.proof-last-check time');
   await toggle.waitFor();
   assert.equal(await toggle.isChecked(), false);
-  await toggle.check({ force: true });
+  // Not check(): the switch turns on only once the wallet has saved the choice, and check() reads it at once.
+  await toggle.click({ force: true });
   await open.waitFor();
   assert.equal(await lastCheck.count(), 0);
   console.log('Opted in through Security after onboarding');
@@ -391,8 +392,9 @@ try {
     await cancel.click();
   }
   await assertBrowserOnly();
-  await toggle.uncheck({ force: true });
+  await toggle.click({ force: true });
   await open.waitFor({ state: 'detached' });
+  assert.equal(await toggle.isChecked(), false);
   assert.equal(await lastCheck.count(), 0);
   console.log(full ? 'Full PRF ownership proof, verification and opt-out passed.'
     : 'Offline creation, opt-in, education and blocked authorization on missing data passed.');

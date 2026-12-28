@@ -69,7 +69,7 @@
           <div class="stk-strip" v-if="pool">
             <div class="stk-ditem" v-if="loggedWallet">
               <span class="stk-dk">{{ $t('staking.fees') }}</span>
-              <span class="stk-dv tnum">{{ pool.margin }}% · {{ filters.toCurrency(pool.fixed_cost, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)) }}</span>
+              <span class="stk-dv tnum">{{ poolMarginLabel(pool.margin) }} · {{ filters.toCurrency(pool.fixed_cost, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)) }}</span>
             </div>
             <div class="stk-ditem" v-if="loggedWallet">
               <span class="stk-dk">{{ $t('staking.pledge') }}</span>
@@ -162,6 +162,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import RewardsChart from './RewardsChart.vue';
 import filters from '@/shared/utils/filters';
+import { poolMarginLabel } from '@/shared/utils/poolMargin';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';

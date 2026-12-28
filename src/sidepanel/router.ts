@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -37,6 +38,11 @@ router.beforeEach((to, _from, next) => {
     next({ name: 'home' });
     return;
   }
+  // The Market page lists Cardano tokens: nothing in it for a Bitcoin wallet.
+  if (to.name === 'market' && chain === Blockchain.BITCOIN) {
+    next({ name: 'home' });
+    return;
+  }
   // Gero Copilot feed gated by the master feature flag (ships dark). While flags
   // load, isCopilotEnabled() is false via the getFlag fallback, so /feed redirects
   // home until gero-sync turns it on.
@@ -49,6 +55,11 @@ router.beforeEach((to, _from, next) => {
     return;
   }
   next();
+});
+
+// Switching wallets keeps the page open and runs no guard.
+watch(() => walletStore.loggedWallet?.chain, (chain) => {
+  if (chain === Blockchain.BITCOIN && router.currentRoute.value.name === 'market') void router.replace({ name: 'home' });
 });
 
 // Anonymous usage counters: how each side panel screen was reached.

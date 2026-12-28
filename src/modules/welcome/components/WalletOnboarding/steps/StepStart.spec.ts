@@ -1,6 +1,6 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { createTestVuetify } from '@test/helpers/vuetify';
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,8 @@ vi.mock('@/stores/featureFlagsStore', () => {
   return { default: flags, featureFlagsStore: flags };
 });
 vi.mock('@/stores/geroStore', () => ({ default: {}, geroStore: { wallets: {} } }));
+const theme = ref<'light' | 'dark'>('dark');
+vi.mock('@/shared/appearance/useAppearance', () => ({ get resolvedTheme() { return theme; } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: reactive({ loggedWallet: null, isLocked: false }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: h.send } }));
 
@@ -78,6 +80,28 @@ describe('StepStart funnel', () => {
     expect(networkChosen()).toEqual([]);
     await continueWithCreate(wrapper);
     expect(networkChosen()).toEqual([{ type: 'network_chosen', subject: 'midnight' }]);
+  });
+});
+
+describe('method icons', () => {
+  const backgrounds = async (chain: string, on: 'light' | 'dark') => {
+    theme.value = on;
+    const wrapper = mountStep();
+    await wrapper.setProps({ network: networks.networks.find((n) => n.blockchain === chain)! });
+    const seen = wrapper.findAll('.method-card__glyph').map((g) => /; background: (.+);$/.exec(g.attributes('style') ?? '')?.[1]);
+    theme.value = 'dark';
+    return [...new Set(seen)];
+  };
+
+  it.each([Blockchain.CARDANO, Blockchain.BITCOIN, Blockchain.MIDNIGHT, Blockchain.SOLANA])(
+    'on light, %s draws them in its accent, never in the pale stops made for dark', async (chain) => {
+      expect(await backgrounds(chain, 'light')).toEqual(['var(--g-accent)']);
+    });
+
+  it('on dark, Cardano keeps its gradient', async () => {
+    const [background, ...others] = await backgrounds(Blockchain.CARDANO, 'dark');
+    expect(background).toContain('linear-gradient(160deg');
+    expect(others).toEqual([]);
   });
 });
 

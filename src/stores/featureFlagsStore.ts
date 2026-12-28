@@ -23,7 +23,6 @@ export interface FeatureFlags {
   isBlogEnabled: boolean;
   isHelpCenterEnabled: boolean;
   isPhysicalCardOrderingEnabled: boolean;
-  isGoMiningEnabled: boolean;
   // Master visibility gate for the Bitcoin chain in onboarding. Default OFF: Bitcoin
   // is hidden (shown as a "Soon" teaser) until flipped ON via gero-sync — this
   // replaces the hardcoded BITCOIN_REMOVED_2_7 comment-out in networks.ts.
@@ -275,7 +274,6 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isBlogEnabled: false,
     isHelpCenterEnabled: false,
     isPhysicalCardOrderingEnabled: false,
-    isGoMiningEnabled: false,
     isBitcoinEnabled: false,
     isBitcoinMainnetEnabled: false,
     isSolanaEnabled: false,
@@ -419,7 +417,6 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBlogEnabled = featureFlagService.getFlag('isBlogEnabled', false);
     featureFlagsState.flags.isHelpCenterEnabled = featureFlagService.getFlag('isHelpCenterEnabled', false);
     featureFlagsState.flags.isPhysicalCardOrderingEnabled = featureFlagService.getFlag('isPhysicalCardOrderingEnabled', false);
-    featureFlagsState.flags.isGoMiningEnabled = featureFlagService.getFlag('isGoMiningEnabled', false);
     featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
     featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
@@ -540,9 +537,6 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isPhysicalCardOrderingEnabled', (newValue) => {
       featureFlagsState.flags['isPhysicalCardOrderingEnabled'] = newValue === true;
-    });
-    featureFlagService.onFlagChange('isGoMiningEnabled', (newValue) => {
-      featureFlagsState.flags['isGoMiningEnabled'] = newValue === true;
     });
     featureFlagService.onFlagChange('isBitcoinEnabled', (newValue) => {
       featureFlagsState.flags['isBitcoinEnabled'] = newValue === true;
@@ -767,15 +761,6 @@ export const featureFlagsStore = {
    */
   isPhysicalCardOrderingEnabled(): boolean {
     return featureFlagsState.flags.isPhysicalCardOrderingEnabled;
-  },
-
-  /**
-   * Check if GoMining integration is enabled. Driven by the gero-sync
-   * `isGoMiningEnabled` flag (default off); the Bitcoin pages also need
-   * `isBitcoinEnabled`.
-   */
-  isGoMiningEnabled(): boolean {
-    return featureFlagsState.flags.isGoMiningEnabled;
   },
 
   /**
@@ -1235,7 +1220,6 @@ export const featureFlagsStore = {
       isBlogEnabled: false,
       isHelpCenterEnabled: false,
       isPhysicalCardOrderingEnabled: false,
-      isGoMiningEnabled: false,
       isBitcoinEnabled: false,
       isBitcoinMainnetEnabled: false,
       isSolanaEnabled: false,
