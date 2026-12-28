@@ -475,36 +475,10 @@ const items = computed((): NavigationItemUnion[] => {
 
   const bitcoinTools: NavigationLinkItem[] = [
     {
-      title: t('navigation.goMining'),
-      icon: assts.gominingIcon,
-      link: '/gomining',
-      enabled: networks.resolveGoMiningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-      underMaintenance: !isGoMiningEnabledByFeatureFlag.value,
-      loading: loadingFFs.value
-    },
-    {
       title: t('navigation.ordinals'),
       icon: 'mdi-image-multiple-outline',
       link: '/ordinals',
       enabled: networks.resolveOrdinalsSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
-      title: t('navigation.thorchain'),
-      icon: 'mdi-swap-horizontal',
-      link: '/thorchain',
-      enabled: networks.resolveThorchainSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
-      title: t('navigation.lightning'),
-      icon: 'mdi-lightning-bolt',
-      link: '/lightning',
-      enabled: networks.resolveLightningSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
-    },
-    {
-      title: t('navigation.bitcoinMessage'),
-      icon: 'mdi-draw-pen',
-      link: '/sign-message',
-      enabled: loggedWallet.value?.chain === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
     },
   ];
 
@@ -594,10 +568,6 @@ const loadingFFs = computed(() => {
 // Check if Gero Card is enabled by feature flag
 const isGeroCardEnabledByFeatureFlag = computed(() => {
   return featureFlagsStore.isGeroCardEnabled();
-});
-
-const isGoMiningEnabledByFeatureFlag = computed(() => {
-  return featureFlagsStore.isGoMiningEnabled();
 });
 
 const isBlogEnabledByFeatureFlag = computed(() => {

@@ -276,8 +276,16 @@ describe('NavigationDrawer: the GeroVault item', () => {
     const marked = wrapper.findAll('.menuItem')
       .filter(row => row.find('v-chip-stub[color="primary"]').exists())
       .map(linkOf);
-    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/vaults', '/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
+    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/vaults', '/midnight-swap', '/realfi', '/ordinals', '/pool-operator']));
     expect(marked).toEqual([]);
+  });
+
+  it('has no row for the removed Bitcoin pages', () => {
+    wrapper = mountDrawer('/');
+    expect(rowLinks(wrapper)).not.toContain('/gomining');
+    expect(rowLinks(wrapper)).not.toContain('/thorchain');
+    expect(rowLinks(wrapper)).not.toContain('/lightning');
+    expect(rowLinks(wrapper)).not.toContain('/sign-message');
   });
 
   it('keeps Vaults to Cardano wallets, as the route guard does', () => {

@@ -37,11 +37,7 @@ export type SearchGate =
   | 'governanceVoting'
   | 'realfi'
   | 'card'
-  | 'goMining'
   | 'ordinals'
-  | 'thorchain'
-  | 'lightning'
-  | 'bitcoinMessage'
   | 'cashback'
   | 'mediaPlayer'
   | 'blog'
@@ -72,7 +68,6 @@ export interface SearchFlags {
   /** FluidTokens lending on the Earn page (Cardano mainnet only). */
   isFluidLendingEnabled?(): boolean;
   isGeroCardEnabled(): boolean;
-  isGoMiningEnabled(): boolean;
   isBlogEnabled(): boolean;
   isHelpCenterEnabled?(): boolean;
   isCopilotEnabled(): boolean;
@@ -105,7 +100,7 @@ export interface GateInputs {
  * Chain isolation is the first rule: every chain-specific entry is gated on
  * the logged-in wallet's own chain (and network), never on what the app has
  * seen before, so a Cardano wallet is never offered Midnight's proof server,
- * Bitcoin's Lightning page or Cardano collateral on Midnight.
+ * Bitcoin's Ordinals page or Cardano collateral on Midnight.
  *
  * Beyond that, a page's gate is its router guard (the `routeNetworkGuards`
  * entry AND the `isRouteUnderMaintenance` flag in
@@ -137,11 +132,7 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     // products are only offered on Cardano mainnet, which has both.
     realfi: !!networks.resolveStakingSupport(chain, network) || !!networks.resolveCashbackSupport(chain, network),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
-    goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
     ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
-    thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
-    lightning: !!networks.resolveLightningSupport(chain, network) && bitcoin,
-    bitcoinMessage: chain === Blockchain.BITCOIN && bitcoin,
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
     // NFTs, so search names the chain it can come from.
@@ -229,11 +220,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/staking', titleKey: 'navigation.staking', subtitleKey: 'navigation.financialHub', icon: 'mdi-cash-multiple', requires: 'staking', keywords: ['staking', 'stake', 'stake pool', 'delegate stake', 'staking rewards', 'staken', 'delegieren', 'belohnungen', 'delegar', 'recompensas', 'pool de staking', 'ステーキング', 'ステーク', '委任', '報酬', 'ステークプール'] },
   { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses', 'lending', 'borrow', 'loan', 'fluidtokens', 'kredit', 'préstamo'] },
   { route: '/card', titleKey: 'navigation.geroCard', subtitleKey: 'navigation.financialHub', icon: 'mdi-credit-card-outline', requires: 'card', keywords: ['card', 'gero card', 'debit card', 'zione', 'karte', 'debitkarte', 'tarjeta', 'tarjeta de débito', 'カード', 'バーチャルカード', 'チャージ'] },
-  { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
-  { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
-  { route: '/lightning', titleKey: 'navigation.lightning', subtitleKey: 'navigation.financialHub', icon: 'mdi-lightning-bolt', requires: 'lightning', keywords: ['lightning', 'lnurl', 'lightning network', 'invoice', 'rechnung', 'factura', 'ライトニング', 'インボイス'] },
-  { route: '/sign-message', titleKey: 'navigation.bitcoinMessage', subtitleKey: 'navigation.financialHub', icon: 'mdi-draw-pen', requires: 'bitcoinMessage', keywords: ['sign message', 'verify message', 'signature', 'bip322', 'bip-322', 'bip137', 'proof of funds', 'prove address', 'signatur', 'nachricht signieren', 'firmar mensaje', 'firma', 'メッセージ署名', '署名', '検証'] },
   { route: '/swap', titleKey: 'navigation.swap', icon: 'mdi-swap-horizontal', requires: 'swap', keywords: ['swap', 'exchange', 'trade', 'dex', 'convert', 'pending orders', 'tauschen', 'handeln', 'intercambiar', 'convertir', 'órdenes pendientes', 'スワップ', '交換', '注文'] },
   { route: '/cashback', titleKey: 'navigation.cashback', subtitleKey: 'navigation.activitiesRewards', icon: 'mdi-shopping', requires: 'cashback', keywords: ['cashback', 'shop', 'shopping', 'stores', 'bring', 'einkaufen', 'prämien', 'compras', 'tiendas', 'キャッシュバック', 'ショッピング'] },
   { route: '/media-player', titleKey: 'navigation.mediaPlayer', subtitleKey: 'navigation.media', icon: 'mdi-music-box-multiple-outline', requires: 'mediaPlayer', keywords: ['media player', 'music', 'audio', 'songs', 'playlist', 'musik', 'música', 'reproductor', 'canciones', 'メディアプレーヤー', '音楽'] },
