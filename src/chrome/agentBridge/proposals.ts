@@ -98,8 +98,10 @@ export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
  * Where a request stands with the owner's phone. `unreachable`: the relay could not wake the
  * phone (no push route, a muted wallet, no single phone to name); the request is still open for
  * it, should the owner open the app there, and Gero was opened on this computer meanwhile.
+ * `undelivered`: a request that could name no single phone (several are paired) reached none;
+ * that attempt is over, nothing waits anywhere for a phone, and the owner may send it again.
  */
-export type PhoneNote = 'waiting' | 'unreachable' | 'no_answer' | 'cannot_show';
+export type PhoneNote = 'waiting' | 'unreachable' | 'undelivered' | 'no_answer' | 'cannot_show';
 
 export interface ProposalRecord {
   id: string;
@@ -162,7 +164,7 @@ const MAX_LACKING = 5;
 export type ProposalAlert = Pick<ProposalRecord, 'id' | 'pairingId' | 'amount' | 'to'>;
 
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
-export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
+export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot'>;
 
 export interface ProposalLimits {
   /** Most one payment may send, in the coin's smallest unit. Null: no limit. */
@@ -355,7 +357,8 @@ function isRecord(value: unknown): value is ProposalRecord {
 }
 
 function viewOf(record: ProposalRecord): ProposalView {
-  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, phoneOnly: _only, ...view } = record;
+  // `phoneOnly` is told: a page must not bring up by itself what its owner asked to see on the phone.
+  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, ...view } = record;
   return view;
 }
 
@@ -805,6 +808,8 @@ export function createProposals(deps: ProposalDeps) {
           refused = true;
         } else if (answer.reason && PHONE_CANNOT_SHOW.includes(answer.reason)) {
           note = 'cannot_show';
+        } else if (answer.reason === 'undelivered') {
+          note = 'undelivered';
         }
       } catch {
         // No usable answer.
@@ -1269,19 +1274,27 @@ export function createProposals(deps: ProposalDeps) {
 
   /** Ends every proposal still waiting for the owner that `which` names, in every wallet's list. */
   async function cancel(which: (record: ProposalRecord) => boolean): Promise<void> {
+    // What it ended no longer waits: the owner's alerts for it go, once the write is in. This
+    // write does not go through `update`, so it tells them itself.
+    const ended: string[] = [];
     await deps.kv.transaction(async () => {
+      ended.length = 0;
       for (const [key, value] of await deps.kv.entries(PROPOSALS_PREFIX)) {
         if (!Array.isArray(value)) continue;
         const records = value.filter(isRecord);
-        let changed = false;
+        const here: string[] = [];
         for (const record of records) {
           if (record.state !== 'awaiting' || !which(record)) continue;
           over(record);
-          changed = true;
+          here.push(record.id);
         }
-        if (changed) await deps.kv.set(key, records);
+        if (here.length) {
+          await deps.kv.set(key, records);
+          ended.push(...here);
+        }
       }
     });
+    alerted([], ended);
   }
 
   /** A pairing was removed or lost the permission: what it asked for and nobody answered yet is over. */

@@ -639,7 +639,7 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
     requester.dispose();
   });
 
-  it('tells the caller for a request that named no target too, and lets its ttl run', async () => {
+  it('ends a request that named no target at once as undelivered, so it can be sent again', async () => {
     const bus = makeManualBus();
     const requester = createCrossDeviceSigning({
       transport: bus.transport,
@@ -651,12 +651,14 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
       wakeWindowMs: 5000,
     });
     const onUnreachable = vi.fn();
-    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', ttlMs: 60, onUnreachable });
+    // A long ttl: only the relay's answer can end it this soon.
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', ttlMs: 60_000, onUnreachable });
     await waitForSent(bus, 1);
     bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: bus.sent[0].reqId, to: '', reason: 'no_target' });
-    expect(onUnreachable).toHaveBeenCalledTimes(1);
     const result = await resultP;
-    expect(result).toMatchObject({ decision: 'rejected', reason: 'expired' });
+    expect(result).toMatchObject({ decision: 'rejected', reason: 'undelivered' });
+    // No device to wait for: the caller is given the end itself, not a note to wait.
+    expect(onUnreachable).not.toHaveBeenCalled();
     requester.dispose();
   });
 

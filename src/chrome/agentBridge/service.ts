@@ -30,7 +30,7 @@ import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { historyCheckpoint } from '@/services/historyCheckpoint';
 import { createPhoneOrigin, createProposals, type ProposalDeps } from './proposals';
-import { createProposalAlerts, openPaymentsTab, proposalOfNotification, showInMini } from './proposalAlert';
+import { createProposalAlerts, openPaymentsTab, proposalAlertText, proposalOfNotification, showInMini } from './proposalAlert';
 import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
 import type { Presence } from './route';
 import { AgentSettingsError, createAgentSettings } from './settings';
@@ -293,10 +293,7 @@ const proposalAlerts = createProposalAlerts({
     const app = name || await say('settings.agentAccess.pairingName', { id: alert.pairingId });
     const ticker = networks.resolveCurrencyTicker(wallet.chain, wallet.network) || '';
     const amount = `${baseUnitsToDecimalString(alert.amount, PROPOSAL_COIN_DECIMALS)} ${ticker}`.trim();
-    return {
-      title: await say('agentWallet.proposals.alert.title', { app }),
-      message: await say('agentWallet.proposals.alert.message', { amount }),
-    };
+    return proposalAlertText(say, { app, amount, balancesHidden: !!walletStore.config?.hideBalances });
   },
   show: (id, text) => chrome.notifications.create(id, {
     type: 'basic', iconUrl: chrome.runtime.getURL('public/logo128.png'), title: text.title, message: text.message,

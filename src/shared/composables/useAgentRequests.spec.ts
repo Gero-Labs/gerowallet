@@ -58,8 +58,11 @@ describe('the waiting payment requests of the open wallet', () => {
     list = [request('p1'), request('p2')];
     await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
     expect(t.api.waiting.value.map(p => p.id)).toEqual(['p1', 'p2']);
-    // The names it has cover both: the status is not asked for again.
-    expect(t.status).toHaveBeenCalledTimes(1);
+    // A new request: the names are read again, since its app may have been renamed meanwhile.
+    expect(t.status).toHaveBeenCalledTimes(2);
+    // The same requests, read again: the names are not.
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS * 2);
+    expect(t.status).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a request that was just answered for a moment, then lets it go', async () => {
@@ -122,4 +125,17 @@ describe('the waiting payment requests of the open wallet', () => {
     await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS * 3);
     expect(t.proposals.mock.calls.length).toBe(calls);
   });
+});
+
+it('uses the current pairing name for the next request in an open panel', async () => {
+  let name = 'First name';
+  let id = 'p1';
+  const t = use(() => [request(id)], async () => ({ pairings: [{ id: '0a0b0c0d', name }] }));
+  await flushPromises();
+  expect(t.api.names.value['0a0b0c0d']).toBe('First name');
+  name = 'Updated name';
+  id = 'p2';
+  await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS * 2);
+  expect(t.api.waiting.value[0].id).toBe('p2');
+  expect(t.api.names.value['0a0b0c0d']).toBe('Updated name');
 });

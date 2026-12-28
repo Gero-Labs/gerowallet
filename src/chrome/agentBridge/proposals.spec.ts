@@ -1923,3 +1923,53 @@ describe('the phone cannot be woken (the relay says so)', () => {
     expect(await t.status(id)).toMatchObject({ status: 'submitted' });
   });
 });
+
+describe('cancelling waiting alerts', () => {
+  for (const action of ['cancelAll', 'cancelPairing'] as const) {
+    it(`withdraws the alert after ${action} commits`, async () => {
+      const t = await setup();
+      const alert = vi.fn();
+      t.deps.alert = alert;
+      const id = await t.proposed();
+      if (action === 'cancelAll') await t.proposals.cancelAll();
+      else await t.proposals.cancelPairing(PAIRING.id);
+      expect((await t.list()).proposals[0]).toMatchObject({ id, state: 'rejected' });
+      expect(alert).toHaveBeenLastCalledWith([], [id]);
+    });
+  }
+});
+
+describe('a request that could name no phone reached none', () => {
+  it('ends that attempt, opens Gero here, and lets the owner send it again', async () => {
+    const t = await setup();
+    Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+    t.phoneRequest.mockResolvedValueOnce({ decision: 'rejected', reason: 'undelivered' });
+    const id = await t.proposed();
+    await t.flush();
+    const [shown] = (await t.list()).proposals;
+    expect(shown).toMatchObject({ id, state: 'awaiting', phone: 'undelivered' });
+    // It had opened nothing here: now it does, once.
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    // The attempt is over, so the owner's own "Send to my phone" really sends.
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('what a page is told about where a request asks', () => {
+  it('says that a request was put on the phone only, and no longer once Gero opened here for it', async () => {
+    const t = await setup();
+    Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+    let answer: (a: PhoneAnswer) => void = () => undefined;
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>((resolve) => { answer = resolve; }));
+    const id = await t.proposed();
+    await t.flush();
+    expect((await t.list()).proposals[0]).toMatchObject({ id, phone: 'waiting', phoneOnly: true });
+    answer({ decision: 'rejected', reason: 'expired' });
+    await t.flush();
+    const [after] = (await t.list()).proposals;
+    expect(after).toMatchObject({ id, phone: 'no_answer' });
+    expect(after).not.toHaveProperty('phoneOnly');
+  });
+});

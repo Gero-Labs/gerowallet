@@ -15,7 +15,7 @@ vi.mock('./BottomSheet.vue', () => ({
 import AgentPaymentSheet from './AgentPaymentSheet.vue';
 
 const request = (id: string) => ({ id, pairingId: '0a0b0c0d', state: 'awaiting' });
-let waiting = ref<Array<{ id: string }>>([]);
+let waiting = ref<Array<{ id: string; phoneOnly?: true }>>([]);
 let justAnswered = ref<Array<{ id: string }>>([]);
 let sheet: ReturnType<typeof mount> | undefined;
 const show = () => { sheet = mount(AgentPaymentSheet); return sheet; };
@@ -69,6 +69,23 @@ describe('Gero Mini brings a payment request up', () => {
     expect(w.find('.sheet').exists()).toBe(true);
     await w.find('.dismiss').trigger('click');
     waiting.value = [request('p1'), request('p2')];
+    await nextTick();
+    expect(w.find('.sheet').exists()).toBe(true);
+  });
+
+  it('brings nothing up for a request its owner asked to see on the phone, until the worker falls back to this computer', async () => {
+    waiting.value = [{ ...request('p1'), phoneOnly: true }];
+    const w = show();
+    await flushPromises();
+    expect(w.find('.sheet').exists()).toBe(false);
+    // Listed all the same: the bell counts it and its row opens the sheet.
+    expect(w.emitted('count')?.at(-1)).toEqual([1]);
+    (w.vm as unknown as { open: () => void }).open();
+    await nextTick();
+    expect(w.find('.sheet').exists()).toBe(true);
+    await w.find('.dismiss').trigger('click');
+    // The phone could not be reached: the worker opens it here.
+    waiting.value = [request('p1')];
     await nextTick();
     expect(w.find('.sheet').exists()).toBe(true);
   });

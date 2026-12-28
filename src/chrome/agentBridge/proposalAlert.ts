@@ -20,6 +20,22 @@ export interface ProposalAlertDeps {
   clear: (notificationId: string) => void;
 }
 
+/**
+ * What the notification says: who asked, by the name the owner gave the app, and how much. Never
+ * the address, which a notification would shorten. With "Hide balances" on the amount is left out
+ * as well: a notification is read by whoever sees the screen.
+ */
+export async function proposalAlertText(
+  say: (key: string, params?: Record<string, unknown>) => Promise<string>,
+  facts: { app: string; amount: string; balancesHidden: boolean },
+): Promise<AlertText> {
+  const title = await say('agentWallet.proposals.alert.title', { app: facts.app });
+  const message = facts.balancesHidden
+    ? await say('agentWallet.proposals.alert.messageHidden')
+    : await say('agentWallet.proposals.alert.message', { amount: facts.amount });
+  return { title, message };
+}
+
 /** The request a clicked notification is about, or null for another feature's notification. */
 export function proposalOfNotification(notificationId: string): string | null {
   if (!notificationId.startsWith(PROPOSAL_NOTIFICATION_PREFIX)) return null;
@@ -79,15 +95,17 @@ const MINI_WIDTH = 470;
 const MINI_HEIGHT = 852;
 
 /**
- * Brings a waiting request up in Gero Mini, which lists what waits by itself: a side panel that is
- * open in the window the owner is looking at already shows it; otherwise Gero Mini's own window is
- * focused, or opened on the request. Never throws.
+ * Brings a waiting request up in Gero Mini, which lists what waits by itself: a side panel the
+ * owner can see already shows it; otherwise Gero Mini's own window is focused, or opened on the
+ * request. A side panel belongs to its tab: one that is connected for a tab in the background is
+ * not on screen (and a hidden page reads no list), so only the ACTIVE tab of the FOCUSED window
+ * counts. Never throws.
  */
 export async function showInMini(proposalId: string, deps: MiniDeps): Promise<'panel' | 'window' | 'none'> {
   try {
     for (const tabId of deps.panelTabs()) {
       const tab = await deps.tabs.get(tabId).catch(() => null);
-      if (typeof tab?.windowId !== 'number') continue;
+      if (typeof tab?.windowId !== 'number' || tab.active !== true) continue;
       const holder = await deps.windows.get(tab.windowId).catch(() => null);
       if (holder?.focused) return 'panel';
     }
@@ -106,14 +124,17 @@ export async function showInMini(proposalId: string, deps: MiniDeps): Promise<'p
 }
 
 /**
- * The dashboard on the Payments tab of the Agentic Wallet page, where the request waits: the
- * dashboard that is open is brought forward there, or a new one opens. Never throws.
+ * The dashboard on the Payments tab of the Agentic Wallet page, where the request waits: a
+ * dashboard that is open in an ordinary browser window is brought forward there, or a new one
+ * opens. Gero's approval popups are the same page (`index.html`) in popup windows: navigating one
+ * of those would throw away the review it holds, so only tabs of normal windows are looked at.
+ * Never throws.
  */
 export async function openPaymentsTab(proposalId: string, deps: Pick<MiniDeps, 'url' | 'tabs' | 'windows'>): Promise<void> {
   try {
     const base = deps.url('index.html');
     const url = `${base}#/agentic-wallet?proposal=${encodeURIComponent(proposalId)}`;
-    const tabs = await deps.tabs.query({ url: `${base}*` });
+    const tabs = await deps.tabs.query({ url: `${base}*`, windowType: 'normal' });
     const existing = tabs.find(t => typeof t.id === 'number');
     if (typeof existing?.id === 'number') {
       await deps.tabs.update(existing.id, { active: true, url });

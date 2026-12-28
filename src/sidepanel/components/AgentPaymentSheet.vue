@@ -23,8 +23,10 @@ const emit = defineEmits<{
 const { t } = useTranslation();
 const { walletId, waiting, justAnswered, names, now } = useAgentRequests();
 const shown = ref(false);
-// A request brings the sheet up once. Closed by the owner, it stays closed for that request
-// (the bell's row opens it again); the next request brings it up again.
+// A request that asks on this computer brings the sheet up once. Closed by the owner, it stays
+// closed for that request (the bell's row opens it again); the next request brings it up again.
+// One the worker put on the phone only (`phoneOnly`: the owner's "Ask me on" says so) is listed
+// in the bell and brings nothing up, until the worker falls back to this computer for it.
 const raised = new Set<string>();
 // Gero Mini's own window, opened by the worker for a request (`?proposal=<id>`): it closes itself
 // once nothing waits any more and the outcome has been shown.
@@ -36,7 +38,7 @@ const anything = computed(() => waiting.value.length > 0 || justAnswered.value.l
 watch(waiting, (list) => {
   emit('count', list.length);
   if (list.length) hadRequest = true;
-  const fresh = list.filter(p => !raised.has(p.id));
+  const fresh = list.filter(p => !raised.has(p.id) && !p.phoneOnly);
   for (const p of fresh) raised.add(p.id);
   if (fresh.length) shown.value = true;
 }, { immediate: true });

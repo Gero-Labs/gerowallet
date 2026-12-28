@@ -28,6 +28,8 @@ export function useAgentRequests(client: Client = createAgentAccessClient()) {
   let reading = false;
   let retryAt = 0;
   let disposed = false;
+  /** The waiting requests the names were last read for. */
+  let namedFor = '';
 
   const walletId = computed(() => {
     const id = walletStore.loggedWallet?.id;
@@ -46,14 +48,21 @@ export function useAgentRequests(client: Client = createAgentAccessClient()) {
 
   function clear() {
     proposals.value = [];
+    namedFor = '';
   }
 
+  // The owner may rename an app between two of its requests, so the names are read again for
+  // every new set of waiting requests, not kept for as long as the page lives.
   async function nameApps(): Promise<void> {
-    if (waiting.value.every(p => p.pairingId in names.value)) return;
+    const asked = waiting.value.map(p => p.id).join(',');
+    if (asked === namedFor) return;
+    const id = walletId.value;
     try {
       const status = await client.status();
-      if (disposed) return;
+      // An answer for a wallet that is no longer the open one names nothing here.
+      if (disposed || walletId.value !== id) return;
       names.value = Object.fromEntries(status.pairings.filter(p => p.name).map(p => [p.id, p.name as string]));
+      namedFor = asked;
     } catch {
       // Without names a request says which pairing asked by its id.
     }

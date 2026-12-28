@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createProposalAlerts, openPaymentsTab, PROPOSAL_NOTIFICATION_PREFIX, proposalOfNotification, showInMini, type MiniDeps } from './proposalAlert';
+import { createProposalAlerts, openPaymentsTab, PROPOSAL_NOTIFICATION_PREFIX, proposalAlertText, proposalOfNotification, showInMini, type MiniDeps } from './proposalAlert';
 
 const ALERT = { id: 'p1', pairingId: '0a0b0c0d', amount: '10000000', to: 'addr1example' };
 const TEXT = { title: 'Payment request from Claude Code', message: '10 ADA is waiting for your approval.' };
@@ -74,7 +74,7 @@ const BASE = 'chrome-extension://gero/';
 function mini(options: { panelTabs?: number[]; focused?: Record<number, boolean>; popups?: Array<{ id: number; url: string }>; dashboards?: Array<{ id: number; windowId: number }> } = {}) {
   const window = vi.fn(async () => undefined);
   const tabs = {
-    get: vi.fn(async (tabId: number) => ({ id: tabId, windowId: tabId * 10 })),
+    get: vi.fn(async (tabId: number) => ({ id: tabId, windowId: tabId * 10, active: true })),
     query: vi.fn(async () => options.dashboards ?? []),
     update: vi.fn(async () => undefined),
     create: vi.fn(async () => undefined),
@@ -135,5 +135,43 @@ describe('a click on the notification opens the Payments tab', () => {
     const m = mini();
     await openPaymentsTab('p1', m.deps);
     expect(m.tabs.create).toHaveBeenCalledWith({ url: `${BASE}index.html#/agentic-wallet?proposal=p1` });
+  });
+});
+
+describe('selecting an available approval surface', () => {
+  it('opens Mini when only a background tab has a tab-specific panel', async () => {
+    const m = mini({ panelTabs: [4], focused: { 40: true } });
+    const backgroundTab = { id: 4, windowId: 40, active: false };
+    m.tabs.get.mockResolvedValue(backgroundTab);
+    expect(await showInMini('p1', m.deps)).toBe('window');
+    expect(m.window).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an existing signing popup alone on a payment notification click', async () => {
+    const m = mini();
+    const popup = { id: 9, windowId: 11, url: BASE + 'index.html#/signTx?website=example' };
+    const popupWindow = { id: 11, type: 'popup', focused: true };
+    m.tabs.query.mockImplementation(async (opts?: { windowType?: string }) =>
+      opts?.windowType === 'normal' ? [] : [popup]);
+    m.windows.get.mockResolvedValue(popupWindow);
+    await openPaymentsTab('p1', m.deps);
+    expect(m.tabs.update).not.toHaveBeenCalled();
+    expect(m.tabs.create).toHaveBeenCalledWith({ url: BASE + 'index.html#/agentic-wallet?proposal=p1' });
+  });
+});
+
+describe('what the notification says', () => {
+  const say = async (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key);
+
+  it('names the app and the amount', async () => {
+    const text = await proposalAlertText(say, { app: 'Claude Code', amount: '10 ADA', balancesHidden: false });
+    expect(text.title).toBe('agentWallet.proposals.alert.title {"app":"Claude Code"}');
+    expect(text.message).toBe('agentWallet.proposals.alert.message {"amount":"10 ADA"}');
+  });
+
+  it('leaves the amount out while balances are hidden', async () => {
+    const text = await proposalAlertText(say, { app: 'Claude Code', amount: '10 ADA', balancesHidden: true });
+    expect(text.message).toBe('agentWallet.proposals.alert.messageHidden');
+    expect(JSON.stringify(text)).not.toContain('10 ADA');
   });
 });

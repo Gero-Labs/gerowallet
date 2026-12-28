@@ -105,10 +105,12 @@ export interface RequestSignatureInput {
    */
   origin?: SignOrigin;
   /**
-   * Called once when the relay says it reached nobody and could send no wake
-   * (`WAKE_UNAVAILABLE`: no push route for the target, a muted wallet, or no target named).
-   * The request is not over: a named target that comes back within the wake window still
-   * gets it. For the caller to ask its owner another way meanwhile. What it throws is dropped.
+   * Called once when the relay says it could not wake the NAMED target (`WAKE_UNAVAILABLE`:
+   * no push route for it, or a muted wallet). The request is not over: the target still gets
+   * it if it comes back within the wake window. For the caller to ask its owner another way
+   * meanwhile. What it throws is dropped. A request that named no target is different: the
+   * relay keeps no broadcast for a device that connects later, so that request ends at once
+   * with the reason `undelivered`, and the caller may send it again.
    */
   onUnreachable?: () => void;
 }
@@ -485,6 +487,13 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       let toldUnreachable = false;
       function onUnreachable(): void {
         if (done) return;
+        // A broadcast that reached nobody: there is no device to wait for and nothing queued for
+        // one that connects later. Waiting out the ttl would only block a retry.
+        if (!to) {
+          log('WAKE_UNAVAILABLE for a request with no target: ended as undelivered');
+          finish({ decision: 'rejected', reason: 'undelivered' });
+          return;
+        }
         if (!toldUnreachable) {
           toldUnreachable = true;
           try {

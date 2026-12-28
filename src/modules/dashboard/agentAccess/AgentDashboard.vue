@@ -71,9 +71,9 @@
         {{ t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS }) }}
       </GNote>
       <GNote v-if="!hidden && capped" tone="info" icon="mdi-history">{{ t('agentWallet.retention', retention) }}</GNote>
-      <v-tabs v-if="toolsAvailable" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
+      <v-tabs v-if="toolsAvailable || proposalsOffered" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
         <v-tab value="overview">{{ t('market.overview') }}</v-tab>
-        <v-tab value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
+        <v-tab v-if="toolsAvailable" value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
         <v-tab v-if="checkoutOffered" value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
         <v-tab v-if="proposalsOffered" value="payments" data-test="agent-payments">{{ t('agentWallet.proposals.tab') }}</v-tab>
       </v-tabs>
@@ -326,7 +326,10 @@ const {
 } = useAgentAccess(true);
 const hidden = computed(() => !!walletStore.config?.hideBalances);
 const section = ref('overview');
-const toolsAvailable = computed(() => runs.value && !hidden.value && status.value?.canPair && status.value.walletId != null);
+// The page can serve the open wallet at all. With balances hidden the tools are put away, but a
+// payment request still waits for an answer: its tab stays, and draws nothing until asked.
+const pageUsable = computed(() => runs.value && status.value?.canPair && status.value.walletId != null);
+const toolsAvailable = computed(() => pageUsable.value && !hidden.value);
 // Checkout exists where the wallet's network registry names an x402 network (the worker refuses
 // it elsewhere). Elsewhere a wallet gets the reads and the price comparison, not the Services tab
 // or a new x402 permission.
@@ -337,7 +340,7 @@ const onCheckoutNetwork = computed(() => {
 const checkoutOffered = computed(() => !!toolsAvailable.value && onCheckoutNetwork.value);
 // Proposals have their own flag beside the connector's. Off, the page offers neither the tab nor
 // a new permission; one already given stays listed so it can be taken away.
-const proposalsOffered = computed(() => !!toolsAvailable.value && featureFlagsStore.isAgentProposalsEnabled() === true);
+const proposalsOffered = computed(() => !!pageUsable.value && featureFlagsStore.isAgentProposalsEnabled() === true);
 // The worker opens this page on a proposal (`?proposal=<id>` after the route): start on its tab.
 const openedOnProposal = typeof location !== 'undefined' && new URLSearchParams(location.hash.split('?')[1] ?? '').has('proposal');
 watch(proposalsOffered, (offered) => {
@@ -350,7 +353,11 @@ watch(() => page?.$route?.query?.['proposal'], (proposal) => {
   if (proposal && proposalsOffered.value) section.value = 'payments';
 });
 watch([toolsAvailable, checkoutOffered, proposalsOffered], ([available, checkout, payments]) => {
-  if (!available || (!checkout && section.value === 'x402') || (!payments && section.value === 'payments')) section.value = 'overview';
+  if (section.value === 'payments') {
+    if (!payments) section.value = 'overview';
+    return;
+  }
+  if (!available || (!checkout && section.value === 'x402')) section.value = 'overview';
 });
 const period = ref<Period>('7D');
 const selected = ref('');
