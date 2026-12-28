@@ -259,9 +259,9 @@ describe('Website Protection', () => {
     expect(text).toContain('settings.websiteProtection');
   });
 
-  // It guards Bitcoin wallets too (scam sites, WalletConnect pairings), so its switch must stay.
-  it('keeps its switch but not the Cardano Shield title on a Bitcoin wallet', async () => {
-    const wrapper = await settings('Bitcoin');
+  // It guards every chain's wallets (scam sites, WalletConnect pairings), so its switch must stay.
+  it.each(['Bitcoin', 'Midnight', 'Solana'])('keeps its switch but not the Cardano Shield title on a %s wallet', async (chain) => {
+    const wrapper = await settings(chain);
     expect(wrapper.text()).not.toContain('Cardano Shield');
     const row = wrapper.findAll('.v-list-item').find(item => item.text().includes('settings.websiteProtection'))!;
     expect(row.find('input').exists()).toBe(true);

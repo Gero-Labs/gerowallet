@@ -286,9 +286,9 @@
 
         <v-divider />
       </template>
-      <!-- Website Protection guards a Bitcoin wallet too (scam sites, WalletConnect pairings), so
-           it loses only this Cardano title, never the switch below. -->
-      <v-list-item v-if="loggedWallet?.chain !== Blockchain.BITCOIN">
+      <!-- Website Protection guards every chain's wallets (scam sites, WalletConnect pairings), so
+           other chains lose only this Cardano title, never the switch below. -->
+      <v-list-item v-if="loggedWallet?.chain === Blockchain.CARDANO">
         <v-avatar size="30" class="my-0 ml-1 mr-5" rounded="0">
           <v-img :src="assets.cardanoShieldLogo" :alt="$t('common.cardanoShieldLogo')"  />
         </v-avatar>
