@@ -425,3 +425,26 @@ it('keeps the password wallet\'s review as it is: a password field and no PassKe
   expect(page.find('input[type=password]').exists()).toBe(true);
   expect(page.find('.passkey').exists()).toBe(false);
 });
+
+it('in Gero Mini shows no heading and, of the answered requests, only one answered a moment ago', async () => {
+  const answered = { ...open, id: 'p0', state: 'submitted', settledAt: undefined, approvedAt: NOW - 3_000 };
+  const old = { ...open, id: 'p-old', state: 'rejected', settledAt: NOW - 3_600_000 };
+  env.proposals.mockResolvedValue(listed({ proposals: [answered, old] }));
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.find('h2').exists()).toBe(false);
+  expect(page.text()).not.toContain('agentWallet.proposals.intro');
+  expect(page.text()).not.toContain('agentWallet.proposals.recent');
+  const rows = page.findAll('[data-test="proposals-recent"] .recent-row');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].text()).toContain('agentWallet.proposals.state.submitted');
+});
+
+it('in Gero Mini keeps the same review and buttons for a request that waits', async () => {
+  env.proposals.mockResolvedValue(listed());
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.text()).toContain(ADDRESS);
+  expect(button('miniGero.reject')).toBeTruthy();
+  expect(button('miniGero.approve')).toBeTruthy();
+});

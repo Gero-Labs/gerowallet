@@ -267,7 +267,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, getCurrentInstance } from 'vue';
 import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
 import networks from '@/utils/networks';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -343,6 +343,12 @@ const openedOnProposal = typeof location !== 'undefined' && new URLSearchParams(
 watch(proposalsOffered, (offered) => {
   if (offered && openedOnProposal && section.value === 'overview') section.value = 'payments';
 }, { immediate: true });
+// A link to a proposal that arrives while this page is open (the bell's row, a click on the
+// request's notification) goes to its tab as well.
+const page = getCurrentInstance()?.proxy as { $route?: { query?: Record<string, unknown> } } | null | undefined;
+watch(() => page?.$route?.query?.['proposal'], (proposal) => {
+  if (proposal && proposalsOffered.value) section.value = 'payments';
+});
 watch([toolsAvailable, checkoutOffered, proposalsOffered], ([available, checkout, payments]) => {
   if (!available || (!checkout && section.value === 'x402') || (!payments && section.value === 'payments')) section.value = 'overview';
 });

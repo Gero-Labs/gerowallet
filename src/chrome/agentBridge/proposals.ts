@@ -153,6 +153,9 @@ export interface RouteView {
 /** The most device names a page is told. */
 const MAX_LACKING = 5;
 
+/** What an alert about a waiting request may say: who asked, how much and to whom. No bytes, no keys. */
+export type ProposalAlert = Pick<ProposalRecord, 'id' | 'pairingId' | 'amount' | 'to'>;
+
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
 export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
 
@@ -255,6 +258,12 @@ export interface ProposalDeps {
   historyThrough: () => number | null;
   /** Opens Gero's window on the proposal. Must not throw. */
   notify: (proposalId: string) => void;
+  /**
+   * Told, after the write, of the requests that began waiting for the owner in it and of the ones
+   * that stopped waiting (answered, run out, ended), whatever device they ask on. For the owner's
+   * alerts only: nothing is decided by it, and what it throws is dropped.
+   */
+  alert?: (started: ProposalAlert[], over: string[]) => void;
   phone: {
     /** Remote signing is on for the wallet and a signing device is paired. */
     available: () => boolean;
@@ -448,11 +457,14 @@ export function createProposals(deps: ProposalDeps) {
    */
   async function update<T>(wallet: WalletRef, work: (records: ProposalRecord[]) => T | Promise<T>): Promise<T> {
     const reopen: string[] = [];
+    let started: ProposalAlert[] = [];
+    let over: string[] = [];
     const result = await deps.kv.transaction(async () => {
       const stored = await deps.kv.get<unknown>(proposalsKey(wallet.id));
       // Taken before anything below changes the rows it was read into.
       const before = stored === undefined ? '[]' : JSON.stringify(stored);
       const records = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.walletId === wallet.id && r.walletKey === wallet.key);
+      const waited = new Set(records.filter(r => r.state === 'awaiting').map(r => r.id));
       const open = openWallet(wallet);
       settle(records, open ? { through: open.syncing ? null : deps.historyThrough() } : null);
       const value = await work(records);
@@ -468,10 +480,24 @@ export function createProposals(deps: ProposalDeps) {
       }
       const next = trimmed(records);
       if (JSON.stringify(next) !== before) await deps.kv.set(proposalsKey(wallet.id), next);
+      const waiting = next.filter(r => r.state === 'awaiting');
+      started = waiting.filter(r => !waited.has(r.id)).map(({ id, pairingId, amount, to }) => ({ id, pairingId, amount, to }));
+      over = [...waited].filter(id => !waiting.some(r => r.id === id));
       return value;
     });
     if (reopen.length && openWallet(wallet)) reopen.forEach(id => deps.notify(id));
+    alerted(started, over);
     return result;
+  }
+
+  /** The owner's alerts are told, after the write that changed what waits. They decide nothing. */
+  function alerted(started: ProposalAlert[], over: string[]): void {
+    if (!deps.alert || (!started.length && !over.length)) return;
+    try {
+      deps.alert(started, over);
+    } catch {
+      // An alert that could not be shown or cleared changes nothing about the request.
+    }
   }
 
   /** The wallet's records, settled. A read is the same one step, so it never writes over a change. */
@@ -1188,7 +1214,11 @@ export function createProposals(deps: ProposalDeps) {
 
   /** A wallet is being deleted: its proposals, limits and setting go with it, each app's own included. */
   async function forgetWallet(walletId: number): Promise<void> {
+    // What still waited ends with the wallet: its alerts go too.
+    const stored = await deps.kv.get<unknown>(proposalsKey(walletId));
+    const waited = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.state === 'awaiting').map(r => r.id);
     await deps.kv.remove(proposalsKey(walletId));
+    alerted([], waited);
     await deps.kv.remove(proposalLimitsKey(walletId));
     await deps.kv.remove(proposalRouteKey(walletId));
     for (const prefix of [appLimitsPrefix(walletId), appRoutePrefix(walletId)]) {

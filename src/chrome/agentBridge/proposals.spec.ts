@@ -1823,3 +1823,58 @@ describe('one app\'s own settings beside the settings for all apps', () => {
     });
   });
 });
+
+describe('the owner is alerted to a waiting request', () => {
+  it('tells of a request once it waits, whatever device it asks on, and of its end once', async () => {
+    const t = await setup();
+    const alert = vi.fn();
+    t.deps.alert = alert;
+    const id = await t.proposed();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenLastCalledWith([{ id, pairingId: PAIRING.id, amount: '2000000', to: RECIPIENT }], []);
+    // Reads change nothing, so they tell nothing.
+    await t.list();
+    await t.status(id);
+    expect(alert).toHaveBeenCalledTimes(1);
+    await owner(t, { action: 'reject', proposalId: id });
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(alert).toHaveBeenLastCalledWith([], [id]);
+  });
+
+  it('tells of a request that goes to the phone only, where no window opens on the computer', async () => {
+    const t = await setup();
+    const alert = vi.fn();
+    t.deps.alert = alert;
+    Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+    const id = await t.proposed();
+    await t.flush();
+    expect(t.notify).not.toHaveBeenCalled();
+    expect(alert.mock.calls[0]).toEqual([[{ id, pairingId: PAIRING.id, amount: '2000000', to: RECIPIENT }], []]);
+  });
+
+  it('tells of the end of a request that ran out unanswered', async () => {
+    const t = await setup();
+    const alert = vi.fn();
+    t.deps.alert = alert;
+    const id = await t.proposed();
+    t.state.now += AGENT_PROPOSAL_TTL_MS + 1;
+    await t.list();
+    expect(alert).toHaveBeenLastCalledWith([], [id]);
+  });
+
+  it('tells of the end of what waited when the wallet is deleted', async () => {
+    const t = await setup();
+    const alert = vi.fn();
+    t.deps.alert = alert;
+    const id = await t.proposed();
+    await t.proposals.forgetWallet(WALLET.id);
+    expect(alert).toHaveBeenLastCalledWith([], [id]);
+  });
+
+  it('an alert that throws changes nothing about the request', async () => {
+    const t = await setup();
+    t.deps.alert = () => { throw new Error('no notifications here'); };
+    const id = await t.proposed();
+    expect(await t.status(id)).toMatchObject({ status: 'awaiting_approval' });
+  });
+});

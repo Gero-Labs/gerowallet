@@ -3462,6 +3462,11 @@ for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridge
 startAgentBridge({
   lock: lockWalletForAssistant,
   sessionChecked,
+  // The owner's alerts for a waiting payment request: the worker's texts, and where Gero Mini is open.
+  alerts: {
+    say: async (key, params) => String(i18n.t(key, await workerLocale(), params)),
+    panelTabs: () => [...miniGeroPorts.keys()].filter(tabId => tabId >= 0),
+  },
   proposals: {
     // The wallet's own signer, as SIGN_TX uses it: the transaction comes from its bytes and nothing
     // else, and every guard of `WalletBg.signTx` applies. Never log the password.

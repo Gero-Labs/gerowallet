@@ -1,10 +1,11 @@
 <template>
-  <section class="proposals glass-panel pa-4">
-    <div class="d-flex align-center ga-2">
+  <!-- `compact`: Gero Mini's sheet, which has its own title: the requests that wait and the one just answered. -->
+  <section class="proposals" :class="{ 'glass-panel pa-4': !compact }">
+    <div v-if="!compact" class="d-flex align-center ga-2">
       <v-icon color="var(--g-accent)" size="20">mdi-cash-check</v-icon>
       <h2 class="t-heading">{{ t('agentWallet.proposals.title') }}</h2>
     </div>
-    <p class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
+    <p v-if="!compact" class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
     <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
     <v-progress-linear v-if="!state && !error" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
@@ -13,7 +14,7 @@
       <!-- A wallet that cannot approve on this computer approves on the phone only: with none
            paired, say how to get there. (With the approval route on, a PassKey wallet approves here.) -->
       <GNote v-else-if="!state.password && !state.passkey && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
-      <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
+      <p v-if="!open.length && !recent.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
         <GNote tone="info" icon="mdi-robot-outline">
@@ -59,9 +60,9 @@
         </div>
       </article>
 
-      <section v-if="settled.length" class="recent glass-tier pa-4">
-        <h3 class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
-        <article v-for="item in settled" :key="item.id" class="recent-row t-body-sm">
+      <section v-if="recent.length" class="recent glass-tier pa-4" data-test="proposals-recent">
+        <h3 v-if="!compact" class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
+        <article v-for="item in recent" :key="item.id" class="recent-row t-body-sm">
           <div class="d-flex justify-space-between flex-wrap ga-2">
             <span class="g-num">{{ coin(item.amount) }}</span>
             <span>{{ t('agentWallet.proposals.state.' + item.state) }}</span>
@@ -122,6 +123,7 @@ import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import { AGENT_REQUEST_LINGER_MS } from '@/shared/composables/useAgentRequests';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -140,6 +142,8 @@ const props = defineProps<{
   now: number;
   /** What each paired app is called, by pairing id (the name its owner gave it). */
   names?: Record<string, string>;
+  /** Gero Mini: no heading, and of the answered requests only one answered a moment ago. */
+  compact?: boolean;
 }>();
 const { t } = useTranslation();
 const client = createAgentAccessClient();
@@ -168,6 +172,10 @@ const failures: Record<string, string> = {
 
 const open = computed(() => (state.value?.proposals ?? []).filter(p => p.state === 'awaiting'));
 const settled = computed(() => (state.value?.proposals ?? []).filter(p => p.state !== 'awaiting'));
+// Gero Mini shows what became of the request that was just answered, not the history.
+const recent = computed(() => (props.compact
+  ? settled.value.filter(p => props.now - (p.settledAt ?? p.approvedAt ?? p.createdAt) < AGENT_REQUEST_LINGER_MS).slice(0, 1)
+  : settled.value));
 // The ticker and the network's name come from the wallet's own network registry.
 const chain = computed(() => walletStore.loggedWallet?.chain ?? '');
 const network = computed(() => walletStore.loggedWallet?.network ?? '');

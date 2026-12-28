@@ -1,0 +1,64 @@
+<template>
+  <!-- A paired AI app's payment request, brought up where the owner approves on this computer:
+       the same review and the same buttons as the Payments tab of the Agentic Wallet page. -->
+  <BottomSheet v-model="shown" :title="t('agentWallet.proposals.title')" height="85%">
+    <div class="agent-payment-sheet" data-test="agent-payment-sheet">
+      <AgentProposals v-if="shown && walletId !== null" compact :wallet-id="walletId" :now="now" :names="names" />
+    </div>
+  </BottomSheet>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import AgentProposals from '@/modules/dashboard/agentAccess/AgentProposals.vue';
+import { useAgentRequests } from '@/shared/composables/useAgentRequests';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import BottomSheet from './BottomSheet.vue';
+
+const emit = defineEmits<{
+  /** How many requests wait, for the bell. */
+  (e: 'count', value: number): void;
+}>();
+
+const { t } = useTranslation();
+const { walletId, waiting, justAnswered, names, now } = useAgentRequests();
+const shown = ref(false);
+// A request brings the sheet up once. Closed by the owner, it stays closed for that request
+// (the bell's row opens it again); the next request brings it up again.
+const raised = new Set<string>();
+// Gero Mini's own window, opened by the worker for a request (`?proposal=<id>`): it closes itself
+// once nothing waits any more and the outcome has been shown.
+const ownWindow = typeof location !== 'undefined' && new URLSearchParams(location.search).has('proposal');
+let hadRequest = false;
+
+const anything = computed(() => waiting.value.length > 0 || justAnswered.value.length > 0);
+
+watch(waiting, (list) => {
+  emit('count', list.length);
+  if (list.length) hadRequest = true;
+  const fresh = list.filter(p => !raised.has(p.id));
+  for (const p of fresh) raised.add(p.id);
+  if (fresh.length) shown.value = true;
+}, { immediate: true });
+
+watch(anything, (some) => {
+  if (some) return;
+  shown.value = false;
+  if (ownWindow && hadRequest) window.close();
+});
+
+// Gone with a lock or a logout: the bell must not keep a count nobody updates.
+onBeforeUnmount(() => emit('count', 0));
+
+/** The bell's row: the sheet again, for a request that still waits. */
+function open() {
+  if (anything.value) shown.value = true;
+}
+defineExpose({ open });
+</script>
+
+<style scoped>
+.agent-payment-sheet {
+  padding: 0 var(--g-s-4) var(--g-s-4);
+}
+</style>
