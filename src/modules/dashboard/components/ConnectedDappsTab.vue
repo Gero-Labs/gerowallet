@@ -1,7 +1,7 @@
 <template>
   <v-window-item>
     <!-- Sites connected through the wallet's dApp connector -->
-    <v-card flat class="transparent">
+    <v-card v-if="dappsShown" flat class="transparent">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <v-icon size="18" class="mr-2">mdi-application-brackets</v-icon>
         <h3 class="t-body-lg">{{ $t('settings.connectedDApps') }}</h3>
@@ -68,7 +68,7 @@
     </v-card>
 
     <!-- CIP-45 Sessions -->
-    <v-card v-if="cip45Enabled" flat class="transparent mt-4">
+    <v-card v-if="cip45Shown" flat class="transparent mt-4">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <v-icon size="18" class="mr-2">mdi-access-point</v-icon>
         <h3 class="t-body-lg">{{ $t('cip45.sessions') }}</h3>
@@ -152,7 +152,7 @@
     <WalletConnectPairDialog v-if="wcEnabled" v-model="showPairDialog" />
 
     <!-- CIP-45 Pair Dialog -->
-    <Cip45PairDialog v-if="cip45Enabled" v-model="showCip45Dialog" />
+    <Cip45PairDialog v-if="cip45Shown" v-model="showCip45Dialog" />
   </v-window-item>
 </template>
 <script setup lang="ts">
@@ -162,6 +162,7 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, ref, toRefs } from 'vue';
 import { useRouter } from 'vue-router';
 import networks from '@/utils/networks';
+import { Blockchain } from '@/models/types';
 import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import { walletConnectState } from '@/stores/walletConnectStore';
@@ -201,8 +202,15 @@ interface ConnectedDapp {
 const { loggedWallet, connectedDapps } = toRefs(walletStore);
 const wcSessions = toRefs(walletConnectState).activeSessions;
 const wcEnabled = computed(() => featureFlagsStore.isWalletConnectEnabled());
-const cip45Enabled = computed(() => featureFlagsStore.isCip45Enabled());
 const cip45Session = computed(() => cip45State.session);
+// CIP-45 is a Cardano standard. On another chain only an open session shows, so it can be removed.
+const cip45Shown = computed(() => featureFlagsStore.isCip45Enabled()
+  && (loggedWallet.value?.chain === Blockchain.CARDANO || !!cip45Session.value));
+// No site connects to a Bitcoin wallet through the page connector: dApps reach it over
+// WalletConnect. The list shows there only for an entry to remove, or when WalletConnect is
+// off, so the tab is never blank.
+const dappsShown = computed(() => loggedWallet.value?.chain !== Blockchain.BITCOIN
+  || !!connectedDapps.value?.length || !wcEnabled.value);
 
 // One answer for the row and for its Manage shortcut: the registry's, for the open wallet's chain.
 const agentOffered = computed(() => networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? ''));
