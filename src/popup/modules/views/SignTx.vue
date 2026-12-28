@@ -96,7 +96,7 @@
           :own-addresses="flowOwnAddresses"
           :own-utxos="provenOwnUtxos"
           :deposits="approvalDeposits"
-          :token-info="flowTokenInfo"
+          :token-info="resolveAssetInfo"
           :currency-symbol="networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)"
         />
         <!-- Pinned to the bottom edge of the scroll area, right above the controls, and drawn inside
@@ -328,6 +328,7 @@ import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import TransactionDetailsCard from '@/shared/components/TransactionDetailsCard.vue';
 import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
+import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
@@ -402,7 +403,8 @@ const addresses = computed(() => {
 })
 
 // Every effect of the tx, from the same CBOR the signer hashes (shared with the
-// side panel). Asset names aren't resolved here, so units show truncated.
+// side panel), assets named as they are there.
+const resolveAssetInfo = useApprovalAssetInfo(() => walletStore);
 // The wallet UTxOs "You pay" counts are checked against the transactions that
 // created them (useProvenApprovalUtxos); a misstated one blocks Sign until acknowledged.
 const claimedOwnUtxos = computed<readonly Cardano.Utxo[]>(() => {
@@ -427,7 +429,7 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
       : null;
     return buildTxApprovalSummary(
       tx.value,
-      approvalContextFromKeys(keys.value, walletNetworkId, (unit) => ({ name: filters.truncate(unit), decimals: 0 }), {
+      approvalContextFromKeys(keys.value, walletNetworkId, resolveAssetInfo, {
         ownUtxos: provenOwnUtxos.value,
         deposits: approvalDepositsFrom(networkStore.epochParams),
         // The bytes `tx` was decoded from: a public message is shown only when they hash to
@@ -449,7 +451,6 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
 const flowOwnAddresses = computed(() => new Set(
   [...(keys.value?.payment ?? []), ...(keys.value?.change ?? [])].map((key) => key.address).filter((address): address is string => !!address),
 ));
-const flowTokenInfo = (unit: string) => ({ name: filters.truncate(unit), decimals: 0 });
 const approvalCard = computed(() =>
   approvalSummary.value ? toTransactionDetailsCardProps(approvalSummary.value, filters.truncate) : null,
 );

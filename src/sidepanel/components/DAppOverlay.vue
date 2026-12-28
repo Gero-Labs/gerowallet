@@ -1432,6 +1432,7 @@ import BatchTxReview from '@/shared/components/BatchTxReview.vue';
 import BitcoinPsbtReview from '@/shared/components/BitcoinPsbtReview.vue';
 import { useBitcoinPsbtReview } from '@/shared/composables/useBitcoinPsbtReview';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
+import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import { Messaging } from '@/chrome/messaging';
 import { SolanaDappErrorCode, bytesFromWire, encodeSolanaPanelError } from '@/chains/solana/solanaDappProtocol';
@@ -2083,152 +2084,8 @@ function formatRelativeSeconds(totalSeconds: number): string {
   return `${seconds}s`;
 }
 
-/**
- * Detect strings that look like raw hex hashes — useful for filtering out
- * "names" that are really just unresolved asset_name fields from a metadata
- * cache miss. Hex names should never reach the user.
- */
-function looksLikeHex(str: string): boolean {
-  if (!str || str.length < 6) return false;
-  return /^[0-9a-f]+$/i.test(str);
-}
-
-/**
- * Try to decode a hex asset name into a printable UTF-8 string. Handles CIP-67
- * label prefixes (4-byte `[0x00][12-bit label][8-bit checksum][0x00]` framing
- * used by USDM and other reference-token assets) by stripping them first.
- *
- * Returns null if the result isn't a clean printable string.
- */
-function decodeAssetNameHex(assetNameHex: string): string | null {
-  if (!assetNameHex) return null;
-  const candidates: string[] = [];
-
-  // CIP-67 framing: first hex nibble is 0 (top nibble of byte 0) and last
-  // hex nibble of the 4-byte prefix is 0 (bottom nibble of byte 3). e.g.
-  // USDM ref token: `0014df10` + `5553444d`. Strip the 8-char prefix and
-  // try decoding the rest.
-  if (
-    assetNameHex.length > 8 &&
-    assetNameHex[0] === '0' &&
-    assetNameHex[7] === '0'
-  ) {
-    candidates.push(assetNameHex.slice(8));
-  }
-  // Also try the raw asset name in case CIP-67 detection missed something.
-  candidates.push(assetNameHex);
-
-  for (const hex of candidates) {
-    try {
-      const decoded = Buffer.from(hex, 'hex').toString('utf-8');
-      // Printable ASCII only — no control chars, no replacement chars
-      if (decoded && /^[\x20-\x7e]+$/.test(decoded) && decoded.trim().length > 0) {
-        return decoded;
-      }
-    } catch {
-      /* try next candidate */
-    }
-  }
-  return null;
-}
-
-interface KnownAssetInfo {
-  name: string;
-  decimals: number;
-}
-
-/**
- * Build a flat unit → {name, decimals} lookup that walks both fungible tokens
- * (`walletStore.tokens`) and NFT collections (`walletStore.collections`).
- * Filters out hex-shaped "names" (cache misses) so they don't leak to the UI.
- * NFTs default to 0 decimals (they're always whole units).
- */
-const assetInfoLookup = computed<Map<string, KnownAssetInfo>>(() => {
-  const map = new Map<string, KnownAssetInfo>();
-
-  // Fungible tokens — keyed by unit, with metadata.ticker / metadata.name / metadata.decimals
-  const tokens = WalletStore.state.tokens as Record<string, { metadata?: { ticker?: string; name?: string; decimals?: number } }> | undefined;
-  if (tokens) {
-    for (const [unit, info] of Object.entries(tokens)) {
-      const candidates = [info?.metadata?.ticker, info?.metadata?.name].filter(
-        (n): n is string => !!n && !looksLikeHex(n)
-      );
-      if (candidates.length > 0) {
-        const decimals = typeof info?.metadata?.decimals === 'number' ? info.metadata.decimals : 0;
-        map.set(unit, { name: candidates[0], decimals });
-      }
-    }
-  }
-
-  // CIP-113 programmable holdings live in their own store map (never in `tokens`, so
-  // nothing that selects inputs can reach them), but they need the same name/decimals
-  // resolution — without this a 6-decimal programmable token renders 10^6 times too large.
-  const programmable = WalletStore.state.programmableTokens as Record<string, { metadata?: { ticker?: string; name?: string; decimals?: number } }> | undefined;
-  if (programmable) {
-    for (const [unit, info] of Object.entries(programmable)) {
-      const candidates = [info?.metadata?.ticker, info?.metadata?.name].filter(
-        (n): n is string => !!n && !looksLikeHex(n)
-      );
-      if (candidates.length > 0) {
-        const decimals = typeof info?.metadata?.decimals === 'number' ? info.metadata.decimals : 0;
-        map.set(unit, { name: candidates[0], decimals });
-      }
-    }
-  }
-
-  // NFT collections — keyed by policy_id, with items[].unit + items[].name. NFTs have 0 decimals.
-  const collections = WalletStore.state.collections as Record<string, { name?: string; items?: { unit?: string; name?: string }[] }> | undefined;
-  if (collections) {
-    for (const collection of Object.values(collections)) {
-      const items = collection?.items || [];
-      for (const item of items) {
-        if (item.unit && item.name && !looksLikeHex(item.name)) {
-          map.set(item.unit, { name: item.name, decimals: 0 });
-        }
-      }
-    }
-  }
-
-  return map;
-});
-
-/**
- * Resolve a Cardano asset unit (policy + assetName hex) to both a human-readable
- * label and its decimals. Resolution order:
- *   1. Wallet token/NFT lookup (with hex-name filtering)
- *   2. CIP-67-aware UTF-8 decode of the asset name (decimals default to 0)
- *   3. Generic "Unknown token" placeholder (decimals default to 0)
- *
- * NEVER returns raw hex.
- */
-function resolveAssetInfo(unit: string): KnownAssetInfo {
-  const known = assetInfoLookup.value.get(unit);
-  if (known) return known;
-
-  if (unit.length > 56) {
-    const policyId = unit.slice(0, 56);
-    const assetNameHex = unit.slice(56);
-    const decoded = decodeAssetNameHex(assetNameHex);
-    if (decoded) {
-      // Recovery hack for backends that double-hex-encode asset names (e.g. an old
-      // bloxbean Asset(...) call without the 0x prefix). Use the decoded value as
-      // the real asset name, rebuild the proper unit, and try the wallet lookup.
-      if (looksLikeHex(decoded)) {
-        const recoveredUnit = policyId + decoded;
-        const recovered = assetInfoLookup.value.get(recoveredUnit);
-        if (recovered) return recovered;
-        // Still missed — try to decode one more level (CIP-67 on the recovered name)
-        const innerDecoded = decodeAssetNameHex(decoded);
-        if (innerDecoded && !looksLikeHex(innerDecoded)) {
-          return { name: innerDecoded, decimals: 0 };
-        }
-      }
-      return { name: decoded, decimals: 0 };
-    }
-  }
-
-  return { name: 'Unknown token', decimals: 0 };
-}
+// Names and decimals of the assets a request moves, shared with the popup.
+const resolveAssetInfo = useApprovalAssetInfo(() => WalletStore.state);
 
 /**
  * Human-readable certificate type label. Mirrors TransactionDetails.vue's
