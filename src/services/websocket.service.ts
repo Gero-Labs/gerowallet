@@ -128,6 +128,10 @@ const CROSS_DEVICE_MESSAGE_TYPES: readonly string[] = [
   'SIGN_RESPONSE',
   'PAIR_CONFIRM',
   'WAKE_PENDING',
+  // Its counterpart: the request reached nobody and the relay could send no wake. Unsigned too,
+  // and missing here it would fall into the unknown-type default, so the requester would wait
+  // out its whole time (websocket.service.wakeFrames.spec.ts).
+  'WAKE_UNAVAILABLE',
   ...PROVE_MESSAGE_TYPES,
 ];
 
