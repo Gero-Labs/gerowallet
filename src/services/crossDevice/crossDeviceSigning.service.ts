@@ -80,6 +80,7 @@ export interface SignDecision {
    * and `not_registered` (the relay does not count this session, see
    * `CrossDeviceDeps.registration`), `sign_failed`, `disposed`. After sending:
    * `expired`, `wake_timeout`, `wake_exhausted`, or the other device's own reason.
+   * At any time: `cancelled` (the caller called it back, `RequestSignatureInput.signal`).
    */
   reason?: string;
 }
@@ -113,6 +114,21 @@ export interface RequestSignatureInput {
    * with the reason `undelivered`, and the caller may send it again.
    */
   onUnreachable?: () => void;
+  /**
+   * When what the request is for is over, whatever happened (epoch milliseconds, by the same
+   * clock as `now`). With it, a NAMED target the relay had to wake is waited for until then, not
+   * for the short wake window: its owner may pick the phone up minutes after the notification,
+   * and gets a fresh request when the app connects. No request sent is valid past it, and none
+   * is sent once it has passed (`expired`). Absent: the wake window and `ttlMs` alone, as before.
+   */
+  until?: number;
+  /**
+   * Calls the request back, because what it was for was decided another way: it ends with the
+   * reason `cancelled`, and nothing is sent to a target that connects later. A request that is
+   * already on the other device's screen stays there until its own time is up; its answer is
+   * then no longer waited for.
+   */
+  signal?: AbortSignal;
 }
 
 export interface CrossDeviceSigning {
@@ -377,10 +393,12 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
       }
       const cancel = (): void => finish({ decision: 'rejected', reason: 'disposed' });
+      const calledBack = (): void => finish({ decision: 'rejected', reason: 'cancelled' });
       function finish(d: SignDecision): void {
         if (done) return;
         done = true;
         activeRequests.delete(cancel);
+        input.signal?.removeEventListener('abort', calledBack);
         stopWake();
         const e = currentReqId ? waiting.get(currentReqId) : undefined;
         if (e?.timer) clearTimeout(e.timer);
@@ -393,12 +411,18 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       // pending entry under it. Used for the initial send and each re-issue on wake.
       async function issue(): Promise<void> {
         if (done) return;
+        // What this issue may live: its time to answer, cut at `until`.
+        const lifeMs = input.until === undefined ? ttlMs : Math.min(ttlMs, input.until - now());
+        if (lifeMs <= 0) {
+          finish({ decision: 'rejected', reason: 'expired' });
+          return;
+        }
         // The registration is checked for every issue, the re-issue after a wake too:
         // this device's own session can have been reset (a re-SUBSCRIBE, a new socket)
         // while it waited for the phone.
         const outcome = await sendWhenRegistered<SignRequest>(
           async () => {
-            const expiresAt = Math.floor(now() / 1000) + Math.ceil(ttlMs / 1000);
+            const expiresAt = Math.floor(now() / 1000) + Math.ceil(lifeMs / 1000);
             try {
               return await signMessage<SignRequest>(
                 {
@@ -433,7 +457,7 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
                 waiting.delete(currentReqId);
               }
               currentReqId = req.reqId;
-              const timer = setTimeout(() => finish({ decision: 'rejected', reason: 'expired' }), ttlMs);
+              const timer = setTimeout(() => finish({ decision: 'rejected', reason: 'expired' }), lifeMs);
               waiting.set(req.reqId, { resolve: finish, timer, onWake, onUnreachable });
             },
           },
@@ -456,11 +480,13 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
           if (e.timer) clearTimeout(e.timer);
           waiting.set(currentReqId, { ...e, timer: null });
         }
-        log(`onWake: target ${to} offline; ttl paused, polling for reconnect (window ${wakeWindowMs}ms)`);
+        // A request that says when it is over waits for its target until then.
+        const windowMs = input.until === undefined ? wakeWindowMs : Math.max(0, input.until - now());
+        log(`onWake: target ${to} offline; ttl paused, polling for reconnect (window ${windowMs}ms)`);
         wakeTimer = setTimeout(() => {
-          log(`wake_timeout: ${to} did not reconnect within ${wakeWindowMs}ms`);
+          log(`wake_timeout: ${to} did not reconnect within ${windowMs}ms`);
           finish({ decision: 'rejected', reason: 'wake_timeout' });
-        }, wakeWindowMs);
+        }, windowMs);
         const check = async (): Promise<void> => {
           if (done || checking) return; // in-flight guard: no overlapping re-issue
           checking = true;
@@ -505,6 +531,11 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
         onWake();
       }
 
+      if (input.signal?.aborted) {
+        calledBack();
+        return;
+      }
+      input.signal?.addEventListener('abort', calledBack, { once: true });
       void issue();
     });
   }

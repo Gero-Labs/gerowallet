@@ -3505,7 +3505,10 @@ startAgentBridge({
       // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);
       // proposals pass one only for a phone that shows it. A page's own request never carries one.
       // `onUnreachable`: the relay could not wake the phone, so the request opens here meanwhile.
-      request: async (unsignedCbor, origin, onUnreachable) => {
+      // `life.until`: when the proposal runs out. A phone that has to be woken is waited for
+      // until then; `ttlMs` is its time to answer once the request is on its screen.
+      // `life.signal`: the proposal stopped waiting, so the request is called back.
+      request: async (unsignedCbor, origin, onUnreachable, life) => {
         const signing = walletManager.getCrossDeviceSigning();
         if (!signing) return { decision: 'rejected', reason: 'unavailable' };
         if (dappSignRefusal(unsignedCbor)) return { decision: 'rejected', reason: 'unsupported_tx' };
@@ -3516,6 +3519,7 @@ startAgentBridge({
           to: walletManager.getDefaultCrossDeviceTarget() || undefined,
           ...(origin ? { origin } : {}),
           ...(onUnreachable ? { onUnreachable } : {}),
+          ...(life ? { until: life.until, signal: life.signal } : {}),
         });
       },
     },
