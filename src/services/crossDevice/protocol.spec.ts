@@ -9,6 +9,10 @@ import {
   isDeviceChallenge,
   isDeviceRegisterAck,
   isDeviceUnregisterAck,
+  isSignOrigin,
+  deviceHasCap,
+  AGENT_REQUEST_CAP,
+  SIGN_ORIGIN_NAME_MAX_BYTES,
   parseCrossDeviceMessage,
   type DeviceRegister,
   type DevicesSnapshot,
@@ -135,6 +139,60 @@ describe('type guards', () => {
       void _omit;
       expect(isPairAck(rest)).toBe(false);
     }
+  });
+});
+
+describe('SIGN_REQUEST origin (who asked)', () => {
+  const origin = { kind: 'agent', name: 'Claude Desktop', requestId: '3f2a9c71-08bd-4e11-9a57-5d2f6a1b0c44' };
+
+  it('accepts a well-formed origin, with a name or an empty one', () => {
+    expect(isSignOrigin(origin)).toBe(true);
+    expect(isSignOrigin({ ...origin, name: '' })).toBe(true);
+    expect(isSignRequest({ ...validRequest, origin })).toBe(true);
+  });
+
+  it('refuses any other kind, a missing or misshapen request id, and a name that is no string', () => {
+    expect(isSignOrigin({ ...origin, kind: 'dapp' })).toBe(false);
+    expect(isSignOrigin({ kind: 'agent', name: 'x' })).toBe(false);
+    expect(isSignOrigin({ ...origin, requestId: '' })).toBe(false);
+    expect(isSignOrigin({ ...origin, requestId: 'a|b' })).toBe(false);
+    expect(isSignOrigin({ ...origin, requestId: 'x'.repeat(65) })).toBe(false);
+    expect(isSignOrigin({ ...origin, name: 7 })).toBe(false);
+    expect(isSignOrigin({ kind: 'agent', requestId: 'r1' })).toBe(false);
+    expect(isSignOrigin(null)).toBe(false);
+    expect(isSignOrigin('agent')).toBe(false);
+  });
+
+  it('caps the name by its UTF-8 bytes', () => {
+    expect(isSignOrigin({ ...origin, name: 'x'.repeat(SIGN_ORIGIN_NAME_MAX_BYTES) })).toBe(true);
+    expect(isSignOrigin({ ...origin, name: 'x'.repeat(SIGN_ORIGIN_NAME_MAX_BYTES + 1) })).toBe(false);
+    // 54 three-byte characters are 162 bytes.
+    expect(isSignOrigin({ ...origin, name: '\u20AC'.repeat(54) })).toBe(false);
+  });
+
+  it('a SIGN_REQUEST whose origin is present and malformed is no SIGN_REQUEST: never read as unmarked', () => {
+    expect(isSignRequest({ ...validRequest, origin: {} })).toBe(false);
+    expect(isSignRequest({ ...validRequest, origin: null })).toBe(false);
+    expect(isSignRequest({ ...validRequest, origin: { ...origin, kind: 'other' } })).toBe(false);
+    expect(parseCrossDeviceMessage({ ...validRequest, origin: 'agent' })).toBeNull();
+  });
+});
+
+describe('device capabilities (caps)', () => {
+  const phone = { deviceId: 'dev2', label: 'iPhone', platform: 'ios', pubKey: 'bb'.repeat(32), hasSigningKey: true };
+
+  it('reads a named capability from a well-formed list only', () => {
+    expect(deviceHasCap({ ...phone, caps: [AGENT_REQUEST_CAP] }, AGENT_REQUEST_CAP)).toBe(true);
+    expect(deviceHasCap({ ...phone, caps: ['other'] }, AGENT_REQUEST_CAP)).toBe(false);
+    expect(deviceHasCap(phone, AGENT_REQUEST_CAP)).toBe(false);
+    expect(deviceHasCap({ ...phone, caps: AGENT_REQUEST_CAP }, AGENT_REQUEST_CAP)).toBe(false);
+    expect(deviceHasCap({ ...phone, caps: { 0: AGENT_REQUEST_CAP } }, AGENT_REQUEST_CAP)).toBe(false);
+  });
+
+  it('a snapshot keeps its devices whatever shape their caps have', () => {
+    expect(isDevicesSnapshot({ type: 'DEVICES', devices: [{ ...phone, caps: [AGENT_REQUEST_CAP] }] })).toBe(true);
+    expect(isDevicesSnapshot({ type: 'DEVICES', devices: [{ ...phone, caps: 'junk' }] })).toBe(true);
+    expect(isDevicesSnapshot({ type: 'DEVICES', devices: [{ ...phone, caps: null }] })).toBe(true);
   });
 });
 

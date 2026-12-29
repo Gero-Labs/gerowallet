@@ -17,7 +17,7 @@
               {{ t(`signTx.risk.${riskBadge.label}`) }}
             </span>
           </template>
-          <span>{{ t(`signTx.risk.${riskBadge.label}Tooltip`) }}</span>
+          <span>{{ t(riskTooltipKey) }}</span>
         </v-tooltip>
         <v-progress-circular
           v-else-if="riskLoading"
@@ -37,6 +37,8 @@
         </v-tooltip>
       </div>
     </div>
+
+    <ShieldReasons class="tx-details-reasons" :reasons="riskReasons" />
 
     <div v-if="totals.isInternal" class="tx-internal-banner">
       <span class="white--text text-caption">{{ t('signTx.internalTransfer') }}</span>
@@ -67,39 +69,21 @@
             class="text-caption font-weight-medium"
             :style="{ color: iconColorForKind(out.kind) }"
           >{{ out.ada }} {{ unit }}</span>
-          <v-tooltip location="top"
-            v-if="(out.assets && out.assets.length > 0) || (out.assetCount && out.assetCount > 0)"
-
-            content-class="custom-tooltip tx-asset-tooltip"
-            max-width="260"
+          <button
+            v-if="out.assets?.length"
+            type="button"
+            class="tx-asset-pill ml-1"
+            :aria-expanded="assetsShown(i)"
+            :aria-label="assetCountLabel(out.assets.length)"
+            data-testid="tx-asset-toggle"
+            @click="toggleAssets(i)"
           >
-            <template v-slot:activator="{ props: activatorProps }">
-              <span class="tx-asset-pill ml-1" v-bind="activatorProps" >
-                {{ out.assetPillLabel || `+${out.assets?.length ?? out.assetCount}` }}
-              </span>
-            </template>
-            <div>
-              <div class="font-weight-bold mb-1">
-                {{ tc('signTx.assetCountTooltip', out.assets?.length ?? out.assetCount ?? 0, { count: out.assets?.length ?? out.assetCount ?? 0 }) }}
-              </div>
-              <div v-if="out.assets && out.assets.length" class="tx-asset-list">
-                <div
-                  v-for="asset in out.assets.slice(0, ASSET_TOOLTIP_LIMIT)"
-                  :key="asset.unit"
-                  class="tx-asset-line"
-                >
-                  <span class="tx-asset-qty">{{ asset.formattedQuantity }}</span>
-                  <span class="tx-asset-name grey--text">{{ asset.label }}</span>
-                </div>
-                <div
-                  v-if="out.assets.length > ASSET_TOOLTIP_LIMIT"
-                  class="text-caption grey--text mt-1"
-                >
-                  {{ t('signTx.andMoreTokens', { count: out.assets.length - ASSET_TOOLTIP_LIMIT }) }}
-                </div>
-              </div>
-            </div>
-          </v-tooltip>
+            {{ out.assetPillLabel || `+${out.assets.length}` }}
+            <v-icon size="12">{{ assetsShown(i) ? 'mdi-chevron-up' : 'mdi-chevron-down' }}</v-icon>
+          </button>
+          <span v-else-if="out.assetCount" class="tx-asset-pill ml-1" :title="assetCountLabel(out.assetCount)">
+            {{ out.assetPillLabel || `+${out.assetCount}` }}
+          </span>
         </div>
       </div>
       <!-- Where the money goes, in full: the shortened form above can be matched by a
@@ -109,6 +93,16 @@
         class="tx-output-full t-caption g-mono"
         data-testid="tx-output-full-address"
       >{{ out.fullAddress }}</div>
+      <!-- Every asset, never a capped list: what leaves the wallet starts open, change starts folded. -->
+      <ul v-if="out.assets?.length && assetsShown(i)" class="tx-asset-list" data-testid="tx-asset-list">
+        <li v-for="asset in out.assets" :key="asset.unit" class="tx-asset-line t-caption">
+          <span class="tx-asset-qty g-num">{{ asset.formattedQuantity }}</span>
+          <span class="tx-asset-name">
+            {{ asset.label }}
+            <AssetIdentity :unit="asset.unit" :label="asset.label" />
+          </span>
+        </li>
+      </ul>
       </template>
 
       <div v-if="withdrawal" class="tx-output-row">
@@ -175,13 +169,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import AssetIdentity from '@/shared/components/AssetIdentity.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
+import ShieldReasons from '@/shared/components/ShieldReasons.vue';
+import { highRiskTextKey, type ShieldReason } from '@/shared/utils/shieldScan';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t, tc } = useTranslation();
-
-const ASSET_TOOLTIP_LIMIT = 8;
 
 export type TxOutputKind = 'external' | 'change' | 'own';
 
@@ -238,6 +233,8 @@ export interface TxDetailsRiskBadge {
   icon: string;
   /** Matches signTx.risk.* i18n keys: low | medium | high | unverified. */
   label: string;
+  /** 'gero' when the wallet's own checks found it, not Cardano Shield (approvalRisk.ts). */
+  source?: 'gero';
 }
 
 const props = withDefaults(defineProps<{
@@ -246,6 +243,8 @@ const props = withDefaults(defineProps<{
   withdrawal?: TxDetailsWithdrawal | null;
   riskBadge?: TxDetailsRiskBadge | null;
   riskLoading?: boolean;
+  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed under the header. */
+  riskReasons?: readonly ShieldReason[];
   /** Raw CBOR for the copy-to-clipboard button. Hidden when empty. */
   cborHex?: string;
   /**
@@ -270,11 +269,25 @@ const props = withDefaults(defineProps<{
   feeLabel: undefined,
 });
 
+const riskTooltipKey = computed(() => {
+  const badge = props.riskBadge;
+  if (badge?.source === 'gero') return `signTx.risk.${badge.label}OwnTooltip`;
+  return badge?.label === 'high' ? highRiskTextKey(props.riskReasons) : `signTx.risk.${badge?.label}Tooltip`;
+});
+
 /** Fee unit falls back to the amount unit when the caller doesn't split them. */
 const resolvedFeeUnit = computed(() => props.feeUnit ?? props.unit);
 
 /** Fee label falls back to the Cardano copy when the caller doesn't override it. */
 const resolvedFeeLabel = computed(() => props.feeLabel ?? t('signTx.networkFee'));
+
+const assetCountLabel = (count: number) => tc('signTx.assetCountTooltip', count, { count });
+
+// Outputs the user folded or unfolded, by index; the rest follow their kind.
+const assetsToggled = ref<Record<number, boolean>>({});
+watch(() => props.outputs.map((out) => `${out.kind}:${out.fullAddress ?? out.truncatedAddress}`).join(), () => { assetsToggled.value = {}; });
+const assetsShown = (index: number) => assetsToggled.value[index] ?? props.outputs[index]?.kind === 'external';
+const toggleAssets = (index: number) => { assetsToggled.value = { ...assetsToggled.value, [index]: !assetsShown(index) }; };
 
 function iconForKind(kind: TxOutputKind): string {
   if (kind === 'external') return 'mdi-arrow-top-right';
@@ -331,6 +344,10 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
   gap: 6px;
 }
 
+.tx-details-reasons {
+  padding: var(--g-s-2) var(--g-s-3) 0;
+}
+
 .tx-details-divider {
   border-color: var(--g-hairline-1) !important;
 }
@@ -378,22 +395,25 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
   background: var(--g-hairline-1);
   color: var(--g-text-2);
   border: 1px solid var(--g-hairline-2);
-  cursor: help;
+}
+
+button.tx-asset-pill {
+  cursor: pointer;
 }
 
 .tx-asset-list {
-  max-height: 180px;
-  overflow-y: auto;
+  list-style: none;
+  margin: 0;
+  /* Lines up with the full address above. */
+  padding: 0 0 0 18px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .tx-asset-line {
   display: flex;
   gap: 6px;
-  font-size: 11px;
-  line-height: 1.3;
 }
 
 .tx-asset-qty {
@@ -402,9 +422,8 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
 }
 
 .tx-asset-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .risk-badge {

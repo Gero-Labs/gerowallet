@@ -8,7 +8,7 @@
     :width="550"
     :persistent="false"
     :img="assets.swapSvg"
-    imgStyle="filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);"
+    img-mono
   >
     <v-card-text class="text-center justify-center pt-6" style="position: relative;">
       <GeroSwapEmbed

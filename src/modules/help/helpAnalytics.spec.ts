@@ -117,6 +117,20 @@ describe('batching', () => {
 });
 
 describe('what is sent', () => {
+  it('marks every event as a test run when a test tool drives the browser, and none otherwise', async () => {
+    const { trackHelp } = await load();
+    trackHelp({ type: 'search', subject: 'results', surface: 'help' });
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => true });
+    trackHelp({ type: 'search', subject: 'empty', surface: 'help' });
+    trackHelp({ type: 'support_chat_started', surface: 'help' });
+    await advance(2000);
+    expect(sent().events).toEqual([
+      { type: 'search', surface: 'help', locale: 'en-US', chain: 'all', subject: 'results' },
+      { type: 'search', surface: 'help', locale: 'en-US', chain: 'all', subject: 'empty', traffic: 'test' },
+      { type: 'support_chat_started', surface: 'help', locale: 'en-US', chain: 'all', traffic: 'test' },
+    ]);
+  });
+
   it('carries exactly the contract fields and nothing else, whatever the caller passes', async () => {
     const { trackHelp } = await load();
     // A caller that smuggles extra data (typed away here) still cannot get it onto the wire.

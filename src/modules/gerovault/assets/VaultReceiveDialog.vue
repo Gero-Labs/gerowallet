@@ -8,7 +8,7 @@
     :title="title ?? $t('gerovault.receive.title')"
     :subtitle="intro"
     :img="assets.qrCodeSvg"
-    img-color="var(--g-text-1)"
+    img-mono
     @close="$emit('close')"
   >
     <!-- The header and the buttons stay put; only the body between them scrolls. -->

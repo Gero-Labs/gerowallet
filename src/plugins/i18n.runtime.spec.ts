@@ -22,12 +22,12 @@ describe('precompiled production locale runtime', () => {
     expect(i18n.t('common.walletBrand', 'jp')).toBe('ジェロ');
     expect(i18n.locale).toBe('us');
   });
-  it.each(READY_LANGUAGES)('preserves literal email, Lightning and plural interpolation in %s', async (locale) => {
+  it.each(READY_LANGUAGES)('preserves literal email and plural interpolation in %s', async (locale) => {
     await loadLanguage(locale);
     i18n.locale = locale;
     expect(i18n.t('help.notice.noWallets')).toContain('support@gerowallet.io');
-    expect(i18n.t('lightning.inputPlaceholder')).toContain('user@domain.com');
-    expect(i18n.t('lightning.lightningExplainer')).toContain('user@domain.com');
+    expect(i18n.t('help.notice.locked')).toContain('support@gerowallet.io');
+    expect(i18n.t('support.unavailable.notice')).toContain('support@gerowallet.io');
     expect(i18n.tc('miniGero.pendingRequestCount', 2, { count: 2 })).toContain('2');
   });
   it('does not silently load an unsupported catalog or reverse a newer language choice', async () => {

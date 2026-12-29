@@ -16,7 +16,7 @@ vi.mock('@/utils/assets', () => ({ default: { geroNoText: 'gero-mark.svg' } }));
 // BaseDialog is a v-dialog (teleported); a plain wrapper keeps the content in the test's DOM.
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
   default: {
-    props: ['isOpen', 'title', 'img', 'icon', 'iconColor'],
+    props: ['isOpen', 'title', 'img', 'imgMono', 'icon'],
     emits: ['close'],
     template: `<div v-if="isOpen" data-test="dialog" :data-img="img" :data-icon="icon">
       <h2 data-test="title">{{ title }}</h2>

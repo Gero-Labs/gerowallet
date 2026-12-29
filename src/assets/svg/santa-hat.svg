@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 690 695">
+  <defs>
+    <linearGradient id="felt" x1="180" y1="60" x2="520" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0444b"/>
+      <stop offset="1" stop-color="#b3151f"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="300" y1="240" x2="230" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d5dfe9"/>
+    </linearGradient>
+    <radialGradient id="pom" cx=".38" cy=".34" r=".7">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cfdae5"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#felt)" d="M125 208C195 135 300 20 440 12c52-2 78 22 104 56 40 36 92 66 100 122 10 120 0 230-18 345l-50 6c-26-70-28-130-34-190-6 40-18 78-38 112z"/>
+  <path fill="#8f0f18" opacity=".55" d="M539 200c4 60 2 110-1 160-6 32-16 62-34 103l-30-19c40-70 58-150 65-244z"/>
+  <rect x="-10" y="225" width="560" height="180" rx="74" transform="rotate(33.5 270 315)" fill="url(#fur)" stroke="#9fb2c4" stroke-width="8"/>
+  <circle cx="607" cy="610" r="77" fill="url(#pom)" stroke="#9fb2c4" stroke-width="8"/>
+</svg>

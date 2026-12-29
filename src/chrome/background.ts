@@ -43,17 +43,28 @@ import { isHardwareWalletType } from '@/utils/nftMarketDeployments';
 import { APIError, BITCOIN_METHOD, CIP103_HARDWARE_REFUSAL_MESSAGE, CIP113_SIGN_REFUSAL_MESSAGE, DataSignError, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, MIDNIGHT_METHOD, SOLANA_METHOD, MidnightErrorCode, METHOD, NFT_MARKET_SIGN_REFUSAL_MESSAGE, POPUP, SENDER, TARGET, TxSendError, TxSignError } from '@/chrome/config';
 import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
-import { ownExtension } from '@/chrome/senderTrust';
-import { admitPanelPort, attachPanelPort, panelLiveRequestIds } from '@/chrome/dappPanelSettlement';
+import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
+import { admitPanelPort, attachPanelPort, panelLiveRequestIds, rejectOtherWalletRequests, type PanelChannel } from '@/chrome/dappPanelSettlement';
+import { createPanelPlaces } from '@/chrome/panelPlaces';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
+import { createWorkerStart } from '@/chrome/workerStart';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
+import { buildNodeRequest } from '@/chrome/nodeRequest';
+import { pinRequestConsent } from '@/chrome/requestConsent';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
 import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
+import { ANSWER_FAILED_CODE } from '@/services/walletConnect/answerSize';
+import { cardanoUtxosAnswer } from '@/services/walletConnect/cardanoUtxosAnswer';
 import { authorizationStillHolds, sessionAuthorizesWallet } from '@/services/walletConnect/sessionBinding';
+import { refusedWhileLocked } from '@/services/walletConnect/lockedRequests';
 import { assessWcVerification, wcScanTargets, wcVerificationQuery, type WcVerification } from '@/services/walletConnect/verifyContext';
+import { WC_ERROR, pairErrorKey, wcErrorCode } from '@/services/walletConnect/wcErrors';
+import { PairingProgress, requestProposalDecision, WC_PROGRESS, type PairingStage } from '@/services/walletConnect/pairingProgress';
+import backgroundStoreMessaging from '@/chrome/storeMessagingBg';
+import { assessProposal } from '@/services/walletConnect/proposalChains';
 import { embeddingSite, promptSite } from '@/chrome/originBinding';
 import { answerBalanceUnsealedTransaction } from '@/chrome/midnightBalanceUnsealed';
 import { replyOnce } from '@/chrome/connectorReply';
@@ -106,6 +117,7 @@ import { vaultProposalHandler } from '@/chrome/vaultProposalHandlers';
 import { VAULT_PROPOSAL_MESSAGES } from '@/chrome/vaultProposalMessages';
 import { AGENT_BRIDGE_MESSAGES } from '@/chrome/agentBridgeMessages';
 import { agentBridgeHandler, assistantLockHolds, startAgentBridge } from '@/chrome/agentBridge/service';
+import { setTrustedDevicePolicy } from '@/chrome/agentBridge/signingPolicy';
 import { checkAutoLock, scheduleAutoLock } from '@/services/autoLock';
 import { nexusCollateralApi } from '@/api/nexus-collateral-api';
 import { nexusTxApi, toNexusNetwork } from '@/api/nexus-tx-api';
@@ -120,6 +132,11 @@ import { nftMarketApi } from '@/api/nft-market-api';
 import NetworkStore, { isBitcoinTip } from '@/stores/networkStore';
 import { openDappMarketPass } from '@/chrome/nftMarket/dappMarketPass';
 import { transactionFromSignRequest } from '@/chrome/signTxRequest';
+import { AGENT_PROPOSAL_PHONE_TTL_MS } from '@/chrome/agentBridge/config';
+import { readTrustedDeviceRule } from '@/chrome/agentBridge/proposalWiring';
+import { hasPairedSigner } from '@/services/crossDevice/crossDeviceTrust';
+import { createPhoneProving } from '@/services/crossDevice/phoneProving';
+import { readRemoteSigningSettings, saveRemoteSigningSettings } from '@/services/crossDevice/crossDeviceSettings';
 import { Cip113PrepareError, ownKeys, prepareCip113Transfer } from '@/chrome/cip113PrepareTransfer';
 import { legacyCancelPrepareHandler } from '@/chrome/legacyCancelPrepare';
 import { currentTipSlot as currentDropTipSlot, dropClaimPrepareHandler } from '@/chrome/dropClaimPrepare';
@@ -255,6 +272,10 @@ import {
 } from '@/chrome/mpcWalletHandlers';
 import type { DeviceShareSecret } from '@/shared/utils/mpc';
 import { bitcoinAccountPath } from '@/chains/bitcoin/bitcoinPaths';
+import { addressAnnouncer, planWcBitcoinRequest, type WcBitcoinDeps } from '@/chrome/wcBitcoin';
+import { releaseApproved } from '@/chrome/wcRelease';
+import { getBitcoinFeeEstimatorFor } from '@/chains/bitcoin/bitcoinFeeEstimator';
+import { resolveCAIP2Chain } from '@/services/walletConnect/chainUtils';
 import { completePreparedSend, isBitcoinHardwareType, releasePreparedSend, rememberPreparedSend, takePreparedSend } from '@/chains/bitcoin/bitcoinHardwareSend';
 import * as bitcoin from 'bitcoinjs-lib';
 import { canPayjoinWallet } from '@/chains/bitcoin/payjoin/payjoinEligibility';
@@ -312,11 +333,10 @@ chrome.storage.local.get('openMiniGeroOnClick', (result) => {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(console.error);
   }
 });
-let resolveBooted: () => void = () => {};
-/** Wallets loaded, the store hydrated and the active wallet logged in. NOTIFY_* answers wait
- *  for this (capped), so a Settings tab opened right after an extension reload does not get an
- *  empty state from a worker that is still starting. */
-const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; });
+/** Over once the wallets are loaded, the store is hydrated and the active wallet is logged in.
+ *  NOTIFY_* answers wait for this (`booted`, capped), so a Settings tab opened right after an
+ *  extension reload does not get an empty state from a worker that is still starting. */
+const workerStart = createWorkerStart();
 
 /**
  * Settles once this worker start has dealt with the session it restored from storage: true when
@@ -328,7 +348,7 @@ const workerBooted = new Promise<void>((resolve) => { resolveBooted = resolve; }
  */
 let settleSessionChecked: (ok: boolean) => void = () => {};
 const sessionChecked = new Promise<boolean>((resolve) => { settleSessionChecked = resolve; });
-const booted = () => Promise.race([workerBooted, new Promise<void>((resolve) => setTimeout(resolve, 15_000))]);
+const booted = workerStart.booted;
 
 /** True when gero-db holds a wallet record with this id. A read error answers true: login decides. */
 async function isStoredWallet(id: unknown): Promise<boolean> {
@@ -437,7 +457,7 @@ loadWallets().then(async () => {
     settleSessionChecked(true);
   }
 }).finally(() => {
-  resolveBooted();
+  workerStart.finish();
   // Reached without an answer above: the start failed part-way. A second call changes nothing.
   settleSessionChecked(false);
 }).catch((e) => console.warn('⚠️ worker boot failed:', e));
@@ -646,6 +666,9 @@ if (sidePanelSupported) {
 // Mini-gero DApp channel — per-tab port routing
 // Port name format: "mini-gero-dapp-channel" or "mini-gero-dapp-channel:${tabId}"
 const miniGeroPorts = new Map<number, chrome.runtime.Port>();
+// The window each open side panel sits in (panelPlaces.ts): the tab key above is only the tab
+// that was showing when the panel loaded.
+const panelPlaces = createPanelPlaces();
 // Synthetic key generator for panels that connect without a resolvable tab id
 // (opened manually / pinned). Decrements so keys stay negative and never collide
 // with real chrome tab ids.
@@ -670,6 +693,15 @@ const pendingDAppRequests = new Map<string, PendingDAppEntry>();
 function syncDappRequestBadge(): void {
   applyDappRequestBadge(pendingDAppRequests.size);
 }
+
+const panelChannel: PanelChannel = {
+  ports: miniGeroPorts,
+  pending: pendingDAppRequests,
+  activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
+  onSettled: syncDappRequestBadge,
+};
+// A wallet switch declines the signing prompts of the wallet left behind.
+watch(() => walletStore.loggedWallet?.id, () => rejectOtherWalletRequests(panelChannel), { flush: 'sync' });
 
 // The offscreen Midnight prover document's port (midnightDeviceProver.ts).
 addWorkerConnectHandler((port) => { acceptMidnightProverPort(port); });
@@ -706,17 +738,15 @@ addWorkerConnectHandler((port) => {
   const tabId = admitPanelPort(port, ownExtension(), () => syntheticPortSeq--);
   if (tabId === null) return;
 
+  // Where this panel is, as it says itself: a payment request is brought up in the Gero Mini
+  // that is open, in whatever window it is (agentBridge/proposalAlert.ts).
+  panelPlaces.follow(port);
   // The panel is open now, so a "waiting for you" notification is stale.
   clearDappParkedNotification(tabId);
   // Settles answers once, parks requests when the panel closes and re-delivers
   // them on reconnect (see attachPanelPort). The wallet-switch guard keeps an
   // approval from being honoured silently for another wallet.
-  attachPanelPort({
-    ports: miniGeroPorts,
-    pending: pendingDAppRequests,
-    activeWalletId: () => (WalletStore.state.loggedWallet as { id?: string } | null)?.id,
-    onSettled: syncDappRequestBadge,
-  }, port, tabId);
+  attachPanelPort(panelChannel, port, tabId);
 });
 
 function sendToMiniGero(method: string, payload: unknown, tabId?: number): Promise<BackgroundResponse> {
@@ -1270,8 +1300,7 @@ app.add(METHOD.enable, (request, sendResponse) => {
     answer.then(reply, failed);
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet) {
+  const coldStartEnable = () => {
     // Cold start: open the panel so the user can log in, then continue the
     // enable flow. Mirrors the popupLogin machinery (login wait, 5 min cap)
     // instead of returning AccountNotSet before any UI ever opens.
@@ -1308,17 +1337,28 @@ app.add(METHOD.enable, (request, sendResponse) => {
     // Repeated enable() calls while logged out share one login and one prompt;
     // a call made after the login joins it through routeEnable.
     cardanoEnableGate.join(tabId, origin, coldStart).then(reply, failed);
-    return true;
-  }
+  };
 
-  routeEnable();
+  const route = () => {
+    if (!walletManager.getWallet()) return coldStartEnable();
+    routeEnable();
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not a logged-out user,
+  // and the site may be connected already, so nothing opens before the login is done.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) starting.then(route).catch(failed);
+  else route();
 
   // IMPORTANT: Return true so that Chrome knows we'll call sendResponse asynchronously
   return true;
 });
 
 app.add(METHOD.isEnabled, (request, sendResponse) => {
-  isWhitelisted(request.origin)
+  // The connected sites are the open wallet's: a starting worker may not have read them yet.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  (starting ?? Promise.resolve())
+    .then(() => isWhitelisted(request.origin))
     .then((whitelisted) => {
       sendResponse({
         id: request.id,
@@ -3427,7 +3467,67 @@ for (const method of VAULT_PROPOSAL_MESSAGES) app.addToOptions(method, vaultProp
 // Gero bridge (ws://127.0.0.1, dialled by the worker), behind the isAgentAccessEnabled flag, the person's switch and a pairing. Never log
 // request.data (it can carry a pairing code in the answer) or a frame.
 for (const method of AGENT_BRIDGE_MESSAGES) app.addToOptions(method, agentBridgeHandler(method));
-startAgentBridge({ lock: lockWalletForAssistant, sessionChecked });
+// Proposals (agentBridge/proposals.ts): an assistant may ask for one payment to be prepared; only
+// the owner's approval from a Gero page reaches the signer, the submitter or the paired phone.
+startAgentBridge({
+  lock: lockWalletForAssistant,
+  sessionChecked,
+  // The owner's alerts for a waiting payment request: the worker's texts, and where Gero Mini is open.
+  alerts: {
+    say: async (key, params) => String(i18n.t(key, await workerLocale(), params)),
+    panels: () => panelPlaces.list(),
+  },
+  proposals: {
+    // The wallet's own signer, as SIGN_TX uses it: the transaction comes from its bytes and nothing
+    // else, and every guard of `WalletBg.signTx` applies. Never log the password.
+    sign: async (txCbor, password) => {
+      const walletBg = walletManager.getWallet();
+      const keys = WalletStore.state.keys;
+      if (!walletBg || !keys) throw new Error('Wallet instance not available');
+      const signed = await walletBg.signTx(transactionFromSignRequest({ txCbor }), password, (WalletStore.state.utxos ?? []) as Cardano.Utxo[], keys);
+      return signed.witnesses;
+    },
+    submit: async (signedCbor) => {
+      const walletBg = walletManager.getWallet();
+      if (!walletBg) throw new Error('Wallet instance not available');
+      return walletBg.submitTx(signedCbor, WalletStore.state.utxos ?? []);
+    },
+    phone: {
+      available: () => !!walletManager.getCrossDeviceSigning() && hasPairedSigner(walletManager.getRemoteSigningSettings()),
+      // Three answers, not two: settings that could not be read are no leave to sign here.
+      rule: walletId => readTrustedDeviceRule(walletId, walletManager.getRemoteSigningSettings()),
+      // Whether the request may say who asked: every paired signing phone said it shows that.
+      showsAgentRequests: () => walletManager.phoneShowsAgentRequests(),
+      // And which paired devices have not said so, for the settings to name them.
+      lackingAgentRequests: () => walletManager.phonesLackingAgentRequests(),
+      // The request Send's "Sign on another device" makes (REQUEST_CROSS_DEVICE_SIGNATURE): the
+      // phone decodes and shows the transaction itself, and answers with a witness set or a no.
+      // With an `origin` it also says who asked, inside its signature (crossDevice/envelope.ts);
+      // proposals pass one only for a phone that shows it. A page's own request never carries one.
+      // `onUnreachable`: the relay could not wake the phone, so the request opens here meanwhile.
+      // `life.until`: when the proposal runs out. A phone that has to be woken is waited for
+      // until then; `ttlMs` is its time to answer once the request is on its screen.
+      // `life.signal`: the proposal stopped waiting, so the request is called back.
+      request: async (unsignedCbor, origin, onUnreachable, life) => {
+        const signing = walletManager.getCrossDeviceSigning();
+        if (!signing) return { decision: 'rejected', reason: 'unavailable' };
+        if (dappSignRefusal(unsignedCbor)) return { decision: 'rejected', reason: 'unsupported_tx' };
+        return signing.requestSignature({
+          unsignedCbor,
+          stakeAddress: walletManager.getWallet()?.stakeAddress,
+          ttlMs: AGENT_PROPOSAL_PHONE_TTL_MS,
+          to: walletManager.getDefaultCrossDeviceTarget() || undefined,
+          ...(origin ? { origin } : {}),
+          ...(onUnreachable ? { onUnreachable } : {}),
+          ...(life ? { until: life.until, signal: life.signal } : {}),
+        });
+      },
+    },
+  },
+});
+// The connector signs nothing on this computer while the owner requires a trusted device for a
+// send, or while that rule is not reliably known. Asked of the wallet manager, never of a page.
+setTrustedDevicePolicy(() => walletManager.trustedDeviceRuleForSend());
 // A worker start joins and reads every vault room, and sends what a proposal still owes.
 void vaultProposalHooks.resume().catch(() => undefined);
 // Repeat reminders of vault requests (GV-30). Created only when missing: a worker restarts far more
@@ -4093,22 +4193,39 @@ app.addToOptions(MessageTypes.SET_CROSS_DEVICE_POLICY, async (request, sendRespo
   }
 });
 
-app.addToOptions(MessageTypes.SET_SERVE_PROOFS_ENABLED, async (request, sendResponse) => {
-  if (refuseSettingsWhileLocked(request, sendResponse)) return;
+// "Prove for your phone" (XDP serving: the master switch and one per paired device). Shown and
+// changed only in a MIDNIGHT wallet's settings, though it is kept with that wallet's Cardano twin,
+// whose phone pairing the proving runs over (`phoneProving.ts`). Extension pages only.
+const phoneProving = createPhoneProving({
+  openMidnight: async () => {
+    const walletBg = walletManager.getWallet();
+    if (!walletBg || walletBg.chain !== Blockchain.MIDNIGHT) return null;
+    try {
+      return { network: walletBg.network, cardanoXpub: (await walletBg.getMidnightWalletKeys()).cardanoXpub };
+    } catch {
+      // A record with no derived keys names no Cardano side: the page says there is no wallet to pair.
+      return { network: walletBg.network };
+    }
+  },
+  wallets: async () => (await import('@/db/gero-db')).getAllWallets(),
+  read: readRemoteSigningSettings,
+  save: saveRemoteSigningSettings,
+});
+
+app.addToOptions(MessageTypes.GET_PHONE_PROVING, async (request, sendResponse) => {
   try {
-    const settings = await walletManager.setServeProofsEnabled(!!request.data?.enabled);
-    sendResponse(crossDeviceReply(request.id, { success: true, settings }));
+    sendResponse(crossDeviceReply(request.id, { success: true, proving: await phoneProving.get() }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
 });
 
-app.addToOptions(MessageTypes.SET_DEVICE_SERVE_PROOFS, async (request, sendResponse) => {
+app.addToOptions(MessageTypes.SET_PHONE_PROVING, async (request, sendResponse) => {
   if (refuseSettingsWhileLocked(request, sendResponse)) return;
   try {
-    const deviceId = String(request.data?.deviceId ?? '');
-    const settings = await walletManager.setDeviceServeProofs(deviceId, !!request.data?.enabled);
-    sendResponse(crossDeviceReply(request.id, { success: true, settings }));
+    const deviceId = typeof request.data?.deviceId === 'string' ? request.data.deviceId : undefined;
+    const proving = await phoneProving.set({ enabled: request.data?.enabled === true, deviceId });
+    sendResponse(crossDeviceReply(request.id, { success: true, proving }));
   } catch (error) {
     sendResponse(crossDeviceReply(request.id, { success: false, error: getErrorMessage(error) }));
   }
@@ -4160,6 +4277,14 @@ app.addToOptions(MessageTypes.PRODUCE_DEVICE_REGISTER_PROOF, async (request, sen
 // (no cached proof / no stake) so the UI can prompt to re-enable.
 app.addToOptions(MessageTypes.GET_PAIRING_QR, async (request, sendResponse) => {
   try {
+    // A relay that enforces registrations drops the phone's PAIR_CONFIRM for a session
+    // it did not register: the phone would show "Paired" and this browser would never
+    // hear of it. Say why instead of showing a code that cannot work; no nonce is minted.
+    const refusal = await walletManager.getRelayRefusal();
+    if (refusal) {
+      sendResponse(crossDeviceReply(request.id, { success: false, refusal }));
+      return;
+    }
     const payload = await walletManager.buildPairingQrPayload();
     sendResponse(crossDeviceReply(request.id, { success: !!payload, payload }));
   } catch (error) {
@@ -4312,38 +4437,13 @@ app.addToOptions(MessageTypes.SIGN_TX_WITH_POOL_KEYS, async (request, sendRespon
 app.addToOptions(MessageTypes.SPO_NODE_FETCH, async (request, sendResponse) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { url, timeout, method, body, authToken } = request.data;
-    if (!url || typeof url !== 'string') {
-      throw new Error('Invalid URL');
-    }
-    // The monitor is reached over https:// in every real deployment (cloudflare
-    // tunnel) or http://localhost when the operator runs it locally. Refuse to
-    // put a bearer token on a plaintext request to anywhere else — that would
-    // hand the agent's token to anyone on the path.
-    let isLocal = false;
-    try {
-      const parsed = new URL(url);
-      isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
-      if (authToken && parsed.protocol !== 'https:' && !isLocal) {
-        throw new Error('Refusing to send auth token over an insecure connection');
-      }
-    } catch (e) {
-      throw e instanceof Error && e.message.startsWith('Refusing') ? e : new Error('Invalid URL');
-    }
+    const { url, timeout } = request.data;
+    // Never logged: the catch below reports errorMessage(error), and fetch
+    // failures do not carry the request's headers or body.
+    const options = buildNodeRequest(request.data);
     const controller = new AbortController();
     timer = setTimeout(() => controller.abort(), timeout || 10000);
-    const fetchOpts: RequestInit = { signal: controller.signal };
-    const headers: Record<string, string> = {};
-    if (method === 'POST') {
-      fetchOpts.method = 'POST';
-      headers['Content-Type'] = 'application/json';
-      if (body) fetchOpts.body = body;
-    }
-    // Never logged: the catch below reports errorMessage(error), and fetch
-    // failures do not carry request headers.
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    if (Object.keys(headers).length > 0) fetchOpts.headers = headers;
-    const response = await fetch(url, fetchOpts);
+    const response = await fetch(url, { ...options, signal: controller.signal });
     // An authenticated agent can return JSON for 401/403/5xx too. Do not let
     // callers interpret those bodies as successful status or operation data.
     if (!response.ok) throw new Error(`Node request failed (HTTP ${response.status})`);
@@ -4548,7 +4648,8 @@ async function buildBitcoinSendPsbt(
     utxos as IUnifiedUtxo[],
     recipientAddress,
     BigInt(amount),
-    walletBg.baseAddress,
+    // A new address for each send's change, so its payments are not linked by it
+    await walletBg.nextBitcoinChange(),
     feeRate,
     walletBg.network,
     // Each input names its key by the wallet's master fingerprint and full path
@@ -4588,7 +4689,10 @@ async function broadcastBitcoinTx(walletBg: WalletBg, txHex: string): Promise<st
     { chain: walletBg.chain, network: walletBg.network },
     walletBg.provider
   );
-  return bitcoinApi.broadcastTransaction(txHex);
+  const txId = await bitcoinApi.broadcastTransaction(txHex);
+  // Every kind of send ends here (Payjoin and speed up too), so none can use a change address twice
+  await walletBg.noteBitcoinChange(txHex);
+  return txId;
 }
 
 async function refreshBitcoinAfterSend(walletBg: WalletBg): Promise<void> {
@@ -4670,7 +4774,7 @@ app.addToOptions(MessageTypes.BITCOIN_SUBMIT_SEND, async (request, sendResponse)
     let txId: string;
     try {
       // A speed up: the original may have confirmed, or been spent from, while the device signed
-      if (signedTx.replaces) await assertStillReplaceable(speedUpContext(walletBg), signedTx.replaces);
+      if (signedTx.replaces) await assertStillReplaceable(await speedUpContext(walletBg), signedTx.replaces);
       txId = await (signedTx.replaces
         ? broadcastBitcoinTx(walletBg, signedTx.txHex).catch(asSendFailed)
         : broadcastBitcoinTx(walletBg, signedTx.txHex));
@@ -4784,11 +4888,12 @@ app.addToOptions(MessageTypes.SEND_BITCOIN, async (request, sendResponse) => {
 // ── Speed up (BIP-125): replace one of the wallet's own pending sends at a higher fee ──
 
 /** What bitcoinSpeedUp.ts works from: the logged wallet and its synced state, never the page. */
-function speedUpContext(walletBg: WalletBg): SpeedUpContext {
+async function speedUpContext(walletBg: WalletBg): Promise<SpeedUpContext> {
   return {
     walletId: walletBg.id,
     network: walletBg.network,
-    changeAddress: walletBg.baseAddress,
+    firstAddress: walletBg.baseAddress,
+    nextChange: await walletBg.nextBitcoinChange(),
     account: {
       xpub: walletBg.publicKey,
       path: bitcoinAccountPath(walletBg.network, walletBg.addressType, walletBg.accountIndex),
@@ -4837,8 +4942,8 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP_QUOTE, async (request, sendRespon
   await answerSpeedUp(request, sendResponse, null, async (walletBg) => {
     const { txid, feeRates } = request.data ?? {};
     return feeRates === undefined
-      ? { available: await canSpeedUp(speedUpContext(walletBg), txid) }
-      : quoteSpeedUp(speedUpContext(walletBg), txid, feeRates);
+      ? { available: await canSpeedUp(await speedUpContext(walletBg), txid) }
+      : quoteSpeedUp(await speedUpContext(walletBg), txid, feeRates);
   });
 });
 
@@ -4847,7 +4952,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
   const prfSecret = Array.isArray(privateKeyBytes) ? new Uint8Array(privateKeyBytes) : undefined;
   await answerSpeedUp(request, sendResponse, false, async (walletBg) => {
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const replacement = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const replacement = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     let signed: { txHex: string; txId: string };
     try {
       // A silent payment's output is already the real one: same inputs, same output
@@ -4865,7 +4970,7 @@ app.addToOptions(MessageTypes.BITCOIN_SPEED_UP, async (request, sendResponse) =>
 // The device signs in the page; BITCOIN_SUBMIT_SEND then broadcasts only this transaction.
 app.addToOptions(MessageTypes.BITCOIN_PREPARE_SPEED_UP, async (request, sendResponse) => {
   await answerSpeedUp(request, sendResponse, true, async (walletBg) => {
-    const { txid, psbtHex, fee } = await prepareSpeedUp(speedUpContext(walletBg), request.data);
+    const { txid, psbtHex, fee } = await prepareSpeedUp(await speedUpContext(walletBg), request.data);
     rememberPreparedSend(String(walletBg.id), psbtHex, Date.now(), txid);
     return { psbtHex, fee };
   });
@@ -5044,6 +5149,9 @@ app.add(SOLANA_METHOD.connect, (request, sendResponse) => {
   const reply = (opts: ReplyOpts) => sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   void (async (): Promise<ReplyOpts> => {
     if (!(await isSolanaDappEnabled())) return { error: SOLANA_NOT_AVAILABLE };
+    // A worker that just started has not logged its wallet back in: that is not "no Solana wallet".
+    const starting = workerStart.pending(() => !!walletManager.getWallet());
+    if (starting) await starting;
     const active = solanaDappWallet();
     if ('error' in active) return { error: active.error };
     const { wallet } = active;
@@ -5576,9 +5684,9 @@ app.addToOptions(MessageTypes.LOGOUT, async (request, sendResponse) => {
     // Disconnect all WC sessions on logout (non-blocking)
     import('@/services/walletConnect/walletConnect.service').then(async ({ walletConnectService }) => {
       await walletConnectService.disconnectAllSessions();
-      walletConnectService.destroy();
       const { default: WCStore } = await import('@/stores/walletConnectStore');
-      WCStore.clear();
+      // Not emptied blindly: the next login may have connected a dApp meanwhile
+      WCStore.setActiveSessions(walletConnectService.getActiveSessions());
     }).catch(() => {});
 
     await walletManager.logout();
@@ -6229,6 +6337,9 @@ app.add(BITCOIN_METHOD.signPsbt, (request, sendResponse) => {
     return sendResponse({ id: request.id, error: APIError.Refused, target: TARGET, sender: SENDER.extension });
   }
 
+  // Only what a page may say: `broadcast` and `payment` are WalletConnect's (wcBitcoin.ts), and would mislead here
+  request.data = { psbtHex: request.data?.psbtHex, options: request.data?.options };
+
   // Same fast-path/whitelist split and primary(mini-gero port)/fallback(popup)
   // shape as METHOD.signTx above.
   const signPsbtReply = (opts: ReplyOpts) => {
@@ -6353,6 +6464,9 @@ app.add(BITCOIN_METHOD.signMessage, (request, sendResponse) => {
   if (!WalletStore.isWhitelisted(request.origin)) {
     return sendResponse({ id: request.id, error: APIError.Refused, target: TARGET, sender: SENDER.extension });
   }
+
+  // Only what a page may say: it signs with the connected address, never one it names
+  request.data = { message: request.data?.message, type: request.data?.type };
 
   const signMessageReply = (opts: ReplyOpts) => {
     sendResponse({ id: request.id, ...opts, target: TARGET, sender: SENDER.extension });
@@ -6482,37 +6596,10 @@ app.addToOptions(MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, async (request, sendRes
     }
     // Defense-in-depth: MPC wallets are Cardano-only (chain-gated out above).
     assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const { message, type, password, privateKeyBytes } = request.data;
+    const { message, type, address, password, privateKeyBytes } = request.data;
     const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-    const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret);
+    const signature = await walletBg.signBitcoinDappMessage(message, type, password, prfSecret, address);
     sendResponse({ id: request.id, data: { success: true, signature }, target: TARGET, sender: SENDER.extension });
-  } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
-  }
-});
-
-app.addToOptions(MessageTypes.BITCOIN_SIGN_MESSAGE, async (request, sendResponse) => {
-  try {
-    const walletBg = walletManager.getWallet();
-    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN) {
-      sendResponse({ id: request.id, data: { success: false, error: 'Not a Bitcoin wallet' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    assertMpcActionSupported(WalletStore.state.loggedWallet, 'Bitcoin signing');
-    const { address, message, password, privateKeyBytes } = request.data ?? {};
-    if (typeof address !== 'string' || typeof message !== 'string') {
-      sendResponse({ id: request.id, data: { success: false, error: 'Invalid request' }, target: TARGET, sender: SENDER.extension });
-      return;
-    }
-    const prfSecret = privateKeyBytes ? new Uint8Array(privateKeyBytes) : undefined;
-    try {
-      const result = await walletBg.signBitcoinMessageWithAddress(
-        address, message, typeof password === 'string' ? password : undefined, prfSecret,
-      );
-      sendResponse({ id: request.id, data: { success: true, result }, target: TARGET, sender: SENDER.extension });
-    } finally {
-      prfSecret?.fill(0);
-    }
   } catch (error) {
     sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
   }
@@ -6582,6 +6669,31 @@ app.addToOptions(MessageTypes.BITCOIN_SP_DISABLE, async (request, sendResponse) 
 
 // ====== WalletConnect v2 ======
 
+const wcPairings = new PairingProgress();
+
+// Deep links have no open wallet dialog. Report only localized, fixed messages
+// in an extension-owned notification, never SDK text or a page-supplied URI.
+async function notifyWalletConnect(key: string) {
+  try {
+    const locale = await workerLocale();
+    await chrome.notifications.create('walletconnect-pairing', {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('public/logo128.png'),
+      title: 'WalletConnect',
+      message: String(i18n.t(key, locale)),
+    });
+  } catch { /* The OS may suppress notifications. */ }
+}
+
+function pairingReporter(id: string | undefined) {
+  return (stage: PairingStage) => {
+    if (id) backgroundStoreMessaging.broadcastUpdate(WC_PROGRESS, { id, stage });
+    else if (stage === 'failed') void notifyWalletConnect('walletConnect.pairingFailed');
+    else if (stage === 'timeout') void notifyWalletConnect('walletConnect.timeout');
+    else if (stage === 'connected') void notifyWalletConnect('walletConnect.connected');
+  };
+}
+
 /**
  * Read isWalletConnectEnabled from the chrome.storage.local `featureFlags` mirror
  * (same path walletManager uses for isBitcoinGeroSyncEnabled). The EventSource
@@ -6604,6 +6716,68 @@ chrome.alarms.create('wc-keepalive', {
   periodInMinutes: 5,
 });
 
+/** What a WalletConnect Bitcoin request may use of the logged wallet (wcBitcoin.ts). */
+function wcBitcoinDeps(walletBg: WalletBg): WcBitcoinDeps {
+  return {
+    baseAddress: walletBg.baseAddress,
+    addressType: walletBg.addressType || 'segwit',
+    network: walletBg.network,
+    hardware: isBitcoinHardwareType(walletBg.type),
+    isOwn: (address) => walletBg.isOwnBitcoinAddress(address),
+    addresses: () => walletBg.bitcoinAccountAddresses(),
+    preparePayment: async (recipientAddress, amount) => {
+      const { medium } = await getBitcoinFeeEstimatorFor(walletBg.network).getFeeTiers();
+      return (await buildBitcoinSendPsbt(walletBg, { recipientAddress, amount, feeRate: medium })).raw.hex;
+    },
+    broadcast: async (txHex, psbtHex) => {
+      const txId = await broadcastBitcoinSend(walletBg, txHex);
+      if (psbtHex) await rememberBitcoinSend(walletBg, txHex, psbtHex, false);
+      return txId;
+    },
+  };
+}
+
+const wcBitcoinAnnouncer = addressAnnouncer(async (topic, addresses) => {
+  const { walletConnectService } = await import('@/services/walletConnect/walletConnect.service');
+  const chainId = resolveCAIP2Chain(Blockchain.BITCOIN, String(WalletStore.state.loggedWallet?.network));
+  if (chainId) await walletConnectService.emitEvent(topic, chainId, 'bip122_addressesChanged', addresses);
+});
+
+/**
+ * Tells the sessions of the open, unlocked Bitcoin wallet its addresses, if its coins changed since
+ * they were last told. `approved` is a session just approved: told even before the wallet synced.
+ */
+async function announceWcBitcoinAddresses(wcService: WalletConnectServiceInstance, approved?: string): Promise<void> {
+  try {
+    const walletBg = walletManager.getWallet();
+    const open = () => !walletStore.isLocked && walletManager.getWallet() === walletBg && walletStore.loggedWallet?.id === walletBg?.id;
+    if (!walletBg || walletBg.chain !== Blockchain.BITCOIN || !open()) return;
+    const utxos = (WalletStore.state.utxos ?? []) as unknown as IUnifiedUtxo[];
+    if (!approved && !utxos.length && !WalletStore.state.transactions?.length) return;
+    const topics = approved ? [approved] : wcService.getActiveSessions().map(({ topic }) => topic);
+    const own = topics.filter((topic) => sessionAuthorizesWallet(wcService.getSessionForTopic(topic), walletStore.loggedWallet));
+    if (!own.length) return;
+    const addresses = await walletBg.bitcoinAccountAddresses();
+    if (!open()) return;
+    await wcBitcoinAnnouncer.announce(own, addresses, utxos.map(({ txHash, index }) => `${txHash}:${index}`));
+  } catch (error) {
+    debugLog('WC: could not announce the Bitcoin addresses', error);
+  }
+}
+
+let wcBitcoinWatch: (() => void) | undefined;
+
+/** One watcher for the worker's life: the callbacks are set up again at every login. */
+function watchWcBitcoinAddresses(wcService: WalletConnectServiceInstance): void {
+  if (wcBitcoinWatch) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  wcBitcoinWatch = watch(() => [walletStore.utxos, walletStore.isLocked, walletStore.loggedWallet?.id], () => {
+    clearTimeout(timer);
+    // A sync sets the coins and the history one after the other
+    timer = setTimeout(() => void announceWcBitcoinAddresses(wcService), 1000);
+  });
+}
+
 /**
  * Wire up WalletConnect event callbacks after SDK initialization.
  * Handles session proposals, session requests (signing + read-only), and session deletions.
@@ -6617,9 +6791,14 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
   // Sync store on init
   updateStore().catch(() => {});
+  watchWcBitcoinAddresses(wcService);
 
   // ---- Session Proposal → mini-gero panel (if one's open) or approval popup ----
   wcService.onSessionProposal = async (proposal) => {
+    const report = wcPairings.take(proposal.params.pairingTopic);
+    let result: PairingStage = 'failed';
+    let answered = false;
+    report?.('reviewing');
     try {
       const proposalData = proposal.params;
       const peerUrl = proposalData?.proposer?.metadata?.url || '';
@@ -6652,34 +6831,20 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         }
       }
 
-      let approved = false;
       const useMiniGero = miniGeroPorts.size > 0;
       console.log(`🔗 WC proposal routing: ${useMiniGero ? 'mini-gero panel' : 'popup'} (miniGeroPorts=${miniGeroPorts.size})`);
-      // Feed the peer URL (+ icon) as query params so PopupHeader renders the
-      // dApp website + favicon + risk scan instead of "N/A" — WC popups carry
-      // no tab origin, unlike injected-dApp popups — plus the Verify verdict.
+      // PopupHeader scans the attested origin. The proposal itself travels over the popup port.
       const openProposalPopup = async (): Promise<boolean> => {
-        const peerIcon = proposalData?.proposer?.metadata?.icons?.[0] || '';
         const q = new URLSearchParams({ website: peerUrl || 'WalletConnect', ...wcVerificationQuery(wcVerify) });
-        if (peerIcon) q.set('favIconUrl', peerIcon);
         const popupURL = chrome.runtime.getURL(`index.html#/${POPUP.wcSessionProposal}?${q.toString()}`);
         const tab = await focusOrCreatePopup(popupURL, 470, 600);
         const popupResponse = await Messaging.sendToPopupInternal(tab.id, { data: { ...proposalData, wcVerify } }) as { data?: { approved?: boolean } };
         return !!popupResponse?.data?.approved;
       };
-      if (useMiniGero) {
-        try {
-          const response = await sendToMiniGero('wcSessionProposal', { ...proposalData, website: peerUrl || 'WalletConnect', wcVerify }, undefined);
-          approved = !!(response.data as { approved?: boolean } | undefined)?.approved;
-        } catch (miniErr) {
-          // A dead/stale panel port must not silently reject a real approval —
-          // fall back to the standalone popup instead of hard-rejecting.
-          console.warn('⚠️ WC mini-gero proposal failed, falling back to popup:', miniErr);
-          approved = await openProposalPopup();
-        }
-      } else {
-        approved = await openProposalPopup();
-      }
+      const approved = await requestProposalDecision(
+        useMiniGero ? () => sendToMiniGero('wcSessionProposal', { ...proposalData, website: peerUrl || 'WalletConnect', wcVerify }, undefined) : undefined,
+        openProposalPopup,
+      );
 
       if (approved) {
         // Build accounts from current wallet
@@ -6688,24 +6853,42 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
           await wcService.rejectSession(proposalData.id, 'No wallet logged in');
           return;
         }
+        const verdict = assessProposal(proposalData, loggedWallet);
+        if (!verdict.canApprove) {
+          console.log('🔗 WC proposal refused:', verdict.reason);
+          await wcService.rejectSession(proposalData.id, `Unsupported chains (${verdict.reason})`);
+          return;
+        }
 
         const accounts: { cardano?: string[]; bitcoin?: string[] } = {};
+        let sessionProperties: Record<string, string> | undefined;
         if (loggedWallet.chain === Blockchain.CARDANO) {
           accounts.cardano = [loggedWallet.baseAddress];
         } else if (loggedWallet.chain === Blockchain.BITCOIN) {
-          accounts.bitcoin = loggedWallet.bitcoinAddress ? [loggedWallet.bitcoinAddress] : [];
+          const walletBg = walletManager.getWallet();
+          if (!walletBg || walletBg.id !== loggedWallet.id) throw new Error('Wallet not available');
+          // The first address: the session's identity, which stays while the coins move on
+          accounts.bitcoin = [walletBg.baseAddress];
+          sessionProperties = { bip122_getAccountAddresses: JSON.stringify(await walletBg.bitcoinAccountAddresses()) };
         }
 
-        console.log('🔗 WC approving session:', { chain: loggedWallet.chain, network: loggedWallet.network, accounts });
-        await wcService.approveSession(proposalData.id, accounts, loggedWallet.chain, loggedWallet.network);
+        const session = await wcService.approveSession(proposalData.id, accounts, loggedWallet.chain, loggedWallet.network, sessionProperties);
+        if (sessionProperties) void announceWcBitcoinAddresses(wcService, session.topic);
+        answered = true;
+        result = 'connected';
         await updateStore();
       } else {
-        console.log('🔗 WC proposal not approved → rejecting');
+        answered = true;
         await wcService.rejectSession(proposalData.id, 'User rejected');
+        result = 'rejected';
       }
     } catch (e) {
-      console.error('❌ WC session proposal handling failed:', e);
-      try { await wcService.rejectSession(proposal.params.id, 'Internal error'); } catch {}
+      console.error('WC session proposal handling failed:', e instanceof Error ? e.name : typeof e);
+      if (!answered) {
+        try { await wcService.rejectSession(proposal.params.id, 'Internal error'); } catch { /* expired */ }
+      }
+    } finally {
+      report?.(result);
     }
   };
 
@@ -6726,36 +6909,50 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
     chainId: string,
     /** The Verify API verdict on this request's origin, shown with the claimed domain. */
     wcVerify: WcVerification,
+    /** Turns what the approval screen returned into the answer (Bitcoin: checks and may broadcast it) */
+    finish: (approved: unknown) => Promise<unknown> = async (approved) => approved,
   ): Promise<void> {
     const session = wcService.getSessionForTopic(topic) as { peer?: { metadata?: { url?: string; icons?: string[] } } } | null;
     const peerMeta = session?.peer?.metadata;
-    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify };
+    // Both approval screens stop offering to sign once the dApp stopped waiting
+    const wcExpiresAt = wcService.requestExpiresAt(topic, id);
+    const payload = { ...data, website: peerMeta?.url || 'WalletConnect', favIconUrl: peerMeta?.icons?.[0], wcVerify, wcExpiresAt };
     // The wallet this request was authorized for (onSessionRequest checked it).
     const walletAtRequest = WalletStore.state.loggedWallet ? { ...WalletStore.state.loggedWallet } : null;
     // Release a signature only if that authorization still holds now: the
     // session is live and approves the same, unlocked wallet. Otherwise the
     // peer gets an error and never sees the signature.
-    const release = async (result: unknown) => {
-      if (!authorizationStillHolds(wcService.getSessionForTopic(topic), walletAtRequest, WalletStore.state.loggedWallet, walletStore.isLocked, chainId)) {
-        await wcService.respondError(topic, id, 4100, 'Unauthorized: the session or active wallet changed during approval');
-        return;
-      }
-      await wcService.respondSuccess(topic, id, result);
-    };
+    const release = async (result: unknown) => releaseApproved(result, {
+      authorized: () => authorizationStillHolds(wcService.getSessionForTopic(topic), walletAtRequest, WalletStore.state.loggedWallet, walletStore.isLocked, chainId),
+      pending: () => wcService.isRequestPending(topic, id),
+      finish,
+      succeed: (answer) => wcService.respondSuccess(topic, id, answer),
+      fail: (message) => wcService.respondError(topic, id, 4100, message),
+      tellUser: (key) => void notifyWalletConnect(key),
+    });
 
-    if (miniGeroPorts.size > 0) {
+    // The side panel cannot reach a hardware wallet for a Bitcoin transaction; the popup can
+    const needsPopup = portMethod === 'btcSignPsbt' && isBitcoinHardwareType(walletAtRequest?.type);
+    if (miniGeroPorts.size > 0 && !needsPopup) {
+      let response: BackgroundResponse;
       try {
-        const response = await sendToMiniGero(portMethod, payload, undefined);
-        await release(response.data);
+        response = await sendToMiniGero(portMethod, payload, undefined);
       } catch (err) {
         await wcService.respondError(topic, id, 4001, errorMessage(err) || 'User rejected');
+        return;
       }
+      // Outside the catch above: an approved request is never answered as rejected
+      await release(response.data);
       return;
     }
 
     const fakeRequest = { id: `wc-${id}`, data: payload, origin: 'WalletConnect', send: { tab: { id: -1 } } };
     // The peer's claimed site, labelled as a WalletConnect claim with its verdict.
-    const popupQuery = new URLSearchParams({ website: peerMeta?.url || 'WalletConnect', ...wcVerificationQuery(wcVerify) });
+    const popupQuery = new URLSearchParams({
+      website: peerMeta?.url || 'WalletConnect',
+      ...wcVerificationQuery(wcVerify),
+      ...(wcExpiresAt !== undefined && { wcExpires: String(wcExpiresAt) }),
+    });
     const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?${popupQuery.toString()}`);
     const tab = await focusOrCreatePopup(popupURL, popupSize[0], popupSize[1]);
     const response = await Messaging.sendToPopupInternal(tab.id, fakeRequest) as BackgroundResponse;
@@ -6795,6 +6992,12 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
         return;
       }
 
+      // Wallet reads stay closed behind the lock screen, as on the injected connector (refuseWhileLocked).
+      if (walletStore.isLocked && refusedWhileLocked(method)) {
+        await wcService.respondError(topic, id, 4100, 'Wallet is locked');
+        return;
+      }
+
       const { isCardanoChain, isBitcoinChain } = await import('@/services/walletConnect/chainUtils');
 
       // ---- Cardano read-only methods ----
@@ -6813,12 +7016,9 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
             return;
           }
           case 'cardano_getUtxos': {
-            const utxos = WalletStore.state.utxos as Cardano.Utxo[];
-            const collateral = WalletStore.state.collateral;
-            const wcParams = wcRequest.params || {};
-            const converted = getUtxos(wcParams.amount, wcParams.paginate, utxos, collateral);
-            const result = converted ? converted.map(u => u.toCbor()) : null;
-            await wcService.respondSuccess(topic, id, result);
+            const answer = cardanoUtxosAnswer(wcRequest.params, WalletStore.state.utxos as Cardano.Utxo[], WalletStore.state.collateral);
+            if ('error' in answer) await wcService.respondError(topic, id, ANSWER_FAILED_CODE, answer.error);
+            else await wcService.respondSuccess(topic, id, answer.result);
             return;
           }
           case 'cardano_getCollateral': {
@@ -6920,38 +7120,42 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 
       // ---- Bitcoin methods ----
       if (isBitcoinChain(chainId)) {
-        switch (method) {
-          case 'getAccountAddresses': {
-            const addresses = loggedWallet.bitcoinAddress ? [{ address: loggedWallet.bitcoinAddress, publicKey: loggedWallet.publicKey }] : [];
-            await wcService.respondSuccess(topic, id, addresses);
-            return;
-          }
-          case 'signPsbt': {
-            const wcParams = wcRequest.params || {};
-            await routeWcSigningRequest(
-              'btcSignPsbt',
-              { psbtHex: wcParams.psbt || wcParams.psbtHex, options: wcParams.signInputs },
-              topic, id, POPUP.bitcoinSignPsbt, [470, 600], chainId, wcVerify,
-            );
-            return;
-          }
-          case 'signMessage': {
-            const wcParams = wcRequest.params || {};
-            await routeWcSigningRequest(
-              'btcSignMessage',
-              { message: wcParams.message, type: wcParams.type || 'ecdsa' },
-              topic, id, POPUP.bitcoinSignMessage, [470, 600], chainId, wcVerify,
-            );
-            return;
-          }
+        const walletBg = walletManager.getWallet();
+        if (!walletBg || walletBg.id !== loggedWallet.id) {
+          await wcService.respondError(topic, id, 4100, 'Wallet not available');
+          return;
         }
+        const plan = await planWcBitcoinRequest(method, wcRequest.params, wcBitcoinDeps(walletBg));
+        // Planning asks the network for fees: the wallet may have been switched meanwhile
+        if (walletManager.getWallet() !== walletBg || !sessionAuthorizesWallet(wcService.getSessionForTopic(topic), walletStore.loggedWallet, chainId)) {
+          await wcService.respondError(topic, id, 4100, 'Unauthorized: the active wallet changed');
+          return;
+        }
+        // ... or locked
+        if (walletStore.isLocked && refusedWhileLocked(method)) {
+          await wcService.respondError(topic, id, 4100, 'Wallet is locked');
+          return;
+        }
+        if (plan.kind === 'answer') {
+          await wcService.respondSuccess(topic, id, plan.result);
+        } else if (plan.kind === 'error') {
+          await wcService.respondError(topic, id, plan.code, plan.message);
+        } else {
+          const popupRoute = plan.portMethod === 'btcSignPsbt' ? POPUP.bitcoinSignPsbt : POPUP.bitcoinSignMessage;
+          await routeWcSigningRequest(
+            plan.portMethod, plan.payload,
+            topic, id, popupRoute, [470, 600], chainId, wcVerify, plan.finish,
+          );
+        }
+        return;
       }
 
       // Unknown method
       await wcService.respondError(topic, id, 4200, `Method not supported: ${method}`);
     } catch (e) {
       console.error('❌ WC session request handling failed:', e);
-      try { await wcService.respondError(topic, id, 4100, getErrorMessage(e)); } catch {}
+      // OX Agent: [javascript-sensitive-data-protection] the dApp gets a fixed text, never the wallet's own error
+      try { await wcService.respondError(topic, id, 4100, 'The request could not be completed'); } catch {}
     }
   };
 
@@ -6962,23 +7166,30 @@ function setupWalletConnectCallbacks(wcService: WalletConnectServiceInstance) {
 }
 
 app.addToOptions(MessageTypes.WC_PAIR, async (request, sendResponse) => {
+  const deepLink = !isOwnExtensionPageSender(request.send, ownExtension());
+  const fail = (error: string) => {
+    if (deepLink) void notifyWalletConnect(pairErrorKey(error));
+    sendResponse({ id: request.id, data: { success: false, error }, target: TARGET, sender: SENDER.extension });
+  };
+  let cancel: (() => void) | undefined;
   try {
-    // A `wc:` link clicked on any page lands here (content.ts): no pairing starts behind the lock screen.
-    if (refuseSettingsWhileLocked(request, sendResponse)) return;
-    if (!(await isWalletConnectEnabled())) {
-      sendResponse({ id: request.id, data: { success: false, error: 'WalletConnect is disabled' }, target: TARGET, sender: SENDER.extension });
+    if (refuseSettingsWhileLocked(request, sendResponse)) {
+      if (deepLink) void notifyWalletConnect(pairErrorKey('locked'));
       return;
     }
+    if (!(await isWalletConnectEnabled())) return fail(WC_ERROR.DISABLED);
     const { walletConnectService } = await import('@/services/walletConnect/walletConnect.service');
     if (!walletConnectService.initialized) {
       await walletConnectService.initialize();
-      // Wire event handlers in case pairing happens before the login-time init ran.
       setupWalletConnectCallbacks(walletConnectService);
     }
-    await walletConnectService.pair(request.data.uri);
+    const uri = request.data.uri;
+    cancel = wcPairings.start(uri, pairingReporter(deepLink ? undefined : request.id));
+    await walletConnectService.pair(uri);
     sendResponse({ id: request.id, data: { success: true }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
-    sendResponse({ id: request.id, data: { success: false, error: getErrorMessage(error) }, target: TARGET, sender: SENDER.extension });
+    cancel?.();
+    fail(wcErrorCode(error));
   }
 });
 
@@ -8621,6 +8832,24 @@ function requireMidnightWallet(): ReturnType<typeof walletManager.getWallet> | n
   return wallet;
 }
 
+/** Whether the wallet, its network, the lock state and the site's permission are still those the request was admitted with. */
+function pinMidnightConsent(origin: string): () => boolean {
+  return pinRequestConsent(() => {
+    const wallet = walletManager.getWallet();
+    return {
+      walletId: wallet?.id,
+      network: wallet?.network,
+      locked: walletStore.isLocked,
+      connected: WalletStore.isWhitelisted(origin),
+    };
+  });
+}
+
+/** The answer when that no longer holds: the result is not handed to the site. */
+function midnightConsentLost() {
+  return { error: midnightApiError(MidnightErrorCode.Disconnected, 'The site was disconnected, or the wallet changed or locked, before the request was answered') };
+}
+
 /**
  * Approve/open a Midnight dapp connection. Routes EXCLUSIVELY through the
  * mini-gero side panel (`parkMidnightRequest`), deliberately with NO popup
@@ -8636,89 +8865,100 @@ app.add(MIDNIGHT_METHOD.connect, (request, sendResponse) => {
     sendResponse({ id, ...opts, target: TARGET, sender: SENDER.extension });
   };
 
-  const currentWallet = walletManager.getWallet();
-  if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
-    return true;
-  }
-  // A locked wallet must not connect (or silently stay connected — see
-  // requireMidnightWallet's doc comment for why an already-whitelisted origin
-  // is still a risk here): report Disconnected rather than proceeding.
-  if (walletStore.isLocked) {
-    reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
-    return true;
-  }
-  // The connector spec only formally standardizes 'mainnet' as a well-known
-  // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
-  // aren't governed by a canonical registry across dapps/wallets. But our
-  // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
-  // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
-  // dapp using the same SDK convention — would send. Reject on ANY mismatch
-  // against the active wallet's actual network, not just a mainnet-specific
-  // special case: silently accepting e.g. a 'preprod' request while the
-  // wallet is on 'preview' would connect the dapp to the wrong chain without
-  // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
-  // asking for it is refused like any other mismatch. Better to over-reject an
-  // unusual-but-valid networkId string than to silently cross-connect networks.
-  if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
-    reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
-    return true;
-  }
+  const route = () => {
+    const currentWallet = walletManager.getWallet();
+    if (!currentWallet || currentWallet.chain !== Blockchain.MIDNIGHT) {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No Midnight wallet is currently active') });
+      return;
+    }
+    // A locked wallet must not connect (or silently stay connected — see
+    // requireMidnightWallet's doc comment for why an already-whitelisted origin
+    // is still a risk here): report Disconnected rather than proceeding.
+    if (walletStore.isLocked) {
+      reply({ error: midnightApiError(MidnightErrorCode.Disconnected, 'Wallet is locked') });
+      return;
+    }
+    // The connector spec only formally standardizes 'mainnet' as a well-known
+    // network id (SPECIFICATION.md §Initial API point 13) — non-mainnet ids
+    // aren't governed by a canonical registry across dapps/wallets. But our
+    // own SDK networkId vocabulary ('mainnet'/'preview'/'preprod'/'testnet',
+    // via midnightSdkNetworkId) is exactly what a Gero-aware dapp — or any
+    // dapp using the same SDK convention — would send. Reject on ANY mismatch
+    // against the active wallet's actual network, not just a mainnet-specific
+    // special case: silently accepting e.g. a 'preprod' request while the
+    // wallet is on 'preview' would connect the dapp to the wrong chain without
+    // it ever knowing. The retired 'stagenet' is no network of ours: a dapp still
+    // asking for it is refused like any other mismatch. Better to over-reject an
+    // unusual-but-valid networkId string than to silently cross-connect networks.
+    if (isMidnightNetworkMismatch(networkId, currentWallet.network)) {
+      reply({ error: midnightApiError(MidnightErrorCode.InvalidRequest, `Wallet is on ${currentWallet.network}, not ${networkId}`) });
+      return;
+    }
 
-  if (WalletStore.isWhitelisted(origin)) {
-    reply({ data: true });
-    return true;
-  }
+    if (WalletStore.isWhitelisted(origin)) {
+      reply({ data: true });
+      return;
+    }
 
-  const tabId = send.tab?.id;
-  if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
-    reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
-    return true;
-  }
-  if (typeof tabId !== 'number') {
-    reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
-    return true;
-  }
+    const tabId = send.tab?.id;
+    if (hasMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect)) {
+      reply({ error: midnightApiError(MidnightErrorCode.PermissionRejected, 'User already declined this connection request this session') });
+      return;
+    }
+    if (typeof tabId !== 'number') {
+      reply({ error: midnightApiError(MidnightErrorCode.InternalError, 'No tab context for this request') });
+      return;
+    }
 
-  // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
-  const connectPayload = promptSite(origin, send);
+    // Names the embedding site for a cross-origin frame, as the Cardano and Bitcoin prompts do.
+    const connectPayload = promptSite(origin, send);
 
-  // Parked until this tab's panel connects (parkMidnightRequest): opened now
-  // when the dapp's gesture allows it, otherwise the badge and a notification
-  // ask the user to open it. No timeout: the panel may sit on the lock screen.
-  // A second connect() from the same tab and site joins the parked prompt.
-  void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
-      .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
-        const approval = readConnectApproval(response);
-        // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
-        if (!approval) return { data: false };
-        // The account the user picked, switched to first when it isn't the logged one.
-        if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
-        return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
-      })
-      .catch((err): ReplyOpts => {
-        // Fallback code is deliberately NOT Rejected: Rejected must only ever
-        // come from a genuinely-parsed JSON round-trip of the panel's own
-        // explicit rejectMidnightConnect() (see midnightError() in
-        // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
-        // unparseable/unexpected rejection (a bug, a future refactor that
-        // makes sendToMiniGero reject with a plain Error) must NOT be able
-        // to masquerade as a user decision just because Rejected happened to
-        // be convenient as a fallback value.
-        const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
-        if (midnightErr.code === MidnightErrorCode.Rejected) {
-          recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
-          // The denial holds for the tab (hasMidnightPermissionDenial): another
-          // site's connect already parked in it gets the same answer now
-          // instead of a second prompt later.
-          settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
-            code: MidnightErrorCode.PermissionRejected,
-            reason: 'User already declined this connection request this session',
-          });
-        }
-        return { error: midnightErr };
-      }))
-    .then(reply);
+    // Parked until this tab's panel connects (parkMidnightRequest): opened now
+    // when the dapp's gesture allows it, otherwise the badge and a notification
+    // ask the user to open it. No timeout: the panel may sit on the lock screen.
+    // A second connect() from the same tab and site joins the parked prompt.
+    void parkedMidnightConnects.join(tabId, origin, () => parkMidnightRequest(MIDNIGHT_METHOD.connect, connectPayload, tabId)
+        .then(async (response: BackgroundResponse): Promise<ReplyOpts> => {
+          const approval = readConnectApproval(response);
+          // Anything but an approval connects nothing (connect() reads a falsy answer as declined).
+          if (!approval) return { data: false };
+          // The account the user picked, switched to first when it isn't the logged one.
+          if (await connectApproved(approval, currentWallet.id, origin)) return { data: true };
+          return { error: midnightApiError(MidnightErrorCode.InternalError, 'Could not switch to the chosen account') };
+        })
+        .catch((err): ReplyOpts => {
+          // Fallback code is deliberately NOT Rejected: Rejected must only ever
+          // come from a genuinely-parsed JSON round-trip of the panel's own
+          // explicit rejectMidnightConnect() (see midnightError() in
+          // DAppOverlay.vue) — sticky-denial below keys off exactly that. An
+          // unparseable/unexpected rejection (a bug, a future refactor that
+          // makes sendToMiniGero reject with a plain Error) must NOT be able
+          // to masquerade as a user decision just because Rejected happened to
+          // be convenient as a fallback value.
+          const midnightErr = parseMidnightMiniGeroError(err, MidnightErrorCode.InternalError, 'Failed to complete the connection request');
+          if (midnightErr.code === MidnightErrorCode.Rejected) {
+            recordMidnightPermissionDenial(tabId, MIDNIGHT_METHOD.connect);
+            // The denial holds for the tab (hasMidnightPermissionDenial): another
+            // site's connect already parked in it gets the same answer now
+            // instead of a second prompt later.
+            settleParkedMidnightRequests(tabId, new Set([MIDNIGHT_METHOD.connect]), {
+              code: MidnightErrorCode.PermissionRejected,
+              reason: 'User already declined this connection request this session',
+            });
+          }
+          return { error: midnightErr };
+        }))
+      .then(reply);
+  };
+
+  // A worker that just started has not logged its wallet back in: that is not "no Midnight wallet",
+  // and its lock and connected sites are not known yet either, so every check runs after the login.
+  const starting = workerStart.pending(() => !!walletManager.getWallet());
+  if (starting) {
+    starting.then(route).catch(() => reply({
+      error: midnightApiError(MidnightErrorCode.InternalError, 'Failed to complete the connection request'),
+    }));
+  } else route();
 
   return true; // async
 });
@@ -8878,6 +9118,7 @@ app.add(MIDNIGHT_METHOD.getShieldedBalances, async (request, sendResponse) => {
     sendResponse({ id: request.id, error: midnightApiError(MidnightErrorCode.Disconnected, 'No Midnight wallet connected'), target: TARGET, sender: SENDER.extension });
     return;
   }
+  const consentHolds = pinMidnightConsent(request.origin);
   const reply = (data?: unknown, error?: ReturnType<typeof midnightApiError>) =>
     sendResponse({ id: request.id, data, error, target: TARGET, sender: SENDER.extension });
   try {
@@ -8904,6 +9145,10 @@ app.add(MIDNIGHT_METHOD.getShieldedBalances, async (request, sendResponse) => {
       // `=== false`: this tsconfig does not narrow a boolean discriminant in an else branch.
       if (outcome.ok === false) {
         reply(undefined, midnightApiError(outcome.code, outcome.reason));
+        return;
+      }
+      if (!consentHolds()) {
+        reply(undefined, midnightConsentLost().error);
         return;
       }
       reply(outcome.balances);
@@ -9164,8 +9409,9 @@ app.add(MIDNIGHT_METHOD.signData, (request, sendResponse) => {
   const signDataPayload = { data, ...promptSite(origin, send) };
 
   // Parked until this tab's panel connects, as connect above.
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.signData, signDataPayload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data }))
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost()))
     .catch(err => reply({
       // Same reasoning as connect's catch above: the fallback must not be
       // Rejected, or a dapp branching on error.code === 'Rejected' would
@@ -9333,6 +9579,10 @@ app.add(MIDNIGHT_METHOD.balanceSealedTransaction, (request, sendResponse) => {
       midnightActions.recordSiteActivity(origin, { type: 'funding' });
       await parkMidnightRequest(MIDNIGHT_METHOD.balanceUnsealedTransaction, payload, tabId)
         .then((response: BackgroundResponse) => {
+          if (!sameWalletStill()) {
+            reply(midnightConsentLost());
+            return;
+          }
           // Answer first: a failure to record the activity must not turn a built transaction into an error.
           reply({ data: response.data }); // response.data === { tx }
           midnightActions.recordSiteActivity(origin, { type: 'funding-done' });
@@ -9694,8 +9944,9 @@ app.add(MIDNIGHT_METHOD.makeIntent, (request, sendResponse) => {
     },
     ...promptSite(origin, send),
   };
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.makeIntent, payload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data })) // response.data === { tx }
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost())) // response.data === { tx }
     .catch(err => reply({
       // Never Rejected on internal/panel failure (only a real user decline,
       // or the panel's InsufficientFunds after a failed build, arrives coded).
@@ -9745,8 +9996,9 @@ app.add(MIDNIGHT_METHOD.makeTransfer, (request, sendResponse) => {
   const makeTransferPayload = { data: { ...(data as object), desiredOutputs: validation.outputs }, ...promptSite(origin, send) };
 
   // Parked until this tab's panel connects, as connect and makeIntent.
+  const consentHolds = pinMidnightConsent(origin);
   parkMidnightRequest(MIDNIGHT_METHOD.makeTransfer, makeTransferPayload, tabId)
-    .then((response: BackgroundResponse) => reply({ data: response.data })) // response.data === { tx }
+    .then((response: BackgroundResponse) => reply(consentHolds() ? { data: response.data } : midnightConsentLost())) // response.data === { tx }
     .catch(err => reply({
       // Never Rejected on internal/panel failure (only a real user decline
       // arrives as the panel's own Rejected) — same reasoning as signData.

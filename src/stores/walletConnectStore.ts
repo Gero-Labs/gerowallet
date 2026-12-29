@@ -66,10 +66,6 @@ const WalletConnectStore = {
     const sessions = walletConnectState.activeSessions.filter(s => s.topic !== topic);
     broadcastFromBackground({ activeSessions: sessions });
   },
-
-  clear() {
-    broadcastFromBackground({ activeSessions: [], isInitialized: false });
-  },
 };
 
 export default WalletConnectStore;

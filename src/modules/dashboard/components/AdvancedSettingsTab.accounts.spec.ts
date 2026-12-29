@@ -8,7 +8,6 @@ const { env, stub } = vi.hoisted(() => ({
   env: {
     // The background: LOGIN answers with `loginSucceeds`, everything else with success.
     loginSucceeds: true,
-    agentEnabled: false,
     send: vi.fn(),
     removeWallet: vi.fn(),
     push: vi.fn(),
@@ -16,12 +15,11 @@ const { env, stub } = vi.hoisted(() => ({
   stub: () => ({ default: { render: () => null } }),
 }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', stub);
-vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({
-  default: { name: 'AgentAccessSettingsRow', emits: ['manage'], render: () => null },
-}));
 vi.mock('@/shared/components/ToggleSwitch.vue', stub);
 vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ isTurnedOff: false }), setTurnOff: vi.fn() }));
-vi.mock('@/utils/networks', () => ({ default: { resolveCashbackSupport: () => false, resolveStakingSupport: () => false } }));
+vi.mock('@/utils/networks', () => ({ default: {
+  resolveCashbackSupport: () => false, resolveStakingSupport: () => false,
+} }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.send } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }) }));
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: Vue.reactive({ proofServer: { mode: 'remote' } }) }));
@@ -30,7 +28,7 @@ vi.mock('@/stores/geroStore', () => ({
   default: { removeWallet: env.removeWallet },
 }));
 vi.mock('@/stores/featureFlagsStore', () => ({
-  featureFlagsStore: { isAgentAccessEnabled: () => env.agentEnabled, isCopilotEnabled: () => false, isLiveChatEnabled: () => false, isSubmitApiEnabled: () => false },
+  featureFlagsStore: { isCopilotEnabled: () => false, isLiveChatEnabled: () => false, isSubmitApiEnabled: () => false },
 }));
 vi.mock('@/stores/agentDockPrefsStore', () => ({ agentDockPrefsStore: { hidden: false, setHidden: vi.fn() } }));
 vi.mock('@/db/wallet-db', () => ({ setWalletConfiguration: vi.fn() }));
@@ -84,24 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   env.loginSucceeds = true;
-  env.agentEnabled = false;
   document.body.innerHTML = '';
-});
-
-it('closes Settings and navigates to Agentic Wallet only while the flag still allows it', async () => {
-  const view = render(daily);
-  try {
-    const row = view.getComponent({ name: 'AgentAccessSettingsRow' });
-    row.vm.$emit('manage');
-    expect(env.push).not.toHaveBeenCalled();
-    expect(view.emitted('close')).toBeUndefined();
-    env.agentEnabled = true;
-    row.vm.$emit('manage');
-    expect(view.emitted('close')).toHaveLength(1);
-    expect(env.push).toHaveBeenCalledWith('/agentic-wallet');
-  } finally {
-    view.unmount();
-  }
 });
 
 describe('Remove account on an added account', () => {

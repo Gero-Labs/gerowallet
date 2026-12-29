@@ -29,7 +29,6 @@ vi.mock('@/stores/featureFlagsStore', () => ({
     isBitcoinEnabled: () => false,
     isRealFiEnabled: () => false,
     isGeroCardEnabled: () => false,
-    isGoMiningEnabled: () => false,
     isBlogEnabled: () => false,
     isCopilotEnabled: () => false,
     isPoolOperatorEnabled: () => false,

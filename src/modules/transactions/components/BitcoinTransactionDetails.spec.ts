@@ -20,6 +20,10 @@ vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({
   contacts: {},
   config: {},
 }) }));
+vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({
+  DEFAULT_BITCOIN_GAP_LIMIT: 20,
+  deriveBitcoinAddress: (_xpub: string, _network: string, type: string, chain: number, index: number) => `bc-${type}-${chain}-${index}`,
+}));
 vi.mock('@/stores/priceStore', () => ({ priceStore: Vue.reactive({ btcUsd: { lastPrice: 100_000 } }) }));
 vi.mock('@/shared/composables/useTranslation', () => ({
   useTranslation: () => ({
@@ -124,6 +128,19 @@ describe('Bitcoin transaction details', () => {
       expect(rows[1].find('.tx-utxo__ada').text()).toBe('0.00123456 BTC');
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('marks a change address of the wallet as its own', async () => {
+    const before = walletStore.loggedWallet;
+    walletStore.loggedWallet = { ...before, publicKey: 'xpub', addressType: 'segwit' } as never;
+    const wrapper = mountDetails({ ...received, type: 'send', outputs: [{ address: OTHER, value: 1 }, { address: 'bc-segwit-1-7', value: 2 }] });
+    try {
+      await vi.waitFor(() => expect(wrapper.findAll('.tx-utxo')[2].find('.tx-you').exists()).toBe(true), { timeout: 5000 });
+      expect(wrapper.findAll('.tx-utxo')[1].find('.tx-you').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+      walletStore.loggedWallet = before;
     }
   });
 

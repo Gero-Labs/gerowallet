@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const env = vi.hoisted(() => ({ setWalletListBalances: vi.fn(async () => undefined), clearCachedValues: vi.fn() }));
 vi.mock('@/modules/dashboard/components/SubmitApiSettingsRow.vue', () => ({ default: { render: () => null } }));
-vi.mock('@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue', () => ({ default: { render: () => null } }));
 // A switch that reports its value and flips on click.
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: {
   props: { modelValue: Boolean },
@@ -16,7 +15,10 @@ vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: {
   template: '<button type="button" class="toggle" :data-on="String(modelValue)" @click="$emit(\'update:modelValue\', !modelValue)" />',
 } }));
 vi.mock('@bringweb3/chrome-extension-kit', () => ({ getTurnOff: async () => ({ isTurnedOff: false }), setTurnOff: vi.fn() }));
-vi.mock('@/utils/networks', () => ({ default: { resolveCashbackSupport: () => false, resolveStakingSupport: () => false } }));
+vi.mock('@/utils/networks', () => ({ default: {
+  resolveCashbackSupport: () => false, resolveStakingSupport: () => false,
+  // The AI assistant row asks the registry which chains the connector serves.
+} }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }) }));
 vi.mock('@/stores/midnightStore', () => ({ midnightStore: Vue.reactive({ proofServer: { mode: 'remote' } }) }));

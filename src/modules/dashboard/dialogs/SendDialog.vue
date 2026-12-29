@@ -18,7 +18,7 @@
     :persistent="false"
     :img="assets.sendSvg"
     :width="428"
-    img-color="var(--g-text-1)"
+    img-mono
   >
     <template v-if="importRow" #meta>
       <GButton tier="tertiary" compact prepend-icon="mdi-file-import-outline" data-test="import-cbor"

@@ -1,13 +1,14 @@
 <template>
-  <v-card variant="outlined" class="pa-4 d-flex flex-column justify-space-between fill-height transparent" :disabled="disabled">
-    <v-card-title class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: var(--g-text-0); word-break: break-word">{{ title }}</v-card-title>
+  <v-card variant="outlined" class="pa-4 d-flex flex-column justify-space-between fill-height transparent" :disabled="disabled && !wcExpired">
+    <slot v-if="$slots['identity']" name="identity" :risk-icon="loading ? undefined : websiteRiskIcon" />
+    <v-card-title v-else class="justify-center text-center py-0" style="font-size: 20px; font-weight: bold; color: var(--g-text-0); word-break: break-word">{{ title }}</v-card-title>
     <v-card-title class="justify-center py-0" style="font-size: 16px;" v-if="showWebsite">
       <span style="color: var(--g-text-label)">{{ $t('common.labelColon', { label: $t('navigation.websiteLabel') }) }}&nbsp;</span>
       <div v-if="domain" style="display: contents;">
         <v-avatar size="16">
           <img :src="favicon" :alt="t('common.dappWebsiteFavicon')" @error="faviconFailed = true" />
         </v-avatar>&nbsp;
-        <span style="color: var(--g-text-0)">{{ domain }}</span>
+        <DappOrigin :website="queryParams.website" />
         <v-progress-circular size="16" class="ml-1" indeterminate v-if="loading" color="var(--g-text-0)" width="3" />
         <v-avatar v-else rounded="0" size="16" class="ml-1 text-center">
           <v-img  :src="websiteRiskIcon" :alt="$t('common.websiteRiskIcon')" />
@@ -26,13 +27,15 @@
       :readonly="true"
       class="py-0"
     ></Select>
-    <slot />
+    <RequestNotice v-if="wcExpired" icon="mdi-clock-alert-outline" :text="$t('walletConnect.requestExpired')" :action="$t('common.close')" @action="closeWindow()" />
+    <slot v-else />
   </v-card>
 </template>
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, toRefs, computed, onMounted } from 'vue';
 import { DappRisk } from '@/models/cardano-shield-types';
+import DappOrigin from '@/shared/components/DappOrigin.vue';
 import Select from '@/shared/components/Select.vue';
 import cardanoShieldApi from '@/api/cardano-shield-api';
 import assets from '@/utils/assets';
@@ -40,6 +43,8 @@ import { walletStore } from '@/stores/walletStore';
 import filters from '@/shared/utils/filters';
 import { useRoute } from 'vue-router';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
+import RequestNotice from '@/shared/components/RequestNotice.vue';
+import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';
 import { readWcVerification, wcRiskUrl } from '@/services/walletConnect/verifyContext';
 
 const { t } = useTranslation();
@@ -99,6 +104,10 @@ const wcVerification = computed(() => {
   const origin = route.query['wcOrigin'];
   return readWcVerification({ state, origin: typeof origin === 'string' ? origin : undefined });
 });
+
+// Same source, `wcExpires`: a closed popup answers the request as declined, which nobody waits for any more.
+const wcExpired = useWcRequestExpired(() => route.query['wcExpires']);
+const closeWindow = () => window.close();
 
 const websiteRiskIcon = computed(() => {
   return assets.resolveDappRisk(dappRisk.value)

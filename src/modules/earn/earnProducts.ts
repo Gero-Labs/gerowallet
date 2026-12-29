@@ -1,23 +1,29 @@
-import { Blockchain, Network } from '@/models/types';
-import { dripDropzAvailable, earnNetworkOpen, fluidLendingAvailable, geroDropsAvailable, realFiAvailable } from './earnAvailability';
+import {
+  cashbackAvailable, dripDropzAvailable, earnNetworkOpen, fluidLendingAvailable, geroDropsAvailable, realFiAvailable, stakingAvailable,
+} from './earnAvailability';
 import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingClient';
 
-/** A product the Earn hub lists. `tab` products open inside Gero; `url` ones open a partner's site. */
-export type EarnProductId = 'realfi' | 'fluid' | 'drip' | 'drops';
+/**
+ * A product the Earn hub lists. `tab` products open on the Earn page, `route` ones on a page of
+ * their own, and `external` ones on a partner's site.
+ */
+export type EarnProductId = 'staking' | 'cashback' | 'realfi' | 'fluid' | 'drip' | 'drops';
 export type EarnTab = 'realfi' | 'lending' | 'drip' | 'drops';
 
 export type EarnProductState =
   | { kind: 'open'; tab: EarnTab }
+  | { kind: 'route'; path: '/staking' | '/cashback' }
   | { kind: 'external'; url: string; site: string }
-  | { kind: 'comingSoon' }
-  | { kind: 'unavailable'; reason: 'network' | 'mainnetOnly' };
+  | { kind: 'comingSoon' };
 
 export interface EarnProduct {
   id: EarnProductId;
-  name: string;
+  /** A brand name, shown as it is; Gero's own pages have a translated `nameKey` instead. */
+  name?: string;
+  nameKey?: string;
   state: EarnProductState;
   /** Shown on screens that use sample figures (development builds). */
-  preview: boolean;
+  preview?: boolean;
 }
 
 /**
@@ -26,42 +32,33 @@ export interface EarnProduct {
  */
 export const DRIPDROPZ_URL = 'https://dripdropz.io';
 
-export function earnProducts(chain: string | undefined, network: string | undefined): EarnProduct[] {
-  const cardano = chain === Blockchain.CARDANO;
-  const mainnet = cardano && network === Network.MAINNET;
-  return [
-    {
-      id: 'realfi',
-      name: 'RealFi',
-      state: realFiAvailable(chain, network) ? { kind: 'open', tab: 'realfi' } : { kind: 'unavailable', reason: 'network' },
-      preview: false,
-    },
+/** What the hub shows this wallet: a product its network does not have is left out. */
+export function earnProducts(chain: string | undefined, network: string | undefined, baseAddress?: string | null): EarnProduct[] {
+  const products: EarnProduct[] = [];
+  if (stakingAvailable(chain, network, baseAddress)) {
+    products.push({ id: 'staking', nameKey: 'navigation.staking', state: { kind: 'route', path: '/staking' } });
+  }
+  if (cashbackAvailable(chain, network)) {
+    products.push({ id: 'cashback', nameKey: 'navigation.cashback', state: { kind: 'route', path: '/cashback' } });
+  }
+  if (!earnNetworkOpen(chain, network)) return products;
+  if (realFiAvailable(chain, network)) products.push({ id: 'realfi', name: 'RealFi', state: { kind: 'open', tab: 'realfi' } });
+  const lending = fluidLendingAvailable(chain, network);
+  products.push(
     {
       id: 'fluid',
       name: 'FluidTokens',
-      state: fluidLendingAvailable(chain, network)
-        ? { kind: 'open', tab: 'lending' }
-        : cardano ? { kind: 'comingSoon' } : { kind: 'unavailable', reason: 'network' },
-      preview: FLUID_LENDING_SAMPLE_MODE && fluidLendingAvailable(chain, network),
+      state: lending ? { kind: 'open', tab: 'lending' } : { kind: 'comingSoon' },
+      preview: FLUID_LENDING_SAMPLE_MODE && lending,
     },
     {
       id: 'drip',
       name: 'DripDropz',
       state: dripDropzAvailable(chain, network)
         ? { kind: 'open', tab: 'drip' }
-        : mainnet ? { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' } : { kind: 'unavailable', reason: 'mainnetOnly' },
-      preview: false,
+        : { kind: 'external', url: DRIPDROPZ_URL, site: 'dripdropz.io' },
     },
-    {
-      id: 'drops',
-      name: 'Gero Drops',
-      // On a network Gero Drops serves, a card that is not open yet (its flag off) is coming soon, not unavailable.
-      state: geroDropsAvailable(chain, network)
-        ? { kind: 'open', tab: 'drops' }
-        : earnNetworkOpen(chain, network)
-          ? { kind: 'comingSoon' }
-          : { kind: 'unavailable', reason: 'network' },
-      preview: false,
-    },
-  ];
+    { id: 'drops', name: 'Gero Drops', state: geroDropsAvailable(chain, network) ? { kind: 'open', tab: 'drops' } : { kind: 'comingSoon' } },
+  );
+  return products;
 }

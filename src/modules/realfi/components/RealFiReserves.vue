@@ -1,12 +1,9 @@
 <template>
   <section class="realfi-reserves table-frost" aria-labelledby="realfi-reserves-title">
     <header class="realfi-reserves__head">
-      <div class="realfi-reserves__titles">
-        <span class="t-label">{{ $t('realfi.reserves.label') }}</span>
-        <h2 id="realfi-reserves-title" class="t-heading realfi-reserves__title">
-          {{ $t('realfi.reserves.title') }}
-        </h2>
-      </div>
+      <h2 id="realfi-reserves-title" class="t-heading realfi-reserves__title">
+        {{ $t('realfi.reserves.title') }}
+      </h2>
       <span class="t-caption realfi-reserves__source">{{ $t('realfi.reserves.source') }}</span>
     </header>
 
@@ -15,34 +12,36 @@
     <dl class="realfi-reserves__figures">
       <div v-for="f in figures" :key="f.key" class="realfi-reserves__figure">
         <dt class="t-caption realfi-reserves__muted">{{ f.label }}</dt>
-        <dd :class="f.pending ? 't-body-lg realfi-reserves__pending' : 't-title g-num'">{{ f.value }}</dd>
+        <dd :class="f.pending ? 't-body-lg realfi-reserves__pending' : 't-heading g-num'">{{ f.value }}</dd>
         <dd class="t-caption realfi-reserves__muted">{{ f.note }}</dd>
       </div>
     </dl>
 
-    <div v-if="sleeves.length" class="realfi-reserves__mix">
-      <span class="t-body-sm realfi-reserves__subhead">{{ $t('realfi.reserves.composition') }}</span>
-      <!-- One hue at falling strengths: the legend carries each name and share, so
-           colour is never the only way to tell the sleeves apart. -->
-      <div class="realfi-reserves__bar" role="img" :aria-label="mixAria">
-        <span
-          v-for="s in sleeves"
-          :key="s.sleeve"
-          :class="['realfi-reserves__seg', `realfi-reserves__tone--${s.tone}`]"
-          :style="{ flexGrow: s.share }"
-        />
+    <div v-if="sleeves.length || showTrend" class="realfi-reserves__charts">
+      <div v-if="sleeves.length" class="realfi-reserves__mix">
+        <span class="t-body-sm realfi-reserves__subhead">{{ $t('realfi.reserves.composition') }}</span>
+        <!-- One hue at falling strengths: the legend carries each name and share, so
+             colour is never the only way to tell the sleeves apart. -->
+        <div class="realfi-reserves__bar" role="img" :aria-label="mixAria">
+          <span
+            v-for="s in sleeves"
+            :key="s.sleeve"
+            :class="['realfi-reserves__seg', `realfi-reserves__tone--${s.tone}`]"
+            :style="{ flexGrow: s.share }"
+          />
+        </div>
+        <ul class="realfi-reserves__legend">
+          <li v-for="s in sleeves" :key="s.sleeve" class="realfi-reserves__legend-row">
+            <span :class="['realfi-reserves__swatch', `realfi-reserves__tone--${s.tone}`]" aria-hidden="true" />
+            <span class="t-body-sm">{{ s.label }}</span>
+            <span class="t-body-sm g-num realfi-reserves__strong">{{ s.shareText }}</span>
+            <span class="t-body-sm g-num realfi-reserves__muted">{{ s.usdText }}</span>
+          </li>
+        </ul>
       </div>
-      <ul class="realfi-reserves__legend">
-        <li v-for="s in sleeves" :key="s.sleeve" class="realfi-reserves__legend-row">
-          <span :class="['realfi-reserves__swatch', `realfi-reserves__tone--${s.tone}`]" aria-hidden="true" />
-          <span class="t-body-sm">{{ s.label }}</span>
-          <span class="t-body-sm g-num realfi-reserves__strong">{{ s.shareText }}</span>
-          <span class="t-body-sm g-num realfi-reserves__muted">{{ s.usdText }}</span>
-        </li>
-      </ul>
-    </div>
 
-    <RealFiReservesTrend v-if="showTrend" :nav="report.history.nav" :supply="report.history.supply" />
+      <RealFiReservesTrend v-if="showTrend" :nav="report.history.nav" :supply="report.history.supply" />
+    </div>
 
     <details v-if="custodians.length" class="realfi-reserves__details">
       <summary class="realfi-reserves__summary">
@@ -266,25 +265,20 @@ const custodianSummary = computed(() => {
   @include g-glass-panel(false);
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-5);
-  padding: var(--g-s-5);
-  margin-top: var(--g-s-4);
+  gap: var(--g-s-4);
+  padding: var(--g-s-4);
+  margin-top: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
   border-radius: var(--g-r-card);
+  container-type: inline-size;
 }
 
 .realfi-reserves__head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: baseline;
   justify-content: space-between;
   gap: var(--g-s-3);
-}
-
-.realfi-reserves__titles {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-1);
 }
 
 .realfi-reserves__title {
@@ -312,8 +306,8 @@ const custodianSummary = computed(() => {
 
 .realfi-reserves__figures {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: var(--g-s-4);
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--g-s-3);
   margin: 0;
 
   dd {
@@ -324,12 +318,25 @@ const custodianSummary = computed(() => {
 .realfi-reserves__figure {
   display: flex;
   flex-direction: column;
-  gap: var(--g-s-1);
 }
 
 .realfi-reserves__subhead {
   font-weight: 550;
   color: var(--g-text-1);
+}
+
+.realfi-reserves__charts {
+  display: grid;
+  gap: var(--g-s-4);
+}
+
+/* Side by side once each half can hold its legend. */
+@container (min-width: 760px) {
+  .realfi-reserves__charts {
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: var(--g-s-5);
+  }
 }
 
 .realfi-reserves__mix {
@@ -353,9 +360,6 @@ const custodianSummary = computed(() => {
 }
 
 .realfi-reserves__legend {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  column-gap: var(--g-s-6);
   padding: 0;
   margin: 0;
   list-style: none;
@@ -366,8 +370,11 @@ const custodianSummary = computed(() => {
   grid-template-columns: 12px minmax(0, 1fr) auto 72px;
   align-items: center;
   gap: var(--g-s-2);
-  min-height: 40px;
-  border-bottom: 1px solid var(--g-hairline-1);
+  min-height: 32px;
+}
+
+.realfi-reserves__legend-row + .realfi-reserves__legend-row {
+  border-top: 1px solid var(--g-hairline-1);
 }
 
 .realfi-reserves__legend-row > :nth-child(n + 3) {
@@ -490,7 +497,6 @@ const custodianSummary = computed(() => {
 }
 
 .realfi-reserves__note {
-  max-width: 72ch;
   margin: 0;
   color: var(--g-text-3);
 }

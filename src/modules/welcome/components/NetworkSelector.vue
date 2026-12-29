@@ -1,161 +1,158 @@
 <template>
   <div class="network-selector">
     <!-- Blockchain family -->
-    <div class="t-label mb-2">{{ $t('welcome.blockchain') }}</div>
-    <div class="chain-row" :class="{ 'mb-3': devMode }">
-      <button
-        v-for="fam in families"
-        :key="fam.name"
-        type="button"
-        class="chain-tile glass-tier"
-        :class="{ 'chain-tile--active': fam.name === activeFamily, 'chain-tile--disabled': !isFamilySelectable(fam) }"
-        :disabled="!isFamilySelectable(fam)"
-        @click="selectFamily(fam)"
-      >
-        <v-avatar size="26" class="chain-tile__icon">
-          <v-img :src="fam.icon" ></v-img>
-        </v-avatar>
-        <span class="chain-tile__label t-body">{{ fam.name }}</span>
-        <span v-if="!isFamilySelectable(fam)" class="chain-tile__ribbon">
-          <span class="chain-tile__fold"><span /></span>
-          <span class="chain-tile__face"><span>{{ $t('welcome.soon') }}</span></span>
-        </span>
-      </button>
-    </div>
-
-    <!-- Network within the chosen family — dev only -->
-    <template v-if="devMode">
-      <div class="t-label mb-2">{{ $t('common.network') }}</div>
-      <div class="net-row">
+    <div class="start-choice">
+      <div class="t-label start-choice__label">{{ $t('welcome.blockchain') }}</div>
+      <div class="chain-row">
         <button
-          v-for="net in activeNets"
-          :key="net.blockchain + net.network"
+          v-for="fam in families"
+          :key="fam.name"
           type="button"
-          class="net-pill glass-tier t-body-sm"
-          :class="{ 'net-pill--active': isNetActive(net), 'net-pill--disabled': isComingSoon(net) }"
-          :disabled="isComingSoon(net)"
-          :title="isReadOnly(net) ? $t('midnight.readOnly.label') : undefined"
-          :aria-describedby="isReadOnly(net) && isNetActive(net) ? 'network-read-only-note' : undefined"
-          @click="selectNet(net)"
+          class="chain-tile glass-tier"
+          :class="{ 'chain-tile--active': fam.name === activeFamily, 'chain-tile--disabled': !isFamilySelectable(fam) }"
+          :disabled="!isFamilySelectable(fam)"
+          :aria-pressed="fam.name === activeFamily ? 'true' : 'false'"
+          @click="selectFamily(fam)"
         >
-          <v-icon v-if="isReadOnly(net)" size="14" class="net-pill__read-only" aria-hidden="true">mdi-eye-outline</v-icon>
-          {{ optionLabel(net) }}
+          <v-avatar size="26" class="chain-tile__icon">
+            <v-img :src="fam.icon" ></v-img>
+          </v-avatar>
+          <span class="chain-tile__label t-body">{{ fam.name }}</span>
+          <span v-if="!isFamilySelectable(fam)" class="chain-tile__ribbon">
+            <span class="chain-tile__fold"><span /></span>
+            <span class="chain-tile__face"><span>{{ $t('welcome.soon') }}</span></span>
+          </span>
         </button>
       </div>
-      <!-- A network GeroWallet can only read for now (Midnight Preview): said
-           before a wallet is made on it (writesSupported, midnightConfig.ts). -->
-      <p v-if="activeReadOnly" id="network-read-only-note" class="net-note t-caption" data-test="network-read-only">
-        {{ $t('midnight.readOnly.label') }}
-      </p>
-    </template>
+    </div>
+
+    <!-- Mainnet or Testnet is always in view, so nobody has to find a switch first. Testnet
+         opens on one that works; the others of the chain sit beside it. -->
+    <div class="start-choice">
+      <div class="t-label start-choice__label">{{ $t('common.network') }}</div>
+      <div class="start-choice__body">
+        <div class="net-row">
+          <GSegmented
+            class="net-kind"
+            :model-value="kind"
+            :options="kinds"
+            :ariaLabel="$t('common.network')"
+            @update:model-value="selectKind"
+          />
+          <div v-if="kind === 'testnet'" class="net-names" role="group" :aria-label="$t('dev.testnet')">
+            <template v-if="testnets.length > 1">
+              <button
+                v-for="net in testnets"
+                :key="net.network"
+                type="button"
+                class="net-pill glass-tier t-body-sm"
+                :class="{ 'net-pill--active': isNetActive(net) }"
+                :aria-pressed="isNetActive(net) ? 'true' : 'false'"
+                :title="isReadOnlyNetwork(net) ? $t('midnight.readOnly.label') : undefined"
+                @click="commit(net)"
+              >
+                <v-icon v-if="isReadOnlyNetwork(net)" size="14" class="net-pill__read-only" aria-hidden="true">mdi-eye-outline</v-icon>
+                {{ optionLabel(net) }}
+              </button>
+            </template>
+            <!-- One testnet: named, with nothing to choose. -->
+            <span v-else class="net-single t-body-sm">{{ optionLabel(network) }}</span>
+          </div>
+        </div>
+        <!-- Always one line of text here, so choosing a network never moves what is below. -->
+        <p class="net-note t-caption" aria-live="polite" data-test="network-note">{{ $t(noteKey) }}</p>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
-import { chainAvailable, networkAvailable } from '@/shared/utils/walletAvailability';
+import { chainAvailable } from '@/shared/utils/walletAvailability';
+import { useTranslation } from '@/shared/composables/useTranslation';
+import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { Blockchain } from '@/models/types';
-import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
+import { isReadOnlyNetwork, isTestnet, mainnetOf, mainnetOrDefault, testnetFor, testnetsOf } from '@/modules/welcome/networkChoice';
+
+type Kind = 'mainnet' | 'testnet';
 
 interface Family {
   name: string;
   icon: string;
-  nets: NetworkInfo[];
-  comingSoon: boolean;
 }
 
-const props = defineProps<{ network: NetworkInfo; devMode?: boolean }>();
+const props = defineProps<{ network: NetworkInfo }>();
 const emit = defineEmits<{ (e: 'change', n: NetworkInfo): void }>();
+const { t } = useTranslation();
 
 // One family per blockchain. The blockchain enum values are already display
 // names (e.g. "Cardano", "Bitcoin", "Midnight").
-const familyName = (blockchain: string): string => blockchain;
-
-// A network that is shown but cannot be picked. Bitcoin and Solana Mainnet ship `comingSoon` in
-// networks.ts; the isBitcoinMainnetEnabled / isSolanaMainnetEnabled flags (gero-sync) lift that
-// without a release.
-const isComingSoon = (n: NetworkInfo): boolean => !networkAvailable(n);
-
 const families = computed<Family[]>(() => {
-  const order: string[] = [];
-  const map = new Map<string, Family>();
+  const byName = new Map<string, Family>();
   for (const n of networks.networks) {
     // Solana is not announced: while isSolanaEnabled is off it has no tile at all.
     if (n.blockchain === Blockchain.SOLANA && !chainAvailable(n.blockchain)) continue;
-    const name = familyName(n.blockchain);
-    if (!map.has(name)) {
-      map.set(name, { name, icon: n.icon, nets: [], comingSoon: true });
-      order.push(name);
-    }
-    const fam = map.get(name)!;
-    fam.nets.push(n);
-    if (!isComingSoon(n)) fam.comingSoon = false;
+    if (!byName.has(n.blockchain)) byName.set(n.blockchain, { name: n.blockchain, icon: n.icon });
   }
-  return order.map(k => map.get(k)!);
+  return [...byName.values()];
 });
 
-const activeFamily = computed<string>(() => familyName(props.network?.blockchain || ''));
-const activeNets = computed<NetworkInfo[]>(() => families.value.find(f => f.name === activeFamily.value)?.nets || []);
+const activeFamily = computed<string>(() => props.network?.blockchain || '');
 
-const famHasLiveMainnet = (fam: Family): boolean => fam.nets.some(n => n.network === 'Mainnet' && !isComingSoon(n));
-const currentIsTestnet = computed<boolean>(() => !!props.network && props.network.network !== 'Mainnet');
+// Mainnet or Testnet is read off the chosen network, never kept beside it, so the two
+// cannot disagree.
+const kind = computed<Kind>(() => (isTestnet(props.network) ? 'testnet' : 'mainnet'));
+const kinds = computed(() => [
+  { value: 'mainnet' as const, label: t('dev.mainnet'), dataTest: 'network-mainnet' },
+  { value: 'testnet' as const, label: t('dev.testnet'), dataTest: 'network-testnet', disabled: !testnetFor(activeFamily.value) },
+]);
+const testnets = computed<NetworkInfo[]>(() => testnetsOf(activeFamily.value));
 
-// Without dev mode a chain is only pickable if it has a live mainnet (a chain
-// like Bitcoin that's testnet-only is hidden from regular users). With dev mode
-// any chain that has at least one live network is pickable.
-const isFamilySelectable = (fam: Family): boolean => {
-  // Bitcoin is gated behind the isBitcoinEnabled flag (gero-sync). While off it
-  // stays a disabled "Soon" tile regardless of its net defs — this is the release
-  // gate that replaces the old hardcoded hide in networks.ts.
-  if (!chainAvailable(fam.name)) return false;
-  return props.devMode ? !fam.comingSoon : famHasLiveMainnet(fam);
-};
+// The testnet last looked at, by name: another chain, or coming back from Mainnet, opens on
+// the same one where it can.
+const lastTestnet = ref<string | undefined>(undefined);
+watch(() => props.network, (net) => { if (isTestnet(net)) lastTestnet.value = net.network; }, { immediate: true });
+
+// A chain is pickable when it has a live network of the chosen kind: Bitcoin and Solana
+// Mainnet ship `comingSoon` (networks.ts) until their mainnet flags lift it, so on Mainnet
+// those tiles say "Soon" while on Testnet they open.
+const networkForChain = (chain: string): NetworkInfo | undefined =>
+  (kind.value === 'testnet' ? testnetFor(chain, lastTestnet.value) : mainnetOf(chain));
+const isFamilySelectable = (fam: Family): boolean => !!networkForChain(fam.name);
 
 const isNetActive = (net: NetworkInfo): boolean =>
   props.network?.blockchain === net.blockchain && props.network?.network === net.network;
 
-/** A Midnight network GeroWallet can only read for now (its sends and registrations are held). */
-const isReadOnly = (net: NetworkInfo | undefined): boolean =>
-  net?.blockchain === Blockchain.MIDNIGHT && isMidnightReadOnlyNetwork(net.network);
-const activeReadOnly = computed<boolean>(() => isReadOnly(props.network));
+/** What the chosen network is for. A network GeroWallet can only read says so before a wallet is made on it. */
+const noteKey = computed<string>(() => {
+  if (kind.value === 'mainnet') return 'welcome.networkNoteMainnet';
+  if (isReadOnlyNetwork(props.network)) return 'midnight.readOnly.label';
+  return props.network.testnetNote ?? 'welcome.networkNoteTestnet';
+});
 
-// Strip the family prefix so labels stay short: "Cardano Mainnet" -> "Mainnet".
-const optionLabel = (net: NetworkInfo): string => {
-  const fam = familyName(net.blockchain);
-  return net.title.startsWith(fam + ' ') ? net.title.slice(fam.length + 1) : (net.title || net.network);
-};
+// Strip the family prefix so labels stay short: "Cardano Preprod" -> "Preprod".
+const optionLabel = (net: NetworkInfo): string => (
+  net.title.startsWith(net.blockchain + ' ') ? net.title.slice(net.blockchain.length + 1) : (net.title || net.network)
+);
 
 const commit = (net: NetworkInfo): void => {
+  if (isNetActive(net)) return;
   updateVuetifyTheme(net.blockchain);
   emit('change', net);
 };
 
 const selectFamily = (fam: Family): void => {
-  if (!isFamilySelectable(fam)) return;
-  if (fam.name === activeFamily.value) return;
-  const liveMainnet = fam.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
-  const def = liveMainnet || fam.nets.find(n => !isComingSoon(n)) || fam.nets[0];
-  if (def) commit(def);
+  const net = networkForChain(fam.name);
+  if (net && fam.name !== activeFamily.value) commit(net);
 };
 
-const selectNet = (net: NetworkInfo): void => {
-  if (isComingSoon(net)) return;
-  commit(net);
+const selectKind = (next: Kind): void => {
+  // A chain with no live mainnet leaves Testnet for the default network.
+  const net = next === 'testnet' ? testnetFor(activeFamily.value, lastTestnet.value) : mainnetOrDefault(activeFamily.value);
+  if (net) commit(net);
 };
-
-// Turning dev mode off while on a testnet snaps back to a live mainnet.
-watch(
-  () => props.devMode,
-  (dev) => {
-    if (!dev && currentIsTestnet.value) {
-      const fam = families.value.find(f => f.name === activeFamily.value);
-      const main = fam?.nets.find(n => n.network === 'Mainnet' && !isComingSoon(n));
-      commit(main || networks.networks[0]);
-    }
-  },
-);
 </script>
 
 <style scoped lang="scss">
@@ -163,6 +160,8 @@ watch(
 // panel: the glass-tier material with its hover lift and selected tint (the
 // selected edge is --g-accent, which the welcome screen points at the chosen
 // chain), shaped as pills. Type comes from the ramp classes in the markup.
+// `start-choice` (a label and its controls) is laid out by WalletOnboarding.vue, with the
+// method choice below it.
 
 /* ── Chain tiles ──────────────────────────────────── */
 .chain-row {
@@ -176,7 +175,7 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--g-s-2);
-  padding: var(--g-s-2) var(--g-s-4) var(--g-s-2) var(--g-s-3);
+  padding: var(--start-tile-pad, var(--g-s-2)) var(--g-s-4) var(--start-tile-pad, var(--g-s-2)) var(--g-s-3);
   border-radius: var(--g-r-pill);
   cursor: pointer;
   transition: border-color var(--g-dur-fast) var(--g-ease), background-color var(--g-dur-fast) var(--g-ease);
@@ -258,34 +257,41 @@ watch(
   span { background-color: color-mix(in srgb, var(--g-ribbon) 73%, var(--g-canvas)); }
 }
 
-/* ── Network pills (dev mode) ─────────────────────── */
+/* ── Network: Mainnet or Testnet, then the testnets ─── */
 .net-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--g-s-2) var(--g-s-3);
+}
+
+.net-names {
+  display: flex;
+  align-items: center;
   gap: var(--g-s-2);
+  min-height: 32px;
+  padding-left: var(--g-s-3);
+  border-left: 1px solid var(--g-hairline-3);
 }
 
 .net-pill {
-  padding: var(--g-s-2) var(--g-s-4);
+  height: 32px;
+  padding: 0 var(--g-s-3);
   border-radius: var(--g-r-pill);
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color var(--g-dur-fast) var(--g-ease), background-color var(--g-dur-fast) var(--g-ease), border-color var(--g-dur-fast) var(--g-ease), opacity var(--g-dur-fast) var(--g-ease);
+  transition: color var(--g-dur-fast) var(--g-ease), background-color var(--g-dur-fast) var(--g-ease), border-color var(--g-dur-fast) var(--g-ease);
 
-  &:hover:not(.net-pill--disabled) {
+  &:hover {
     @include g-glass-tier-hover;
     color: var(--g-text-1);
   }
 
   &--active,
-  &--active:hover:not(.net-pill--disabled) {
+  &--active:hover {
     @include g-glass-tier-active;
     color: var(--g-text-1);
-  }
-
-  &--disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
   }
 }
 
@@ -294,8 +300,35 @@ watch(
   vertical-align: -2px;
 }
 
+.net-single {
+  color: var(--g-text-1);
+  font-weight: 500;
+}
+
 .net-note {
-  margin: var(--g-s-2) 0 0;
+  margin: var(--start-note-gap, var(--g-s-2)) 0 0;
   color: var(--g-text-2);
+}
+
+/* Less padding on a narrow card, so four chains, or two testnets, still share a line. */
+@container start (max-width: 560px) {
+  .chain-tile:not(.chain-tile--disabled) { padding-inline: var(--g-s-2) var(--g-s-3); }
+  .chain-row { gap: var(--g-s-1); }
+  .net-row { column-gap: var(--g-s-2); }
+  .net-names {
+    gap: var(--g-s-1);
+    padding-left: var(--g-s-2);
+  }
+  .net-pill { padding-inline: var(--g-s-2); }
+}
+
+/* Narrow: the testnets go on a line of their own, and their place is kept while Mainnet is
+   chosen, so the methods below still do not move. */
+@container start (max-width: 400px) {
+  .start-choice__body { min-height: 116px; }
+  .net-names {
+    padding-left: 0;
+    border-left: 0;
+  }
 }
 </style>

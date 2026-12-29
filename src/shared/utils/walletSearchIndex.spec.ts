@@ -54,8 +54,8 @@ describe('pageResults', () => {
   it('hides a page whose gate is off', () => {
     const routes = (q: string, can = allGates as (gate: SearchGate) => boolean) =>
       pageResults(q, { t, can }).map(result => result.route);
-    expect(routes('lnurl')).toContain('/lightning');
-    expect(routes('lnurl', without('lightning'))).not.toContain('/lightning');
+    expect(routes('inscriptions')).toContain('/ordinals');
+    expect(routes('inscriptions', without('ordinals'))).not.toContain('/ordinals');
     expect(routes('watchlist', without('market'))).toEqual([]);
     expect(routes('proof server', without('midnight'))).toEqual([]);
   });
@@ -67,7 +67,7 @@ describe('pageResults', () => {
   });
 
   it('labels a page with its drawer section', () => {
-    expect(pageResults('lightning', options)[0]).toMatchObject({ title: 'Lightning & LNURL', subtitle: 'Financial Hub' });
+    expect(pageResults('inscriptions', options)[0]).toMatchObject({ title: 'Ordinals & Runes', subtitle: 'Financial Hub' });
   });
 
   it('returns nothing for a blank query', () => {
@@ -136,7 +136,6 @@ describe('chain isolation', () => {
     isBitcoinEnabled: () => true,
     isRealFiEnabled: () => true,
     isGeroCardEnabled: () => true,
-    isGoMiningEnabled: () => true,
     isBlogEnabled: () => true,
     isCopilotEnabled: () => true,
     isPoolOperatorEnabled: () => true,
@@ -210,7 +209,7 @@ describe('chain isolation', () => {
   }
 
   const MIDNIGHT_ONLY = ['/proof-server'];
-  const BITCOIN_ONLY = ['/gomining', '/ordinals', '/thorchain', '/lightning', '/sign-message'];
+  const BITCOIN_ONLY = ['/ordinals'];
   const CARDANO_FAMILY_ONLY = [
     '/?view=holdings', '/?view=collectibles', '/?view=market', '/?view=watchlist', '/staking', '/realfi', '/card',
     '/swap', '/cashback', '/media-player', '/pool-operator', '/dev-tools',
@@ -245,7 +244,7 @@ describe('chain isolation', () => {
       '/', '/transactions', '/transactions?tab=utxos', '/proof-server', '/blog', '/copilot-feed', '/nexus',
     ]);
     expect(offeredPages(bitcoinMainnet)).toEqual([
-      '/', '/transactions', '/gomining', '/thorchain', '/lightning', '/sign-message', '/blog',
+      '/', '/transactions', '/blog',
       '/copilot-feed', '/nexus',
     ]);
   });
@@ -257,12 +256,19 @@ describe('chain isolation', () => {
     expect(pageResults('mempool', { t, can: canFor(bitcoinMainnet) })).toEqual([]);
   });
 
+  it('no longer offers the removed GoMining, Thorchain, Lightning and Sign and verify pages', () => {
+    for (const query of ['gomining', 'thorchain', 'lnurl', 'bip322']) {
+      expect(pageResults(query, { t, can: canFor(bitcoinMainnet) })).toEqual([]);
+    }
+  });
+
   it('keeps mainnet-only Cardano pages off testnet', () => {
     const preprod = offeredPages(cardanoPreprod);
     for (const route of ['/?view=market', '/?view=watchlist', '/card', '/swap', '/cashback']) {
       expect(preprod).not.toContain(route);
     }
     expect(preprod).toContain('/staking');
+    expect(preprod).toContain('/realfi');
   });
 
   it('a "staking" search on Bitcoin finds nothing, never Cardano staking', () => {
@@ -318,7 +324,7 @@ describe('chain isolation', () => {
 describe('Midnight and DUST', () => {
   const flags: SearchFlags = {
     isBitcoinEnabled: () => true, isRealFiEnabled: () => true, isGeroCardEnabled: () => true,
-    isGoMiningEnabled: () => true, isBlogEnabled: () => true, isCopilotEnabled: () => true,
+    isBlogEnabled: () => true, isCopilotEnabled: () => true,
     isPoolOperatorEnabled: () => true, isDeveloperToolsEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true, isLiveChatEnabled: () => true,
   };

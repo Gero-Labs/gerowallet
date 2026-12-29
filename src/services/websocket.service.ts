@@ -5,6 +5,7 @@ import { midnightStore } from '@/stores/midnightStore';
 import { PROVE_MESSAGE_TYPES } from '@/services/crossDevice/proveProtocol';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
 import { usageWorker } from '@/services/usageCounters/usageWorker';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 
 interface WsSyncBlock {
   hash: string;
@@ -127,6 +128,10 @@ const CROSS_DEVICE_MESSAGE_TYPES: readonly string[] = [
   'SIGN_RESPONSE',
   'PAIR_CONFIRM',
   'WAKE_PENDING',
+  // Its counterpart: the request reached nobody and the relay could send no wake. Unsigned too,
+  // and missing here it would fall into the unknown-type default, so the requester would wait
+  // out its whole time (websocket.service.wakeFrames.spec.ts).
+  'WAKE_UNAVAILABLE',
   ...PROVE_MESSAGE_TYPES,
 ];
 
@@ -396,6 +401,8 @@ class WebSocketService {
   private applyWalletFrame(handler: WsHandlers['onSync'], frame: WsSyncMessage): Promise<void> | undefined {
     if (!handler) return undefined;
     if (this.chain !== 'CARDANO') return handler(frame);
+    // Which SUBSCRIBE was out when the frame came in: it may be applied after the next one.
+    historyCheckpoint.received(frame);
     const session = this.handlers;
     return this.cardanoWrites(() => this.handlers === session ? handler(frame) : undefined);
   }
@@ -676,6 +683,8 @@ class WebSocketService {
    */
   private armSyncPending(): void {
     this.abortRebuild('Subscription replaced');
+    // Until this SUBSCRIBE is answered, how far the stored history is complete is not known.
+    if (this.chain === 'CARDANO') historyCheckpoint.subscribed();
     const token = LoadingState.setSyncPending(true);
     this.syncPendingToken = token;
     this.clearSyncPendingTimer();

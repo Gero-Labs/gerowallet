@@ -9,6 +9,7 @@
 // and is aligned byte-for-byte with the iOS approver. Version is carried in the
 // SIGNING SUBJECT prefix (gero-xdev/v1, see envelope.ts), so signed messages do
 // NOT carry a numeric `v`. Unsigned frames (DEVICE_REGISTER, DEVICES) carry none.
+// A SIGN_REQUEST that says who asked (`origin`) is signed under gero-xdev/v2.
 //
 // Pure module: no chrome, no WebSocket, no Date.now.
 
@@ -62,6 +63,27 @@ export interface DeviceInfo {
    * payload. Only meaningful alongside `hasProver`.
    */
   proverLedgerVersion?: string;
+  /**
+   * What else this device says it can do, as short names (`AGENT_REQUEST_CAP`).
+   * Self-declared over an unsigned DEVICE_REGISTER, like `hasSigningKey`: a hint
+   * that decides which form of a request is sent to it, never a permission. Read
+   * it through `deviceHasCap`, which takes nothing on the field's shape.
+   */
+  caps?: string[];
+}
+
+/**
+ * The capability of a signing device that verifies a SIGN_REQUEST with an `origin`
+ * and shows who asked, with the full recipient address. A device that does not
+ * say so is never sent one: it would drop the request, whose signature it cannot
+ * rebuild.
+ */
+export const AGENT_REQUEST_CAP = 'agent-request';
+
+/** Whether a device from the relay's snapshot names a capability. A missing or misshapen `caps` is no. */
+export function deviceHasCap(device: object, cap: string): boolean {
+  const caps = (device as { caps?: unknown }).caps;
+  return Array.isArray(caps) && caps.includes(cap);
 }
 
 /**
@@ -123,6 +145,34 @@ export interface DeviceUnregisterAck {
   removed?: boolean;
 }
 
+/**
+ * Who asked for a SIGN_REQUEST, when it was not the owner at this device: a paired
+ * AI app (`agentBridge/proposals.ts`). `name` is the name the OWNER gave that app
+ * on this computer (empty when they gave none); `requestId` names the request it
+ * made. Covered by the request's signature (envelope.ts, subject gero-xdev/v2), so
+ * a relay can neither add, change nor strip it. The approver shows the name beside
+ * what it decodes from the transaction itself; it is the only thing it takes on
+ * this device's word.
+ */
+export interface SignOrigin {
+  kind: 'agent';
+  name: string;
+  requestId: string;
+}
+
+/** The most a name may take on the wire, in UTF-8 bytes. */
+export const SIGN_ORIGIN_NAME_MAX_BYTES = 160;
+const SIGN_ORIGIN_REQUEST_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** A well-formed origin. Sender and approver hold the same rule: anything else is no origin at all. */
+export function isSignOrigin(x: unknown): x is SignOrigin {
+  if (!isObject(x)) return false;
+  const name = x['name'];
+  return x['kind'] === 'agent'
+    && isString(x['requestId']) && SIGN_ORIGIN_REQUEST_ID.test(x['requestId'])
+    && isString(name) && new TextEncoder().encode(name).length <= SIGN_ORIGIN_NAME_MAX_BYTES;
+}
+
 export interface SignRequest {
   type: 'SIGN_REQUEST';
   reqId: string; // unique per request (caller-supplied)
@@ -136,6 +186,8 @@ export interface SignRequest {
   stakeAddress?: string; // routing scope; empty-slot in the subject when absent
   unsignedCbor: string; // hex CBOR of the proposed tx (NOT secret; goes on-chain anyway)
   intent?: string; // human hint for the notification ONLY; approver MUST NOT trust or render it
+  origin?: SignOrigin; // OPTIONAL: who asked. IN the signed subject when present (v2); absent
+  //                      => the v1 request, byte for byte. Never sent as null.
   expiresAt: number; // unix SECONDS; the request is invalid past this
   sig: string; // hex Ed25519 sig over the canonical SIGN_REQUEST subject (envelope.ts)
 }
@@ -308,6 +360,8 @@ export function isSignRequest(x: unknown): x is SignRequest {
     isOptString(x['stakeAddress']) &&
     isString(x['unsignedCbor']) &&
     isOptString(x['intent']) &&
+    // Present and malformed is refused, never read as an unmarked request.
+    (x['origin'] === undefined || isSignOrigin(x['origin'])) &&
     isNumber(x['expiresAt']) &&
     isString(x['sig'])
   );

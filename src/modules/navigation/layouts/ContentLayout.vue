@@ -8,6 +8,8 @@
             :class="[dashboardBackground.className, { 'is-light': resolvedTheme === 'light' }]"
             :style="{ backgroundImage: `url(${dashboardBackground.image})` }"
           ></div>
+          <!-- Seasonal: over the art, behind the content. -->
+          <FestiveSnow class="dashboard-snow" />
 
           <v-layout>
             <NavigationDrawer v-model="drawer" />
@@ -191,11 +193,16 @@
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
                         :vault-deposit-count="vaultDepositCount"
+                        :agent-requests="agentRequestCount"
                         :vault-backups="vaultBackupRows"
+                        :earn-notices="earnNotices"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
                         @vault-deposit="openClosedVaultDeposit()"
+                        @agent-requests="openAgentRequests()"
                         @vault-backup="openVaultBackup($event)"
+                        @earn="openEarnClaim($event)"
+                        @earn-read="markEarnRead()"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -339,6 +346,7 @@ import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
 import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import { useConfirmingFunds } from '@/shared/composables/useConfirmingFunds';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
@@ -356,6 +364,7 @@ import WalletStore from '@/stores/walletStore';
 import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
+import { useAgentRequests } from '@/shared/composables/useAgentRequests';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
 import { holdsOffers } from './offerHold';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
@@ -369,6 +378,7 @@ import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVa
 import { useBackupReminders } from '@/modules/gerovault/backup/useBackupReminders';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
+import { useEarnNotices, type EarnNotice } from '@/modules/earn/useEarnNotices';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
@@ -619,7 +629,14 @@ function onSheetScroll() {
 notifyInboxStore.init();
 // Announcements from Gero count with it: the bell is one place, whatever put a row there.
 announcementsStore.init();
-const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread());
+// So do the claims waiting on Earn. Reading one here takes it off the Earn menu item's count.
+const { notices: earnNotices, unread: earnUnread, pathOf: earnPathOf, markRead: markEarnRead } = useEarnNotices();
+const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread() + earnUnread.value);
+function openEarnClaim(id: EarnNotice['id']) {
+  notificationsMenu.value = false;
+  markEarnRead(id);
+  vmProxy.$router.push(earnPathOf(id));
+}
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
 function openNotifySettings() {
   notificationsMenu.value = false;
@@ -649,6 +666,15 @@ watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshLegacyListings();
 const { deposits: vaultDeposits, count: vaultDepositCount, refresh: refreshVaultDeposits } = useClosedVaultDeposits();
 watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultDeposits(); }, { immediate: true });
 watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultDeposits(); });
+// Payment requests of paired AI apps that wait for an answer: the bell says so on every page, and
+// the row leads to the Payments tab of the Agentic Wallet page, where they are answered.
+const { waiting: agentRequestsWaiting } = useAgentRequests();
+const agentRequestCount = computed(() => agentRequestsWaiting.value.length);
+function openAgentRequests() {
+  notificationsMenu.value = false;
+  const first = agentRequestsWaiting.value[0];
+  vmProxy.$router.push({ path: '/agentic-wallet', query: first ? { proposal: first.id } : {} });
+}
 function openClosedVaultDeposit() {
   notificationsMenu.value = false;
   const first = vaultDeposits.value[0];
@@ -667,7 +693,7 @@ function openVaultBackup(vaultId: string) {
   vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } });
 }
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value + agentRequestCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });
@@ -979,6 +1005,11 @@ onBeforeUnmount(() => {
 }
 .bitcoin-background-dashboard.is-light[style*='url('] {
   opacity: 0.45;
+}
+
+/* The art's own layer; later in the page, so over it. */
+.dashboard-snow {
+  z-index: -1;
 }
 
 /* Force progress bar colors to use CSS variables with higher specificity */

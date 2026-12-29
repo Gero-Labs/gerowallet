@@ -27,9 +27,10 @@ if (!('visualViewport' in globalThis)) {
 // and fails closed until read. Specs start from a known answer instead of a fetch.
 beforeEach(() => { useDefaultMidnightChainsForTests(); });
 
-// happy-dom says a test tool drives it (`navigator.webdriver`), and then no usage counter is sent
-// (usageSwitch.ts `automatedBrowser`). Unit tests model a person's browser; a spec about automation
-// sets the flag itself.
+// happy-dom says a test tool drives it (`navigator.webdriver`), and the usage counters then mark every
+// event as a test run's (usageSwitch.ts `usageTraffic`). Unit tests model a person's browser, so a spec
+// pins the event a person sends; a spec about test runs sets the flag itself. Nothing is sent from here
+// either way: this is not a production build.
 beforeEach(() => {
   if (typeof navigator !== 'undefined') Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
 });

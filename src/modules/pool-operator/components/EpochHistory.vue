@@ -79,7 +79,7 @@
     <v-dialog v-model="showBlockDetail" max-width="500px">
       <v-card class="block-detail-card">
         <v-card-title class="d-flex align-center" style="border-bottom: 1px solid var(--g-hairline-1)">
-          <v-icon size="18" color="var(--g-accent)" class="mr-2">mdi-cube-outline</v-icon>
+          <v-icon size="18" color="var(--g-text-0)" class="mr-2">mdi-cube-outline</v-icon>
           {{ $t('gerovault.gov.status.epoch', { n: selectedEpoch?.epoch }) }} · {{ $t('poolOperator.blocks') }}
           <v-spacer />
           <v-btn icon variant="text" size="small" @click="showBlockDetail = false"><v-icon size="small">mdi-close</v-icon></v-btn>

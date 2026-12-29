@@ -30,6 +30,22 @@
           {{ app.name ?? t('settings.agentAccess.pairAppOther') }}
         </button>
       </div>
+      <!-- What the owner's phone will call this app when it asks for a payment. Suggested from the
+           app picked above; theirs to change. Always in the same place, so the dialog keeps its size. -->
+      <v-text-field
+        v-if="naming"
+        v-model="name"
+        class="mt-4"
+        :label="t('common.name')"
+        :hint="t('agentWallet.appNameHelp')"
+        persistent-hint
+        :maxlength="AGENT_PAIRING_NAME_MAX"
+        autocomplete="off"
+        variant="outlined"
+        density="comfortable"
+        data-test="agent-app-name"
+        @update:model-value="edited = true"
+      />
       <ol class="t-body-sm agent-access-steps mt-3 mb-0">
         <template v-if="pairApp === 'claudeDesktop'">
           <li>{{ t('settings.agentAccess.pairDesktopInstall') }}</li>
@@ -63,20 +79,26 @@
     </v-card-text>
     <v-card-actions class="px-3 pb-3">
       <v-spacer />
-      <v-btn class="geroButton" @click="$emit('close')">{{ t('common.done') }}</v-btn>
+      <v-btn class="geroButton" @click="done">{{ t('common.done') }}</v-btn>
     </v-card-actions>
   </BaseDialog>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { AGENT_BRIDGE_GUIDE_URL, AGENT_BRIDGE_PACKAGE, AGENT_PAIRING_UNUSED_TTL_MS } from '@/chrome/agentBridge/config';
+import { AGENT_BRIDGE_GUIDE_URL, AGENT_BRIDGE_PACKAGE, AGENT_PAIRING_NAME_MAX, AGENT_PAIRING_UNUSED_TTL_MS } from '@/chrome/agentBridge/config';
 
-defineProps<{ code: string; pairingId: string }>();
-defineEmits<{ close: [] }>();
+const props = defineProps<{
+  code: string;
+  pairingId: string;
+  /** The approval route is on: the app can be given a name here. */
+  naming?: boolean;
+}>();
+/** `name`: what the owner left in the name field when they pressed Done; absent for any other way out. */
+const emit = defineEmits<{ close: [name?: string] }>();
 const { t } = useTranslation();
 const pairApp = ref<PairApp>('claudeDesktop');
 
@@ -87,6 +109,17 @@ const PAIR_APPS: readonly { id: PairApp; name?: string }[] = [
   { id: 'claudeCode', name: 'Claude Code' },
   { id: 'other' },
 ];
+// The name follows the picked app until the owner types their own. "Other" suggests none.
+const suggested = (app: PairApp) => PAIR_APPS.find(entry => entry.id === app)?.name ?? '';
+const name = ref(suggested(pairApp.value));
+const edited = ref(false);
+watch(pairApp, (app) => {
+  if (!edited.value) name.value = suggested(app);
+});
+/** Done keeps the name in the field. Closing any other way names nothing. */
+function done() {
+  emit('close', props.naming ? name.value.trim() : undefined);
+}
 const PAIR_MINUTES = AGENT_PAIRING_UNUSED_TTL_MS / 60_000;
 const serverCommand = `npx -y ${AGENT_BRIDGE_PACKAGE}`;
 const pairCommand = `${serverCommand} pair`;

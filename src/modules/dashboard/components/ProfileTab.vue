@@ -220,6 +220,7 @@
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, computed, onMounted, toRefs } from 'vue';
 import languages from '@/plugins/languages';
+import snackbar from '@/plugins/snackbar';
 import assets from '@/utils/assets';
 import EditableTextField from '@/modules/dashboard/components/EditableTextField.vue';
 import ProfilePictureDialog from '@/modules/dashboard/dialogs/ProfilePictureDialog.vue';
@@ -385,7 +386,7 @@ const invalidWalletNames = () => {
 };
 
 const existedWalletName = () => {
-  return (value: string): string | boolean => value !== loggedWallet.value.name || '';
+  return (value: string): string | boolean => value !== loggedRecord.value?.name || '';
 };
 
 // Methods
@@ -394,8 +395,18 @@ const showGuide = () => {
   geroStoreDefault.setConfig({ welcomeDone: false });
 };
 
-const setLoggedWalletName = (newWalletName: string) => {
-  geroStoreDefault.setWalletName(loggedWallet.value.id, newWalletName);
+const setLoggedWalletName = async (newWalletName: string) => {
+  const wallet = loggedWallet.value;
+  try {
+    await geroStoreDefault.setWalletName(wallet.id, newWalletName);
+    // The open wallet is the login-time copy: name it too, as the drawer's rename does.
+    wallet.name = newWalletName;
+    snackbar.fireSuccess(t('settings.walletNameUpdated'));
+  } catch (error) {
+    console.error('Error saving the wallet name:', error);
+    walletName.value = loggedRecord.value?.name ?? wallet.name;
+    snackbar.setError(t('common.somethingWentWrong'));
+  }
 };
 
 const openProfilePicDialog = () => {
@@ -414,7 +425,7 @@ const handleLanguageSelectorFocus = () => {
 
 // Lifecycle - Set initial value from store
 onMounted(() => {
-  walletName.value = loggedWallet.value.name;
+  walletName.value = loggedRecord.value?.name ?? loggedWallet.value.name;
 });
 </script>
 

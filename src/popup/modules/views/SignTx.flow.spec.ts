@@ -13,7 +13,7 @@ const OWN_TX = 'a'.repeat(64);
 const FOREIGN_TX = 'b'.repeat(64);
 
 const mocks = vi.hoisted(() => ({
-  request: vi.fn(), returnData: vi.fn(), ledger: vi.fn(), summary: vi.fn(), decode: vi.fn(),
+  request: vi.fn(), returnData: vi.fn(), ledger: vi.fn(), summary: vi.fn(), decode: vi.fn(), context: vi.fn(),
 }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: {
   createInternalController: () => ({ requestData: mocks.request, returnData: mocks.returnData }),
@@ -22,7 +22,7 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: {
 vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({
   loggedWallet: {}, isLocked: false, config: { txAutoSubmit: false },
   keys: { payment: [{ address: 'addr_test1qpdmx56dml9qtej5vxhejju492w9pfv7j9270wjh0pfe9hdzqxa4r35qhuqx29n693k4gqukhk3lfw37xkp4egvh6raq4d4rzj', cred: 'e'.repeat(56) }], change: [] },
-  utxos: [],
+  utxos: [], tokens: {},
 }) }));
 vi.mock('@/stores/featureFlagsStore', async () => ({ featureFlagsStore: (await import('vue')).reactive({ state: { flags: { isTrezorWebUsbEnabled: false } } }) }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({
@@ -43,7 +43,7 @@ vi.mock('@/chrome/cardanoJsSdkCbor', () => ({ deserializeCardanoJsSdkTx: () => m
 // The real certificate deposits (the flow reads them); the summary itself is the test's.
 vi.mock('@/shared/utils/txApprovalSummary', async (original) => ({
   ...(await original<typeof import('@/shared/utils/txApprovalSummary')>()),
-  approvalContextFromKeys: () => ({}),
+  approvalContextFromKeys: (...args: unknown[]) => { mocks.context(...args); return {}; },
   approvalMarketContext: () => ({}),
   buildTxApprovalSummary: () => mocks.summary(),
   toTransactionDetailsCardProps: () => null,
@@ -175,6 +175,18 @@ describe('popup dApp approval: the flow diagram', () => {
     await flushPromises();
     expect(view.findComponent(TxApprovalFlow).props('deposits')).toBe(deposits);
     expect(flow(view).find('.tx-flow__box--more').exists()).toBe(false);
+  });
+
+  it('names the tokens it moves, as the side panel does, not by their shortened hex', async () => {
+    const held = `${'ab'.repeat(28)}01`;
+    const other = `${'cd'.repeat(28)}${Buffer.from('Tok1').toString('hex')}`;
+    walletStore.tokens = { [held]: { metadata: { ticker: 'HELD', decimals: 6 } } } as never;
+    const view = await render();
+    const info = view.findComponent(TxApprovalFlow).props('tokenInfo');
+    expect(info(held)).toEqual({ name: 'HELD', decimals: 6 });
+    expect(info(other)).toEqual({ name: 'Tok1', decimals: 0 });
+    // The details card and the effects list read names through the same resolver.
+    expect(mocks.context.mock.calls.at(-1)?.[2]).toBe(info);
   });
 
   it('sits after the warnings and leaves the market acknowledgement holding Sign', async () => {

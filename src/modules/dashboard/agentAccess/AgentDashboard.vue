@@ -14,7 +14,7 @@
             <InfoTooltip :label="t('agentWallet.title')" :text="t('settings.agentAccess.helper')" open-on-tap />
           </div>
           <div class="summary t-body-sm">
-            <v-icon size="15">mdi-shield-check-outline</v-icon>{{ t('agentWallet.readOnly') }} <span>·</span
+            <v-icon size="15">mdi-shield-check-outline</v-icon>{{ t(mayPropose ? 'agentWallet.approvalNeeded' : 'agentWallet.readOnly') }} <span>·</span
             ><span class="text-truncate">{{ walletStore.loggedWallet?.name }}</span> <span>·</span
             >{{ walletStore.loggedWallet?.network }}
           </div>
@@ -32,6 +32,16 @@
               @update:model-value="$event === true ? toggle(true) : (confirm = 'pause')"
             />
           </div>
+          <!-- What every paired app uses that was not given its own. -->
+          <GButton
+            v-if="status"
+            tier="secondary"
+            :disabled="!!busy || !status.sharedScopes || !status.canPair"
+            data-test="agent-settings-all"
+            @click="settingsFor = ALL"
+          >
+            <v-icon start size="18">mdi-tune-variant</v-icon>{{ t('agentWallet.settings.all') }}
+          </GButton>
           <GButton
             v-if="runs"
             tier="primary"
@@ -61,13 +71,15 @@
         {{ t('settings.agentAccess.errors.tooMany', { count: AGENT_MAX_PAIRINGS }) }}
       </GNote>
       <GNote v-if="!hidden && capped" tone="info" icon="mdi-history">{{ t('agentWallet.retention', retention) }}</GNote>
-      <v-tabs v-if="toolsAvailable" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
+      <v-tabs v-if="toolsAvailable || proposalsOffered" v-model="section" color="var(--g-accent)" density="compact" show-arrows>
         <v-tab value="overview">{{ t('market.overview') }}</v-tab>
-        <v-tab value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
+        <v-tab v-if="toolsAvailable" value="market" data-test="agent-trading">{{ t('settings.agentAccess.scope.trading') }}</v-tab>
         <v-tab v-if="checkoutOffered" value="x402" data-test="agent-x402">{{ t('agentWallet.services') }}</v-tab>
+        <v-tab v-if="proposalsOffered" value="payments" data-test="agent-payments">{{ t('agentWallet.proposals.tab') }}</v-tab>
       </v-tabs>
-      <AgentTrading v-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
-      <AgentCheckout v-else-if="checkoutOffered && section === 'x402'" :wallet-id="status.walletId!" :now="now" />
+      <AgentProposals v-if="proposalsOffered && section === 'payments'" :wallet-id="status.walletId!" :now="now" :names="names" />
+      <AgentTrading v-else-if="toolsAvailable && section === 'market'" :wallet-id="status.walletId!" :now="now" />
+      <AgentCheckout v-else-if="checkoutOffered && section === 'x402'" :wallet-id="status.walletId!" :now="now" :revision="settingsRevision" />
       <AgentUsage
         v-if="section === 'overview' && !incomplete"
         v-model:period="period"
@@ -93,17 +105,9 @@
             <span class="t-body-sm">{{ t('settings.agentAccess.helper') }}</span>
           </div>
           <div class="app-list" v-else>
-            <article
-              v-for="app in apps"
-              :key="app.id"
-              :class="['agent-access-card', 'glass-tier', { expanded: app.id === expanded }]"
-            >
-              <button
-                type="button"
-                class="client"
-                :aria-expanded="expanded === app.id"
-                @click="expanded = expanded === app.id ? '' : app.id"
-              >
+            <!-- One row per app. Everything that is set for it opens in its settings dialog. -->
+            <article v-for="app in apps" :key="app.id" class="agent-access-card glass-tier" :data-test="'agent-app-' + app.id">
+              <div class="client">
                 <v-avatar class="app-icon" size="34"
                   ><v-icon color="var(--g-accent)" size="19">mdi-robot-outline</v-icon></v-avatar
                 >
@@ -117,53 +121,35 @@
                 <span class="g-num client-count t-body-sm" v-if="!hidden && !incomplete">
                   {{ t('agentWallet.callCount', { count: counts.get(app.id) ?? 0 }) }}
                 </span>
-                <v-icon size="20" color="var(--g-text-2)">{{
-                  expanded === app.id ? 'mdi-chevron-up' : 'mdi-chevron-down'
-                }}</v-icon>
-              </button>
-              <div v-if="expanded === app.id" class="access-details">
-                <v-divider class="my-3" />
-                <div class="t-caption mb-2 text-break wallet-name">{{ walletLine(app) }}</div>
-                <div class="d-flex align-center ga-1">
-                  <h3 class="t-label">{{ t('agentWallet.permissions') }}</h3>
-                  <InfoTooltip
-                    :label="t('agentWallet.permissions')"
-                    :text="t('agentWallet.permissionsHelp')"
-                    open-on-tap
-                  />
-                </div>
-                <AgentPermissions
-                  :pairing="app"
-                  :research="status.flag"
-                  :payments="onCheckoutNetwork"
-                  :busy="!!busy"
-                  :can-grant="canGrant(app)"
-                  @change="(scope, on) => setScope(app, scope, on)"
-                />
-                <p v-if="runs && !canGrant(app)" class="t-caption mt-1">
-                  {{ t('settings.agentAccess.otherWalletHint') }}
-                </p>
-                <div class="actions-bar">
-                  <span v-if="!hidden" class="t-caption">
-                    {{
-                      lastCall(app)
-                        ? t('settings.agentAccess.lastUsed', { date: formatDate(lastCall(app)) })
-                        : t('settings.agentAccess.notUsedYet')
-                    }}
-                  </span>
-                  <div class="agent-access-pairing-actions">
-                    <v-btn
-                      variant="text"
-                      size="small"
-                      color="primary"
-                      :disabled="hidden || incomplete"
-                      @click="openLog({ app: app.id, period })"
-                      >{{ t('settings.agentAccess.activity') }}</v-btn
-                    >
-                    <v-btn variant="text" color="error" size="small" :disabled="!!busy" @click="confirm = app.id">{{
-                      t('common.remove')
-                    }}</v-btn>
-                  </div>
+              </div>
+              <div class="actions-bar">
+                <!-- Two facts, each its own sentence: never joined into one line of text. -->
+                <span class="t-caption text-break app-facts">
+                  <span>{{ walletLine(app) }}</span>
+                  <span v-if="!hidden">{{
+                    lastCall(app)
+                      ? t('settings.agentAccess.lastUsed', { date: formatDate(lastCall(app)) })
+                      : t('settings.agentAccess.notUsedYet')
+                  }}</span>
+                </span>
+                <div class="agent-access-pairing-actions">
+                  <v-btn
+                    variant="text"
+                    size="small"
+                    color="primary"
+                    :disabled="hidden || incomplete"
+                    @click="openLog({ app: app.id, period })"
+                    >{{ t('settings.agentAccess.activity') }}</v-btn
+                  >
+                  <v-btn
+                    variant="text"
+                    size="small"
+                    color="primary"
+                    :disabled="!!busy"
+                    data-test="agent-settings-open"
+                    @click="settingsFor = app.id"
+                    ><v-icon start size="16">mdi-cog-outline</v-icon>{{ t('common.settings') }}</v-btn
+                  >
                 </div>
               </div>
             </article>
@@ -201,7 +187,29 @@
       @select="detail = $event"
     />
 
-    <AgentPairDialog v-if="setup" :code="setup.code" :pairing-id="setup.id" @close="setup = null" />
+    <AgentPairDialog
+      v-if="setup"
+      :code="setup.code"
+      :pairing-id="setup.id"
+      :naming="status?.naming === true"
+      @close="closeSetup"
+    />
+    <!-- The settings of one app, or (`ALL`) the settings for all apps. Keyed, so opening another
+         one never shows what was typed in the last. -->
+    <AgentSettingsDialog
+      v-if="status && settingsFor && (settingsFor === ALL ? !!status.sharedScopes : !!settingsApp)"
+      :key="settingsFor"
+      :status="status"
+      :app="settingsApp"
+      :wallet-line="settingsApp ? walletLine(settingsApp) : undefined"
+      :can-grant="settingsApp ? canGrant(settingsApp) : runs"
+      :proposals="proposalsOffered"
+      :checkout="checkoutOffered"
+      :checkout-network="onCheckoutNetwork"
+      @close="settingsFor = ''"
+      @saved="settingsSaved"
+      @remove="askRemove"
+    />
     <BaseDialog
       v-if="confirm"
       :is-open="true"
@@ -233,7 +241,7 @@
         <dl class="facts t-body-sm">
           <div>
             <dt>{{ t('agentWallet.app') }}</dt>
-            <dd>{{ t('settings.agentAccess.pairingName', { id: detail.appId }) }}</dd>
+            <dd>{{ names[detail.appId] ?? t('settings.agentAccess.pairingName', { id: detail.appId }) }}</dd>
           </div>
           <div>
             <dt>{{ t('agentWallet.tool') }}</dt>
@@ -259,9 +267,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { AGENT_MAX_PAIRINGS, AGENT_X402_NETWORK } from '@/chrome/agentBridge/config';
+import { computed, ref, watch, getCurrentInstance } from 'vue';
+import { AGENT_MAX_PAIRINGS } from '@/chrome/agentBridge/config';
+import networks from '@/utils/networks';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
@@ -270,10 +280,12 @@ import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AgentPairDialog from './AgentPairDialog.vue';
-import AgentPermissions from './AgentPermissions.vue';
+import { followProposalLinks, type LinkedPage } from './proposalLink';
+import AgentSettingsDialog from './AgentSettingsDialog.vue';
 import AgentUsage from './AgentUsage.vue';
 import AgentTrading from './AgentTrading.vue';
 import AgentCheckout from './AgentCheckout.vue';
+import AgentProposals from './AgentProposals.vue';
 import AgentCalls from './AgentCalls.vue';
 import AgentActivityLog from './AgentActivityLog.vue';
 import {
@@ -298,13 +310,15 @@ const {
   errorText,
   networkChoice,
   linkText,
+  appLabel,
   walletLine,
   formatDate,
   canGrant,
   pair,
   remove,
+  rename,
   toggle,
-  setScope,
+  changed,
   refresh,
   unavailable,
   incomplete,
@@ -313,27 +327,58 @@ const {
 } = useAgentAccess(true);
 const hidden = computed(() => !!walletStore.config?.hideBalances);
 const section = ref('overview');
-const toolsAvailable = computed(() => runs.value && !hidden.value && status.value?.canPair && status.value.walletId != null);
-// Checkout exists on one network (the worker refuses it elsewhere): a Mainnet wallet gets the
-// reads and the price comparison, not the Services tab or a new x402 permission.
-const onCheckoutNetwork = computed(() => walletStore.loggedWallet?.network === AGENT_X402_NETWORK);
+// The page can serve the open wallet at all. With balances hidden the tools are put away, but a
+// payment request still waits for an answer: its tab stays, and draws nothing until asked.
+const pageUsable = computed(() => runs.value && status.value?.canPair && status.value.walletId != null);
+const toolsAvailable = computed(() => pageUsable.value && !hidden.value);
+// Checkout exists where the wallet's network registry names an x402 network (the worker refuses
+// it elsewhere). Elsewhere a wallet gets the reads and the price comparison, not the Services tab
+// or a new x402 permission.
+const onCheckoutNetwork = computed(() => {
+  const wallet = walletStore.loggedWallet;
+  return !!wallet && !!networks.resolveX402Network(wallet.chain, wallet.network);
+});
 const checkoutOffered = computed(() => !!toolsAvailable.value && onCheckoutNetwork.value);
-watch([toolsAvailable, checkoutOffered], ([available, checkout]) => {
+// Proposals have their own flag beside the connector's. Off, the page offers neither the tab nor
+// a new permission; one already given stays listed so it can be taken away.
+const proposalsOffered = computed(() => !!pageUsable.value && featureFlagsStore.isAgentProposalsEnabled() === true);
+// The worker opens this page on a proposal (`?proposal=<id>` after the route): start on its tab.
+const openedOnProposal = typeof location !== 'undefined' && new URLSearchParams(location.hash.split('?')[1] ?? '').has('proposal');
+watch(proposalsOffered, (offered) => {
+  if (offered && openedOnProposal && section.value === 'overview') section.value = 'payments';
+}, { immediate: true });
+// A link to a proposal that arrives while this page is open (the bell's row, a click on the
+// request's notification) goes to its tab as well, every time it is followed.
+followProposalLinks(getCurrentInstance()?.proxy as LinkedPage | null | undefined, proposalsOffered, () => { section.value = 'payments'; });
+watch([toolsAvailable, checkoutOffered, proposalsOffered], ([available, checkout, payments]) => {
+  if (section.value === 'payments') {
+    if (!payments) section.value = 'overview';
+    return;
+  }
   if (!available || (!checkout && section.value === 'x402')) section.value = 'overview';
 });
 const period = ref<Period>('7D');
 const selected = ref('');
-const expanded = ref('');
+/** Whose settings dialog is open: a pairing id, `ALL` for the settings for all apps, or none. */
+const ALL = 'all';
+const settingsFor = ref('');
+/** Counts what the settings dialogs saved, for the tabs that show something a setting decides. */
+const settingsRevision = ref(0);
 const confirm = ref('');
 const filters = ref<Filters | null>(null);
 const detail = ref<LogItem | null>(null);
 const apps = computed(() =>
   (status.value?.pairings ?? []).map(p => ({
     ...p,
-    label: t('settings.agentAccess.pairingName', { id: p.id }),
+    label: appLabel(p),
   }))
 );
+/** What each paired app is called, by id: the name its owner gave it, else "Assistant <id>". */
+const names = computed<Record<string, string>>(() => Object.fromEntries(apps.value.map(app => [app.id, app.label])));
 const ids = computed(() => apps.value.map(p => p.id));
+const settingsApp = computed(() => apps.value.find(app => app.id === settingsFor.value));
+// An app that may propose payments is more than a reader: the header says what protects the owner.
+const mayPropose = computed(() => apps.value.some(p => p.scopes.propose));
 const full = computed(() => apps.value.length >= AGENT_MAX_PAIRINGS);
 const online = computed(() => (runs.value ? apps.value.filter(a => a.link === 'connected').length : 0));
 const log = computed(() => activity(ids.value, entries.value, now.value));
@@ -351,12 +396,15 @@ function lastCall(app: Assistant) {
   return entries.value[app.id]?.[0]?.at ?? app.lastUsedAt;
 }
 
-watch(ids, (current, previous) => {
+watch(ids, (current) => {
   if (!current.includes(selected.value)) selected.value = '';
-  if (setup.value && current.includes(setup.value.id)) expanded.value = setup.value.id;
-  else if (!previous.length || (expanded.value && !current.includes(expanded.value))) expanded.value = current[0] ?? '';
+  if (settingsFor.value && settingsFor.value !== ALL && !current.includes(settingsFor.value)) settingsFor.value = '';
   if (confirm.value !== 'pause' && !current.includes(confirm.value)) confirm.value = '';
   if (detail.value && !current.includes(detail.value.appId)) detail.value = null;
+});
+// The settings for all apps are the open wallet's: gone with it.
+watch(() => status.value?.sharedScopes, (shared) => {
+  if (!shared && settingsFor.value === ALL) settingsFor.value = '';
 });
 watch(hidden, value => {
   if (value) {
@@ -366,6 +414,22 @@ watch(hidden, value => {
 });
 function openLog(next: Filters) {
   if (!hidden.value) filters.value = next;
+}
+/** The pair dialog closed. Done hands over the name left in its field; any other way out names nothing. */
+function closeSetup(name?: string) {
+  const id = setup.value?.id;
+  setup.value = null;
+  if (id && name) void rename(id, name);
+}
+/** A settings dialog saved something: read the connector's state again, and tell the tabs. */
+function settingsSaved() {
+  settingsRevision.value++;
+  void changed();
+}
+/** Remove, from an app's settings: its dialog closes and the question is asked. */
+function askRemove(id: string) {
+  settingsFor.value = '';
+  confirm.value = id;
 }
 function commit() {
   const action = confirm.value;
@@ -459,14 +523,10 @@ function commit() {
     flex-direction: column;
   }
 
-  .app-list:has(.expanded):has(> article:nth-child(3)) .agent-access-card {
-    padding-block: var(--g-s-4);
-  }
   .app-list .agent-access-card .actions-bar {
-    margin-top: var(--g-s-3);
-  }
-  .access-details .t-label {
-    font-size: 11px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    margin-top: var(--g-s-2);
   }
   .heading .v-btn {
     margin-right: calc(-1 * var(--g-s-2));
@@ -479,9 +539,13 @@ function commit() {
     margin: 0 var(--g-s-4) var(--g-s-4);
   }
   .client {
-    width: 100%;
-    text-align: left;
     gap: var(--g-s-3);
+  }
+  .app-facts {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
   }
   .client-title {
     display: flex;
@@ -513,18 +577,6 @@ function commit() {
   }
   .client-count {
     white-space: nowrap;
-  }
-  .client:hover .client-title > span:first-child {
-    color: var(--g-accent);
-  }
-  .access-details .wallet-name,
-  .access-details h3 {
-    color: var(--g-text-2);
-  }
-  .access-details .actions-bar {
-    justify-content: space-between;
-    flex-wrap: wrap;
-    margin-top: var(--g-s-1);
   }
   .privacy {
     padding: var(--g-s-3) var(--g-s-4);

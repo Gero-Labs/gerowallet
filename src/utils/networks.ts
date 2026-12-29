@@ -76,10 +76,7 @@ function solanaNetwork(network: string, title: string, networkId: number, ticker
     buySupport: false,
     perpetualsSupport: false,
     geroCardSupport: false,
-    goMiningSupport: false,
     ordinalsSupport: false,
-    thorchainSupport: false,
-    lightningSupport: false,
     networkParams: {
       networkMagic: 0,
     },
@@ -93,6 +90,7 @@ export interface NetworkInfo {
   blockchain: string;
   network: string;
   comingSoon?: boolean;  // Network shown but not yet selectable
+  testnetNote?: string;  // i18n key: what this testnet is good for, shown where a wallet's network is chosen
   supportedHardware: boolean;
   networkId: number;
   currencySymbol: string;
@@ -123,10 +121,7 @@ export interface NetworkInfo {
   buySupport: boolean;
   perpetualsSupport: boolean;
   geroCardSupport: boolean;
-  goMiningSupport: boolean;
   ordinalsSupport: boolean;
-  thorchainSupport: boolean;
-  lightningSupport: boolean;
   // CIP-113 `programmable_logic_base` script hashes. A list so a rollover can overlap;
   // superseded deployments are removed on testnets and retained on mainnet until they
   // drain (see cip113Deployments.ts). Empty means CIP-113 is
@@ -154,6 +149,18 @@ export interface NetworkInfo {
    * testnet; mainnet flips on when their mainnet ships and we have signed off.
    */
   realFiSupport?: boolean;
+  /**
+   * The AI assistant connector (`src/chrome/agentBridge/`) serves wallets on this network. The
+   * connector keeps no list of chains or networks of its own: it asks here. On for the networks
+   * of a chain its reads are written for (Cardano today). Optional and resolved as false.
+   */
+  agentAccessSupport?: boolean;
+  /**
+   * The name x402 services use for this network (the canonical ids of the x402 scheme of its
+   * chain, e.g. `cardano:mainnet`). The owner's x402 checkout exists where this is set and reads
+   * an offer only if it carries this name. Absent: no checkout on this network.
+   */
+  x402Network?: string;
   networkParams: {
     networkMagic: number;
     /** Shelley genesis slotLength (converted to milliseconds) and epochLength. */
@@ -272,10 +279,7 @@ export default {
       buySupport: true,
       perpetualsSupport: true,
       geroCardSupport: true,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_MAINNET,
       cip113RegistryPolicyIds: CIP113_REGISTRY_MAINNET,
       cip113GlobalScriptHashes: CIP113_GLOBAL_MAINNET,
@@ -285,6 +289,8 @@ export default {
       // RealFi launched on mainnet 2026-10-01. Still behind isRealFiEnabled: this says
       // the network CAN reach RealFi, the flag says whether it is switched on.
       realFiSupport: true,
+      agentAccessSupport: true,
+      x402Network: 'cardano:mainnet',
       networkParams: {
         networkMagic: 764824073,
         slotTiming: { slotLengthMs: 1_000, slotsPerEpoch: SLOTS_PER_EPOCH },
@@ -294,6 +300,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preprod',
+      testnetNote: 'welcome.networkNotePreprod',
       blockchain: Blockchain.CARDANO,
       network: Network.PREPROD,
       supportedHardware: false,
@@ -325,10 +332,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREPROD,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREPROD,
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREPROD,
@@ -338,6 +342,8 @@ export default {
       // RealFi runs its public testnet on Cardano preprod; this is the only
       // network the Earn surface is reachable from today.
       realFiSupport: true,
+      agentAccessSupport: true,
+      x402Network: 'cardano:preprod',
       networkParams: {
         networkMagic: 1,
         slotTiming: { slotLengthMs: 1_000, slotsPerEpoch: SLOTS_PER_EPOCH },
@@ -347,6 +353,7 @@ export default {
       icon: cardanoBlueLogo,
       iconColor: 'blue',
       title: 'Cardano Preview',
+      testnetNote: 'welcome.networkNotePreview',
       blockchain: Blockchain.CARDANO,
       network: Network.PREVIEW,
       supportedHardware: false,
@@ -378,15 +385,14 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       programmableLogicBaseScriptHashes: CIP113_BASE_PREVIEW,
       cip113RegistryPolicyIds: CIP113_REGISTRY_PREVIEW,
       cip113GlobalScriptHashes: CIP113_GLOBAL_PREVIEW,
       cip113TransferScriptHashes: CIP113_TRANSFER_PREVIEW,
       dappStakingDeployments: DAPP_STAKING_PREVIEW,
+      agentAccessSupport: true,
+      x402Network: 'cardano:preview',
       networkParams: {
         networkMagic: 2
       }
@@ -437,12 +443,9 @@ export default {
       buySupport: true,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: true,
       // Off: the ordinals indexer (Hiro) refuses unauthenticated requests, so the
       // page can't list inscriptions; sends keep small coins out (bitcoinSendGuards.ts).
       ordinalsSupport: false,
-      thorchainSupport: true,
-      lightningSupport: true,
       networkParams: {
         networkMagic: 0xF9BEB4D9  // Bitcoin mainnet magic bytes
       }
@@ -488,12 +491,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      // GoMining's sandbox takes order payments in testnet BTC. The page asks
-      // gero-backend which network it serves and refuses any other.
-      goMiningSupport: true,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: true,
       networkParams: {
         networkMagic: 0x0709110B  // Bitcoin testnet magic bytes
       }
@@ -541,10 +539,7 @@ export default {
       zkFoldSupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0  // Midnight uses Substrate; magic bytes don't apply
       }
@@ -587,10 +582,7 @@ export default {
       zkFoldSupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0
       }
@@ -632,10 +624,7 @@ export default {
       buySupport: false,
       perpetualsSupport: false,
       geroCardSupport: false,
-      goMiningSupport: false,
       ordinalsSupport: false,
-      thorchainSupport: false,
-      lightningSupport: false,
       networkParams: {
         networkMagic: 0
       }
@@ -725,29 +714,11 @@ export default {
     }
     return this.resolveNetwork(chain, network)?.realFiSupport ?? false
   },
-  resolveGoMiningSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.goMiningSupport ?? false
-  },
   resolveOrdinalsSupport(chain: string, network: string): boolean {
     if (!chain || !network) {
       return false
     }
     return this.resolveNetwork(chain, network)?.ordinalsSupport ?? false
-  },
-  resolveThorchainSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.thorchainSupport ?? false
-  },
-  resolveLightningSupport(chain: string, network: string): boolean {
-    if (!chain || !network) {
-      return false
-    }
-    return this.resolveNetwork(chain, network)?.lightningSupport ?? false
   },
   // Support is derived from the configured hashes rather than tracked separately.
   resolveProgrammableLogicBaseScriptHashes(chain: string, network: string): string[] {
@@ -858,6 +829,24 @@ export default {
   },
   resolveNetworkMagic(chain: string, network: string): number {
     return this.resolveNetwork(chain, network)?.networkParams?.networkMagic || 0;
+  },
+  /** Whether the AI assistant connector serves wallets of this chain on this network. */
+  resolveAgentAccessSupport(chain: string, network: string): boolean {
+    return this.resolveNetwork(chain, network)?.agentAccessSupport === true;
+  },
+  /** Whether the AI assistant connector serves any network of this chain: its menu entry, page and route ask this. */
+  resolveAgentAccessChain(chain: string): boolean {
+    return this.networks.some(info => info.blockchain === chain && info.agentAccessSupport === true);
+  },
+  /** The names of the networks the AI assistant connector serves, of one chain or of all, each once. */
+  agentAccessNetworks(chain?: string): string[] {
+    const served = this.networks.filter(info => info.agentAccessSupport === true && (chain === undefined || info.blockchain === chain));
+    return [...new Set(served.map(info => info.network))];
+  },
+  /** The name x402 services use for this network, or undefined where there is no x402 checkout. */
+  resolveX402Network(chain: string, network: string): string | undefined {
+    const name = this.resolveNetwork(chain, network)?.x402Network;
+    return typeof name === 'string' && name ? name : undefined;
   },
   resolveIconColor(chain: string, network: string): string {
     return this.resolveNetwork(chain, network)?.iconColor || 'green';

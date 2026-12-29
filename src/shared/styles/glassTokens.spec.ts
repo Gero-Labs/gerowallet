@@ -175,7 +175,7 @@ describe('card surfaces and concentric corners', () => {
 
   it('keeps tiers flat and stops nested cards and dialogs from stacking blurs', () => {
     for (const body of [rule(glassCss, '.glass-tier'), rule(glassCss, '.v-card.glass-tier'), mixin('g-glass-tier')]) {
-      expect(body).toContain('background: var(--g-raised)');
+      expect(body).toContain('background: var(--g-tier-fill, var(--g-raised))');
       expect(body).not.toMatch(/backdrop-filter|gradient\(/);
     }
     const nested = rule(glassCss.slice(glassCss.indexOf(':where(.glass-panel')), ') > *');
@@ -186,6 +186,18 @@ describe('card surfaces and concentric corners', () => {
     expect(mixin('g-glass-panel')).toMatch(/> \*\s*\{\s*@include g-flat-panels/);
     expect(mixin('g-glass-tier')).toContain('@include g-flat-panels');
     expect(mixin('g-glass-overlay')).toContain('@include g-flat-panels');
+  });
+
+  it('gives lit tiers the glass of a text field, and drops it for the opacity preferences', () => {
+    const at = glassCss.indexOf('.glass-tiers-lit {');
+    const lit = glassCss.slice(at, glassCss.indexOf('}', at));
+    expect(lit).toContain('--g-tier-fill: var(--g-field-glass);');
+    expect(lit).toContain('--g-tier-light: var(--g-field-highlight);');
+    expect(lit).toContain('--g-tier-rim: var(--g-field-rim);');
+    expect(lit).toContain('--g-r-in: var(--g-r-card);');
+    const reset = glassCss.slice(glassCss.lastIndexOf('.glass-tiers-lit {'));
+    const names = [...lit.matchAll(/(--g-tier-[\w-]+):/g)].map((m) => m[1]);
+    for (const name of names) expect(reset, name).toContain(`${name}: initial;`);
   });
 
   it.each([
@@ -226,5 +238,34 @@ describe('card surfaces and concentric corners', () => {
     expect(mixin('g-glass-tier')).toContain('border-radius: var(--g-r-in);');
     expect(glassCss).toMatch(/\.glass-tier\) :is\(\.glass-panel[^{]*\{\s*--g-r-in: inherit;\s*border-radius: var\(--g-r-in\);/);
     expect(compat).toMatch(/\.v-field:is\(\.v-field--variant-outlined[^{]*\{\s*border-radius: var\(--g-r-in\);/);
+  });
+
+  it('draws the rim of filled fields above the highlight, so the top edge shows', () => {
+    const shadows = [...compat.matchAll(/box-shadow: ([^;]*var\(--g-field-highlight\)[^;]*);/g)].map(([, value]) => value);
+    expect(shadows).toEqual(['inset 0 0 0 1px var(--g-field-rim), var(--g-field-highlight)']);
+  });
+
+  it('draws the focus and error ring on the outline, which carries the field colour', () => {
+    const rings = [...compat.matchAll(/([^{}]*)\{[^{}]*box-shadow: inset[^;]*currentColor[^}]*\}/g)].map(([, selector]) => selector.trim());
+    expect(rings).toHaveLength(2);
+    for (const selector of rings) expect(selector).toMatch(/> \.v-field__outline$/);
+  });
+
+  it('clips the loading bar to the whole field, without blocking clicks on it', () => {
+    const [, body] = compat.match(/\.v-field > \.v-field__loader \{([^}]*)\}/) ?? [];
+    expect(body).toContain('inset: 0;');
+    expect(body).toContain('border-radius: inherit;');
+    expect(body).toContain('pointer-events: none;');
+  });
+
+  it('no line of an outlined field runs through its floating label', () => {
+    // Every rule that shows or colours the notch's top piece leaves out active fields.
+    const notchTop = [...compat.matchAll(/^.*\.v-field__outline__notch::before.*$/gm)].map(([line]) => line);
+    expect(notchTop.length).toBeGreaterThan(0);
+    for (const line of notchTop) expect(line).toContain(':not(.v-field--active)');
+    // A shadow on the field itself cannot stop at the notch.
+    for (const [, selector, body] of compat.matchAll(/([^{}]*\.v-field--variant-outlined[^{}]*)\{([^}]*)\}/g)) {
+      expect(body, selector).not.toContain('box-shadow');
+    }
   });
 });

@@ -1,33 +1,108 @@
 /**
  * Reviewed constants of the agent connector (docs/superpowers/specs/2026-12-13-agent-connector-design.md).
  *
- * Phase 1 is read-only: an AI assistant (an MCP client) runs the Gero bridge (`gero-agent`) on this
- * computer, the worker dials it at `ws://127.0.0.1:<pairing port>`, and the assistant may read what
- * the person allowed. No MCP method can build, sign or submit a transaction. x402 checkout is
- * a separate owner action in the wallet UI. The assistant can only read its redacted status.
+ * An AI assistant (an MCP client) runs the Gero bridge (`gero-agent`) on this computer, the worker
+ * dials it at `ws://127.0.0.1:<pairing port>`, and the assistant may read what the person allowed.
+ * No MCP method can sign or submit a transaction. x402 checkout is a separate owner action in the
+ * wallet UI, and the assistant can only read its redacted status. Phase 2 (`proposals.ts`, its own
+ * flag below) lets an assistant ask the wallet to prepare one payment: the wallet builds it, and
+ * only the owner's approval, in Gero or on their paired phone, signs and sends it.
  */
-import { Network } from '@/models/types';
 
 /**
- * Networks the connector answers for. A build-time gate beside the `isAgentAccessEnabled` flag and
- * the person's own switch: a wallet on any other network gets `NETWORK_NOT_ALLOWED`. Empty means
- * the connector answers nothing but `wallet_status`. Mainnet is served since 2026-12-22: what an
- * assistant gets there is the reads, the lock and the unlock window, never a payment (below).
+ * No chain or network is named in the connector. Which wallets it serves, and where the owner's
+ * x402 checkout exists and under what name, is asked of the wallet's network registry
+ * (`utils/networks.ts`: `agentAccessSupport`, `x402Network`), beside the `isAgentAccessEnabled`
+ * flag and the person's own switch. A wallet the registry does not serve gets
+ * `CHAIN_NOT_SUPPORTED` or `NETWORK_NOT_ALLOWED` (`unservedReason` in `bridge.ts`). Checkout
+ * is the only thing in Agentic Wallet that builds a payment; on Mainnet it pays real ADA.
  */
-export const AGENT_BRIDGE_NETWORKS: readonly string[] = [Network.MAINNET, Network.PREPROD];
-
-/**
- * The one network where the owner's x402 checkout exists. Narrower than the list above on purpose:
- * checkout is the only thing in Agentic Wallet that builds a payment, and `services/agent/x402.ts`
- * builds a Preprod payment only. On any other network the worker asks no service and keeps
- * no offer (`research.ts`), `get_x402_status` answers `NETWORK_NOT_ALLOWED` (`bridge.ts`), and the
- * page shows neither the checkout nor a new x402 permission. Adding Mainnet here is not enough to
- * pay on it, and is a reviewed change of its own.
- */
-export const AGENT_X402_NETWORK: string = Network.PREPROD;
 
 /** The feature flag, read by the worker from the private-store mirror. Default off. */
 export const AGENT_ACCESS_FLAG = 'isAgentAccessEnabled';
+
+/**
+ * The flag of phase 2, proposals: an assistant asks the wallet to prepare a payment and the owner
+ * approves it (`proposals.ts`). Its own flag beside `AGENT_ACCESS_FLAG`, read from the same
+ * private-store mirror; both must be on. Default off.
+ */
+export const AGENT_PROPOSALS_FLAG = 'isAgentProposalsEnabled';
+
+/**
+ * The flag of the approval route (docs/superpowers/specs/2026-12-23-agent-approval-route-design.md):
+ * where an assistant's payment request asks for the owner's approval. Read from the same
+ * private-store mirror, beside the two flags above. Default off, and off the connector behaves
+ * exactly as without it. Its first part: a paired app has a name the owner gave it, and a request
+ * sent to a phone that understands it says who asked (`SignOrigin`), so the phone shows it in full
+ * and the request need not open on the computer first.
+ */
+export const AGENT_ROUTE_FLAG = 'isAgentApprovalRouteEnabled';
+
+/**
+ * The most characters the name of a paired app may have. Forty characters are at most 160 bytes,
+ * what a request may carry (`SIGN_ORIGIN_NAME_MAX_BYTES`), and what both phone apps show uncut.
+ */
+export const AGENT_PAIRING_NAME_MAX = 40;
+
+/**
+ * Under the setting Auto, a request that has waited this long unanswered on the computer is sent to
+ * the owner's phone as well, and stays open on both. Counted from when the request was stored, so
+ * a worker that was restarted in between still does it.
+ */
+export const AGENT_ROUTE_AUTO_PUSH_MS = 20_000;
+/**
+ * No input for this many seconds, and the owner is not at the computer (`chrome.idle`): Auto then
+ * asks on the phone. A locked screen always counts as away. Chrome takes 15 at the least.
+ */
+export const AGENT_ROUTE_IDLE_SECONDS = 60;
+
+/** How long a proposal waits for the owner. Past it, it reads as expired. */
+export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
+/**
+ * The long wait before a pairing may propose again: after the owner refused it twice in a row
+ * (an app that keeps asking must not wear an approval out of anyone), and after the owner's
+ * limits, or funds it may not know of, turned it away (so neither can be searched for).
+ */
+export const AGENT_PROPOSAL_COOLDOWN_MS = 10 * 60_000;
+/**
+ * The short wait before a pairing may propose again: after a request nobody answered, and after
+ * one refusal. The owner who missed a request, or had the assistant put an amount right, asks
+ * again at once; ten minutes of "wait" for that was the owner's own complaint (2026-12-29).
+ * Only one request of a pairing is open at a time and it stays open `AGENT_PROPOSAL_TTL_MS`, so
+ * an app nobody answers still cannot ask more often than that.
+ */
+export const AGENT_PROPOSAL_RETRY_WAIT_MS = 60_000;
+/**
+ * After the owner approved a pairing's proposal, that pairing may not propose again for this
+ * long: a second request right behind a yes ("it asked again") is how a payment gets approved twice.
+ */
+export const AGENT_PROPOSAL_APPROVED_WAIT_MS = 60_000;
+/**
+ * How long after its building a proposed transaction stays valid on chain. Longer than the
+ * proposal's own life, so an approval at the last moment can still be included, and short enough
+ * that a transaction nobody approved, or whose submission was lost, ends by itself.
+ */
+export const AGENT_PROPOSAL_VALIDITY_MS = 15 * 60_000;
+/**
+ * Longest the worker waits for the build. The bridge waits 15 s for the answer to one call
+ * (`ANSWER_MS` in gero-agent), so `propose_send` must be answered well inside it.
+ */
+export const AGENT_PROPOSAL_BUILD_MS = 10_000;
+/**
+ * How long the phone has to answer once the request is on its screen, as Send's "Sign on another
+ * device". A phone that has to be woken first is waited for as long as the request itself is
+ * open (`until` in `crossDeviceSigning.service.ts`), and gets a fresh request when it connects.
+ */
+export const AGENT_PROPOSAL_PHONE_TTL_MS = 180_000;
+/**
+ * How long a request that asked on the phone only waits there before Gero brings it up on this
+ * computer as well. The phone still gets it afterwards, for as long as the request is open.
+ */
+export const AGENT_PROPOSAL_PHONE_PATIENCE_MS = 120_000;
+/** Proposals kept per wallet: the open ones and the most recent settled ones. */
+export const AGENT_PROPOSAL_HISTORY = 30;
+/** Most addresses in the owner's list of allowed recipients. */
+export const AGENT_PROPOSAL_MAX_RECIPIENTS = 50;
 
 /** Protocol version carried by every frame. */
 export const AGENT_PROTOCOL_VERSION = 1;

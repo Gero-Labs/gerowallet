@@ -7,7 +7,6 @@
     scrollable
     :loading="busy"
     icon="mdi-shield-lock-outline"
-    icon-color="var(--g-accent)"
     :title="t('walletBackup.title')"
     :subtitle="t('walletBackup.' + (step === 'pick' ? 'subtitle' : step === 'review' ? 'protect' : 'ready'))"
     @close="close"

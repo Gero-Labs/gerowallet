@@ -18,6 +18,10 @@ vi.mock('@/stores/priceStore', async () => {
   const { reactive } = await import('vue');
   return { priceStore: reactive({ btcUsd: { lastPrice: 50_000 } }) };
 });
+vi.mock('@/chains/bitcoin/bitcoinKeyManager', () => ({
+  DEFAULT_BITCOIN_GAP_LIMIT: 20,
+  deriveBitcoinAddress: (_xpub: string, _network: string, type: string, chain: number, index: number) => `tb-${type}-${chain}-${index}`,
+}));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: vi.fn() } }));
 vi.mock('@/utils/networks', () => ({ default: { resolveCurrencyTicker: () => 'tBTC' } }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
@@ -44,6 +48,16 @@ function mountCard(balance: { available: bigint; total: bigint }, hideBalances =
 }
 
 describe('BitcoinBalanceCard', () => {
+  it('shows the address Receive shows: the first one after the last used', async () => {
+    const before = state.store!['loggedWallet'];
+    state.store!['loggedWallet'] = { chain: 'Bitcoin', network: 'Testnet', baseAddress: 'tb-segwit-0-0', publicKey: 'xpub', addressType: 'segwit' };
+    state.store!['transactions'] = [{ inputs: [], outputs: [{ address: 'tb-segwit-0-2' }] }];
+    const wrapper = mountCard({ available: 0n, total: 0n });
+    await vi.waitFor(() => expect(wrapper.find('.btc-balance__address-value').text()).toBe('tb-segwit-0-3'), { timeout: 5000 });
+    wrapper.unmount();
+    state.store!['loggedWallet'] = before;
+  });
+
   it('shows everything held, unconfirmed change included, and says what cannot be sent yet', () => {
     const wrapper = mountCard({ available: 0n, total: 301_433n });
     const text = wrapper.text();

@@ -10,7 +10,7 @@
       :persistent="true"
       :img="assets.sendSvg"
       :width="480"
-      imgStyle="filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);"
+      img-mono
     >
       <v-card-text class="px-3 pb-3 shielded-consent-content">
         <p class="body-2 mb-3">{{ t('midnight.consent.intro') }}</p>

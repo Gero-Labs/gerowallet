@@ -202,6 +202,18 @@ describe('release artifact gate', () => {
     expect(inspectReleaseArtifact(directory, options).ok).toBe(false);
   });
 
+  it.each([
+    'assets/signedResponse.vectors.json',
+    'assets/xprove-vectors.json',
+    'scripts/signed-response-vectors.mjs',
+    'spikes/notify-b0/run.mjs',
+    'assets/__fixtures__/bindingVectors.ts',
+    'test/invite-vectors.json',
+  ])('rejects even unreferenced test material copied to %s', file => {
+    write(file, '{}');
+    expect(inspectReleaseArtifact(directory, options).problems).toContain('Test material in the release directory: ' + file);
+  });
+
   it('accepts the GeroVault test switch off, folded or read at run time', () => {
     write('assets/app.js', 'const GEROVAULT_FORCED_ON = false;');
     write('background/index.js', 'const GEROVAULT_FORCED_ON = __vite_import_meta_env__["VITE_GEROVAULT_FORCE_ON"] === "true";');

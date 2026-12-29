@@ -850,9 +850,10 @@ watch(searchQuery, (val) => {
 const isWalletEmpty = computed(() => {
   // Bitcoin balance lives in walletStore.bitcoinBalance (derived from UTxOs), NOT in
   // account.controlled_amount — so the Cardano-shaped check always reads "empty" for a
-  // funded BTC wallet. Gate BTC on its own balance instead.
+  // funded BTC wallet. Gate BTC on its own balance instead. A wallet that sent everything has a
+  // history: the welcome hero would hide the pending payment and its Speed up.
   if (loggedWallet.value?.chain === Blockchain.BITCOIN) {
-    return !(bitcoinBalance.value && BigInt(bitcoinBalance.value.total ?? 0) > 0n);
+    return BigInt(bitcoinBalance.value?.total ?? 0) === 0n && !transactions.value?.length;
   }
   // controlled_amount is the SPENDABLE figure — the CIP-113 locked share and the deposits of
   // the wallet's own Gero listings are subtracted from it in the store — so a wallet holding

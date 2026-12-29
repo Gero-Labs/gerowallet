@@ -11,6 +11,7 @@ import { WalletBg } from '@/chrome/walletBg';
 import type { LegacyTxRecord, TransactionConfirmation } from '@/chrome/serialization';
 import { debugLog } from '@/utils/debug';
 import { notifyHooks } from '@/services/notify/notifyHooks';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 import blockchainApi from '@/api/blockchain-api';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
@@ -322,7 +323,16 @@ export class SyncService {
       const historyWrite = !historyCommitted && syncObject.transactions
         ? this.walletBg.setAccountTransactions(syncObject.transactions)
         : undefined;
-      if (historyWrite) promises.push(historyWrite);
+      if (historyWrite) {
+        promises.push(historyWrite);
+        // A history write that fails is told to the history checkpoint (historyCheckpoint.ts)
+        // whatever else this frame does: the tip and the stored cursor move past its block all
+        // the same, as they always did, so its transactions will not come again.
+        const lost = (): void => {
+          void historyCheckpoint.applied(this.walletBg.id, { slot: syncObject.block?.slot, stored: false, answer: false, rebuilt: false }, syncObject);
+        };
+        void historyWrite.then((written) => { if (written !== true) lost(); }, lost);
+      }
       if (syncObject.epoch_params) {
         promises.push(this.walletBg.setEpochParams(syncObject.epoch_params));
       }
@@ -378,6 +388,13 @@ export class SyncService {
       // Empty replays need no write. Keep the retry marker if storage failed.
       if (syncObject.historyBackfill === true && (!historyWrite || await historyWrite)) {
         await this.walletBg.completeHistoryBackfill();
+      }
+      // And a frame whose history is stored (or that had none to store). The checkpoint only
+      // records: nothing here waits for it.
+      if (historyCommitted || !historyWrite || (await historyWrite) === true) {
+        void historyCheckpoint.applied(this.walletBg.id, {
+          slot: syncObject.block?.slot, stored: true, answer: Array.isArray(syncObject.addresses), rebuilt: historyCommitted,
+        }, syncObject);
       }
       // Fallback for unregistered stake addresses: gero-sync sends either `account:
       // null` OR a zero-filled account object (controlled_amount "0") until the stake

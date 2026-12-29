@@ -197,12 +197,14 @@ describe('NavigationDrawer: the Governance section', () => {
     expect(wrapper.get('[to="/governance/me"]').attributes('aria-current')).toBeUndefined();
   });
 
-  it('keeps Cashback before Governance and Tools & Support without a subheading', () => {
+  it('keeps Earn before Governance and Tools & Support, and gives Staking and Cashback no row of their own', () => {
     wrapper = mountDrawer('/governance/me');
     expect(wrapper.get('.drawer-links').find('v-list-subheader').exists()).toBe(false);
     const links = rowLinks(wrapper);
-    expect(links).toContain('/cashback');
-    expect(links.indexOf('/cashback')).toBeLessThan(links.indexOf('/governance/me'));
+    expect(links).toContain('/realfi');
+    expect(links).not.toContain('/staking');
+    expect(links).not.toContain('/cashback');
+    expect(links.indexOf('/realfi')).toBeLessThan(links.indexOf('/governance/me'));
     expect(links.indexOf('/governance/me')).toBeLessThan(links.indexOf('/nexus'));
     expect(wrapper.get('.tools-list').find('[to^="/governance/"]').exists()).toBe(false);
     expect(wrapper.get('.tools-toggle').attributes('aria-expanded')).toBe('false');
@@ -274,8 +276,16 @@ describe('NavigationDrawer: the GeroVault item', () => {
     const marked = wrapper.findAll('.menuItem')
       .filter(row => row.find('v-chip-stub[color="primary"]').exists())
       .map(linkOf);
-    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/vaults', '/midnight-swap', '/realfi', '/thorchain', '/pool-operator']));
+    expect(rowLinks(wrapper)).toEqual(expect.arrayContaining(['/vaults', '/midnight-swap', '/realfi', '/ordinals', '/pool-operator']));
     expect(marked).toEqual([]);
+  });
+
+  it('has no row for the removed Bitcoin pages', () => {
+    wrapper = mountDrawer('/');
+    expect(rowLinks(wrapper)).not.toContain('/gomining');
+    expect(rowLinks(wrapper)).not.toContain('/thorchain');
+    expect(rowLinks(wrapper)).not.toContain('/lightning');
+    expect(rowLinks(wrapper)).not.toContain('/sign-message');
   });
 
   it('keeps Vaults to Cardano wallets, as the route guard does', () => {

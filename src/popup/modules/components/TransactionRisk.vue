@@ -28,11 +28,12 @@
       </div>
       <div id="risk-label" v-else>{{ label }}</div>
     </div>
-    <div id="risk-powered">
+    <div v-if="own" class="t-caption risk-own" data-testid="risk-own">{{ $t('signTx.risk.ownSource') }}</div>
+    <div v-else id="risk-powered">
       <span>{{ $t('common.poweredBy') }}</span>
-      <a class="cardano-shield-logo" href="https://cardanoshield.com/" target="_blank">
+      <span class="cardano-shield-logo">
         <img :alt="t('common.cardanoShield')" :src="assets.cardanoShieldBigLogo" style="height: 30px" />
-      </a>
+      </span>
     </div>
   </div>
 </template>
@@ -51,11 +52,13 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
+  },
+  /** The risk is the wallet's own finding, not Cardano Shield's: the Shield credit gives way. */
+  own: {
+    type: Boolean,
+    default: false
   }
 });
-
-// Debug logging
-console.log('TransactionRisk loading prop:', props.loading);
 
 const getLabel = (risk: string | undefined) => {
   if (!risk) return t('common.na');
@@ -127,6 +130,10 @@ const label = computed(() => {
   font-weight: 400;
   font-size: 24px;
 }
+.risk-own {
+  color: var(--g-text-3);
+  text-align: center;
+}
 #risk-powered {
   height: 36px;
   width: inherit;
@@ -184,10 +191,5 @@ const label = computed(() => {
 .cardano-shield-logo {
   margin-bottom: 2px;
   opacity: 0.8;
-  transition: opacity 0.3s ease;
-}
-
-.cardano-shield-logo:hover {
-  opacity: 1;
 }
 </style>

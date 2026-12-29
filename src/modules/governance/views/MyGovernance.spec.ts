@@ -518,6 +518,19 @@ describe('MyGovernance', () => {
       } as unknown as typeof walletStore.account;
     }
 
+    it('leaves the chip a plain label, since a position has no page to open', async () => {
+      walletStore.account = {
+        ...(walletStore.account as object), active: true, pool_id: 'pool1abc', drep_id: 'drep_always_abstain',
+      } as unknown as typeof walletStore.account;
+      wrapper = mountPage();
+      await settle();
+
+      const chip = wrapper.find('.my-governance__drep-chip');
+      expect(chip.element.tagName).toBe('DIV');
+      await chip.trigger('click');
+      expect(push).not.toHaveBeenCalled();
+    });
+
     it('names the position instead of rendering the keyword as an id', async () => {
       abstaining();
       wrapper = mountPage();
@@ -781,6 +794,17 @@ describe('MyGovernance', () => {
       expect(wrapper.find('.my-governance__drep-chip img').exists()).toBe(false);
       expect(wrapper.find('.my-governance__drep-chip .drep-avatar__initial').text()).toBe('M');
     });
+  });
+
+  it('opens the DRep own page from the status chip', async () => {
+    represented();
+    wrapper = mountPage();
+    await settle();
+
+    const chip = wrapper.find('.my-governance__drep-chip');
+    expect(chip.element.tagName).toBe('BUTTON');
+    await chip.trigger('click');
+    expect(push).toHaveBeenCalledWith({ name: 'governanceDRep', params: { drepId: 'drep1yfrexample' } });
   });
 
   it('surfaces a retryable error instead of an empty page when the lookup fails', async () => {

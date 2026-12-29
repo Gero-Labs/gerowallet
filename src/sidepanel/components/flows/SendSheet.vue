@@ -613,6 +613,7 @@ import { serializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { computeMinimumCoinQuantity } from '@cardano-sdk/tx-construction';
 import { Messaging, BackgroundResponse, VerifyPasswordResponse, SignTxResponse } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
+import { signRequestFailureKey } from '@/services/crossDevice/signRequestFailure';
 import { applyTokenImageOverride } from '@/shared/utils/resolver';
 import { Blockchain, Network, WalletType } from '@/models/types';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
@@ -1409,8 +1410,7 @@ async function signOnAnotherDevice() {
     if (result.data.decision === 'approved' && result.data.witnessSetCbor) {
       await submitApproved(attempt, result.data.witnessSetCbor);
     } else {
-      passwordError.value = i18n.t(result.data.reason === 'expired'
-        ? 'crossDevice.requestExpired' : 'crossDevice.requestRejected') as string;
+      passwordError.value = i18n.t(signRequestFailureKey(result.data.reason)) as string;
     }
   });
 }

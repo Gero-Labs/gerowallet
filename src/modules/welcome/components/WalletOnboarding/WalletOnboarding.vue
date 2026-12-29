@@ -1,25 +1,9 @@
 <template>
   <div class="onboarding-wrapper">
     <!-- Single content card — only the active step is rendered -->
-    <v-card class="glass-panel onboarding-content" flat>
+    <v-card class="glass-panel glass-tiers-lit onboarding-content" :class="{ 'onboarding-content--start': onStart }" flat>
       <div v-if="!previewOpen" class="content-header">
-        <div class="content-header-row">
-          <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>
-          <v-switch
-            v-if="currentStep.key === 'start'"
-            class="dev-switch ma-0 pa-0"
-            :model-value="devMode"
-            density="compact"
-            inset
-            size="x-small"
-            hide-details
-            @update:model-value="onDevToggle"
-          >
-            <template v-slot:label>
-              <span class="dev-switch__label t-caption">{{ $t('welcome.developerNetworks') }}</span>
-            </template>
-          </v-switch>
-        </div>
+        <div class="content-title t-heading">{{ $t(currentStep.titleKey) }}</div>
         <div class="content-desc t-body">{{ $t(currentStep.descKey) }}</div>
       </div>
       <div class="content-body">
@@ -32,9 +16,9 @@
         <StepStart class="onboarding-step"
           v-else-if="currentStep.key === 'start'"
           :import-only="importOnly"
+          :can-cancel="canCancel"
           @exit-import="$emit('exit-import')"
           :network="network"
-          :dev-mode="devMode"
           @change="onNetworkChange"
           @select="onMethodSelect"
         />
@@ -225,7 +209,6 @@ interface StepDef {
 // prop and also drives the background from it.
 const props = defineProps<{
   network: NetworkInfo;
-  devMode?: boolean;
   /**
    * Add more accounts of this wallet: the pair flow for a hardware wallet's
    * device, the add-account step for a recovery-phrase, PassKey or Google wallet.
@@ -234,10 +217,11 @@ const props = defineProps<{
   allowEternlPreview?: boolean;
   startEternlPreview?: boolean;
   importOnly?: boolean;
+  /** There are wallets to go back to: the first step offers Cancel where the list beside it is hidden. */
+  canCancel?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'network-change', n: NetworkInfo): void;
-  (e: 'update:dev-mode', val: boolean): void;
   (e: 'exit-eternl-preview'): void;
   (e: 'exit-import'): void;
 }>();
@@ -259,10 +243,6 @@ function leavePreview(): void {
   if (props.startEternlPreview) emit('exit-eternl-preview');
   else previewRequested.value = false;
 }
-
-const onDevToggle = (val: boolean | null): void => {
-  emit('update:dev-mode', !!val);
-};
 
 const step = ref<number>(1);
 const selectedMethod = ref<'create' | 'restore' | 'pair' | 'google' | 'googleRestore' | 'addAccount' | null>(null);
@@ -399,6 +379,9 @@ const steps = computed<StepDef[]>(() => {
 // The currently active step definition. Clamped so it never points past the
 // list (the list shrinks/grows when the method changes).
 const currentStep = computed<StepDef>(() => steps.value[Math.min(step.value, steps.value.length) - 1]);
+
+/** The first step (network and method) shows everything at once; the later ones may scroll inside the card. */
+const onStart = computed(() => !previewOpen.value && currentStep.value.key === 'start');
 
 const onMethodSelect = (m: 'create' | 'restore' | 'pair' | 'google' | 'googleRestore' | 'addAccount'): void => {
   selectedMethod.value = m;
@@ -572,10 +555,9 @@ onUnmounted(() => {
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  align-self: center; /* vertically centered within the right column */
+  align-self: safe center; /* vertically centered within the right column, never cut at the top */
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 64px);
 }
 
 /* CONTENT */
@@ -593,23 +575,93 @@ onUnmounted(() => {
   overflow: visible;
 }
 
+/* The first step never scrolls. It has the same card height as every other step, and on a
+   shorter window it gives up space in steps instead: the intro line, then the method
+   descriptions, then the labels move beside their controls, then the spacing and the title.
+   All of it is set here, and read by StepStart.vue and NetworkSelector.vue. */
+.onboarding-content--start {
+  --start-gap: var(--g-s-4);
+  --start-gap-tight: var(--g-s-3);
+  --start-label-gap: var(--g-s-2);
+  --start-note-gap: var(--g-s-2);
+  --start-intro: block;
+  --start-desc: block;
+  --start-card-height: 75px;
+  --start-card-pad: var(--g-s-2);
+  height: auto;
+  min-height: min(620px, calc(100vh - 80px));
+  max-height: none;
+}
+
+.onboarding-content--start .content-desc { display: var(--start-intro); }
+
+.onboarding-content--start :deep(.start-choice + .start-choice),
+.onboarding-content--start :deep(.network-selector + .start-choice) {
+  margin-top: var(--start-gap);
+}
+.onboarding-content--start :deep(.start-choice__label) {
+  margin-bottom: var(--start-label-gap);
+}
+
+@media (max-height: 759px) {
+  .onboarding-content--start {
+    --start-gap: var(--g-s-3);
+    --start-gap-tight: var(--g-s-2);
+    --start-intro: none;
+    padding: var(--g-s-4) var(--g-s-5);
+  }
+  .onboarding-content--start .content-header { margin-bottom: var(--g-s-3); }
+}
+@media (max-height: 679px) {
+  .onboarding-content--start {
+    --start-label-gap: var(--g-s-1);
+    --start-note-gap: var(--g-s-1);
+    --start-desc: none;
+    --start-card-height: 44px;
+  }
+}
+@media (max-height: 569px) and (min-width: 752px) {
+  .onboarding-content--start :deep(:is(.start-choice, .import-row)) {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    column-gap: 0;
+    align-items: center;
+  }
+  .onboarding-content--start :deep(.start-choice__label) { margin-bottom: 0; }
+}
+@media (max-width: 440px) {
+  .onboarding-content--start { --start-intro: none; }
+}
+@media (max-height: 519px), (max-height: 679px) and (max-width: 751px) {
+  .onboarding-content--start {
+    --start-gap: var(--g-s-2);
+    --start-card-height: 40px;
+    --start-card-pad: var(--g-s-1);
+    --start-tile-pad: var(--g-s-1);
+    --start-gap-inner: var(--g-s-1);
+    padding: var(--g-s-2) var(--g-s-5);
+  }
+}
+/* The shortest window has no line to spare for the title: it is left to screen readers. */
+@media (max-height: 459px) {
+  .onboarding-content--start { min-height: calc(100vh - 96px); }
+  .onboarding-content--start .content-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.onboarding-content--start .content-body {
+  flex: 1 0 auto;
+  overflow: visible;
+}
+
 .content-header {
   margin-bottom: var(--g-s-5);
-}
-
-.content-header-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--g-s-3);
-}
-
-.dev-switch {
-  flex: none;
-}
-
-.dev-switch__label {
-  white-space: nowrap;
 }
 
 /* Type comes from the ramp classes in the markup; these rules only space. */
@@ -627,10 +679,13 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  overflow-x: visible;
+  /* Never `visible`: beside a scrolling y-axis it computes to `auto`, and a button growing
+     under the pointer then shows a horizontal scrollbar. The side padding, taken back by the
+     margin, gives that growth room so the clip never cuts the button. */
+  overflow-x: hidden;
   border-radius: 0;
-  padding: 0 2px 4px; /* keep the action button off the scroll-clip edge */
-  margin: 0 -2px;
+  padding: 0 var(--g-s-3) var(--g-s-1);
+  margin: 0 calc(-1 * var(--g-s-3));
   display: flex;
   flex-direction: column;
 }
@@ -671,6 +726,7 @@ onUnmounted(() => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .content-body :deep(.onboarding-step:has(.step-scroll) .onboarding-actions) {

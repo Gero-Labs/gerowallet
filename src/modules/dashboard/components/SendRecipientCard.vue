@@ -108,7 +108,7 @@
           <v-dialog v-model="contactsDialog" max-width="480" scrim="var(--g-scrim-soft)" :opacity="0.7">
             <v-card class="contacts-dialog-card">
               <v-card-title class="contacts-dialog-header">
-                <v-icon size="small" color="var(--g-accent)" class="mr-2">mdi-book-open-variant-outline</v-icon>
+                <v-icon size="small" color="var(--g-text-0)" class="mr-2">mdi-book-open-variant-outline</v-icon>
                 {{ $t('wallet.contacts') }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="contactsDialog = false">

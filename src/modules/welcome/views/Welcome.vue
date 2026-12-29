@@ -23,6 +23,8 @@
         class="welcome-background-image"
         :class="{ 'background-active': selectedNetwork?.blockchain?.includes('Midnight') }"
       />
+      <!-- Seasonal: over the art, behind the content. -->
+      <FestiveSnow />
     </div>
 
     <!-- Language Selector - Floating top-right -->
@@ -59,7 +61,7 @@
       <!-- Left column - logo + existing wallet list. With zero wallets there
            is nothing to sign in to, so the whole panel yields to the
            centered onboarding hero. -->
-      <div v-if="hasWallets" class="welcome-left-column">
+      <div v-if="hasWallets" class="welcome-left-column" :class="{ 'welcome-left-column--setup': started && !addAccountTo }">
         <WalletCreation
           :selectedNetwork="selectedNetwork"
           @network-change="onWalletListNetwork"
@@ -77,18 +79,16 @@
             <div v-if="!started" key="intro" class="right-panel right-panel--intro">
               <OnboardingHero
                 :variant="hasWallets ? 'storefront' : 'first-run'"
-                :show-eternl-preview="showEternlPreview"
-                @preview-eternl="startEternl"
                 @get-started="started = true"
               />
             </div>
 
             <!-- Onboarding flow -->
             <div v-else key="onboarding" class="right-panel">
-              <WalletOnboarding :key="addAccountTo?.id ?? (importOnly ? 'import' : 'new')" :network="selectedNetwork" :dev-mode="devMode" :add-account-to="addAccountTo"
-                :import-only="importOnly" @exit-import="started = false; $router.replace(walletStore.loggedWallet && !walletStore.isLocked ? '/' : '/welcome')"
+              <WalletOnboarding :key="addAccountTo?.id ?? (importOnly ? 'import' : 'new')" :network="selectedNetwork" :add-account-to="addAccountTo"
+                :import-only="importOnly" :can-cancel="hasWallets" @exit-import="started = false; $router.replace(walletStore.loggedWallet && !walletStore.isLocked ? '/' : '/welcome')"
                 :allow-eternl-preview="showEternlPreview" :start-eternl-preview="directImport" @exit-eternl-preview="exitEternl"
-                @network-change="onOnboardingNetwork" @update:dev-mode="devMode = $event" />
+                @network-change="onOnboardingNetwork" />
             </div>
           </transition>
 
@@ -108,6 +108,7 @@ import { walletStore } from '@/stores/walletStore';
 import { canAddAccounts, parentWallet } from '@/shared/utils/walletAccount';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks, { NetworkInfo } from '@/utils/networks';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import assets from '@/utils/assets';
 import WalletOnboarding from '@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue';
 import WalletCreation from '@/modules/welcome/components/WalletCreation/WalletCreation.vue';
@@ -121,6 +122,7 @@ import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { applyChainAccent } from '@/shared/composables/useChainAccent';
 import { resolvedTheme } from '@/shared/appearance/useAppearance';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
+import { isTestnet, mainnetOrDefault } from '@/modules/welcome/networkChoice';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 
@@ -132,8 +134,6 @@ const toggleHelp = (): void => {
   helpOpen.value = !helpOpen.value;
 };
 
-const DEV_NETWORKS_KEY = 'gero:devNetworks';
-
 // Onboarding is gated behind the Get Started CTA so the welcome screen opens on
 // the showcase hero rather than the full blockchain/method form.
 const started = ref<boolean>(false);
@@ -142,13 +142,8 @@ const selectedNetwork = ref<NetworkInfo>(networks.networks[0]);
 // Shared eligibility rule: zero wallets flips the layout from the split
 // sign-in view to the full-width onboarding hero.
 const { hasWallets } = useAvailableWallets();
-const devMode = ref<boolean>(localStorage.getItem(DEV_NETWORKS_KEY) === 'true');
 // The funnel starts on a welcome screen with no wallet (the wallet list is hydrated before mount).
 onMounted(() => { if (!hasWallets.value) trackFunnel({ type: 'onboarding_start' }); });
-
-watch(devMode, (val) => {
-  localStorage.setItem(DEV_NETWORKS_KEY, String(val));
-});
 
 // Pre-login, useChainAccent is dormant (it keys on loggedWallet, and none is
 // signed in yet), so the chain accent slots stay at the Cardano default while
@@ -217,6 +212,14 @@ watch(() => [route?.query['addAccount'], geroStore.wallets, featureFlagsStore.is
   selectedNetwork.value = networks.resolveNetwork(head.chain, head.network) ?? selectedNetwork.value;
   started.value = true;
 }, { immediate: true });
+// Hovering a testnet wallet in the sign-in list previews its network, and the way to Get Started
+// crosses that list: a new wallet opens on Mainnet, and Testnet is always the user's own choice.
+watch(started, (s) => {
+  if (!s || addAccountTo.value || !isTestnet(selectedNetwork.value)) return;
+  const net = mainnetOrDefault(selectedNetwork.value.blockchain);
+  if (net.blockchain !== selectedNetwork.value.blockchain) updateVuetifyTheme(net.blockchain, resolvedTheme.value);
+  selectedNetwork.value = net;
+});
 // With wallets here already, getting started adds another wallet (an added account is not one).
 watch(started, (s) => { if (s && hasWallets.value && !addAccountTo.value) trackUsage({ type: 'feature_open', subject: 'wallet_add' }); });
 
@@ -348,6 +351,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
   padding: var(--g-s-4);
 }
 
+/* The first setup step is laid out to fit without scrolling (WalletOnboarding.vue). In a window
+   too small even for that it still moves by wheel, touch and keyboard, with no bar drawn. */
+.right-panel:has(.onboarding-content--start) {
+  scrollbar-width: none;
+}
+
 /* The hero is centered while it fits; `safe` pins it to the top (scrollable,
    never clipped) once a short window makes it overflow. */
 .right-panel--intro {
@@ -366,6 +375,30 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
 }
 
 /* Responsive */
+/* Too narrow for the list and the setup card together. The card's Cancel leads back to the list;
+   adding an account has no such button, so it keeps the list. */
+@media (max-width: 1023px) {
+  .welcome-left-column--setup {
+    display: none;
+  }
+
+  .welcome-left-column--setup + .welcome-right-column {
+    width: 100%;
+  }
+}
+
+@media (max-height: 519px) {
+  .right-panel:has(.onboarding-content--start) {
+    padding-block: var(--g-s-2);
+  }
+}
+/* With its title gone (WalletOnboarding.vue), the card starts below Help, theme and language. */
+@media (max-height: 459px) {
+  .right-panel:has(.onboarding-content--start) {
+    padding-top: 42px;
+  }
+}
+
 @media (max-width: 768px) {
   .welcome-container {
     flex-direction: column;
@@ -381,6 +414,12 @@ const onWalletListNetwork = (n: NetworkInfo): void => {
     width: 100%;
     height: auto;
     flex: 1;
+  }
+
+  /* Setup has the page to itself here: .right-panel is what moves, never content cut off by the window. */
+  .welcome-left-column--setup + .welcome-right-column,
+  .welcome-right-column--full {
+    min-height: 0;
   }
 }
 </style>

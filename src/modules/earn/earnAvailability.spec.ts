@@ -11,10 +11,10 @@ vi.mock('@/stores/featureFlagsStore', () => ({
 }));
 vi.mock('@/modules/fluidLending/fluidLendingClient', () => ({ FLUID_LENDING_SAMPLE_MODE: false }));
 
-const { geroDropsAvailable, earnFlagsAllOff, earnAvailable, earnNetworkOpen } = await import('./earnAvailability');
+const { geroDropsAvailable, earnAvailable, earnNetworkOpen, stakingAvailable } = await import('./earnAvailability');
 
 describe('earnAvailability: networks', () => {
-  it('opens Earn on Cardano mainnet only', () => {
+  it('offers partner products on Cardano mainnet only', () => {
     expect(earnNetworkOpen('Cardano', 'Mainnet')).toBe(true);
     expect(earnNetworkOpen('Cardano', 'Preprod')).toBe(false);
     expect(earnNetworkOpen('Cardano', 'Preview')).toBe(false);
@@ -48,11 +48,28 @@ describe('earnAvailability: Gero Drops', () => {
     expect(geroDropsAvailable(undefined, undefined)).toBe(false);
   });
 
-  it('counts toward the Earn page and its maintenance switch', () => {
-    expect(earnFlagsAllOff()).toBe(true);
-    flags.drops = true;
-    expect(earnFlagsAllOff()).toBe(false);
-    expect(earnAvailable('Cardano', 'Mainnet')).toBe(true);
-    expect(earnAvailable('Cardano', 'Preprod')).toBe(false);
+  it('opens the Earn page wherever staking is, whatever the flags say', () => {
+    for (const network of ['Mainnet', 'Preprod', 'Preview']) expect(earnAvailable('Cardano', network)).toBe(true);
+    expect(earnAvailable('Bitcoin', 'Mainnet')).toBe(false);
+    expect(earnAvailable('Midnight', 'Mainnet')).toBe(false);
+    expect(earnAvailable('Solana', 'Mainnet')).toBe(false);
+    expect(earnAvailable(undefined, undefined)).toBe(false);
+  });
+});
+
+describe('earnAvailability: staking', () => {
+  const BASE = 'addr1qx2fxv2umyhttkxyxp8x0dlpdt3k6cwng5pxj3jhsydzer3n0d3vllmyqwsx5wktcd8cc3sq835lu7drv2xwl2wywfgse35a3x';
+  const ENTERPRISE_SCRIPT = 'addr1w8phkx6acpnf78fuvxn0mkew3l0fd058hzquvz7w36x4gtcyjy7wx';
+
+  it('needs an address that can delegate, when the address is given', () => {
+    expect(stakingAvailable('Cardano', 'Mainnet')).toBe(true);
+    expect(stakingAvailable('Cardano', 'Mainnet', BASE)).toBe(true);
+    expect(stakingAvailable('Cardano', 'Mainnet', ENTERPRISE_SCRIPT)).toBe(false);
+    expect(stakingAvailable('Cardano', 'Mainnet', null)).toBe(false);
+    expect(stakingAvailable('Cardano', 'Mainnet', 'not an address')).toBe(false);
+  });
+
+  it('leaves nothing on Earn for a testnet wallet that cannot delegate', () => {
+    expect(earnAvailable('Cardano', 'Preprod', ENTERPRISE_SCRIPT)).toBe(false);
   });
 });

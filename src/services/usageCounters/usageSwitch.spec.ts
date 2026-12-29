@@ -17,7 +17,7 @@ vi.mock('@/shared/utils/featureFlagMirror', () => ({
   readFeatureFlagMirror: vi.fn(async () => h.mirror),
 }));
 
-import { USAGE_SWITCH_KEY, automatedBrowser, killSwitchOn, pageMayNotCount, switchOn, usageAllowed, usageEndpoint } from './usageSwitch';
+import { USAGE_SWITCH_KEY, automatedBrowser, killSwitchOn, switchOn, usageAllowed, usageEndpoint, usageTraffic } from './usageSwitch';
 
 function setNavigator(values: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(values)) {
@@ -137,27 +137,26 @@ describe('browser privacy signals', () => {
 });
 
 describe('a browser driven by a test tool', () => {
-  it('is off: a test run of a production build is not a person using the wallet', async () => {
+  it('is counted, and marked as a test run so the backend keeps it out of the product figures', async () => {
     setNavigator({ webdriver: true });
     expect(automatedBrowser()).toBe(true);
-    expect(pageMayNotCount()).toBe(true);
-    expect(await usageAllowed()).toBe(false);
+    expect(usageTraffic()).toBe('test');
+    expect(await usageAllowed()).toBe(true);
   });
-  it('only an exact true counts as automation', async () => {
+  it('only an exact true is a test run', () => {
     for (const value of [false, undefined, null, 'true', 1]) {
       setNavigator({ webdriver: value });
       expect(automatedBrowser()).toBe(false);
-      expect(await usageAllowed()).toBe(true);
+      expect(usageTraffic()).toBeUndefined();
     }
   });
-  it('reaches the worker in the page report, like the privacy signals', async () => {
-    setNavigator({ webdriver: true });
-    // What reportPageOpened sends as `privacySignal`, and what the worker then passes back in.
-    expect(await usageAllowed({ privacySignal: pageMayNotCount() })).toBe(false);
+  it('still sends nothing when the browser also asks not to be tracked', async () => {
+    setNavigator({ webdriver: true, doNotTrack: '1' });
+    expect(await usageAllowed()).toBe(false);
   });
-  it('is not automation where there is no navigator', () => {
+  it('is no test run where there is no navigator', () => {
     vi.stubGlobal('navigator', undefined);
     expect(automatedBrowser()).toBe(false);
-    expect(pageMayNotCount()).toBe(false);
+    expect(usageTraffic()).toBeUndefined();
   });
 });

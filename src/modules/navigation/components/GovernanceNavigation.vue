@@ -67,6 +67,8 @@ const showRegistration = computed(() =>
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--g-s-1) var(--g-s-3);
+  /* The registration link's height, kept on My governance, which has no link: the tabs stay put between pages. */
+  min-height: 44px;
   margin-bottom: var(--g-s-3);
 }
 

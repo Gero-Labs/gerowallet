@@ -143,6 +143,19 @@ export interface ApprovalCertificate {
    * wallet (false: someone else gets it back). Null when it cannot be told.
    */
   refundIsOwn?: boolean | null;
+  /** Epoch a pool retirement takes effect. */
+  retirementEpoch?: number;
+  /** The terms a pool registration sets. */
+  pool?: ApprovalPoolTerms;
+}
+
+export interface ApprovalPoolTerms {
+  marginPercent: string;
+  costAda: string;
+  pledgeAda: string;
+  /** The pool's reward account is `refundAccount`; these are its owners. */
+  owners: Array<{ account: string; isOwn: boolean }>;
+  metadataUrl?: string;
 }
 
 export interface ApprovalWithdrawal {
@@ -167,9 +180,14 @@ export interface ApprovalProposal {
   depositAda: string;
   rewardAccount: string;
   isOwnRewardAccount: boolean;
+  /** Who a treasury withdrawal pays, and how much. Empty for every other action. */
+  recipients: Array<{ account: string; ada: string; isOwn: boolean }>;
+  /** The document the proposal points at. */
+  anchorUrl?: string;
 }
 
 export interface ApprovalMint {
+  unit: string;
   label: string;
   formattedQuantity: string;
   isBurn: boolean;
@@ -744,6 +762,27 @@ function committedPublicMessage(tx: Cardano.Tx, txCbor?: string): string[] | und
   }
 }
 
+function poolTerms(params: Cardano.PoolParameters, ctx: ApprovalContext): ApprovalPoolTerms {
+  const { numerator, denominator } = params.margin;
+  return {
+    // Up to 4 decimals, so a small margin never reads as 0.
+    marginPercent: String(Number(((numerator / denominator) * 100).toFixed(4))),
+    costAda: formatLovelace(BigInt(params.cost)),
+    pledgeAda: formatLovelace(BigInt(params.pledge)),
+    owners: params.owners.map((owner) => ({ account: String(owner), isOwn: ctx.isOwnRewardAccount(String(owner)) })),
+    ...(params.metadataJson?.url ? { metadataUrl: String(params.metadataJson.url) } : {}),
+  };
+}
+
+function treasuryRecipients(action: Cardano.GovernanceAction, ctx: ApprovalContext): ApprovalProposal['recipients'] {
+  if (action.__typename !== Cardano.GovernanceActionType.treasury_withdrawals_action) return [];
+  return [...action.withdrawals].map(({ rewardAccount, coin }) => ({
+    account: String(rewardAccount),
+    ada: formatLovelace(BigInt(coin)),
+    isOwn: ctx.isOwnRewardAccount(String(rewardAccount)),
+  }));
+}
+
 export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): TxApprovalSummary {
   const body = tx.body;
 
@@ -792,7 +831,9 @@ export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): Tx
       const params = (cert as Cardano.PoolRegistrationCertificate).poolParameters;
       if (params?.id) row.poolId = String(params.id);
       if (params?.rewardAccount) row.refundAccount = String(params.rewardAccount);
+      if (params) row.pool = poolTerms(params, ctx);
     }
+    if (cert.__typename === Cardano.CertificateType.PoolRetirement) row.retirementEpoch = Number(cert.epoch);
     const deposit = certificateDeposit(cert, ctx.deposits);
     if (deposit) {
       row.depositAda = formatLovelace(deposit.lovelace);
@@ -824,7 +865,7 @@ export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): Tx
     const qty = BigInt(String(quantity));
     const info = ctx.resolveAsset(unit);
     const abs = qty < 0n ? -qty : qty;
-    return { label: info.name, formattedQuantity: formatTokenQuantity(abs.toString(), info.decimals), isBurn: qty < 0n };
+    return { unit, label: info.name, formattedQuantity: formatTokenQuantity(abs.toString(), info.decimals), isBurn: qty < 0n };
   });
 
   const votes: ApprovalVote[] = (body.votingProcedures ?? []).map(({ voter, votes: voterVotes }) => {
@@ -852,6 +893,8 @@ export function buildTxApprovalSummary(tx: Cardano.Tx, ctx: ApprovalContext): Tx
       depositAda: formatLovelace(BigInt(p.deposit ?? 0n)),
       rewardAccount,
       isOwnRewardAccount: ctx.isOwnRewardAccount(rewardAccount),
+      recipients: treasuryRecipients(p.governanceAction, ctx),
+      ...(p.anchor?.url ? { anchorUrl: String(p.anchor.url) } : {}),
     };
   });
 

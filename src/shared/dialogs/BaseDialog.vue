@@ -34,17 +34,11 @@
              subtitle beside it wrapped and was clamped to "Transaction…". -->
         <v-list-item class="px-0" :lines="subtitle ? 'two' : 'one'" style="z-index: 1; flex: 1 1 auto; min-width: 0;">
           <v-avatar class="ml-5 mr-3 my-4" v-if="img" :size="imgSize" rounded="0">
-            <!-- imgColor paints the icon in an exact token via mask (crisp,
-                 chain-aware); imgStyle is the legacy filter path. -->
-            <span
-              v-if="imgColor"
-              class="base-dialog-img-mask"
-              :style="{ '--bd-img': cssUrl(img), backgroundColor: imgColor }"
-            ></span>
-            <v-img v-else :src="img" :cover="false" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
+            <span v-if="imgMono" class="base-dialog-img-mask" :style="{ '--bd-img': cssUrl(img) }"></span>
+            <v-img v-else :src="img" :cover="false"></v-img>
           </v-avatar>
           <div class="ml-5 mr-3 my-4 g-list-icon" v-if="icon">
-            <v-icon style="font-size: 56px" :color="iconColor">{{icon}}</v-icon>
+            <v-icon style="font-size: 56px" color="var(--g-text-0)">{{icon}}</v-icon>
           </div>
           <!-- Header illustration (e.g. an IsoScene) in place of img/icon. -->
           <div v-if="$slots['art']" class="base-dialog-art ml-5 mr-3 my-3" aria-hidden="true">
@@ -125,13 +119,11 @@ const props = defineProps({
   img: {
     type: String,
   },
-  imgStyle: {
-    type: [String, Object],
-  },
-  /** When set, the header icon is mask-painted this exact color (e.g.
-   *  'var(--g-accent)') instead of using the imgStyle filter. */
-  imgColor: {
-    type: String,
+  /** `img` is a one-colour icon or logo, not a picture: draw it as `icon` is drawn,
+   *  white on dark and ink on light, whatever colour the file has. */
+  imgMono: {
+    type: Boolean,
+    default: false,
   },
   /** Solid opaque surface instead of translucent glass. Use for dialogs that
    *  reopen (glass backdrop-filter re-composites lighter on the 2nd open). */
@@ -143,11 +135,8 @@ const props = defineProps({
     type: [Number, String],
     default: 54,
   },
+  /** The header icon. Always white on dark and ink on light, so it takes no colour. */
   icon: {
-    type: String,
-  },
-  /** The colour of `icon`, e.g. 'var(--g-error)'. Absent: the theme's own. */
-  iconColor: {
     type: String,
   },
   title: {
@@ -275,13 +264,6 @@ function onAfterLeave() {
   restoreFocus();
   emit('closed');
 }
-
-// The legacy imgStyle filters whiten a header icon for the dark surface
-// (`invert(100%)`); on the light glass that icon vanishes. Such a filter moves to
-// a class instead of an inline style, so the stylesheet can draw it as ink in light
-// (an inline filter would win over any theme rule). Any other style passes through.
-const whitensImg = computed(() => typeof props.imgStyle === 'string' && /invert\(100%\)/.test(props.imgStyle));
-const headerImgStyle = computed(() => (whitensImg.value ? undefined : props.imgStyle));
 
 const { truncate } = filters;
 
@@ -422,19 +404,11 @@ const isDialogOpen = computed({
   margin-top: var(--g-s-1);
 }
 
-/* The whitening filter the dialogs pass as imgStyle (see whitensImg): pale on the
-   dark surface as before, ink on the light glass. */
-.base-dialog-img--pale {
-  filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);
-}
-:root[data-theme='light'] .base-dialog-img--pale {
-  filter: brightness(0);
-  opacity: 0.85;
-}
 .base-dialog-img-mask {
   display: block;
   width: 100%;
   height: 100%;
+  background-color: var(--g-text-0);
   -webkit-mask: var(--bd-img) no-repeat center / contain;
   mask: var(--bd-img) no-repeat center / contain;
 }

@@ -10,6 +10,7 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import copy from 'rollup-plugin-copy';
 import { existsSync, createReadStream, readFileSync } from 'node:fs';
 import { forbidRemoteCode } from './scripts/remote-code-guard.mjs';
+import { excludeTestMaterial } from './scripts/test-material-guard.mjs';
 import { keepGlobalUrlPlugin } from './scripts/keep-global-url.mjs';
 import { dropPackageMaps } from './scripts/drop-package-maps.mjs';
 import { OFFSCREEN_PROVER_PAGE, offscreenProverStandsAlone } from './scripts/offscreen-prover-guard.mjs';
@@ -156,6 +157,7 @@ export const sharedConfig: UserConfig = {
     // Bring origins. Fails the build if the SDK no longer matches the reviewed one.
     bringSdkPatch,
     forbidRemoteCode,
+    excludeTestMaterial,
     // Vite's `new URL("<asset>", import.meta.url)` on globalThis.URL: a merged chunk can
     // declare its own `URL` (uuid's namespace id) and leave the page blank (2026-11-29).
     keepGlobalUrlPlugin,
@@ -277,6 +279,7 @@ export const sharedConfig: UserConfig = {
     // loads zkir with a dynamic import, which an IIFE worker bundle cannot split.
     format: 'es',
     plugins: () => [
+      excludeTestMaterial,
       archiveWorkerGuard(),
       localeMessagesPlugin(),
       stubEffectApiDocs,

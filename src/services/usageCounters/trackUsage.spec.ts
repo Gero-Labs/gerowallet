@@ -71,12 +71,18 @@ describe('trackUsage', () => {
     expect(sent().map((e) => e['subject'])).toEqual(['swap', 'swap']);
   });
 
-  it('sends nothing when a test tool drives the browser', async () => {
-    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => true });
+  it('marks every event as a test run when a test tool drives the browser, and no event otherwise', async () => {
     const { trackUsage } = await load();
     trackUsage({ type: 'feature_open', subject: 'swap' });
+    Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => true });
+    trackUsage({ type: 'feature_open', subject: 'swap' });
+    trackUsage({ type: 'feature_done', subject: 'send' });
+    trackUsage({ type: 'error', subject: 'other' });
     await advance(2000);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sent().map((e) => [e['type'], e['traffic']])).toEqual([
+      ['feature_open', undefined], ['feature_open', 'test'], ['feature_done', 'test'], ['error', 'test'],
+    ]);
+    expect(sent()[0]).not.toHaveProperty('traffic');
   });
 
   it('says how the screen was reached on a feature open and done, and on nothing else', async () => {

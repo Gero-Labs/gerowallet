@@ -64,7 +64,7 @@
     <v-dialog v-model="showOutput" max-width="600px" persistent>
       <v-card class="kes-output-card">
         <v-card-title class="d-flex align-center" style="gap: 8px; border-bottom: 1px solid var(--g-hairline-1)">
-          <v-icon color="success">mdi-check-circle</v-icon>
+          <v-icon color="var(--g-text-0)">mdi-check-circle</v-icon>
           {{ $t('poolOperator.kesKeysGenerated') }}
           <v-spacer />
           <v-btn icon variant="text" size="small" @click="showOutput = false">

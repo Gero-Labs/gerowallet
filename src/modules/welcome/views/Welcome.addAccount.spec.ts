@@ -19,7 +19,7 @@ vi.mock('vue-router', async () => {
 vi.mock('@/stores/featureFlagsStore', async () => {
   const { reactive } = await import('vue');
   const flags = (h.flags = reactive(h.flags));
-  return { featureFlagsStore: { isMultiAccountEnabled: () => flags.multiAccount } };
+  return { featureFlagsStore: { isFestiveLookEnabled: () => false, isMultiAccountEnabled: () => flags.multiAccount } };
 });
 vi.mock('@/stores/geroStore', () => ({
   geroStore: Vue.reactive({ wallets: { 7: { id: 7, name: 'Daily', chain: 'Cardano', network: 'Mainnet', type: 'Normal', encryptionMethod: 'password' } } }),
@@ -31,7 +31,7 @@ vi.mock('@/shared/composables/useChainAccent', () => ({ applyChainAccent: vi.fn(
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key, tc: (key: string) => key }) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' } }));
 vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
-vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', () => ({ default: h.stubChild('WalletOnboarding', ['network', 'devMode', 'addAccountTo', 'importOnly']) }));
+vi.mock('@/modules/welcome/components/WalletOnboarding/WalletOnboarding.vue', () => ({ default: h.stubChild('WalletOnboarding', ['network', 'addAccountTo', 'importOnly']) }));
 vi.mock('@/modules/welcome/components/WalletCreation/WalletCreation.vue', () => ({ default: h.stubChild('WalletCreation') }));
 vi.mock('@/modules/welcome/components/LegalFooter/LegalFooter.vue', () => ({ default: h.stubChild('LegalFooter') }));
 vi.mock('@/modules/navigation/components/LanguageSelector.vue', () => ({ default: h.stubChild('LanguageSelector') }));

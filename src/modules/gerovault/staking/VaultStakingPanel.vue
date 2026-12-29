@@ -179,6 +179,7 @@ import { vaultRewardAccount, type VaultStakeAction } from '@/modules/gerovault/s
 import { adaText, errorText } from '@/modules/gerovault/spend/display';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
 import { displayLabel } from '@/shared/gerovault';
+import { poolMarginPercent } from '@/shared/utils/poolMargin';
 import VaultStakeProposeDialog from './VaultStakeProposeDialog.vue';
 import type { GovProposalSpend } from '@/modules/gerovault/governance/useVaultGovProposal';
 import { stakeActionFor, stakingOptions } from './stakingModel';
@@ -280,7 +281,7 @@ const percent = (value: unknown): string => {
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
 };
-const poolFacts = (pool: PoolRow) => ({ ros: percent(pool.ros), margin: percent(pool.margin), saturation: percent(pool.live_saturation) });
+const poolFacts = (pool: PoolRow) => ({ ros: percent(pool.ros), margin: poolMarginPercent(pool.margin), saturation: percent(pool.live_saturation) });
 
 const headline = computed(() => {
   const a = account.value;

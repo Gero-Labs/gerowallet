@@ -1,7 +1,9 @@
 <template>
   <div class="no-wallet-screen">
     <div class="content">
-      <img :src="geroLogo" :alt="$t('common.geroLogo')" class="mb-4" style="width: 64px; height: 64px;" />
+      <div class="mb-4">
+        <FestiveLogo><img :src="geroLogo" :alt="$t('common.geroLogo')" style="width: 64px; height: 64px;" /></FestiveLogo>
+      </div>
       <h2 class="white--text text-h5 mb-2">{{ $t('miniGero.welcome') }}</h2>
       <p class="grey--text text-body-2 text-center mb-6">
         {{ $t('miniGero.createOrImport') }}
@@ -15,6 +17,7 @@
 
 <script setup lang="ts">
 import assets from '@/utils/assets';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
 const geroLogo = assets.geroLogo;
 
 function openDashboard() {

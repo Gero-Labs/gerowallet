@@ -34,7 +34,7 @@ const coin = (n: number, value: number): IUnifiedUtxo => ({
 let walletId = 100;
 let context: SpeedUpContext;
 beforeEach(() => {
-  context = { walletId: ++walletId, network: NET, changeAddress: change, account, transactions: [], utxos: [], spendState: vi.fn(async () => ({ confirmed: false, spent: false })) };
+  context = { walletId: ++walletId, network: NET, firstAddress: change, nextChange: { address: deriveBitcoinAddress(xpub, NET, 'segwit', 1, 0), chain: 1, index: 0 }, account, transactions: [], utxos: [], spendState: vi.fn(async () => ({ confirmed: false, spent: false })) };
 });
 
 async function send(coins: IUnifiedUtxo[], amount = 20_000) {

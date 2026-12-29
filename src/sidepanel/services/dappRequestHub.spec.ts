@@ -228,6 +228,47 @@ describe('dappRequestHub', () => {
     expect(hub.requestQueue.value).toEqual([]);
   });
 
+  it('a live enable that waited on a dead prompt gets its own, with the other live duplicates behind it', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    hub.setOverlayReady(true);
+    const payload = { website: 'https://a.example' };
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead', payload });
+    port._drop(); // the worker stopped
+    const port2 = makePort();
+    vi.mocked(chrome.runtime.connect).mockReturnValueOnce(port2 as unknown as chrome.runtime.Port);
+    await hub._reconnectNow();
+    // The restarted worker re-delivers what it holds before it names what is live.
+    const livePayload = { website: 'https://a.example', favIconUrl: 'https://a.example/icon.png' };
+    port2._fire({ type: 'dapp-request', method: 'enable', requestId: 'live', payload: livePayload });
+    port2._fire({ type: 'dapp-request', method: 'enable', requestId: 'live2', payload });
+    port2._fire({ type: 'dapp-live', requestIds: ['live', 'live2'] } as unknown as FiredMessage);
+    expect(hub.currentRequest.value).toMatchObject({ method: 'enable', requestId: 'live', payload: livePayload });
+    expect(hub.isVisible.value).toBe(true);
+    expect(hub.requestQueue.value).toEqual([]);
+    expect(port2.postMessage).not.toHaveBeenCalled();
+    // One approval answers both live calls, and nothing is sent for the dead one.
+    hub.approve(true);
+    expect(port2.postMessage.mock.calls.map(([msg]) => msg)).toEqual([
+      { type: 'dapp-response', requestId: 'live', data: true, error: null },
+      { type: 'dapp-response', requestId: 'live2', data: true, error: null },
+    ]);
+    expect(hub.currentRequest.value).toBe(null);
+  });
+
+  it('a live enable takes the queued place of the dead one it waited on', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub(); // the wallet is locked: everything waits in the queue
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'dead2', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'enable', requestId: 'live', payload: { website: 'https://a.example' } });
+    port._fire({ type: 'dapp-request', method: 'signTx', requestId: 'r1', payload: {} });
+    port._fire({ type: 'dapp-live', requestIds: ['live', 'r1'] } as unknown as FiredMessage);
+    expect(hub.requestQueue.value.map((r) => r.requestId)).toEqual(['live', 'r1']);
+    hub.setOverlayReady(true);
+    expect(hub.currentRequest.value?.requestId).toBe('live');
+  });
+
   it('rejectQueued removes one queued item without disturbing currentRequest', async () => {
     const { initDappRequestHub, hub } = await import('./dappRequestHub');
     await initDappRequestHub();
@@ -243,6 +284,23 @@ describe('dappRequestHub', () => {
     expect(port.postMessage).toHaveBeenCalledWith({
       type: 'dapp-response', requestId: 'r2', data: null, error: 'user_rejected',
     });
+  });
+
+  it('rejectAll declines current and queued WalletConnect proposals exactly once', async () => {
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    hub.setOverlayReady(true);
+    for (const requestId of ['w1', 'w2']) {
+      port._fire({ type: 'dapp-request', method: 'wcSessionProposal', requestId, payload: {} });
+    }
+    expect(hub.currentRequest.value?.requestId).toBe('w1');
+    hub.rejectAll();
+    expect(hub.currentRequest.value).toBeNull();
+    expect(hub.requestQueue.value).toHaveLength(0);
+    for (const requestId of ['w1', 'w2']) {
+      expect(port.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg.requestId === requestId))
+        .toEqual([{ type: 'dapp-response', requestId, data: null, error: 'user_rejected' }]);
+    }
   });
 
   it('rejectAll clears the queue and the current request', async () => {
@@ -272,5 +330,58 @@ describe('dappRequestHub', () => {
     expect(hub.currentRequest.value?.requestId).toBe('p1');
     expect(hub.requestQueue.value.map((r) => r.requestId)).toEqual(['p2']);
     expect(port.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'dapp-nack' }));
+  });
+});
+
+// A side panel is no tab, so the worker cannot ask Chrome which window holds it: the panel says so
+// itself, and the worker brings that window forward for a payment request (panelPlaces.ts).
+describe('the panel says where it is', () => {
+  const inWindow = (current: { id?: number } | undefined) => {
+    vi.stubGlobal('chrome', {
+      runtime: { connect: vi.fn(() => port) },
+      tabs: { query: vi.fn((_q: unknown, cb: (tabs: Array<{ id: number }>) => void) => cb([{ id: 42 }])) },
+      windows: { getCurrent: vi.fn((cb: (win: { id?: number } | undefined) => void) => cb(current)) },
+    });
+  };
+  const places = (p: MockPort) => p.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg?.type === 'panel-place');
+
+  it('names its window once its port is up, as a panel of the whole window', async () => {
+    inWindow({ id: 40 });
+    const { initDappRequestHub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    expect(places(port)).toEqual([{ type: 'panel-place', windowId: 40 }]);
+  });
+
+  it('names its tab too when it was opened for one tab', async () => {
+    inWindow({ id: 40 });
+    window.history.replaceState(null, '', '?tabId=7');
+    try {
+      const { initDappRequestHub } = await import('./dappRequestHub');
+      await initDappRequestHub();
+      expect(chrome.runtime.connect).toHaveBeenCalledExactlyOnceWith({ name: 'mini-gero-dapp-channel:7' });
+      expect(places(port)).toEqual([{ type: 'panel-place', windowId: 40, tabId: 7 }]);
+    } finally {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  });
+
+  it('says it again to a worker it reconnected to', async () => {
+    inWindow({ id: 40 });
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    port._drop();
+    const port2 = makePort();
+    vi.mocked(chrome.runtime.connect).mockReturnValueOnce(port2 as unknown as chrome.runtime.Port);
+    await hub._reconnectNow();
+    expect(places(port2)).toEqual([{ type: 'panel-place', windowId: 40 }]);
+    // Its window is read once: another window may be the one in front by now.
+    expect(chrome.windows.getCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing where its window cannot be read', async () => {
+    inWindow(undefined);
+    const { initDappRequestHub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    expect(places(port)).toEqual([]);
   });
 });

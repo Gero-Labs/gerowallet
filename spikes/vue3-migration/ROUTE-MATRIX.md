@@ -19,14 +19,14 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 
 ## Summary
 
-- 61 routes: 52 options, 9 sidepanel.
-- By owner: V04 7, V08 11, V09 9, V10 4, V11 30.
-- 54 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 42 of the 54 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
-- 12 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
+- 62 routes: 52 options, 10 sidepanel.
+- By owner: V04 11, V08 11, V09 8, V10 3, V11 29.
+- 51 routes render a view; 11 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 40 of the 51 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 11 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
-- 40 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
+- 36 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
 
 ## Options page
 
@@ -76,13 +76,13 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/passkey-auth` | `passkey-auth` | V08 | auth | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/passkeys.spec.ts` (via the page object authenticatePasskey()) | Real authenticator (Touch ID, a security key and a phone) in Chrome and Brave. |
 | `/ledger-ble-sign` | `ledger-ble-sign` | V08 | auth | guards: `modules/navigation/router.guards.spec.ts` | Sign from the side panel with a Ledger Nano X over Bluetooth. |
 | `/tx-flow/:id` | `tx-flow` | V09 | auth | unit: `modules/transactions/views/TxFlowWindow.spec.ts` | Open a Cardano transaction in the side panel and use Show flow diagram; open a second one while the window is open. |
-| `/gomining` | `gomining` | V11 | auth, `isBitcoinEnabled`, `isGoMiningEnabled`, network | unit: `modules/gomining/useGoMiningAccount.spec.ts`<br>unit: `modules/gomining/dialogs/GoMiningBuyDialog.spec.ts` | Mainnet Bitcoin wallet: sign in to GoMining and view the account. |
+| `/gomining` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The GoMining page was removed: redirect to the dashboard (/)._ | - |
 | `/babylon` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_Babylon staking was removed: redirect to the dashboard (/)._ | - |
 | `/ordinals` | `ordinals` | V09 | auth, `isBitcoinEnabled`, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
-| `/thorchain` | `thorchain` | V10 | auth, `isBitcoinEnabled`, network | unit: `modules/thorchain/ThorchainSwap.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | Quote a BTC to ADA swap on mainnet (no submit). |
+| `/thorchain` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Thorchain Swap page was removed: redirect to the dashboard (/)._ | - |
 | `/mempool` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Mempool Explorer page was removed: redirect to the dashboard (/)._ | - |
-| `/lightning` | `lightning` | V09 | auth, `isBitcoinEnabled`, network | - | Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment). |
-| `/sign-message` | `bitcoinMessage` | V11 | auth, `isBitcoinEnabled`, network | unit: `modules/bitcoin-message/BitcoinMessage.spec.ts`<br>unit: `chains/bitcoin/bitcoinMessage.spec.ts` | Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note. |
+| `/lightning` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Lightning & LNURL page was removed: redirect to the dashboard (/)._ | - |
+| `/sign-message` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Sign and verify page was removed: redirect to the dashboard (/)._ | - |
 | `/:pathMatch(.*)*` | `other` | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/navigation-dao-retired.spec.ts`<br>_Catch-all: unknown paths land on the dashboard._ | - |
 
 ## Side panel
@@ -90,8 +90,9 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | Route | Name | Owner | Gates | Automated checks | Manual |
 |---|---|---|---|---|---|
 | `/` | `home` | V09 | - | unit: `sidepanel/pages/HomePage.spec.ts`<br>e2e: `08-post-v27/sidepanel-token-list.spec.ts`<br>e2e: `08-post-v27/production-store-sync.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | - |
+| `/earn` | `earn` | V11 | side-panel guard | unit: `sidepanel/pages/EarnPage.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | - |
 | `/staking` | `staking` | V11 | side-panel guard | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Delegate from the side panel with Ledger over Bluetooth. |
-| `/market` | `market` | V09 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Open the side-panel market and confirm the token list and category tabs render. |
+| `/market` | `market` | V09 | side-panel guard | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Open the side-panel market and confirm the token list and category tabs render. |
 | `/perps` | `perps` | V10 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Mainnet only: open and close a Strike position (QA #1513). |
 | `/vaults` | `vaults` | V10 | - | unit: `sidepanel/components/perps/VaultTransfers.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Mainnet only: open a Strike vault; its details, depositors and your position load, and Deposit and Withdraw stay disabled with the "not available in GeroWallet yet" note. Vault transfers are deferred: Strike's API has no vault-specific deposit or withdrawal (#1292). |
 | `/activity` | `activity` | V09 | - | unit: `sidepanel/pages/ActivityPage.midnight.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/explorer-setting.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | - |

@@ -49,7 +49,7 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
   emits: ['update:marketAck'],
   template: '<div><button data-testid="ack-market" @click="$emit(\'update:marketAck\', true)">ack</button></div>',
 } }));
-vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading'], template: '<div />' } }));
+vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading', 'riskReasons'], template: '<div />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
 
 import SignTx from './SignTx.vue';
@@ -288,12 +288,31 @@ describe('Cardano signing: the risk verdict in the details card', () => {
     expect(card(view).props('riskBadge')).toMatchObject({ label: 'high' });
   });
 
+  it('tells Cardano Shield which outputs are the wallet\'s own, and shows its reasons', async () => {
+    mocks.summary.mockReturnValue({ outputs: [{ isOwn: false, assets: [] }, { isOwn: true, assets: [] }] });
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockClear().mockResolvedValueOnce({ score: 'high', reasons: [{ code: 'drains_wallet', share: 95 }] } as never);
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(vi.mocked(shield.scanTx).mock.calls[0][0].ownOutputs).toEqual([1]);
+    expect(card(view).props('riskReasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 95 } }]);
+  });
+
   it('reads a scan that fails as unverified, never as safe', async () => {
     const { default: shield } = await import('@/api/cardano-shield-api');
     vi.mocked(shield.scanTx).mockRejectedValueOnce(new Error('synthetic scan failure'));
     walletStore.loggedWallet.network = Network.MAINNET;
     const view = await render('ledger');
     expect(card(view).props('riskBadge')).toMatchObject({ label: 'unverified' });
+  });
+
+  it('flags what the wallet itself found risky when the scan fails, as its own finding', async () => {
+    mocks.summary.mockReturnValue({ requiresForeignValueAck: true });
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockRejectedValueOnce(new Error('synthetic scan failure'));
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(card(view).props('riskBadge')).toMatchObject({ label: 'high', source: 'gero' });
   });
 
   it('shows no verdict where no scan runs (testnets)', async () => {

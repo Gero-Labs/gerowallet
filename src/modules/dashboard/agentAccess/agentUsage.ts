@@ -22,6 +22,12 @@ const blocked = new Set([
   'RATE_LIMITED',
   'UNLOCK_PENDING',
   'UNLOCK_COOLDOWN',
+  // Proposals: held back by a flag, the wallet's kind, the owner's limits or their answer.
+  'NOT_AVAILABLE',
+  'WALLET_NOT_SUPPORTED',
+  'OWNER_LIMIT',
+  'PROPOSAL_PENDING',
+  'PROPOSAL_COOLDOWN',
 ]);
 export type Result = 'success' | 'blocked' | 'error';
 export function resultOf(outcome: string): Result {

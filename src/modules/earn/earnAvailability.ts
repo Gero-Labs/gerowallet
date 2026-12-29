@@ -1,3 +1,4 @@
+import { Cardano } from '@cardano-sdk/core';
 import { Blockchain, Network } from '@/models/types';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
@@ -10,9 +11,9 @@ import { FLUID_LENDING_SAMPLE_MODE } from '@/modules/fluidLending/fluidLendingCl
  */
 
 /**
- * Whether the Earn page may open at all on this chain and network: Cardano mainnet only, in
- * every build (a development build shows what production shows). Every product below is held
- * to it, so the hub, the tabs, the route, the navigation item and search agree.
+ * Where Earn's partner products and Gero Drops are offered: Cardano mainnet only, in every build
+ * (a development build shows what production shows). Staking is not held to it: it is offered on
+ * every network that has it, so the page also opens on the Cardano testnets, with Staking alone.
  */
 export function earnNetworkOpen(chain: string | undefined, network: string | undefined): boolean {
   return chain === Blockchain.CARDANO && network === Network.MAINNET;
@@ -52,13 +53,29 @@ export function geroDropsAvailable(chain: string | undefined, network: string | 
   return earnNetworkOpen(chain, network) && featureFlagsStore.isGeroDropsEnabled();
 }
 
-export function earnAvailable(chain: string | undefined, network: string | undefined): boolean {
-  return realFiAvailable(chain, network) || fluidLendingAvailable(chain, network) || dripDropzAvailable(chain, network)
-    || geroDropsAvailable(chain, network);
+/**
+ * Staking: a network with delegated staking. With the wallet's address (null when it has none), also
+ * that the address can delegate: a script address without a stake part cannot.
+ */
+export function stakingAvailable(chain: string | undefined, network: string | undefined, baseAddress?: string | null): boolean {
+  if (!networks.resolveStakingSupport(chain ?? '', network ?? '')) return false;
+  if (baseAddress === undefined) return true;
+  if (!baseAddress) return false;
+  try {
+    return Cardano.Address.fromBech32(baseAddress).getType() !== Cardano.AddressType.EnterpriseScript;
+  } catch {
+    return false;
+  }
 }
 
-/** The route's maintenance switch: closed only when every product's flag is off. */
-export function earnFlagsAllOff(): boolean {
-  return !featureFlagsStore.isRealFiEnabled() && !featureFlagsStore.isFluidLendingEnabled()
-    && !featureFlagsStore.isDripDropzEnabled() && !featureFlagsStore.isGeroDropsEnabled() && !FLUID_LENDING_SAMPLE_MODE;
+/** Cashback from Bring: network support. */
+export function cashbackAvailable(chain: string | undefined, network: string | undefined): boolean {
+  return !!networks.resolveCashbackSupport(chain ?? '', network ?? '');
+}
+
+/** Whether the Earn page has anything for this wallet. The menu passes the address; the route guard asks per network. */
+export function earnAvailable(chain: string | undefined, network: string | undefined, baseAddress?: string | null): boolean {
+  return stakingAvailable(chain, network, baseAddress) || cashbackAvailable(chain, network)
+    || realFiAvailable(chain, network) || fluidLendingAvailable(chain, network) || dripDropzAvailable(chain, network)
+    || geroDropsAvailable(chain, network);
 }

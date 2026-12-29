@@ -75,6 +75,7 @@ import BatchTxReview from '@/shared/components/BatchTxReview.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
 import { useApprovalFreshness, awaitFreshApproval, StaleApprovalError } from '@/shared/composables/useApprovalFreshness';
 import { Messaging } from '@/chrome/messaging';
 import { TxSignError } from '@/chrome/config';
@@ -84,7 +85,6 @@ import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signRefusalText } from '@/shared/utils/txErrors';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
-import filters from '@/shared/utils/filters';
 import rules from '@/utils/rules';
 import snackbar from '@/plugins/snackbar';
 
@@ -109,7 +109,7 @@ const txCbors = computed<string[]>(() => {
   const txs = request.value?.data?.txs;
   return Array.isArray(txs) ? txs.map((item) => String((item as { tx?: unknown })?.tx ?? '')) : [];
 });
-const tokenInfo = (unit: string) => ({ name: filters.truncate(unit), decimals: 0 });
+const tokenInfo = useApprovalAssetInfo(() => walletStore);
 
 const loggedWallet = computed(() => walletStore.loggedWallet);
 const softwareWallet = computed(() => loggedWallet.value?.type === WalletType.Normal || loggedWallet.value?.type === WalletType.Google);

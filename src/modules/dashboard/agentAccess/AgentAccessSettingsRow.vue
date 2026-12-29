@@ -2,7 +2,8 @@
   <v-row v-if="visible" ref="root" no-gutters class="py-2">
     <v-col cols="9" class="text-left">
       <div class="agent-access-title">
-        <h3 class="agent-access-heading">{{ t('settings.agentAccess.title') }}</h3>
+        <v-icon size="18">mdi-robot-outline</v-icon>
+        <h3 class="t-body-lg">{{ t('settings.agentAccess.title') }}</h3>
         <span v-if="runs" class="t-caption">
           {{
             status.connected ? t('settings.agentAccess.statusConnected') : t('settings.agentAccess.statusNotConnected')
@@ -42,7 +43,7 @@
       <div v-for="pairing in status.pairings" :key="pairing.id" class="glass-tier agent-access-card">
         <div class="agent-access-pairing-head">
           <div>
-            <div class="t-body">{{ t('settings.agentAccess.pairingName', { id: pairing.id }) }}</div>
+            <div class="t-body">{{ appLabel(pairing) }}</div>
             <div class="t-caption">{{ walletLine(pairing) }}</div>
             <div class="t-caption">
               {{
@@ -119,6 +120,7 @@ const {
   offText,
   errorText,
   networkList,
+  appLabel,
   walletLine,
   linkText,
   formatDate,
@@ -143,12 +145,8 @@ function toggleActivity(id: string) {
 <style scoped lang="scss">
 .agent-access-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--g-s-2);
-}
-
-.agent-access-heading {
-  color: var(--g-text-0);
 }
 
 .agent-access-action {

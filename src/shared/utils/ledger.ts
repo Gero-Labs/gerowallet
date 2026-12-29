@@ -901,10 +901,10 @@ export default {
   ): Promise<string> {
     try {
       // Loaded here so the Cardano screens that use this module don't bundle Bitcoin's crypto.
-      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
+      const { ledgerSignPsbtOptions, mergeLedgerSignatures, parseBitcoinPsbt, withoutOutputPaths, withPreviousTransactions } = await import('@/chains/bitcoin/ledgerPsbt');
       const { BitcoinApi } = await import('@/api/bitcoin-api');
       const unsigned = parseBitcoinPsbt(psbt, account.network);
-      const options = ledgerSignPsbtOptions(account);
+      const options = ledgerSignPsbtOptions(account, unsigned);
       const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
       const btc = new AppBtc({ transport });
 
@@ -913,38 +913,12 @@ export default {
       // After connecting: WebUSB and Bluetooth need the click to be recent
       const api = new BitcoinApi({ chain: Blockchain.BITCOIN, network: account.network }, Provider.BLOCKSTREAM);
       const full = await withPreviousTransactions(unsigned, (txid) => api.getTransactionHex(txid));
-      const { psbt: signed } = await btc.signPsbtBuffer(full.toBuffer(), options);
+      const { psbt: signed } = await btc.signPsbtBuffer(withoutOutputPaths(full).toBuffer(), options);
 
       hardwareLoading.setLoading(false);
       return mergeLedgerSignatures(unsigned, signed).toHex();
     } catch (error: unknown) {
       console.error('[LEDGER] Error signing Bitcoin transaction:', error);
-      hardwareLoading.setLoading(false);
-      throw this.bitcoinLedgerError(error, account.network);
-    }
-  },
-
-  /**
-   * Sign a message (BIP-137) with the key of the account's first receiving address,
-   * m/purpose'/coin'/account'/0/0. The device shows the message, or its hash when the
-   * text has characters it cannot display, and asks to confirm.
-   * @param message - UTF-8 text
-   * @param account - The wallet's account: its network, address type and index
-   * @param isUsb - Use USB or Bluetooth
-   * @returns Base64: header byte (31 + recovery id, compressed key), then r and s
-   */
-  async signBitcoinMessage(message: string, account: BitcoinHardwareAccount, isUsb: boolean = true): Promise<string> {
-    try {
-      const { bip137Signature } = await import('@/chains/bitcoin/bip137');
-      const path = bitcoinAddressPath(account.network, account.addressType || 'segwit', account.accountIndex, false, 0);
-      const transport: Transport = isUsb ? await this.connectViaUSB() : await this.connectViaBT();
-      const btc = new AppBtc({ transport });
-      // The caller's hardwareLoading.begin() already shows the translated prompt.
-      const { v, r, s } = await btc.signMessage(path, Buffer.from(message, 'utf8').toString('hex'));
-      hardwareLoading.setLoading(false);
-      return bip137Signature(v, Buffer.from(r.padStart(64, '0') + s.padStart(64, '0'), 'hex'));
-    } catch (error: unknown) {
-      console.error('[LEDGER] Error signing Bitcoin message:', error);
       hardwareLoading.setLoading(false);
       throw this.bitcoinLedgerError(error, account.network);
     }

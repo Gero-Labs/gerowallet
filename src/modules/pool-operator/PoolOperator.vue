@@ -104,7 +104,7 @@
           <v-dialog v-model="showLiveDialog" max-width="700px">
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title glv-dialog-title">
-                <v-icon size="16" :color="liveNode?.type === 'bp' ? 'warning' : 'primary'" class="mr-2">{{ liveNode?.type === 'bp' ? 'mdi-shield-star' : 'mdi-access-point' }}</v-icon>
+                <v-icon size="16" color="var(--g-text-0)" class="mr-2">{{ liveNode?.type === 'bp' ? 'mdi-shield-star' : 'mdi-access-point' }}</v-icon>
                 <span class="glv-title-name">{{ liveNode?.name }}</span>
                 <span class="glv-title-tag">{{ liveNode?.type === 'bp' ? 'Core' : 'Relay' }}</span>
                 <span v-if="liveNode?.data?.nodeVersion" class="glv-title-dim">{{ liveNode.data.nodeVersion }}</span>
@@ -131,7 +131,7 @@
           <v-dialog v-model="showPeersDialog" max-width="650px">
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title">
-                <v-icon color="info" class="mr-2">mdi-lan</v-icon>
+                <v-icon color="var(--g-text-0)" class="mr-2">mdi-lan</v-icon>
                 {{ $t('common.labelValue', { label: $t('poolOperator.networkPeers'), value: peersNode?.name ?? '' }) }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="showPeersDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -150,7 +150,7 @@
           <v-dialog v-model="showKesRotation" max-width="550px" persistent>
             <v-card class="spo-dialog">
               <v-card-title class="spo-dialog-title">
-                <v-icon color="warning" class="mr-2">mdi-key-change</v-icon>
+                <v-icon color="var(--g-text-0)" class="mr-2">mdi-key-change</v-icon>
                 {{ $t('poolOperator.kesRotation') }}
                 <v-spacer />
                 <v-btn icon variant="text" size="small" @click="showKesRotation = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -189,7 +189,7 @@
         <v-dialog v-model="showUpdateDialog" max-width="600px" scrollable>
           <v-card class="spo-dialog">
             <v-card-title class="spo-dialog-title">
-              <v-icon color="primary" class="mr-2">{{ isRegistered ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}</v-icon>
+              <v-icon color="var(--g-text-0)" class="mr-2">{{ isRegistered ? 'mdi-pencil-outline' : 'mdi-plus-circle-outline' }}</v-icon>
               {{ isRegistered ? $t('poolOperator.updatePool') : $t('poolOperator.registerPool') }}
               <v-spacer />
               <v-btn icon variant="text" size="small" @click="showUpdateDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -204,7 +204,7 @@
         <v-dialog v-model="showRetireDialog" max-width="500px">
           <v-card class="spo-dialog">
             <v-card-title class="spo-dialog-title">
-              <v-icon color="error" class="mr-2">mdi-power</v-icon>
+              <v-icon color="var(--g-text-0)" class="mr-2">mdi-power</v-icon>
               {{ $t('poolOperator.retirePool') }}
               <v-spacer />
               <v-btn icon variant="text" size="small" @click="showRetireDialog = false"><v-icon size="small">mdi-close</v-icon></v-btn>
@@ -221,7 +221,7 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios';
-import type { DisplayNode, NodeVersions, PoolInfo, LeaderSchedule, Ratio, KesRotateResponse } from './types';
+import type { DisplayNode, NodeVersions, PoolInfo, LeaderSchedule, Ratio } from './types';
 import { ref, computed, toRefs, onMounted, watch } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -229,6 +229,7 @@ import { poolOperatorStore, loadPoolOperatorConfig } from '@/stores/poolOperator
 import { walletStore } from '@/stores/walletStore';
 import blockchainApi from '@/api/blockchain-api';
 import snackbar from '@/plugins/snackbar';
+import { AGENT_SETUP } from './utils/agentSetup';
 
 import ColdKeySetup from './components/ColdKeySetup.vue';
 import PoolRegistrationForm from './components/PoolRegistrationForm.vue';
@@ -354,9 +355,9 @@ const currentNextCountdown = computed(() => {
 });
 
 const setupSteps = computed(() => [
-  { title: t('poolOperator.step1Title'), code: 'curl -sSL https://raw.githubusercontent.com/Gero-Labs/gero-node-monitor/main/gero-node-monitor-server.py -o ~/gero-node-monitor-server.py' },
-  { title: t('poolOperator.step2Title'), code: 'mkdir -p ~/.gero-node-monitor/cache && python3 ~/gero-node-monitor-server.py --config' },
-  { title: t('poolOperator.step3Title'), code: 'sudo -E python3 ~/gero-node-monitor-server.py' },
+  { title: t('poolOperator.step1Title'), code: AGENT_SETUP.download },
+  { title: t('poolOperator.step2Title'), code: AGENT_SETUP.configure },
+  { title: t('poolOperator.step3Title'), code: AGENT_SETUP.start },
   { title: t('poolOperator.step4Title'), code: undefined },
 ]);
 
@@ -490,17 +491,15 @@ async function rotateKesRemote() {
     }
     kesRotateSteps.value[0] = 'Cold key decrypted';
     kesRotateSteps.value.push('Sending to node...');
-    const { Messaging } = await import('@/chrome/messaging');
-    const { MessageTypes } = await import('@/models/MessageTypes');
-    const result = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SPO_NODE_FETCH,
-      data: { url: bpNode.value.url + '/kes-rotate', timeout: 60000, method: 'POST', body: JSON.stringify({ coldKeyHex }) },
-    }) as { data?: KesRotateResponse & { body?: KesRotateResponse } };
-    const data = result?.data?.body || result?.data;
+    const { rotateKesOnNode } = await import('./utils/nodeFetch');
+    const data = await rotateKesOnNode(bpNode.value.url, coldKeyHex);
     if (data?.error) { kesRotateError.value = data.error; }
     else if (data?.success) { kesRotateSteps.value = ['Cold key decrypted', ...(data.steps || [])]; kesRotateSuccess.value = true; }
     else { kesRotateError.value = 'Unexpected response'; }
-  } catch (e: unknown) { kesRotateError.value = e instanceof Error ? e.message : 'Failed'; }
+  } catch (e: unknown) {
+    if (e instanceof Error && e.name === 'MissingNodeTokenError') kesRotateError.value = t('poolOperator.kesNeedsToken');
+    else kesRotateError.value = e instanceof Error ? e.message : 'Failed';
+  }
   finally { kesRotating.value = false; }
 }
 

@@ -82,6 +82,12 @@
           <div v-if="cert.refundAccount" class="text-caption tx-intent-id" :class="cert.refundIsOwn === false ? 'error--text' : 'grey--text'">
             {{ $t('txGuard.refundTo', { account: cert.refundAccount }) }}
           </div>
+          <template v-if="cert.pool">
+            <div class="grey--text text-caption" data-testid="tx-intent-pool-terms">{{ $t('signTx.poolTerms', { margin: cert.pool.marginPercent, cost: cert.pool.costAda, pledge: cert.pool.pledgeAda }) }}</div>
+            <div v-for="owner in cert.pool.owners" :key="owner.account" class="text-caption tx-intent-id" :class="owner.isOwn ? 'grey--text' : 'warning--text'" data-testid="tx-intent-pool-owner">{{ $t('signTx.poolOwner', { account: owner.account }) }}</div>
+            <div v-if="cert.pool.metadataUrl" class="grey--text text-caption tx-intent-id">{{ cert.pool.metadataUrl }}</div>
+          </template>
+          <div v-if="cert.retirementEpoch !== undefined" class="warning--text text-caption" data-testid="tx-intent-retirement">{{ $t('signTx.poolRetiresIn', { epoch: cert.retirementEpoch }) }}</div>
           <div v-if="cert.depositDirection === 'paid' && cert.refundIsOwn === false" class="error--text text-caption">{{ $t('txGuard.refundNotYours') }}</div>
           <div v-if="cert.stakeCredentialIsOwn === false" class="error--text text-caption">{{ $t('signTx.notYourStakeKey') }}</div>
         </div>
@@ -110,6 +116,8 @@
         <div class="tx-intent-text">
           <span class="white--text text-caption">{{ $t('signTx.submitsProposal', { type: actionTypeLabel(p.actionType), amount: p.depositAda, account: truncate(p.rewardAccount) }) }}</span>
           <span v-if="!p.isOwnRewardAccount" class="error--text text-caption ml-1">({{ $t('signTx.notYourAccount') }})</span>
+          <div v-for="(r, j) in p.recipients" :key="'prop-' + i + '-' + j" class="white--text text-caption tx-intent-id" data-testid="tx-intent-treasury-recipient">{{ $t('signTx.treasuryPays', { amount: r.ada, account: r.account }) }}</div>
+          <div v-if="p.anchorUrl" class="grey--text text-caption tx-intent-id">{{ p.anchorUrl }}</div>
         </div>
       </div>
 
@@ -120,9 +128,12 @@
 
       <div v-for="(mint, i) in summary.mints" :key="'mint-' + i" class="tx-intent-row">
         <v-icon size="14" :color="mint.isBurn ? 'error' : 'success'" class="mr-1">{{ mint.isBurn ? 'mdi-fire' : 'mdi-file-plus-outline' }}</v-icon>
-        <span class="white--text text-caption">
-          {{ $t(mint.isBurn ? 'signTx.burnsAsset' : 'signTx.mintsAsset', { quantity: mint.formattedQuantity, name: mint.label }) }}
-        </span>
+        <div class="tx-intent-text">
+          <span class="white--text text-caption">
+            {{ $t(mint.isBurn ? 'signTx.burnsAsset' : 'signTx.mintsAsset', { quantity: mint.formattedQuantity, name: mint.label }) }}
+          </span>
+          <AssetIdentity :unit="mint.unit" :label="mint.label" />
+        </div>
       </div>
 
       <div v-if="summary.collateralCount > 0" class="tx-intent-row">
@@ -255,6 +266,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import AssetIdentity from './AssetIdentity.vue';
 import PublicMessage from './PublicMessage.vue';
 import { useNativeCurrency } from '@/modules/market/composables/useNativeCurrency';
 import { Cardano } from '@cardano-sdk/core';

@@ -7,7 +7,10 @@ import { createPairingStore } from './pairings';
 import { AgentSettingsError, createAgentSettings } from './settings';
 import { countingRandom, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
-interface State { flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null }
+interface State {
+  flag?: boolean; on?: boolean; walletId?: number | null; key?: string; unserved?: string | null; proposalsFlag?: boolean; phone?: boolean;
+  routeFlag?: boolean; phoneShows?: boolean;
+}
 
 function setup(state: State = {}) {
   const kv = memoryKv();
@@ -21,7 +24,17 @@ function setup(state: State = {}) {
   const refresh = vi.fn(async () => undefined);
   const restart = vi.fn(async () => undefined);
   const forgetWallet = vi.fn(async (_walletId: number) => undefined);
+  const proposals = vi.fn(async (data: Record<string, unknown>) => ({ asked: data['action'] }));
+  const cancelProposals = vi.fn(async (_pairingId: string) => undefined);
+  const cancelAllProposals = vi.fn(async () => undefined);
+  const forgetProposalSettings = vi.fn(async (_pairingId: string) => undefined);
+  const keepProposalSettings = vi.fn(async (_live: readonly string[]) => undefined);
   const settings = createAgentSettings({
+    proposals, cancelProposals, cancelAllProposals, forgetProposalSettings, keepProposalSettings,
+    proposalsFlagOn: async () => state.proposalsFlag ?? true,
+    phoneAvailable: () => state.phone ?? true,
+    routeFlagOn: async () => state.routeFlag ?? true,
+    phoneShowsRequests: () => state.phoneShows ?? false,
     pairings, activity, bridge,
     flagOn: async () => state.flag ?? true,
     switchOn: async () => on,
@@ -30,7 +43,7 @@ function setup(state: State = {}) {
     linkStates: () => ({}),
     refresh, restart, forgetWallet,
   });
-  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet };
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet, proposals, cancelProposals, cancelAllProposals, forgetProposalSettings, keepProposalSettings };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -208,9 +221,242 @@ describe('agent settings messages', () => {
     expect((await pairings.list())[0].scopes.balance).toBe(false);
   });
 
+  it('serves the owner\'s proposal actions only for the open wallet while the connector is on', async () => {
+    const ask = { walletId: 7, action: 'list' };
+    expect(await code(setup({ flag: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_PROPOSALS(ask))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ walletId: null }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ walletId: 8 }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_PROPOSALS(ask))).toBe('WRONG_WALLET');
+    const { settings, proposals } = setup();
+    expect(await settings.AGENT_PROPOSALS(ask)).toEqual({ asked: 'list' });
+    expect(proposals).toHaveBeenCalledWith(ask);
+  });
+
+  it('ends a removed pairing\'s open proposal', async () => {
+    const { settings, cancelProposals } = setup();
+    const started = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    await settings.AGENT_REMOVE_PAIRING({ id: started.pairing.id });
+    expect(cancelProposals).toHaveBeenCalledWith(started.pairing.id);
+  });
+
+  it('gives the payment permissions only while proposals are on, and the phone request only where it can work', async () => {
+    const paired = async (state: State) => {
+      const t = setup(state);
+      const started = await t.settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+      return { ...t, id: started.pairing.id };
+    };
+    // The page hides them while the proposals flag is off; the worker refuses them too.
+    const off = await paired({ proposalsFlag: false });
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { propose: true } }))).toBe('NOT_AVAILABLE');
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { propose: true, phone: true } }))).toBe('NOT_AVAILABLE');
+    // Another permission is not held back by that flag.
+    expect(await code(off.settings.AGENT_SET_SCOPES({ id: off.id, scopes: { history: true } }))).toBe('none');
+    expect((await off.pairings.get(off.id))?.scopes).toMatchObject({ propose: false, phone: false, history: true });
+
+    // The phone request does nothing without the permission to propose, and needs a phone to ask.
+    const on = await paired({});
+    expect(await code(on.settings.AGENT_SET_SCOPES({ id: on.id, scopes: { phone: true } }))).toBe('BAD_REQUEST');
+    expect(await code(on.settings.AGENT_SET_SCOPES({ id: on.id, scopes: { propose: true, phone: true } }))).toBe('none');
+    const noPhone = await paired({ phone: false });
+    expect(await code(noPhone.settings.AGENT_SET_SCOPES({ id: noPhone.id, scopes: { propose: true, phone: true } }))).toBe('PHONE_UNAVAILABLE');
+    expect(await code(noPhone.settings.AGENT_SET_SCOPES({ id: noPhone.id, scopes: { propose: true } }))).toBe('none');
+    expect((await noPhone.settings.AGENT_STATUS({}) as { phoneApproval: boolean }).phoneApproval).toBe(false);
+    expect((await on.settings.AGENT_STATUS({}) as { phoneApproval: boolean }).phoneApproval).toBe(true);
+  });
+
+  it('ends open requests when a payment permission is taken away or the connector is switched off', async () => {
+    const { settings, cancelProposals, cancelAllProposals } = setup();
+    const { pairing: { id } } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    await settings.AGENT_SET_SCOPES({ id, scopes: { propose: true, phone: true } });
+    expect(cancelProposals).not.toHaveBeenCalled();
+    await settings.AGENT_SET_SCOPES({ id, scopes: { phone: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(1);
+    await settings.AGENT_SET_SCOPES({ id, scopes: { propose: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(2);
+    // A permission that has nothing to do with payments ends nothing.
+    await settings.AGENT_SET_SCOPES({ id, scopes: { tokens: false } });
+    expect(cancelProposals).toHaveBeenCalledTimes(2);
+    await settings.AGENT_SET_ENABLED({ enabled: false });
+    expect(cancelAllProposals).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a pairing for its owner, and takes the name away again', async () => {
+    const { settings } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string; name: string | null } };
+    expect(pairing.name).toBeNull();
+    const named = await settings.AGENT_SET_NAME({ id: pairing.id, name: '  Claude\nDesktop ' }) as { pairing: { name: string | null } };
+    expect(named.pairing.name).toBe('Claude Desktop');
+    const status = await settings.AGENT_STATUS({}) as { pairings: { name: string | null }[] };
+    expect(status.pairings[0].name).toBe('Claude Desktop');
+    const cleared = await settings.AGENT_SET_NAME({ id: pairing.id, name: '' }) as { pairing: { name: string | null } };
+    expect(cleared.pairing.name).toBeNull();
+  });
+
+  it('refuses a name that is none, a pairing that is none, and any naming while its flag is off', async () => {
+    const { settings, state } = setup();
+    const { pairing } = await settings.AGENT_PAIR_START({}) as { pairing: { id: string } };
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 'x'.repeat(41) }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 7 }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id }))).toBe('BAD_NAME');
+    expect(await code(settings.AGENT_SET_NAME({ id: 'nope', name: 'x' }))).toBe('BAD_REQUEST');
+    expect(await code(settings.AGENT_SET_NAME({ id: 'deadbeef', name: 'x' }))).toBe('BAD_REQUEST');
+    state.routeFlag = false;
+    expect(await code(settings.AGENT_SET_NAME({ id: pairing.id, name: 'Claude Desktop' }))).toBe('NOT_AVAILABLE');
+    expect((await settings.AGENT_STATUS({}) as { pairings: { name: string | null }[] }).pairings[0].name).toBeNull();
+  });
+
+  it('tells the page whether names are offered and whether the phone shows a request in full', async () => {
+    type Status = { naming: boolean; phoneShowsRequests: boolean };
+    expect(await setup().settings.AGENT_STATUS({})).toMatchObject({ naming: true, phoneShowsRequests: false });
+    expect(await setup({ phoneShows: true }).settings.AGENT_STATUS({})).toMatchObject({ naming: true, phoneShowsRequests: true });
+    // Its flag off: neither, whatever the phone says.
+    expect(await setup({ routeFlag: false, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ naming: false, phoneShowsRequests: false });
+    // No phone to ask, or no wallet open: the phone shows nothing.
+    expect(await setup({ phone: false, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ phoneShowsRequests: false });
+    expect(await setup({ walletId: null, phoneShows: true }).settings.AGENT_STATUS({}) as Status).toMatchObject({ phoneShowsRequests: false });
+  });
+
   it('reads the gates again when a page says the flag mirror changed', async () => {
     const { settings, refresh } = setup();
     expect(await settings.AGENT_REFRESH({})).toEqual({});
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('settings for all apps, and one app\'s own', () => {
+  const FIRST = { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false };
+  type Status = { sharedScopes: Record<string, boolean> | null; pairings: Array<{ id: string; shared: boolean; scopes: Record<string, boolean> }> };
+  const pair = async (t: ReturnType<typeof setup>) => ((await t.settings.AGENT_PAIR_START({})) as { pairing: { id: string; shared: boolean; scopes: Record<string, boolean> } }).pairing;
+  const statusOf = async (t: ReturnType<typeof setup>) => (await t.settings.AGENT_STATUS({})) as Status;
+
+  it('tells the page the open wallet\'s permissions for all apps, and which apps follow them', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    const own = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: own.id, scopes: { history: true } });
+    const status = await statusOf(t);
+    expect(status.sharedScopes).toEqual(FIRST);
+    expect(status.pairings.map(p => [p.id, p.shared])).toEqual([[follower.id, true], [own.id, false]]);
+    // No wallet open: there is no "all apps" to speak of.
+    t.state.walletId = null;
+    expect((await statusOf(t)).sharedScopes).toBeNull();
+  });
+
+  it('changes the permissions of every app that follows, and of no app that has its own', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    const own = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: own.id, scopes: { tokens: false } });
+    const answer = await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, history: true, propose: true } });
+    expect(answer).toMatchObject({ scopes: { history: true, propose: true }, changed: [follower.id] });
+    const status = await statusOf(t);
+    expect(status.sharedScopes).toMatchObject({ history: true, propose: true });
+    expect(status.pairings.find(p => p.id === follower.id)?.scopes).toMatchObject({ history: true, propose: true });
+    expect(status.pairings.find(p => p.id === own.id)?.scopes).toMatchObject({ history: false, propose: false, tokens: false });
+    // And a new app starts with them.
+    expect((await pair(t)).scopes).toMatchObject({ history: true, propose: true });
+  });
+
+  it('gives all apps more only as one app is given more: the connector on, proposals on for the payment permission, the wallet open', async () => {
+    const wider = { walletId: 7, scopes: { ...FIRST, history: true } };
+    expect(await code(setup({ flag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_ENABLED');
+    expect(await code(setup({ walletId: null }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
+    expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
+    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true } }))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('none');
+    for (const scopes of [undefined, null, { sign: true }, { ...FIRST, sign: true }, { ...FIRST, history: 'yes' }]) {
+      expect(await code(setup().settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes }))).toBe('BAD_REQUEST');
+    }
+    // Nothing was stored by a refused change.
+    const t = setup({ flag: false });
+    await code(t.settings.AGENT_SET_SHARED_SCOPES(wider));
+    expect(await t.pairings.sharedScopes(7)).toEqual(FIRST);
+  });
+
+  // The message names the wallet whose settings the page showed, as the limits do: a save that was
+  // on its way while another window switched wallets must not write the other wallet's set.
+  it('changes the permissions for all apps only for the wallet the page named', async () => {
+    const t = setup();
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 8, scopes: { history: true } }))).toBe('WRONG_WALLET');
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { history: true } }))).toBe('WRONG_WALLET');
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: '7', scopes: { history: true } } as never))).toBe('WRONG_WALLET');
+    expect(await t.pairings.sharedScopes(7)).toEqual(FIRST);
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { history: true } }))).toBe('none');
+    expect((await t.pairings.sharedScopes(7)).history).toBe(true);
+  });
+
+  it('takes a permission from all apps while an app that follows them lacks one that cannot be given now', async () => {
+    const t = setup();
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { propose: true } });
+    t.state.proposalsFlag = false;
+    const app = await pair(t);
+    expect(app.scopes).toMatchObject({ propose: false, staking: true });
+    t.state.flag = false;
+    t.state.on = false;
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { staking: false } }))).toBe('none');
+    expect((await t.pairings.get(app.id))?.scopes).toMatchObject({ staking: false, propose: false });
+    expect((await t.pairings.sharedScopes(7))).toMatchObject({ staking: false, propose: true });
+  });
+
+  it('takes from all apps with the flag and the switch off, and ends what an app asked under a permission it lost', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true } });
+    expect(t.cancelProposals).not.toHaveBeenCalled();
+    t.state.flag = false;
+    t.state.on = false;
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, balance: false } }))).toBe('none');
+    expect((await t.pairings.get(follower.id))?.scopes).toMatchObject({ propose: false, balance: false });
+    expect(t.cancelProposals).toHaveBeenCalledWith(follower.id);
+  });
+
+  it('puts an app back on the permissions for all apps when asked, under the rules of giving it more', async () => {
+    const t = setup();
+    const app = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: app.id, scopes: { balance: false, propose: true } });
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, history: true } });
+    // From another wallet nothing is given: joining would give it `balance` and `history`.
+    t.state.walletId = 8;
+    expect(await code(t.settings.AGENT_SET_SCOPES({ id: app.id, shared: true }))).toBe('WRONG_WALLET');
+    t.state.walletId = 7;
+    const answer = await t.settings.AGENT_SET_SCOPES({ id: app.id, shared: true }) as { pairing: { shared: boolean; scopes: Record<string, boolean> } };
+    expect(answer.pairing).toMatchObject({ shared: true, scopes: { balance: true, history: true, propose: false } });
+    // It lost the payment permission by joining: what it asked under it is over.
+    expect(t.cancelProposals).toHaveBeenCalledWith(app.id);
+    expect(await code(t.settings.AGENT_SET_SCOPES({ id: app.id, shared: 'yes' }))).toBe('BAD_REQUEST');
+  });
+
+  it('starts a new app without a permission for all apps that cannot be given now, and it still follows', async () => {
+    const t = setup();
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true, history: true } });
+    t.state.proposalsFlag = false;
+    expect(await pair(t)).toMatchObject({ shared: true, scopes: { propose: false, history: true } });
+  });
+
+  it('drops what was kept for pairings that are gone before a new one is made, and what a removed one had of its own', async () => {
+    const t = setup();
+    const first = await pair(t);
+    expect(t.keepProposalSettings).toHaveBeenLastCalledWith([]);
+    const second = await pair(t);
+    expect(t.keepProposalSettings).toHaveBeenLastCalledWith([first.id]);
+    await t.settings.AGENT_REMOVE_PAIRING({ id: second.id });
+    expect(t.forgetProposalSettings).toHaveBeenCalledWith(second.id);
+  });
+
+  it('takes one app\'s own payment settings only for a pairing of the open wallet', async () => {
+    const t = setup();
+    const app = await pair(t);
+    const ask = { walletId: 7, action: 'limits', pairingId: app.id, limits: null };
+    expect(await t.settings.AGENT_PROPOSALS(ask)).toEqual({ asked: 'limits' });
+    expect(t.proposals).toHaveBeenLastCalledWith(ask);
+    for (const pairingId of ['00000000', '../7', 7, null]) {
+      expect(await code(t.settings.AGENT_PROPOSALS({ ...ask, pairingId }))).toBe('BAD_REQUEST');
+    }
+    // A pairing of the wallet that had this id before is not this wallet's app.
+    t.state.key = OTHER_KEY;
+    expect(await code(t.settings.AGENT_PROPOSALS(ask))).toBe('BAD_REQUEST');
+    expect(t.proposals).toHaveBeenCalledTimes(1);
   });
 });

@@ -65,7 +65,10 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
     });
     if (!w || source?.settings?.temporaryWallet?.isTemporary) return skip('unsupported');
     if (!type && w.signType !== 'mnemonic') return skip(w.signType === 'readonly' ? 'watch' : 'unsupported');
-    const invalid = 'unsupported';
+    // A device wallet whose accounts cannot be checked from the file keeps its device type and
+    // nothing else, so the list can name the device and send the user to pair it directly.
+    const refuse = (): Entry =>
+      type ? { rows: [{ name, id: ++id, chain, network, type }], issue: 'hardware' } : skip('unsupported');
     try {
       const details = source?.accountList;
       if (
@@ -74,7 +77,7 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
         w.accountList.length > 101 ||
         source.settings?.networkId !== doc.network
       )
-        return skip(invalid);
+        return refuse();
       const checked = previewInventory(
         { signType: w.signType, networkId: w.networkId, accounts: w.accountList, details },
         doc.network
@@ -110,16 +113,18 @@ export function hardwareInventory(bytes: Uint8Array): Entry[] {
         if (rows[0].accountIndex !== 0) return skip('unsupported');
         return { rows, eternl };
       }
+      // A device wallet: its CIP-1852 accounts, each checked against the device before saving.
+      // As for a software wallet, a 1854 multisig account is left out and anything else refuses it.
       if (
         checked.route !== 'pair-device' ||
-        checked.skipped.length ||
+        !checked.skipped.every(reason => reason === 'multisig') ||
         checked.needsAccountZero ||
         !checked.accounts.length
       )
-        return skip('unsupported');
+        return refuse();
       return { rows: rowsOf(type), issue: 'hardware' };
     } catch {
-      return skip(invalid);
+      return refuse();
     }
   });
 }

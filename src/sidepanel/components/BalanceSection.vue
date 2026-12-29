@@ -24,7 +24,10 @@
         </span>
       </template>
       <template v-else>
-        <span v-if="adaBalance !== null && !showsPlainAda()">
+        <span v-if="isBitcoin">
+          {{ hideBalances ? '••••••' : formatBtc(bitcoinSats) }} {{ currencyTicker }}
+        </span>
+        <span v-else-if="adaBalance !== null && !showsPlainAda()">
           {{ hideBalances ? '••••••' : formattedAdaBalance }} {{ currencyTicker }}
         </span>
         <span v-if="priceChange !== null" class="ml-2">
@@ -34,6 +37,10 @@
           {{ Math.abs(priceChange).toFixed(2) }}%
         </span>
       </template>
+    </div>
+    <!-- Unconfirmed coins are in the balance: they are the user's, only not spendable yet. -->
+    <div v-if="unconfirmedSats > 0n" class="balance-breakdown t-caption g-num">
+      {{ hideBalances ? '••••••' : $t('bitcoin.unconfirmedSpendLater', { amount: `${formatBtc(unconfirmedSats)} ${currencyTicker}` }) }}
     </div>
     <!-- While Midnight data is rebuilt: the block the last-known balance is from. -->
     <div v-if="midnightStale && snapshotHeight > 0" class="balance-refresh-caption t-caption g-num" data-test="midnight-refresh-caption">
@@ -73,12 +80,13 @@ import { useMidnightDataFreshness } from '@/shared/composables/useMidnightDataFr
 import { useNightFiat } from '@/shared/composables/useNightFiat';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
 import { showsPlainAda } from '@/shared/utils/adaDisplay';
-import { formatMoney } from '@/shared/utils/format';
+import { formatBtc, formatMoney } from '@/shared/utils/format';
 import { privateSyncPercent } from '@/chains/midnight/midnightPrivateSyncProgress';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { midnightStore } from '@/stores/midnightStore';
 import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
+import { useBitcoinHolding } from '../composables/useBitcoinHolding';
 import { useChainContext } from '../composables/useChainContext';
 
 defineEmits<{
@@ -99,7 +107,11 @@ const { adaData } = useMarketData();
 // drifted from the dashboard whenever a token was only priced there.
 const { totals, adaBalance, nativePriceUsd } = useHoldingsValuation();
 
+// Bitcoin's coins and price are not in the valuation above, which reads Cardano UTxOs.
+const { isBitcoin, sats: bitcoinSats, unconfirmedSats, priceUsd: btcPriceUsd, change24h: btcChange24h, valueUsd: bitcoinValueUsd } = useBitcoinHolding();
+
 const priceChange = computed<number | null>(() => {
+  if (isBitcoin.value) return btcChange24h.value;
   return adaData.value?.priceChange24h ?? priceStore.adaUsd?.priceChangePercentage ?? null;
 });
 
@@ -163,6 +175,10 @@ const formattedBalance = computed(() => {
       return formatMoney(convertFiat(usdVal), getCurrencySymbol());
     }
     return `${night} ${nightTicker.value}`;
+  }
+  if (isBitcoin.value) {
+    if (!btcPriceUsd.value && bitcoinSats.value > 0n) return '—';
+    return formatMoney(convertFiat(bitcoinValueUsd.value), getCurrencySymbol(), { floor: bitcoinSats.value > 0n });
   }
   // Plain ADA needs no price, and the total in ADA is the valuation's own.
   if (showsPlainAda()) return formatMoney(totals.value.ada, '₳', { floor: totals.value.ada > 0 });

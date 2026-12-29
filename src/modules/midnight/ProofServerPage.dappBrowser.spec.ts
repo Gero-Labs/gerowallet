@@ -40,6 +40,8 @@ vi.mock('@/shared/composables/useTranslation', () => ({
 }));
 // The ledger 9 update notice has its own spec (proofServerLedger9Notice.spec.ts).
 vi.mock('@/modules/midnight/ProofServerLedger9Notice.vue', () => ({ default: { render: () => null } }));
+// "Prove for your phone" has its own spec (PhoneProvingCard.spec.ts).
+vi.mock('@/modules/midnight/PhoneProvingCard.vue', () => ({ default: { render: () => null } }));
 vi.mock('@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue', async () => {
   const { defineComponent: define } = await import('vue');
   return {

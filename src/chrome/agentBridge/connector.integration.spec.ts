@@ -5,7 +5,11 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import type { Cardano } from '@cardano-sdk/core';
+import { Cardano, Serialization } from '@cardano-sdk/core';
+import { HexBlob } from '@cardano-sdk/util';
+import { nexusTxApi } from '@/api/nexus-tx-api';
+import { networkStore } from '@/stores/networkStore';
+import { WalletType } from '@/models/types';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
 import type { AgentBridge } from '@/chrome/agentBridge/bridge';
@@ -57,7 +61,8 @@ vi.mock('lightweight-charts', () => ({
 }));
 vi.mock('@/shared/components/InfoTooltip.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div />' } }));
+// A dialog is its content, inline: an app's settings are in one.
+vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div class="dialog"><slot /></div>' } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' }, getLocaleCode: () => 'en-US' }));
 vi.mock('@/chrome/messaging', () => ({
@@ -92,7 +97,9 @@ async function pair() {
 beforeEach(async () => {
   vi.stubGlobal('chrome', {
     runtime: { id: 'test', getURL: (url: string) => url },
-    windows: { onRemoved: { addListener: vi.fn(), removeListener: vi.fn() } },
+    // No Gero Mini window is open, so one is opened for a request that asks on this computer.
+    windows: { onRemoved: { addListener: vi.fn(), removeListener: vi.fn() }, getAll: async () => [], get: async () => null, update: async () => undefined },
+    tabs: { get: async () => null, query: async () => [], update: async () => undefined, create: async () => undefined },
     alarms: { onAlarm: { addListener: vi.fn() } },
   });
   fixture.popup.mockReset();
@@ -113,8 +120,98 @@ afterEach(async () => {
     await settings('AGENT_REMOVE_PAIRING', { id: key.slice('agentPairing:'.length) });
   }
   await removePrivate('agentAccess:enabled');
+  // What a test set for all apps must not be what the next test's pairing starts with.
+  for (const [key] of await getPrivateEntries('agentAccess:sharedScopes:')) await removePrivate(key);
   await removePrivate('featureFlags');
   vi.unstubAllGlobals();
+});
+
+it('lets an assistant propose a payment only behind its own flag and permission, and leaves the answer to the owner', async () => {
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => ({
+    tx_hash: '',
+    tx_cbor: Serialization.Transaction.fromCore({
+      id: Cardano.TransactionId('0'.repeat(64)),
+      body: {
+        inputs: [{ txId: input.txId, index: 0 }],
+        outputs: [
+          { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+          { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+        ],
+        fee: 200_000n,
+        validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+      },
+      witness: { signatures: new Map() },
+    }).toCbor(),
+  }));
+  try {
+    const { id, call } = await pair();
+    const ask = { to: recipient, amount: '2000000' };
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'SCOPE_DENIED' });
+    // With the proposals flag off the worker gives the permission to nobody, whatever a page sends.
+    expect(await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
+
+    // The flag arrives live in a page, which writes the worker's mirror.
+    featureFlagsStore.loadFlags();
+    featureFlagsStore.subscribeToFlagChanges();
+    const flag = async (on: boolean) => {
+      fixture.onFlag.get('isAgentProposalsEnabled')!(on);
+      await vi.waitFor(async () => expect((await readFeatureFlagMirror())['isAgentProposalsEnabled']).toBe(on));
+    };
+    await flag(true);
+    expect(featureFlagsStore.isAgentProposalsEnabled()).toBe(true);
+    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
+    // The permission is not the flag: turned off again, nothing is built.
+    await flag(false);
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'NOT_AVAILABLE' });
+    expect(build).not.toHaveBeenCalled();
+    await flag(true);
+
+    const answer = await call('propose_send', ask);
+    expect(answer).toMatchObject({ ok: true, result: { status: 'awaiting_approval' } });
+    const proposalId = answer.result.proposalId as string;
+    expect(JSON.stringify(answer)).not.toContain(own);
+    // Gero Mini's own window opens on the proposal; the assistant put no text in its address.
+    await vi.waitFor(() => expect(fixture.popup.mock.calls.at(-1)?.[0]).toBe(`sidepanel/index.html?proposal=${proposalId}`));
+    expect(fixture.popup.mock.calls.at(-1)?.slice(1)).toEqual([470, 852]);
+
+    const listed = await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' });
+    const [shown] = (listed['result'] as { proposals: Array<Record<string, unknown>> }).proposals;
+    expect(shown).toMatchObject({ id: proposalId, pairingId: id, to: recipient, amount: '2000000', fee: '200000', state: 'awaiting' });
+    expect(JSON.stringify(listed)).not.toContain('txCbor');
+
+    expect((await settings('AGENT_PROPOSALS', { walletId: 7, action: 'reject', proposalId }))['success']).toBe(true);
+    expect(await call('get_proposal_status', { proposalId })).toEqual({ ok: true, result: { proposalId, status: 'rejected' } });
+    expect(await call('propose_send', ask)).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+
+    // Locking the wallet ends what still waits for the owner. An assistant can lock it itself,
+    // so a lock must leave no request behind that a later answer could still approve.
+    const second = await pair();
+    expect((await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true } }))['success']).toBe(true);
+    const waiting = await second.call('propose_send', ask);
+    expect(waiting).toMatchObject({ ok: true });
+    const stored = async () => (await getPrivate<Array<{ id: string; state: string }>>('agentAccess:proposals:7'))
+      ?.find(row => row.id === waiting.result.proposalId)?.state;
+    expect(await stored()).toBe('awaiting');
+    walletStore.isLocked = true;
+    await vi.waitFor(async () => expect(await stored()).toBe('rejected'));
+    walletStore.isLocked = false;
+  } finally {
+    walletStore.isLocked = false;
+    build.mockRestore();
+    featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
+    await removePrivate('agentAccess:proposals:7');
+  }
 });
 
 it('keeps the owner checkout private and hides both new tools until explicitly granted', async () => {
@@ -276,33 +373,34 @@ it('revokes a pairing even if the deletion message is lost and the same account 
   await deleteWallet(wallet.id);
 });
 
-it('does not issue a pairing on a network the build does not serve', async () => {
-  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
+it('does not issue a pairing on a network the registry does not serve', async () => {
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.TESTNET };
   expect(await settings('AGENT_PAIR_START')).toMatchObject({ success: false, error: 'NETWORK_NOT_ALLOWED' });
 });
 
 it('pairs a Mainnet wallet and answers its reads', async () => {
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
-  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { canPair: true, networks: [Network.MAINNET, Network.PREPROD] } });
+  expect(await settings('AGENT_STATUS')).toMatchObject({ result: { canPair: true, networks: [Network.MAINNET, Network.PREPROD, Network.PREVIEW] } });
   const { call } = await pair();
   expect(await call('wallet_status')).toMatchObject({ result: { wallet: { allowed: true, network: Network.MAINNET } } });
   expect(await call('get_balance')).toMatchObject({ ok: true });
 });
 
-// Checkout builds a payment, and exists on Preprod only: on Mainnet the assistant is told so, and
-// the owner's own request fetches no service and builds nothing.
-it('keeps the x402 checkout off a Mainnet wallet, for the assistant and for the owner', async () => {
+// Checkout follows the wallet's network: on Mainnet the assistant reads a Mainnet status, and the
+// owner's own request reaches the checkout.
+it('answers the x402 status and the owner checkout of a Mainnet wallet as Mainnet\'s', async () => {
   // Paired as a Mainnet wallet from the start: a wallet does not change network.
   walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.MAINNET };
   const { id, call } = await pair();
   await settings('AGENT_SET_SCOPES', { id, scopes: { x402: true } });
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  expect(await call('get_x402_status')).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
-  for (const action of ['inspect', 'checkout', 'cancel']) {
-    expect(await settings('AGENT_RESEARCH', { walletId: 7, action, url: 'https://merchant.example/' }))
-      .toEqual({ success: false, error: 'NETWORK_NOT_ALLOWED' });
-  }
+  expect(await call('get_x402_status')).toEqual({ ok: true, result: {
+    network: 'cardano:mainnet', asset: 'lovelace', offer: null, latestPayment: null,
+  } });
+  expect(await settings('AGENT_RESEARCH', { walletId: 7, action: 'checkout' }))
+    .toMatchObject({ success: true, result: { limit: null, offer: null, draft: null, receipt: null } });
+  // Looking at the checkout asks no service.
   expect(fetch).not.toHaveBeenCalled();
   // The other reads of the same pairing go on.
   expect(await call('get_balance')).toMatchObject({ ok: true });
@@ -310,7 +408,7 @@ it('keeps the x402 checkout off a Mainnet wallet, for the assistant and for the 
 
 it('rejects lock requests for a saved pairing on an unsupported network', async () => {
   const { call } = await pair();
-  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.PREVIEW };
+  walletStore.loggedWallet = { ...walletStore.loggedWallet, network: Network.TESTNET };
   const response = await call('lock_wallet');
   expect(fixture.lock).not.toHaveBeenCalled();
   expect(response).toMatchObject({ ok: false });
@@ -353,28 +451,84 @@ it('shows the row to another chain\'s wallet only when there is a pairing to rem
   }
 });
 
-it('shows a card of another wallet with its ticks narrowable but not widenable', async () => {
+/** Opens the settings dialog of the page's first app, as its Settings button does. */
+async function openAppSettings(page: ReturnType<typeof mount>) {
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings-open"]').exists()).toBe(true));
+  await page.get('[data-test="agent-settings-open"]').trigger('click');
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(true));
+}
+const boxes = (page: ReturnType<typeof mount>) => page.findAll('[data-test="agent-settings"] input[type="checkbox"]');
+async function saveSettings(page: ReturnType<typeof mount>) {
+  await page.get('[data-test="agent-settings-save"]').trigger('click');
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(false));
+}
+
+it('shows an app of another wallet with its ticks narrowable but not widenable', async () => {
   await pair();
   walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8 };
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
+    await openAppSettings(row);
+    expect(boxes(row)).toHaveLength(8);
     // balance, tokens, history, address, staking, unlock, trading, x402: the four that are off cannot be ticked.
-    const disabled = row.findAll('input[type="checkbox"]').map(box => box.attributes('disabled') !== undefined);
+    const disabled = boxes(row).map(box => box.attributes('disabled') !== undefined);
     expect(disabled).toEqual([false, false, true, false, false, true, true, true]);
     expect(row.text()).toContain('settings.agentAccess.otherWalletHint');
-    expect(row.findAll('button').some(b => b.text().includes('common.remove'))).toBe(true);
+    // It cannot follow the permissions for all apps of a wallet that is not open.
+    expect(row.find('[data-test="permissions-same"]').exists()).toBe(false);
+    expect(row.find('[data-test="agent-settings-remove"]').attributes('disabled')).toBeUndefined();
   } finally {
     row.unmount();
   }
 });
 
-it('lets the open wallet\'s own card be widened', async () => {
+it('offers the payments tab and the two payment permissions only while proposals are on', async () => {
+  // A phone can be asked: remote signing is on and a signing device is paired.
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: async () => ({ decision: 'rejected' as const }), showsAgentRequests: () => false };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone },
+  });
+  await pair();
+  featureFlagsStore.state.flags.isAgentProposalsEnabled = true;
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
+  const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
+  try {
+    await openAppSettings(row);
+    // The eight of before and "Propose payments". The phone request is offered beside it once it is on.
+    await vi.waitFor(() => expect(boxes(row)).toHaveLength(9));
+    expect(row.find('[data-test="agent-payments"]').exists()).toBe(true);
+    expect(row.text()).toContain('agentWallet.readOnly');
+    // A new app uses the permissions for all apps: its own are chosen here, then given.
+    await row.get('[data-test="permissions-own"]').trigger('click');
+    const propose = row.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.propose'))!;
+    await propose.get('input').setValue(true);
+    await vi.waitFor(() => expect(boxes(row)).toHaveLength(10));
+    expect(row.text()).toContain('agentWallet.proposals.phoneScopeHelp');
+    // Nothing is given before Save: the page still reads as read-only.
+    expect(row.text()).toContain('agentWallet.readOnly');
+    await saveSettings(row);
+    // An app that may propose payments is no longer only reading.
+    await vi.waitFor(() => expect(row.text()).toContain('agentWallet.approvalNeeded'), { timeout: 8000 });
+    expect((await fixture.link.pairings.list())[0]).toMatchObject({ shared: false, scopes: { propose: true, phone: false } });
+  } finally {
+    row.unmount();
+    featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
+    startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
+  }
+}, 15000);
+
+it('lets the open wallet\'s own app be given more once it has its own permissions', async () => {
   await pair();
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
-    expect(row.findAll('input[type="checkbox"]').every(box => box.attributes('disabled') === undefined)).toBe(true);
+    await openAppSettings(row);
+    expect(boxes(row)).toHaveLength(8);
+    // A new app uses the permissions for all apps: they are shown, and changed in the settings for all apps.
+    expect(row.get('[data-test="permissions-same"]').attributes('aria-checked')).toBe('true');
+    expect(boxes(row).every(box => box.attributes('disabled') !== undefined)).toBe(true);
+    await row.get('[data-test="permissions-own"]').trigger('click');
+    expect(boxes(row).every(box => box.attributes('disabled') === undefined)).toBe(true);
     expect(row.text()).not.toContain('settings.agentAccess.otherWalletHint');
   } finally {
     row.unmount();
@@ -392,10 +546,35 @@ it('shows real bridge outcomes and writes permission changes back to the paired 
     expect(page.get('.recent').text()).toContain('agentWallet.result.blocked');
     expect(page.get('.recent').text()).toContain('wallet_status');
     expect(page.findAll('.stat strong').map(node => node.text())).toEqual(['50%', '1', '0']);
-    const history = page.findAll('.v-checkbox').find(box => box.text().includes('scope.history'))!;
+    await openAppSettings(page);
+    await page.get('[data-test="permissions-own"]').trigger('click');
+    const history = page.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.history'))!;
     await history.get('input').setValue(true);
-    await vi.waitFor(() => expect((history.get('input').element as HTMLInputElement).checked).toBe(true));
+    // Ticked, not saved: the assistant is still refused.
+    expect(await call('list_transactions')).toMatchObject({ code: 'SCOPE_DENIED' });
+    await saveSettings(page);
     expect(await call('list_transactions')).toMatchObject({ ok: true });
+  } finally {
+    page.unmount();
+  }
+});
+
+it('gives every app that follows them what the settings for all apps give, and the next app too', async () => {
+  const { call } = await pair();
+  expect(await call('list_transactions')).toMatchObject({ code: 'SCOPE_DENIED' });
+  const page = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
+  try {
+    await vi.waitFor(() => expect(page.get('[data-test="agent-settings-all"]').attributes('disabled')).toBeUndefined());
+    await page.get('[data-test="agent-settings-all"]').trigger('click');
+    await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(true));
+    const history = page.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.history'))!;
+    await history.get('input').setValue(true);
+    await saveSettings(page);
+    // The app paired before follows them: it may read the history now.
+    expect(await call('list_transactions')).toMatchObject({ ok: true });
+    // And an app paired afterwards starts with it.
+    const later = await settings('AGENT_PAIR_START');
+    expect(later['result']).toMatchObject({ pairing: { shared: true, scopes: { history: true } } });
   } finally {
     page.unmount();
   }
@@ -567,3 +746,148 @@ it('allows enabling in the open Settings row when the worker flag comes back on'
     visibility.mockRestore();
   }
 }, 7000);
+
+it('honors a phone permission withdrawn during a build through the real settings handler', async () => {
+  const phone = { available: () => true, rule: async () => 'not_required' as const, request: vi.fn(async () => ({ decision: 'rejected' as const })), showsAgentRequests: () => false };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone },
+  });
+  await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
+  const { id, call } = await pair();
+  const revoke = async () => settings('AGENT_SET_SCOPES', { id, scopes: { phone: false } });
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => {
+    await revoke();
+    return {
+      tx_hash: '',
+      tx_cbor: Serialization.Transaction.fromCore({
+        id: Cardano.TransactionId('0'.repeat(64)),
+        body: {
+          inputs: [{ txId: input.txId, index: 0 }],
+          outputs: [
+            { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+            { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+          ],
+          fee: 200_000n,
+          validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+        },
+        witness: { signatures: new Map() },
+      }).toCbor(),
+    };
+  });
+  try {
+    expect(await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_PROPOSALS', {
+      walletId: 7, action: 'limits', limits: { perDay: null, perPayment: null, recipients: [recipient] },
+    })).toMatchObject({ success: true });
+    await call('propose_send', { to: recipient, amount: '2000000' });
+    expect(build).toHaveBeenCalled();
+    const after = await fixture.link.pairings.get(id);
+    expect(after?.scopes.phone).toBe(false);
+    expect(after?.scopes.propose).toBe(true);
+    await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' });
+
+    expect(phone.request).not.toHaveBeenCalled();
+  } finally {
+    build.mockRestore();
+    await removePrivate('agentAccess:proposals:7');
+    await removePrivate('agentAccess:proposalLimits:7');
+  }
+});
+
+// The approval route: with its flag on, where a request asks is the owner's setting. Set to
+// Phone, with a phone that says it shows the request in full, a payment to an address the owner
+// never listed goes straight to the phone, and the request says who asked, by the name the OWNER
+// gave the paired app through the real settings handler.
+it('sends a request straight to a phone that shows it when the owner chose Phone, naming the paired app', async () => {
+  const request = vi.fn(async (_cbor: string, _origin: unknown) => ({ decision: 'rejected' as const, reason: 'expired' }));
+  const shows = { value: true };
+  startAgentBridge({
+    lock: fixture.lock, sessionChecked: Promise.resolve(true),
+    proposals: { sign: async () => '', submit: async () => '', phone: { available: () => true, rule: async () => 'not_required' as const, request, showsAgentRequests: () => shows.value } },
+  });
+  const address = (byte: string) => Cardano.Address.fromBytes(HexBlob('60' + byte.repeat(28))).toBech32();
+  const own = address('02');
+  const recipient = address('01');
+  const input = { txId: Cardano.TransactionId('ab'.repeat(32)), index: 0, address: Cardano.PaymentAddress(own) };
+  Object.assign(walletStore, {
+    loggedWallet: { ...walletStore.loggedWallet, type: WalletType.Normal, baseAddress: own },
+    keys: { payment: [{ address: own }], change: [] },
+    utxos: [[input, { address: Cardano.PaymentAddress(own), value: { coins: 10_000_000n } }]],
+    collateral: null,
+  });
+  Object.assign(networkStore, { tip: { slot: 1000, time: Date.now() }, epochParams: { coinsPerUtxoByte: 4310, minFeeCoefficient: 44, minFeeConstant: 155381 } });
+  const build = vi.spyOn(nexusTxApi, 'buildTransferTx').mockImplementation(async request => ({
+    tx_hash: '',
+    tx_cbor: Serialization.Transaction.fromCore({
+      id: Cardano.TransactionId('0'.repeat(64)),
+      body: {
+        inputs: [{ txId: input.txId, index: 0 }],
+        outputs: [
+          { address: Cardano.PaymentAddress(recipient), value: { coins: 2_000_000n } },
+          { address: Cardano.PaymentAddress(own), value: { coins: 7_800_000n } },
+        ],
+        fee: 200_000n,
+        validityInterval: { invalidHereafter: Cardano.Slot(request.ttl!) },
+      },
+      witness: { signatures: new Map() },
+    }).toCbor(),
+  }));
+  const opened = fixture.popup.mock.calls.length;
+  try {
+    // The route's flag off: a name is not taken, and the request opens in Gero as it always did.
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
+    const first = await pair();
+    expect(await settings('AGENT_SET_SCOPES', { id: first.id, scopes: { propose: true, phone: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_SET_NAME', { id: first.id, name: 'Claude Desktop' })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: false, phoneShowsRequests: false } });
+    await first.call('propose_send', { to: recipient, amount: '2000000' });
+    await vi.waitFor(() => expect(fixture.popup.mock.calls.length).toBe(opened + 1));
+    expect(request).not.toHaveBeenCalled();
+
+    // The flag off: no setting is taken either.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'askOn', mode: 'phone' })).toMatchObject({ success: false, error: 'NOT_AVAILABLE' });
+
+    // On: the owner names the app. The pairing needs no phone permission any more.
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true, isAgentApprovalRouteEnabled: true });
+    const second = await pair();
+    expect(await settings('AGENT_SET_SCOPES', { id: second.id, scopes: { propose: true } })).toMatchObject({ success: true });
+    expect(await settings('AGENT_SET_NAME', { id: second.id, name: 'Claude Desktop' })).toMatchObject({ success: true, result: { pairing: { name: 'Claude Desktop' } } });
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: true, phoneShowsRequests: true } });
+    // Not chosen yet, with a phone paired: Auto. The owner is at the computer, so Gero would open.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' })).toMatchObject({ result: { route: { mode: 'auto', chosen: null, computer: 'ok', phone: 'ok' } } });
+    // They choose Phone. The first app's request, which waited in Gero, goes to the phone now
+    // (that app was never named: the phone will say an AI app asked), and the next request goes
+    // straight there, naming the app.
+    expect(await settings('AGENT_PROPOSALS', { walletId: 7, action: 'askOn', mode: 'phone' })).toMatchObject({ success: true, result: { route: { mode: 'phone', chosen: 'phone' } } });
+    const answer = await second.call('propose_send', { to: recipient, amount: '2000000' }) as { result?: { proposalId?: string } };
+    await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+    const origins = request.mock.calls.map(call => call[1] as { kind: string; name: string; requestId: string });
+    expect(origins.find(origin => origin.name === '')).toMatchObject({ kind: 'agent', name: '' });
+    expect(origins.find(origin => origin.requestId === answer.result?.proposalId)).toEqual({ kind: 'agent', name: 'Claude Desktop', requestId: answer.result?.proposalId });
+    // The assistant is told neither the name nor where the request went.
+    expect(JSON.stringify(answer)).not.toContain('Claude Desktop');
+
+    // A phone that no longer says so: the status follows, whatever the flag.
+    shows.value = false;
+    expect(await settings('AGENT_STATUS', {})).toMatchObject({ result: { naming: true, phoneShowsRequests: false } });
+  } finally {
+    build.mockRestore();
+    await removePrivate('agentAccess:proposals:7');
+    await removePrivate('agentAccess:proposalLimits:7');
+    await removePrivate('agentAccess:askOn:7');
+    await writeFeatureFlagMirror({ isAgentAccessEnabled: true });
+    startAgentBridge({ lock: fixture.lock, sessionChecked: Promise.resolve(true) });
+  }
+}, 15000);

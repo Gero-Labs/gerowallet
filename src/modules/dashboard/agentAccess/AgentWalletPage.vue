@@ -5,7 +5,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Blockchain } from '@/models/types';
+import networks from '@/utils/networks';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { walletStore } from '@/stores/walletStore';
 import AgentDashboard from './AgentDashboard.vue';
@@ -17,7 +17,7 @@ const active = ref(true);
 const allowed = computed(
   () =>
     featureFlagsStore.isAgentAccessEnabled() === true &&
-    walletStore.loggedWallet?.chain === Blockchain.CARDANO &&
+    networks.resolveAgentAccessChain(walletStore.loggedWallet?.chain ?? '') &&
     !walletStore.isLocked
 );
 onActivated(() => {

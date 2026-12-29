@@ -267,6 +267,23 @@ describe('cross-device signing refused before the relay', () => {
     expect(mocks.error).toHaveBeenCalledWith(i18n.t(key));
     expect(mocks.error).not.toHaveBeenCalledWith('crossDevice.requestRejected');
   });
+
+  // The relay does not count this browser's session, so the worker never sent the request.
+  it.each([
+    ['needs_proof', 'crossDevice.requestNeedsProof'],
+    ['not_registered', 'crossDevice.requestNotRegistered'],
+  ])('says this browser could not send it for %s', async (reason, key) => {
+    mocks.send.mockImplementation(async ({ method }) => (method === MessageTypes.REQUEST_CROSS_DEVICE_SIGNATURE
+      ? { data: { decision: 'rejected', reason } }
+      : { data: {} }));
+    const { signing } = signer();
+
+    await signing.signOnAnotherDevice();
+
+    expect(mocks.error).toHaveBeenCalledWith(key);
+    expect(mocks.error).not.toHaveBeenCalledWith('crossDevice.requestRejected');
+    expect(mocks.error).not.toHaveBeenCalledWith('crossDevice.requestExpired');
+  });
 });
 
 describe('sweep prerequisites', () => {

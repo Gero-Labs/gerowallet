@@ -12,7 +12,6 @@
     :min-height="0"
     :persistent="false"
     icon="mdi-lock-alert-outline"
-    icon-color="warning"
     @close="emit('close')"
   >
     <v-card-text class="px-0 entire-wallet-unstake">

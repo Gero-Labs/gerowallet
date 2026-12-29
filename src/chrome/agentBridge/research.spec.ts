@@ -2,16 +2,19 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
-import { Network, WalletType } from '@/models/types';
+import { Blockchain, Network, WalletType } from '@/models/types';
 import type { Checkout } from '@/services/agent/x402';
+import networks from '@/utils/networks';
 import { getPrivate, getPrivateEntries, removePrivate, setPrivate } from '@/utils/privateStore';
 import { createResearch } from './research';
+import { setTrustedDevicePolicy } from './signingPolicy';
 
-const stores = vi.hoisted(() => ({ wallet: {} as Record<string, unknown> }));
+const stores = vi.hoisted(() => ({
+  wallet: {} as Record<string, unknown>,
+  network: { epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 }, tip: null as { slot: number; time: number } | null },
+}));
 vi.mock('@/stores/walletStore', () => ({ walletStore: stores.wallet }));
-vi.mock('@/stores/networkStore', () => ({ networkStore: {
-  epochParams: { minFeeConstant: 155381, minFeeCoefficient: 44, coinsPerUtxoByte: 4310 },
-} }));
+vi.mock('@/stores/networkStore', () => ({ networkStore: stores.network }));
 vi.mock('./market', () => ({}));
 
 const records = () => getPrivateEntries('agentAccess:');
@@ -42,10 +45,14 @@ async function review() {
 
 beforeEach(async () => {
   Object.assign(stores.wallet, {
-    loggedWallet: { id: walletId, type: WalletType.Normal, network: Network.PREPROD },
+    loggedWallet: { id: walletId, type: WalletType.Normal, chain: Blockchain.CARDANO, network: Network.PREPROD },
     keys: { payment: [{ address: own }] }, utxos: [[input, { address: own, value: { coins: 10000000n } }]],
     transactions: [], isSyncing: false,
   });
+  // The synced tip: a block of twenty seconds ago.
+  stores.network.tip = { slot: 120_000_000, time: Date.now() - 20_000 };
+  // The owner's signing policy is "ask each time" unless a test says otherwise.
+  setTrustedDevicePolicy(() => 'not_required');
   guard.mockReset();
   for (const [key] of await records()) await removePrivate(key);
   vi.stubGlobal('fetch', request.mockReset().mockImplementation(() => unpaid()));
@@ -142,14 +149,168 @@ describe('owner-only x402 checkout', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it('offers no checkout outside Preprod: no service is asked and nothing is built', async () => {
-    stores.wallet['loggedWallet'] = { id: walletId, type: WalletType.Normal, network: Network.MAINNET };
+  it.each([
+    ['another chain', { chain: Blockchain.BITCOIN, network: Network.MAINNET }],
+    ['a network the registry does not hold', { chain: Blockchain.CARDANO, network: Network.TESTNET }],
+  ])('offers no checkout on %s: no service is asked and nothing is built', async (_what, where) => {
+    stores.wallet['loggedWallet'] = { id: walletId, type: WalletType.Normal, ...where };
     const service = createResearch(guard);
     for (const action of ['inspect', 'checkout', 'cancel', 'redeem', 'acknowledge']) {
       await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
     }
+    expect(await service.read(walletId, 'get_x402_status', {})).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
     expect(request).not.toHaveBeenCalled();
     expect(await records()).toHaveLength(0);
+  });
+
+  // Nothing about a network is written into checkout: it works wherever the wallet's network
+  // registry gives a network an x402 name, with that network's own address id.
+  const payable = networks.networks.filter(info => info.x402Network);
+  it.each(payable.map(info => [info.network, info] as const))('checks out on a %s wallet in that network\'s name, addresses and receipt', async (_name, info) => {
+    const at = (byte: string) => Cardano.Address.fromBytes(HexBlob('6' + info.networkId + byte.repeat(28))).toBech32();
+    const mine = at('01');
+    const accepted = { ...req, payTo: at('02'), network: info.x402Network };
+    const other = payable.find(one => one.x402Network !== info.x402Network)!;
+    const offerFor = (requirements: object) => new Response(null, { status: 402, headers: {
+      'PAYMENT-REQUIRED': encode({ x402Version: 2, resource: { url }, accepts: [requirements] }),
+    } });
+    Object.assign(stores.wallet, {
+      loggedWallet: { id: walletId, type: WalletType.Normal, chain: info.blockchain, network: info.network },
+      keys: { payment: [{ address: mine }] }, utxos: [[{ ...input, address: mine }, { address: mine, value: { coins: 10000000n } }]],
+    });
+    const service = createResearch(guard);
+    // An offer for another network is no offer to this wallet.
+    request.mockImplementationOnce(() => offerFor({ ...accepted, network: other.x402Network }));
+    await expect(service.owner(inspect)).rejects.toThrow();
+    expect((await service.owner({ walletId, action: 'checkout' }) as Checkout).offer).toBeNull();
+    request.mockImplementation(() => offerFor(accepted));
+    const { draft, offer } = await service.owner(inspect) as Checkout;
+    expect(offer).toMatchObject({ network: info.x402Network, payTo: accepted.payTo, amount: req.amount });
+    const outputs = Serialization.Transaction.fromCbor(HexBlob(draft!.txCbor)).body().toCore().outputs;
+    expect(outputs.map(output => output.address)).toEqual([accepted.payTo, mine]);
+    expect(await service.read(walletId, 'get_x402_status', {})).toMatchObject({
+      ok: true, result: { network: info.x402Network, offer: { merchant: 'merchant.example', amount: req.amount } },
+    });
+    // The service must settle on the same network.
+    const pay = { walletId, action: 'redeem', witnesses, txId: draft!.txId, reviewId: draft!.reviewId };
+    const receipt = encode({ success: true, transaction: draft!.txId, network: info.x402Network });
+    request.mockResolvedValueOnce(new Response('pass', { headers: { 'PAYMENT-RESPONSE': receipt } }));
+    expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' }, content: 'pass' });
+  });
+
+  // From the review of this change: with no numeric id no address could ever match, and every
+  // offer would read as "no supported offer". Refused by name instead, before any service is asked.
+  it.each([undefined, null, Number.NaN, '0', 1.5, -1])('refuses checkout outright when the registry holds no whole network id (%s)', async (id) => {
+    const resolve = vi.spyOn(networks, 'resolveNetworkId').mockReturnValue(id as never);
+    try {
+      const service = createResearch(guard);
+      for (const action of ['inspect', 'checkout', 'cancel']) {
+        await expect(service.owner({ walletId, action, url })).rejects.toThrow('NETWORK_NOT_ALLOWED');
+      }
+      expect(await service.read(walletId, 'get_x402_status', {})).toEqual({ ok: false, code: 'NETWORK_NOT_ALLOWED' });
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      resolve.mockRestore();
+    }
+  });
+
+  // From a review of this change: with "Require a trusted device" on, checkout still signed on
+  // this computer after the password. Checkout cannot ask a phone, so it pays nothing then.
+  it('builds no payment and releases no proof while the wallet requires a trusted device', async () => {
+    let rule: 'required' | 'not_required' = 'required';
+    setTrustedDevicePolicy(() => rule);
+    const service = createResearch(guard);
+    // The offer can be looked at; there is nothing to approve, and the page is told why.
+    expect(await service.owner(inspect)).toMatchObject({
+      offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: false,
+    });
+
+    // The rule is turned on after a payment was reviewed: that payment is not sent either.
+    rule = 'not_required';
+    const reviewed = await service.owner(inspect) as Checkout;
+    expect(reviewed).toMatchObject({ trustedDeviceRequired: false });
+    expect(reviewed.draft).toBeTruthy();
+    rule = 'required';
+    expect(await service.owner({ walletId, action: 'checkout' })).toMatchObject({ draft: null, trustedDeviceRequired: true });
+    const pay = { walletId, action: 'redeem', witnesses, txId: reviewed.draft!.txId, reviewId: reviewed.draft!.reviewId };
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // Two looks at the offer, no paid request, nothing reserved.
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(await records()).toHaveLength(0);
+  });
+
+  // From a recheck of this change: the settings loader answers the disabled defaults when its read
+  // fails, and the first version of this guard took those as leave to sign on this computer.
+  it.each([
+    ['is not known', () => 'unknown'],
+    ['cannot be read', () => { throw new Error('settings not loaded'); }],
+    ['comes back as a boolean, as the first version of the reader gave it', () => false],
+  ])('builds no payment while the wallet\'s signing policy %s, and says that is the reason', async (_what, reader) => {
+    setTrustedDevicePolicy(reader as never);
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({
+      offer: { amount: req.amount }, draft: null, trustedDeviceRequired: true, signingPolicyUnknown: true,
+    });
+  });
+
+  // From the same recheck: the rule was read when the proof was prepared, then the receipt was
+  // reserved and the wallet checked once more, and a rule turned on in that wait still let the
+  // proof go out.
+  it.each([
+    ['the owner turns the trusted-device rule on', () => setTrustedDevicePolicy(() => 'required')],
+    ['the signing policy stops being known', () => setTrustedDevicePolicy(() => 'unknown')],
+    ['the payment\'s last valid slot passes', () => { stores.network.tip = { slot: 120_010_000, time: Date.now() }; }],
+  ])('sends no proof when %s between the reservation and the send, and keeps no reservation', async (_what, change) => {
+    const { service, pay } = await review();
+    // The approval's first check passes; the change comes during its last one.
+    guard.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { change(); });
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // One look at the offer, no paid request, and the reservation is taken back.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await records()).toHaveLength(0);
+  });
+
+  it('counts the validity from the synced tip once: the reviewed payment stays the same when the tip moves on', async () => {
+    const { service, pay } = await review();
+    // A new block arrives before the approval, with a time that is not a whole number of slots on.
+    stores.network.tip = { slot: 120_000_037, time: Date.now() + 1 };
+    const receipt = encode({ success: true, transaction: pay.txId, network: req.network });
+    request.mockResolvedValueOnce(new Response('pass', { headers: { 'PAYMENT-RESPONSE': receipt } }));
+    expect(await service.owner(pay)).toMatchObject({ receipt: { state: 'settled' } });
+  });
+
+  it('builds nothing while no tip is synced: there is no slot to end the payment\'s validity in', async () => {
+    stores.network.tip = null;
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null });
+  });
+
+  // From a review of this change. Every `setTip` stores `time: undefined` for a block that came
+  // without one, and the slot "now" of such a tip is its own slot: a payment ending there has
+  // expired before it is signed, the service refuses it, and its receipt stays pending.
+  it.each([
+    ['no block time', { slot: 120_000_000 }],
+    ['a block time in seconds', { slot: 120_000_000, time: Math.floor(Date.now() / 1000) }],
+  ])('builds nothing from a tip with %s: the end of a payment\'s validity is never guessed', async (_what, tip) => {
+    stores.network.tip = tip as never;
+    const service = createResearch(guard);
+    expect(await service.owner(inspect)).toMatchObject({ offer: { amount: req.amount }, draft: null });
+  });
+
+  it.each([
+    ['has passed on chain', () => ({ slot: 120_010_000, time: Date.now() })],
+    ['is the slot the chain is at', () => ({ slot: 120_000_000 + 135, time: Date.now() })],
+    ['can no longer be checked', () => ({ slot: 120_000_050 })],
+  ])('sends no proof of a reviewed payment whose last valid slot %s, and leaves nothing pending', async (_what, later) => {
+    const { service, pay } = await review();
+    // Twenty seconds of the tip plus the offer's 115: the payment was built to end at slot 120,000,135.
+    stores.network.tip = later() as never;
+    await expect(service.owner(pay)).rejects.toThrow('EXPIRED');
+    // Nothing left the wallet and nothing was reserved: the owner can look at an offer again at once.
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(await records()).toHaveLength(0);
+    stores.network.tip = { slot: 120_010_000, time: Date.now() };
+    expect((await service.owner(inspect) as Checkout).draft).toBeTruthy();
   });
 
   it('has no built-in price cap: with no limit set, a 250 ADA offer is payable from a wallet that holds it', async () => {

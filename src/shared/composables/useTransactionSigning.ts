@@ -10,6 +10,7 @@ import { Blockchain, WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { remoteSigningStore } from '@/stores/remoteSigningStore';
+import { signRequestFailureKey } from '@/services/crossDevice/signRequestFailure';
 import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, KeystoneSignRequestResponse, keystoneTxWitnessSet } from '@/shared/utils/keystone';
@@ -797,14 +798,13 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       if (result.data.decision === 'approved' && result.data.witnessSetCbor) {
         txWitnesses.value = result.data.witnessSetCbor;
         await submitTx(attempt);
-      } else if (result.data.reason === 'expired') {
-        snackbar.setError(t('crossDevice.requestExpired'));
       } else if (result.data.reason === CIP113_SIGN_REFUSAL_MESSAGE || result.data.reason === MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE) {
         // Refused on THIS device, before the relay — the other device was never asked,
         // so the generic "rejected" would blame a co-signer that never saw the request.
         snackbar.setError(friendlyTxError(new Error(result.data.reason)));
       } else {
-        snackbar.setError(t('crossDevice.requestRejected'));
+        // Expired, not sent because the relay does not count this browser, or rejected.
+        snackbar.setError(t(signRequestFailureKey(result.data.reason)));
       }
     } catch (e) {
       if (!attempt.current()) return;

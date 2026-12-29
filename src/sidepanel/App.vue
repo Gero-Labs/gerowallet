@@ -52,6 +52,9 @@
     <!-- Approval overlay: rendered whenever a signable session exists -->
     <DAppOverlay v-if="hasActiveWallet && !isLocked" />
 
+    <!-- A paired AI app's payment request: brought up here to be reviewed and approved. -->
+    <AgentPaymentSheet v-if="hasActiveWallet && !isLocked" ref="agentPaymentSheet" @count="agentRequestCount = $event" />
+
     <!-- Wallet switcher bottom sheet (available from header) -->
     <BottomSheet v-model="showWalletSwitcher" :title="t('miniGero.selectWallet')" height="85%">
       <WalletSelector
@@ -69,8 +72,13 @@
         surface="sidepanel"
         :open="showNotifications"
         :legacy-count="legacyCount"
+        :agent-requests="agentRequestCount"
+        :earn-notices="earnNotices"
         @close="showNotifications = false"
+        @agent-requests="openAgentRequests()"
         @legacy="openDashboardCollectibles()"
+        @earn="openEarnClaim($event)"
+        @earn-read="markEarnRead()"
         @settings="openDashboardSettings('notifications')"
       />
     </BottomSheet>
@@ -105,13 +113,14 @@ import { walletStore } from '@/stores/walletStore';
 import { loginFromPanel } from './services/panelLogin';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import MiniLayout from './layouts/MiniLayout.vue';
 import NoWalletScreen from './components/NoWalletScreen.vue';
 import WalletSelector from './components/WalletSelector.vue';
 import LockScreen from './components/LockScreen.vue';
 import DAppOverlay from './components/DAppOverlay.vue';
 import PendingRequestBanner from './components/PendingRequestBanner.vue';
+import AgentPaymentSheet from './components/AgentPaymentSheet.vue';
 import AgentUnlockBanner from './components/AgentUnlockBanner.vue';
 import BottomSheet from './components/BottomSheet.vue';
 import AnnouncementSheet from './components/AnnouncementSheet.vue';
@@ -122,6 +131,8 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
 import GlassLensDefs from '@/shared/components/glass/GlassLensDefs.vue';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
+import { EARN_HOME } from '@/modules/earn/earnNav';
+import { useEarnNotices, type EarnNotice } from '@/modules/earn/useEarnNotices';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
 import { useAvailableWallets } from '@/shared/composables/useAvailableWallets';
 import { openFullDashboard } from '@/shared/utils/openFullDashboard';
@@ -160,12 +171,29 @@ initDappRequestHub();
 
 const showWalletSwitcher = ref(false);
 const showNotifications = ref(false);
+// A paired AI app's payment requests that wait: the bell lists them, and its row brings the sheet back.
+const agentPaymentSheet = ref<{ open: () => void } | null>(null);
+const agentRequestCount = ref(0);
+function openAgentRequests() {
+  showNotifications.value = false;
+  agentPaymentSheet.value?.open();
+}
 // Items stuck on a closed marketplace (NFT rescue): the inbox's "Needs you" row. Calling the
 // composable here starts its lookup with the panel; opening the sheet asks again (it also retries
 // a failed lookup). The lookup is off (count 0) unless the isNftMarketEnabled flag is on and the
 // logged wallet is Cardano mainnet.
 const { count: legacyCount, refresh: refreshLegacyListings } = useLegacyListings();
 watch(showNotifications, (isOpen) => { if (isOpen) void refreshLegacyListings(); });
+// Claims waiting on Earn, in the bell. Staking has a page in the panel; the rest opens in the dashboard.
+const { notices: earnNotices, pathOf: earnPathOf, markRead: markEarnRead } = useEarnNotices();
+function openEarnClaim(id: EarnNotice['id']) {
+  showNotifications.value = false;
+  markEarnRead(id);
+  const path = earnPathOf(id);
+  if (path === '/staking') void router.push(path);
+  else if (path === EARN_HOME) void router.push('/earn');
+  else void openFullDashboard(`#${path}`, true);
+}
 // When set, a full-screen pre-switch unlock overlay is shown for this target MPC
 // wallet — we authenticate it (Google + passkey/password) BEFORE switching, so the
 // current wallet stays active until the switch actually completes.
@@ -181,6 +209,7 @@ const dappRequestPending = computed(() => !!hub.currentRequest.value || hub.requ
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
 const proofServerNoticeOpen = ref(false);
 const route = useRoute();
+const router = useRouter();
 const isLocked = computed(() => walletStore.isLocked);
 
 // A window the worker opened for an AI assistant's unlock request (agentBridge/service.ts

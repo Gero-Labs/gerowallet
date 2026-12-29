@@ -24,6 +24,7 @@
           <v-icon size="small">mdi-close</v-icon>
         </v-btn>
       </div>
+      <div v-if="$slots['header']" class="bottom-sheet-identity"><slot name="header" /></div>
       <div class="bottom-sheet-content" ref="contentRef">
         <slot />
       </div>
@@ -176,6 +177,11 @@ function measureSheet() {
 function focusIntoSheet() {
   const el = sheetRef.value;
   if (!el) return;
+  const heading = el.querySelector<HTMLElement>('[data-sheet-focus]');
+  if (heading) {
+    heading.focus({ preventScroll: true });
+    return;
+  }
   const focusable = el.querySelector<HTMLElement>(
     'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
   );
@@ -458,6 +464,13 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--g-hairline-2);
   background: var(--g-hairline-1);
   touch-action: none;
+}
+
+.bottom-sheet-identity {
+  flex-shrink: 0;
+  max-height: 52%;
+  overflow: auto;
+  padding: var(--g-s-4) var(--g-s-4) 0;
 }
 
 .bottom-sheet-content {

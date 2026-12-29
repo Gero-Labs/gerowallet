@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { WalletKit } from '@reown/walletkit';
 import type { WalletKitTypes } from '@reown/walletkit';
 import { Core } from '@walletconnect/core';
+import { ANSWER_FAILED_CODE, ANSWER_TOO_LARGE, MAX_ANSWER_BYTES, answerBytes } from './answerSize';
 import { ChromeStorageAdapter } from './chromeStorageAdapter';
 import {
   isCardanoChain, isBitcoinChain,
@@ -10,6 +11,8 @@ import {
   resolveCAIP2Chain, buildCAIP10Account,
 } from './chainUtils';
 import type { WCSession } from './types';
+import { WC_ERROR, WcError, classifyPairFailure, type WcErrorCode } from './wcErrors';
+import { assessProposal } from './proposalChains';
 
 // Derived from WalletKit's own signatures rather than imported from
 // @walletconnect/types, which is only a transitive dependency here. The package
@@ -30,6 +33,7 @@ class WalletConnectService {
   private walletKit: WalletKitInstance | null = null;
   private initMutex = new Mutex();
   private _initialized = false;
+  private _initError: WcErrorCode | null = null;
 
   // Callbacks set by background.ts to handle events
   public onSessionProposal: ((proposal: WalletKitTypes.SessionProposal) => void) | null = null;
@@ -48,8 +52,9 @@ class WalletConnectService {
       if (this._initialized && this.walletKit) return;
 
       try {
-        const projectId = import.meta.env['VITE_WALLETCONNECT_PROJECT_ID'];
+        const projectId = (import.meta.env['VITE_WALLETCONNECT_PROJECT_ID'] ?? '').trim();
         if (!projectId) {
+          this._initError = WC_ERROR.NO_PROJECT_ID;
           console.warn('⚠️ WalletConnect: No project ID configured');
           return;
         }
@@ -76,14 +81,16 @@ class WalletConnectService {
 
         this.registerEventHandlers();
         this._initialized = true;
+        this._initError = null;
 
         const sessions = this.walletKit.getActiveSessions();
         const count = Object.keys(sessions).length;
         console.log(`✅ WalletConnect: Initialized (${count} active session${count !== 1 ? 's' : ''})`);
       } catch (error) {
-        console.error('❌ WalletConnect: Initialization failed:', error);
+        console.error('❌ WalletConnect: Initialization failed:', error instanceof Error ? error.name : typeof error);
         this.walletKit = null;
         this._initialized = false;
+        this._initError = WC_ERROR.INIT_FAILED;
       }
     });
   }
@@ -118,8 +125,12 @@ class WalletConnectService {
   // ---- Pairing ----
 
   async pair(uri: string): Promise<void> {
-    if (!this.walletKit) throw new Error('WalletConnect not initialized');
-    await this.walletKit.pair({ uri });
+    if (!this.walletKit) throw new WcError(this._initError ?? WC_ERROR.INIT_FAILED);
+    try {
+      await this.walletKit.pair({ uri });
+    } catch (error) {
+      throw new WcError(classifyPairFailure(error));
+    }
   }
 
   // ---- Session Management ----
@@ -129,11 +140,18 @@ class WalletConnectService {
     accounts: { cardano?: string[]; bitcoin?: string[] },
     chain: string,
     network: string,
+    sessionProperties?: Record<string, string>,
   ): Promise<WCSessionStruct> {
     if (!this.walletKit) throw new Error('WalletConnect not initialized');
 
     const caip2 = resolveCAIP2Chain(chain, network);
     if (!caip2) throw new Error(`Unsupported chain: ${chain} ${network}`);
+
+    // Typed as a record by id, but WalletKit returns an array: find the proposal by id.
+    const proposal = Object.values(this.walletKit.getPendingSessionProposals()).find(p => p.id === id);
+    if (!proposal) throw new Error('Unknown session proposal');
+    const verdict = assessProposal(proposal, { chain, network });
+    if (!verdict.canApprove) throw new Error(`Session proposal cannot be approved: ${verdict.reason}`);
 
     const namespaces: Record<string, WCNamespace> = {};
 
@@ -161,7 +179,7 @@ class WalletConnectService {
       throw new Error('No valid accounts for the requested chains');
     }
 
-    const session = await this.walletKit.approveSession({ id, namespaces });
+    const session = await this.walletKit.approveSession({ id, namespaces, ...(sessionProperties && { sessionProperties }) });
     console.log('✅ WalletConnect: Session approved:', session.topic);
     return session;
   }
@@ -187,6 +205,10 @@ class WalletConnectService {
     console.log('🔗 WalletConnect: Session disconnected:', topic);
   }
 
+  /**
+   * Logout. WalletKit keeps running for the next login: it cannot be stopped, and a second one
+   * started beside it takes the same relay messages, so dApps' requests go unanswered.
+   */
   async disconnectAllSessions(): Promise<void> {
     if (!this.walletKit) return;
     const sessions = this.walletKit.getActiveSessions();
@@ -199,14 +221,41 @@ class WalletConnectService {
     }
   }
 
+  /** Tells the dApp of one session something that changed (a CAIP-25 session event). */
+  async emitEvent(topic: string, chainId: string, name: string, data: unknown): Promise<void> {
+    if (!this.walletKit) throw new Error('WalletConnect not initialized');
+    await this.walletKit.emitSessionEvent({ topic, chainId, event: { name, data } });
+  }
+
   // ---- Session Request Response ----
 
+  /** Sends the answer, or an error in its place when the relay would refuse a message that large. */
   async respondSuccess(topic: string, id: number, result: unknown): Promise<void> {
     if (!this.walletKit) throw new Error('WalletConnect not initialized');
+    if (answerBytes(result) > MAX_ANSWER_BYTES) {
+      await this.respondError(topic, id, ANSWER_FAILED_CODE, ANSWER_TOO_LARGE);
+      return;
+    }
     await this.walletKit.respondSessionRequest({
       topic,
       response: { id, result, jsonrpc: '2.0' },
     });
+  }
+
+  /** Whether the dApp still waits for this request's answer: not expired, and not answered yet. */
+  isRequestPending(topic: string, id: number): boolean {
+    const expiresAt = this.requestExpiresAt(topic, id);
+    return !!this.pendingRequest(topic, id) && (expiresAt === undefined || expiresAt > Date.now());
+  }
+
+  /** When the dApp stops waiting for this request, in milliseconds. Nothing when it named no time. */
+  requestExpiresAt(topic: string, id: number): number | undefined {
+    const expiry = this.pendingRequest(topic, id)?.params.request.expiryTimestamp;
+    return expiry === undefined ? undefined : expiry * 1000;
+  }
+
+  private pendingRequest(topic: string, id: number) {
+    return this.walletKit?.getPendingSessionRequests().find((request) => request.topic === topic && request.id === id);
   }
 
   async respondError(topic: string, id: number, code: number, message: string): Promise<void> {
@@ -252,13 +301,6 @@ class WalletConnectService {
     } catch {
       // Relay reconnection is automatic
     }
-  }
-
-  // ---- Cleanup ----
-
-  destroy(): void {
-    this.walletKit = null;
-    this._initialized = false;
   }
 }
 

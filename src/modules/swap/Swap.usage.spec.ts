@@ -8,7 +8,7 @@ vi.mock('@/services/usageCounters/beaconQueue', () => ({
   createBeaconQueue: () => ({ push: (event: { type: string; subject?: string }) => pushed.push(event) }),
 }));
 vi.mock('@/services/usageCounters/usageSwitch', () => ({
-  pageMayNotCount: () => false,
+  browserPrivacySignal: () => false,
   usageEndpoint: () => 'https://backend.test',
   usageAllowed: async () => true,
 }));

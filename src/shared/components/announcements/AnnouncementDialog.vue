@@ -6,8 +6,8 @@
     height="90vh"
     :title="title"
     :img="showMark ? assets.geroNoText : undefined"
+    img-mono
     :icon="showMark ? undefined : headerIcon"
-    :icon-color="headerIconColor"
     @close="close()"
   >
     <template v-if="item" #meta>
@@ -62,7 +62,7 @@ import AnnouncementMeta from './AnnouncementMeta.vue';
 import AnnouncementSigned from './AnnouncementSigned.vue';
 import { useAnnouncementView } from './useAnnouncementView';
 
-const { openId, item, loading, ended, text, title, showMark, headerIcon, headerIconColor, hero, action, actionLabel, close, run } = useAnnouncementView('dashboard');
+const { openId, item, loading, ended, text, title, showMark, headerIcon, hero, action, actionLabel, close, run } = useAnnouncementView('dashboard');
 </script>
 
 <style scoped lang="scss">

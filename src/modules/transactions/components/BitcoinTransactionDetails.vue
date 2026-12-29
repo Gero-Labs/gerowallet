@@ -213,6 +213,7 @@ import { buildBitcoinTxFlow } from '@/chains/bitcoin/bitcoinTxFlow';
 import filters from '@/shared/utils/filters';
 import time from '@/plugins/time';
 import networks from '@/utils/networks';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
 import { walletStore } from '@/stores/walletStore';
 import { priceStore } from '@/stores/priceStore';
 import { isBitcoinTip, networkStore } from '@/stores/networkStore';
@@ -377,9 +378,11 @@ watch(() => props.transactionInfo?.id, () => {
   showAllOutputs.value = false;
 });
 
+const accountAddresses = useBitcoinAddressUse();
 const ownAddresses = computed(() => {
   const { walletAddresses } = buildClassifyContext(loggedWallet.value, walletStore.keys, null);
   if (loggedWallet.value?.baseAddress) walletAddresses.add(loggedWallet.value.baseAddress);
+  for (const address of Object.keys(accountAddresses.value?.derivationMap ?? {})) walletAddresses.add(address);
   return walletAddresses;
 });
 

@@ -294,7 +294,7 @@
     <v-dialog v-model="joinDialog" max-width="440" content-class="liquid-glass-dialog">
       <v-card flat class="pa-0" style="background: transparent !important">
         <v-card-title class="white--text pb-1">
-          <v-icon color="primary" class="mr-2">mdi-account-plus</v-icon>
+          <v-icon color="var(--g-text-0)" class="mr-2">mdi-account-plus</v-icon>
           {{ $t('governance.joinDao') }}
         </v-card-title>
         <v-card-text class="pb-2">
