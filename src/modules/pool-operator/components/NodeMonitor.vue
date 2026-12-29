@@ -31,8 +31,8 @@
             <div class="step-title">{{ $t('poolOperator.step1Title') }}</div>
             <div class="step-text">{{ $t('poolOperator.step1Description') }}</div>
             <div class="step-code">
-              <code>pip3 install gero-node-monitor</code>
-              <v-btn icon variant="text" size="x-small" @click="copyText('pip3 install gero-node-monitor')" class="copy-btn">
+              <code>{{ AGENT_SETUP.download }}</code>
+              <v-btn icon variant="text" size="x-small" @click="copyText(AGENT_SETUP.download)" class="copy-btn">
                 <v-icon size="x-small">mdi-content-copy</v-icon>
               </v-btn>
             </div>
@@ -44,8 +44,8 @@
             <div class="step-title">{{ $t('poolOperator.step2Title') }}</div>
             <div class="step-text">{{ $t('poolOperator.step2Description') }}</div>
             <div class="step-code">
-              <code>gero-node-monitor --config</code>
-              <v-btn icon variant="text" size="x-small" @click="copyText('gero-node-monitor --config')" class="copy-btn">
+              <code>{{ AGENT_SETUP.configure }}</code>
+              <v-btn icon variant="text" size="x-small" @click="copyText(AGENT_SETUP.configure)" class="copy-btn">
                 <v-icon size="x-small">mdi-content-copy</v-icon>
               </v-btn>
             </div>
@@ -57,8 +57,8 @@
             <div class="step-title">{{ $t('poolOperator.step3Title') }}</div>
             <div class="step-text">{{ $t('poolOperator.step3Description') }}</div>
             <div class="step-code">
-              <code>python3 gero-node-monitor-server.py</code>
-              <v-btn icon variant="text" size="x-small" @click="copyText('python3 gero-node-monitor-server.py')" class="copy-btn">
+              <code>{{ AGENT_SETUP.start }}</code>
+              <v-btn icon variant="text" size="x-small" @click="copyText(AGENT_SETUP.start)" class="copy-btn">
                 <v-icon size="x-small">mdi-content-copy</v-icon>
               </v-btn>
             </div>
@@ -240,6 +240,7 @@ import { poolOperatorStore, saveNodes, MonitoredNode } from '@/stores/poolOperat
 import { walletStore } from '@/stores/walletStore';
 import { nodeFetch } from '../utils/nodeFetch';
 import snackbar from '@/plugins/snackbar';
+import { AGENT_SETUP } from '../utils/agentSetup';
 
 withDefaults(defineProps<{ hideCards?: boolean }>(), { hideCards: false });
 

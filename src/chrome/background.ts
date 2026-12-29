@@ -50,6 +50,7 @@ import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { createWorkerStart } from '@/chrome/workerStart';
 import { decideSignTxPopup } from '@/chrome/signTxPopupPolicy';
 import { approvalStillValid } from '@/chrome/approvalRelease';
+import { buildNodeRequest } from '@/chrome/nodeRequest';
 import { pinRequestConsent } from '@/chrome/requestConsent';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
 import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
@@ -4425,38 +4426,13 @@ app.addToOptions(MessageTypes.SIGN_TX_WITH_POOL_KEYS, async (request, sendRespon
 app.addToOptions(MessageTypes.SPO_NODE_FETCH, async (request, sendResponse) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { url, timeout, method, body, authToken } = request.data;
-    if (!url || typeof url !== 'string') {
-      throw new Error('Invalid URL');
-    }
-    // The monitor is reached over https:// in every real deployment (cloudflare
-    // tunnel) or http://localhost when the operator runs it locally. Refuse to
-    // put a bearer token on a plaintext request to anywhere else — that would
-    // hand the agent's token to anyone on the path.
-    let isLocal = false;
-    try {
-      const parsed = new URL(url);
-      isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]';
-      if (authToken && parsed.protocol !== 'https:' && !isLocal) {
-        throw new Error('Refusing to send auth token over an insecure connection');
-      }
-    } catch (e) {
-      throw e instanceof Error && e.message.startsWith('Refusing') ? e : new Error('Invalid URL');
-    }
+    const { url, timeout } = request.data;
+    // Never logged: the catch below reports errorMessage(error), and fetch
+    // failures do not carry the request's headers or body.
+    const options = buildNodeRequest(request.data);
     const controller = new AbortController();
     timer = setTimeout(() => controller.abort(), timeout || 10000);
-    const fetchOpts: RequestInit = { signal: controller.signal };
-    const headers: Record<string, string> = {};
-    if (method === 'POST') {
-      fetchOpts.method = 'POST';
-      headers['Content-Type'] = 'application/json';
-      if (body) fetchOpts.body = body;
-    }
-    // Never logged: the catch below reports errorMessage(error), and fetch
-    // failures do not carry request headers.
-    if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-    if (Object.keys(headers).length > 0) fetchOpts.headers = headers;
-    const response = await fetch(url, fetchOpts);
+    const response = await fetch(url, { ...options, signal: controller.signal });
     // An authenticated agent can return JSON for 401/403/5xx too. Do not let
     // callers interpret those bodies as successful status or operation data.
     if (!response.ok) throw new Error(`Node request failed (HTTP ${response.status})`);
