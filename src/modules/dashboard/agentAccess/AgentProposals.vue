@@ -400,18 +400,15 @@ p,
 /* Gero Mini: tighter, and one request is told from the next by a line, not by a card. The
    window can be as small as 350 by 630 (a scaled display, a zoomed browser), and the whole
    request with its buttons is to fit that without a scroll bar and with the address in full. */
-.proposals--compact,
-.proposals--compact article {
-  display: flex;
-  flex-direction: column;
-  gap: var(--g-s-2);
-}
 /* The request takes the height the sheet has, and its buttons sit at the bottom of it: in a
    window with room to spare they are where a sheet's actions are expected, not afloat under
    the details. With no room to spare nothing changes: they follow the details. */
 .proposals--compact,
 .proposals--compact article {
+  display: flex;
   flex: 1 0 auto;
+  flex-direction: column;
+  gap: var(--g-s-2);
 }
 .proposals--compact .actions {
   margin-top: auto;
@@ -467,10 +464,12 @@ p,
   .actions > :last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
-  /* A label too long for half the row (German) wraps inside its button instead of being cut. */
-  .actions :deep(.v-btn) {
+  /* A label too long for half the row (German) wraps inside its button instead of being cut:
+     the button is the house height at least (`--g-btn-h`) and grows with its words. Named as
+     GButton names itself, one class more, so this holds whichever style sheet loads last. */
+  .actions :deep(.v-btn.g-btn) {
     height: auto;
-    min-height: calc(var(--v-btn-height) + 0px);
+    min-height: var(--g-btn-h);
     padding-block: var(--g-s-1);
   }
   .actions :deep(.v-btn__content) {
