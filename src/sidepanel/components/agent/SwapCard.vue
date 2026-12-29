@@ -47,6 +47,7 @@
       <!-- Risk warning from CardanoShield -->
       <div v-if="riskHigh" class="swap-card__risk">
         {{ $t('copilot.swap.riskHigh') }}
+        <ShieldReasons :reasons="riskReasons" />
       </div>
 
       <!-- Submitted / failed -->
@@ -85,15 +86,19 @@ import { toDecodedTx } from '@/services/agent/decodeSwapTx';
 import { verifySwapTx } from '@/services/agent/swapGuardrail';
 import marketApi from '@/api/market-api';
 import cardanoShieldApi from '@/api/cardano-shield-api';
+import ShieldReasons from '@/shared/components/ShieldReasons.vue';
+import { ownOutputPositions, shieldReasons, type ShieldReason } from '@/shared/utils/shieldScan';
 import { Messaging, type BackgroundResponse } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { walletStore } from '@/stores/walletStore';
-import { DappScore } from '@/models/cardano-shield-types';
+import { shieldRiskBadge } from '@/shared/utils/approvalCues';
 import type { Keys } from '@/models/types';
 import type { SwapRoute } from '@/api/nexus-swap.api';
 
 export default defineComponent({
   name: 'SwapCard',
+
+  components: { ShieldReasons },
 
   props: {
     intent: {
@@ -108,6 +113,7 @@ export default defineComponent({
     const proposal = ref<SwapProposal | null>(null);
     const signing = ref(false);
     const riskHigh = ref(false);
+    const riskReasons = ref<ShieldReason[]>([]);
     const submitResult = ref<'submitted' | 'failed' | null>(null);
     const submitError = ref('');
     // The chosen route is captured in buildFn (the proposal does not carry it) so the
@@ -287,10 +293,21 @@ export default defineComponent({
     // -------------------------------------------------------------------
     // Sign handler: scanTx -> SIGN_TX -> submit
     // -------------------------------------------------------------------
+    // Only refines the scan, so a failure here must not cost the scan itself.
+    function ownOutputsOf(cbor: string): number[] | undefined {
+      try {
+        const own = new Set([...(walletStore.keys?.payment ?? []), ...(walletStore.keys?.change ?? [])].map((key) => key.address));
+        return ownOutputPositions(deserializeCardanoJsSdkTx(cbor).body.outputs.map((output) => ({ isOwn: own.has(String(output.address)) })));
+      } catch {
+        return undefined;
+      }
+    }
+
     async function onSign() {
       if (!proposal.value || proposal.value.status !== 'ready') return;
       signing.value = true;
       riskHigh.value = false;
+      riskReasons.value = [];
       submitResult.value = null;
       submitError.value = '';
 
@@ -307,9 +324,11 @@ export default defineComponent({
             toAddress,
             fromAddress,
             url: 'gero-copilot',
+            ownOutputs: ownOutputsOf(cbor),
           });
-          if (scanResp.score === DappScore.high) {
+          if (shieldRiskBadge(scanResp.score).label === 'high') {
             riskHigh.value = true;
+            riskReasons.value = shieldReasons(scanResp);
             // Abort signing on high risk (safety invariant 5)
             signing.value = false;
             return;
@@ -359,6 +378,7 @@ export default defineComponent({
       proposal,
       signing,
       riskHigh,
+      riskReasons,
       submitResult,
       submitError,
       sellDisplay,

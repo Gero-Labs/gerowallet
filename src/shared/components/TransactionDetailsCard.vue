@@ -17,7 +17,7 @@
               {{ t(`signTx.risk.${riskBadge.label}`) }}
             </span>
           </template>
-          <span>{{ t(`signTx.risk.${riskBadge.label}${riskBadge.source === 'gero' ? 'Own' : ''}Tooltip`) }}</span>
+          <span>{{ t(riskTooltipKey) }}</span>
         </v-tooltip>
         <v-progress-circular
           v-else-if="riskLoading"
@@ -37,6 +37,8 @@
         </v-tooltip>
       </div>
     </div>
+
+    <ShieldReasons class="tx-details-reasons" :reasons="riskReasons" />
 
     <div v-if="totals.isInternal" class="tx-internal-banner">
       <span class="white--text text-caption">{{ t('signTx.internalTransfer') }}</span>
@@ -170,6 +172,8 @@
 import { computed, ref, watch } from 'vue';
 import AssetIdentity from '@/shared/components/AssetIdentity.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
+import ShieldReasons from '@/shared/components/ShieldReasons.vue';
+import { highRiskTextKey, type ShieldReason } from '@/shared/utils/shieldScan';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t, tc } = useTranslation();
@@ -239,6 +243,8 @@ const props = withDefaults(defineProps<{
   withdrawal?: TxDetailsWithdrawal | null;
   riskBadge?: TxDetailsRiskBadge | null;
   riskLoading?: boolean;
+  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed under the header. */
+  riskReasons?: readonly ShieldReason[];
   /** Raw CBOR for the copy-to-clipboard button. Hidden when empty. */
   cborHex?: string;
   /**
@@ -261,6 +267,12 @@ const props = withDefaults(defineProps<{
   unit: '₳',
   feeUnit: undefined,
   feeLabel: undefined,
+});
+
+const riskTooltipKey = computed(() => {
+  const badge = props.riskBadge;
+  if (badge?.source === 'gero') return `signTx.risk.${badge.label}OwnTooltip`;
+  return badge?.label === 'high' ? highRiskTextKey(props.riskReasons) : `signTx.risk.${badge?.label}Tooltip`;
 });
 
 /** Fee unit falls back to the amount unit when the caller doesn't split them. */
@@ -330,6 +342,10 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.tx-details-reasons {
+  padding: var(--g-s-2) var(--g-s-3) 0;
 }
 
 .tx-details-divider {

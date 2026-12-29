@@ -131,6 +131,7 @@
           :totals="signTxSummary.totals"
           :risk-badge="txRiskBadge"
           :risk-loading="txRiskLoading"
+          :risk-reasons="txRiskReasons"
           :cbor-hex="txCborForSummary"
           class="mb-3"
         />
@@ -178,7 +179,7 @@
           <v-icon color="error" size="20" class="mr-2">mdi-shield-alert-outline</v-icon>
           <div class="tx-expired-text">
             <div class="tx-expired-title">{{ $t('signTx.highRiskTitle') }}</div>
-            <div class="tx-expired-body">{{ $t('signTx.risk.highTooltip') }}</div>
+            <div class="tx-expired-body">{{ $t(highRiskTextKey(txRiskReasons)) }}</div>
             <v-checkbox
               v-model="highRiskAck"
               color="error"
@@ -1435,6 +1436,7 @@ import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, b
 import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
 import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { shieldRiskBadge } from '@/shared/utils/approvalCues';
+import { highRiskTextKey, ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import { Messaging } from '@/chrome/messaging';
 import { SolanaDappErrorCode, bytesFromWire, encodeSolanaPanelError } from '@/chains/solana/solanaDappProtocol';
@@ -2288,6 +2290,7 @@ const txRiskLoading = ref(false);
 
 // Cardano Shield's verdict once a scan completed, "unverified" when it gave none.
 const shieldBadge = computed(() => (txRisk.value ? shieldRiskBadge(txRisk.value.score) : null));
+const txRiskReasons = computed(() => shieldReasons(txRisk.value));
 // What the header shows: Shield's verdict, raised by what the wallet reads in the transaction.
 const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
   inputsMisreported: inputsMisreported.value,
@@ -2333,7 +2336,7 @@ watch(
 
     txRiskLoading.value = true;
     Promise.race([
-      cardanoShieldApi.scanTx({ cborHex: txCbor, toAddress, fromAddress, url }),
+      cardanoShieldApi.scanTx({ cborHex: txCbor, toAddress, fromAddress, url, ownOutputs: ownOutputPositions(summary?.outputs) }),
       new Promise<TxScanResponse>((_, reject) =>
         setTimeout(() => reject(new Error('Cardano Shield scan timeout')), 8000)
       ),

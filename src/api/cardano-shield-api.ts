@@ -14,6 +14,19 @@ const axiosInstance = axios.create({
   },
 });
 
+/**
+ * A Cardano Shield that does not know `ownOutputs` refuses the whole request with 400. The field only
+ * refines the score, so the scan is asked again without it rather than lost.
+ */
+async function postScan(request: TxScanRequest) {
+  try {
+    return await axiosInstance.post(`/api/tx/scan`, request);
+  } catch (error) {
+    if (!request.ownOutputs || !axios.isAxiosError(error) || error.response?.status !== 400) throw error;
+    return axiosInstance.post(`/api/tx/scan`, { ...request, ownOutputs: undefined });
+  }
+}
+
 export default {
   async scanUrl(url: string) {
     try {
@@ -26,7 +39,7 @@ export default {
   },
   async scanTx(txScanRequest: TxScanRequest): Promise<TxScanResponse> {
     try {
-      const { data, status } = await axiosInstance.post(`/api/tx/scan`, txScanRequest);
+      const { data, status } = await postScan(txScanRequest);
       if (status === 200) return data;
       throw parseHttpError(data);
     } catch (error) {

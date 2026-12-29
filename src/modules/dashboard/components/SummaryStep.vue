@@ -7,6 +7,7 @@
       :totals="totals"
       :risk-badge="txRiskBadge"
       :risk-loading="loading"
+      :risk-reasons="riskReasons"
       :cbor-hex="getCborHex()"
       class="mb-3"
     />
@@ -40,6 +41,7 @@ import TransactionDetailsCard, {
 } from '@/shared/components/TransactionDetailsCard.vue';
 import SweepTimeline from './sweep/SweepTimeline.vue';
 import DialogDrawer from '@/shared/dialogs/DialogDrawer.vue';
+import { ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { useTranslation } from '@/shared/composables/useTranslation';
 // The timeline shows each stage's fee on its own, symbol included (the details card adds
 // the unit to its figures itself, hence the symbol-less formatAda below).
@@ -196,6 +198,8 @@ const txRiskBadge = computed<TxDetailsRiskBadge | null>(() => {
   return { color: 'var(--g-text-muted)', icon: 'mdi-shield-outline', label: 'unverified' };
 });
 
+const riskReasons = computed(() => shieldReasons(risks.value));
+
 const primaryRecipientAddress = computed(() =>
   props.recipients[0]?.resolvedAddress ?? props.recipients[0]?.address ?? ''
 );
@@ -270,6 +274,7 @@ watch(
           toAddress: primaryRecipientAddress.value,
           fromAddress: changeAddress.value,
           url: 'https://gerowallet.io',
+          ownOutputs: ownOutputPositions(outputRows.value.map((o) => ({ isOwn: o.kind !== 'external' }))),
         }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('Cardano Shield scan timeout')), 5000);
