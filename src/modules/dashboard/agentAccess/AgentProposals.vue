@@ -397,10 +397,22 @@ p,
 .g-mono {
   overflow-wrap: anywhere;
 }
-/* Gero Mini: tighter, and one request is told from the next by a line, not by a card. */
+/* Gero Mini: tighter, and one request is told from the next by a line, not by a card. The
+   window can be as small as 350 by 630 (a scaled display, a zoomed browser), and the whole
+   request with its buttons is to fit that without a scroll bar and with the address in full. */
 .proposals--compact,
 .proposals--compact article {
-  gap: var(--g-s-3);
+  gap: var(--g-s-2);
+}
+.proposals--compact .actions {
+  margin-top: var(--g-s-1);
+}
+/* A plain line where the page draws a box: who asked, and where the request is. A warning keeps
+   its box and colour. */
+.proposals--compact :deep(.g-note--info) {
+  padding: 0;
+  border: 0;
+  background: none;
 }
 .request--flat + .request--flat {
   padding-top: var(--g-s-4);
@@ -454,6 +466,13 @@ p,
   .actions :deep(.v-btn__content) {
     white-space: normal;
     text-align: center;
+  }
+}
+/* Half of a very narrow row has no room for a glyph beside the words: without it "Send to my
+   phone" stays on one line, level with the button next to it. */
+@media (max-width: 400px) {
+  .actions :deep(.v-btn .v-icon) {
+    display: none;
   }
 }
 </style>
