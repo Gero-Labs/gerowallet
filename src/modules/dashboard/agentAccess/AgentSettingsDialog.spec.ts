@@ -144,7 +144,7 @@ describe('the settings of one paired app', () => {
   });
 
   it('shows an app that uses the permissions for all apps what those are, and does not let them be changed here', async () => {
-    await show({ app: { shared: true, scopes: { ...FIRST } }, status: { sharedScopes: { ...FIRST, history: true } } });
+    await show({ app: { shared: true, scopes: { ...FIRST, history: true } }, status: { sharedScopes: { ...FIRST, history: true } } });
     expect(view.get('[data-test="permissions-same"]').attributes('aria-checked')).toBe('true');
     // The permissions for all apps, as they are now.
     expect(ticked('history')).toBe(true);
@@ -153,7 +153,15 @@ describe('the settings of one paired app', () => {
     expect(canSave()).toBe(false);
   });
 
-  it('gives an app its own permissions: all of them are sent, so they are exactly what was shown', async () => {
+  // Paired while a permission of the set could not be given, an app follows without it.
+  it('shows a following app without a permission it does not hold, though the set for all apps has it', async () => {
+    await show({ app: { shared: true, scopes: { ...FIRST } }, status: { sharedScopes: { ...FIRST, propose: true } } });
+    expect(view.get('[data-test="permissions-same"]').attributes('aria-checked')).toBe('true');
+    expect(ticked('propose')).toBe(false);
+    expect(canSave()).toBe(false);
+  });
+
+  it('gives an app its own permissions: what it holds, with only what the owner changed sent', async () => {
     await show({ app: { shared: true } });
     await press('permissions-own');
     expect(box('history').attributes('disabled')).toBeUndefined();
@@ -161,8 +169,29 @@ describe('the settings of one paired app', () => {
     expect(canSave()).toBe(true);
     await box('tokens').setValue(false);
     await save();
-    expect(env.setScopes.mock.calls).toEqual([['aabbccdd', { ...FIRST, tokens: false }]]);
+    expect(env.setScopes.mock.calls).toEqual([['aabbccdd', { tokens: false }]]);
     expect(env.followShared).not.toHaveBeenCalled();
+  });
+
+  it('gives an app its own permissions with every tick as it was: a change that names none', async () => {
+    await show({ app: { shared: true } });
+    await press('permissions-own');
+    await save();
+    expect(env.setScopes.mock.calls).toEqual([['aabbccdd', {}]]);
+  });
+
+  // The page reads the connector's state every few seconds: what was taken away in another
+  // window shows here, and a save here sends only what the owner changed in this dialog.
+  it('does not give an app back a permission that was taken away elsewhere while its dialog was open', async () => {
+    await show({ app: { scopes: { ...FIRST, history: true } } });
+    expect(ticked('history')).toBe(true);
+    await view.setProps({ app: { ...APP, scopes: { ...FIRST } } });
+    expect(ticked('history')).toBe(false);
+    expect(canSave()).toBe(false);
+    await input('agent-settings-name').setValue('Work Claude');
+    await save();
+    expect(env.setName).toHaveBeenCalledTimes(1);
+    expect(env.setScopes).not.toHaveBeenCalled();
   });
 
   it('puts an app back on the permissions for all apps', async () => {
@@ -296,15 +325,79 @@ describe('the settings of one paired app', () => {
       expect(view.get('[data-test="limit-note"]').text()).toBe('agentWallet.proposals.recipientsHint');
     });
 
-    it('say so when its own cannot be read, and are put right by saving them again', async () => {
-      await show({ pay: { limits: shared, apps: { aabbccdd: { askOn: null, limits: null, limitsUnreadable: true } } } });
+    const unreadable = { limits: shared, apps: { aabbccdd: { askOn: null, limits: null, limitsUnreadable: true } } };
+
+    it('say so when its own cannot be read, and are put right by saving them again once the owner says so', async () => {
+      await show({ pay: unreadable });
       expect(view.get('[data-test="limits-own"]').attributes('aria-checked')).toBe('true');
       expect(view.text()).toContain('agentWallet.proposals.limitsUnreadable');
-      // Started from the limits for all apps, and savable as they are.
+      // Started from the limits for all apps, and nothing to save until the owner says so.
       expect(valueOf('limit-per-payment')).toBe('20');
+      expect(canSave()).toBe(false);
+      await input('limits-replace').setValue(true);
       expect(canSave()).toBe(true);
       await save();
       expect(sent('limits')).toEqual([[7, 'limits', { pairingId: 'aabbccdd', limits: shared }]]);
+    });
+
+    // The note may be out of sight further down the dialog: a save made for something else must
+    // not turn "every request is refused" into limits nobody chose.
+    it('leave its own that cannot be read as they are when something else is saved', async () => {
+      await show({ pay: unreadable });
+      await input('agent-settings-name').setValue('Work Claude');
+      await save();
+      expect(env.setName).toHaveBeenCalledTimes(1);
+      expect(sent('limits')).toEqual([]);
+    });
+
+    it('never start "Its own" from "no limit" because the limits for all apps cannot be read', async () => {
+      await show({ pay: { limits: null, limitsUnreadable: true } });
+      expect(view.get('[data-test="limits-same"]').attributes('aria-checked')).toBe('true');
+      expect(view.find('[data-test="limits-replace"]').exists()).toBe(false);
+      await press('limits-own');
+      // Empty fields would be "no limit": that is saved only on the owner's word.
+      expect(view.text()).toContain('agentWallet.proposals.limitsUnreadable');
+      expect(canSave()).toBe(false);
+      await input('limits-replace').setValue(true);
+      await save();
+      expect(sent('limits')).toEqual([[7, 'limits', { pairingId: 'aabbccdd', limits: NONE }]]);
+    });
+
+    it('take the order: a permission is taken away before anything else, and one is given last', async () => {
+      await show();
+      const order: string[] = [];
+      env.proposals.mockImplementation(async (_wallet: number, action: string) => { order.push(action); return listed(); });
+      env.setScopes.mockImplementation(async (_id: string, patch: unknown) => { order.push(`scopes ${JSON.stringify(patch)}`); return {}; });
+      env.setName.mockImplementation(async () => { order.push('name'); return {}; });
+      await input('agent-settings-name').setValue('Work Claude');
+      await box('balance').setValue(false);
+      await box('history').setValue(true);
+      await press('limits-own');
+      await input('limit-per-payment').setValue('1');
+      await save();
+      expect(order).toEqual(['scopes {"balance":false}', 'name', 'limits', 'scopes {"history":true}']);
+    });
+
+    it('put an app back on the permissions for all apps first when that only takes away, and last when it gives', async () => {
+      const order: string[] = [];
+      const record = () => {
+        env.proposals.mockImplementation(async (_wallet: number, action: string) => { order.push(action); return listed(); });
+        env.followShared.mockImplementation(async () => { order.push('follow'); return {}; });
+      };
+      await show({ app: { scopes: { ...FIRST, history: true } } });
+      record();
+      await press('permissions-same');
+      await press('limits-own');
+      await save();
+      expect(order).toEqual(['follow', 'limits']);
+      view.unmount();
+      order.length = 0;
+      await show({ status: { sharedScopes: { ...FIRST, history: true } } });
+      record();
+      await press('permissions-same');
+      await press('limits-own');
+      await save();
+      expect(order).toEqual(['limits', 'follow']);
     });
   });
 
@@ -368,7 +461,7 @@ describe('the settings for all apps', () => {
     expect(view.find('[data-test="limits-same"]').exists()).toBe(false);
   });
 
-  it('set the permissions every following app holds, as one whole set, and never the phone permission', async () => {
+  it('set the permissions every following app holds, naming the wallet and only what the owner changed, and never the phone permission', async () => {
     await show({ app: null, status: { phoneApproval: true, naming: false, sharedScopes: { ...FIRST, propose: true } } });
     // Beside the permission to propose, with a phone to ask, and the approval route off: still not offered for all apps.
     expect(offered('propose')).toBe(true);
@@ -376,8 +469,32 @@ describe('the settings for all apps', () => {
     expect(canSave()).toBe(false);
     await box('history').setValue(true);
     await save();
-    expect(env.setSharedScopes.mock.calls).toEqual([[{ ...FIRST, propose: true, history: true }]]);
+    expect(env.setSharedScopes.mock.calls).toEqual([[7, { history: true }]]);
     expect(view.emitted('saved')).toHaveLength(1);
+  });
+
+  it('do not give back a permission that was taken away elsewhere while the dialog was open', async () => {
+    await show({ app: null, status: { sharedScopes: { ...FIRST, propose: true } } });
+    expect(ticked('propose')).toBe(true);
+    // Another window took it away, and the page read the connector's state again.
+    await view.setProps({ status: status({ sharedScopes: { ...FIRST } }) });
+    expect(ticked('propose')).toBe(false);
+    expect(canSave()).toBe(false);
+    await box('history').setValue(true);
+    await save();
+    expect(env.setSharedScopes.mock.calls).toEqual([[7, { history: true }]]);
+  });
+
+  it('take a permission from all apps before the limits change, and give one after', async () => {
+    await show({ app: null });
+    const order: string[] = [];
+    env.proposals.mockImplementation(async (_wallet: number, action: string) => { order.push(action); return listed(); });
+    env.setSharedScopes.mockImplementation(async (_wallet: number, patch: unknown) => { order.push(`scopes ${JSON.stringify(patch)}`); return {}; });
+    await box('balance').setValue(false);
+    await box('history').setValue(true);
+    await input('limit-per-payment').setValue('1');
+    await save();
+    expect(order).toEqual(['scopes {"balance":false}', 'limits', 'scopes {"history":true}']);
   });
 
   it('give nothing more while nothing may be given', async () => {
@@ -500,12 +617,41 @@ describe('the settings for all apps', () => {
       expect(sent('limits')).toEqual([]);
     });
 
-    it('say so when the stored ones cannot be read, and are put right by saving them again', async () => {
+    it('say so when the stored ones cannot be read, and are put right by saving them again once the owner says so', async () => {
       await show({ app: null, pay: { limits: null, limitsUnreadable: true } });
       expect(view.text()).toContain('agentWallet.proposals.limitsUnreadable');
+      expect(canSave()).toBe(false);
+      await input('limits-replace').setValue(true);
       expect(canSave()).toBe(true);
       await save();
       expect(sent('limits')).toEqual([[7, 'limits', { limits: NONE }]]);
+    });
+
+    it('are replaced by what the owner types, which says so too', async () => {
+      await show({ app: null, pay: { limits: null, limitsUnreadable: true } });
+      await input('limit-per-payment').setValue('5');
+      expect(canSave()).toBe(true);
+      await save();
+      expect(sent('limits')).toEqual([[7, 'limits', { limits: { ...NONE, perPayment: '5000000' } }]]);
+    });
+
+    // Empty fields read as "no limit": a save made for something else must never store that.
+    it('stay unreadable, so every request stays refused, when something else is saved', async () => {
+      await show({ app: null, pay: { limits: null, limitsUnreadable: true } });
+      await box('history').setValue(true);
+      await save();
+      expect(env.setSharedScopes).toHaveBeenCalledTimes(1);
+      expect(sent('limits')).toEqual([]);
+    });
+
+    it('say which fields to check when the worker refuses them, as for an address of another network', async () => {
+      await show({ app: null });
+      await input('limit-recipients').setValue(ADDRESS);
+      env.proposals.mockRejectedValueOnce(new AgentAccessError('BAD_REQUEST'));
+      await save();
+      expect(view.get('[data-test="limit-note"]').text()).toBe('agentWallet.proposals.limitsInvalid');
+      expect(view.get('[data-test="agent-settings-error"]').text()).toBe('agentWallet.proposals.limitsInvalid');
+      expect(view.emitted('close')).toBeUndefined();
     });
 
     it('are left alone by a save that changed something else', async () => {
@@ -560,10 +706,26 @@ describe('the settings for all apps', () => {
       await show({ app: null, checkout: true });
       expect(view.get('[data-test="agent-limit-note"]').text()).toBe('agentWallet.limitUnreadable');
       expect(field().attributes('disabled')).toBeUndefined();
-      // An empty field is an answer too: no limit.
+      // An empty field is an answer too, no limit, but only on the owner's word.
+      expect(canSave()).toBe(false);
+      await input('limit-replace').setValue(true);
       expect(canSave()).toBe(true);
       await save();
       expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: null });
+    });
+
+    it('leaves a stored limit that cannot be read alone when something else is saved, and takes what the owner types', async () => {
+      env.checkout.mockRejectedValueOnce(new AgentAccessError('LIMIT_UNREADABLE'));
+      await show({ app: null, checkout: true });
+      await box('history').setValue(true);
+      await save();
+      expect(env.checkout.mock.calls.some(([, action]) => action === 'limit')).toBe(false);
+      view.unmount();
+      env.checkout.mockRejectedValueOnce(new AgentAccessError('LIMIT_UNREADABLE'));
+      await show({ app: null, checkout: true });
+      await field().setValue('3');
+      await save();
+      expect(env.checkout).toHaveBeenLastCalledWith(7, 'limit', { limit: '3000000' });
     });
 
     it('requires a retry after any other error before the saved limit can be changed', async () => {
@@ -612,8 +774,9 @@ describe('the texts', () => {
   it('has the texts of the settings dialogs in all four languages, each in its own words', () => {
     const keys = Object.keys(english).filter(key => key.startsWith('agentWallet.settings.'));
     expect(keys.sort()).toEqual([
-      'agentWallet.settings.all', 'agentWallet.settings.allHelp', 'agentWallet.settings.limits', 'agentWallet.settings.limitsOwn',
-      'agentWallet.settings.limitsShared', 'agentWallet.settings.own', 'agentWallet.settings.removeApp', 'agentWallet.settings.same',
+      'agentWallet.settings.all', 'agentWallet.settings.allHelp', 'agentWallet.settings.limitReplace', 'agentWallet.settings.limits',
+      'agentWallet.settings.limitsOwn', 'agentWallet.settings.limitsReplace', 'agentWallet.settings.limitsShared', 'agentWallet.settings.own',
+      'agentWallet.settings.removeApp', 'agentWallet.settings.same',
     ]);
     for (const [code, language] of others) {
       for (const key of keys) {

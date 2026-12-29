@@ -751,10 +751,9 @@ export function createProposals(deps: ProposalDeps) {
    * The request says who asked whenever it can, the owner's own included.
    */
   async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, sent?: { input?: RouteInput; reopen: boolean }): Promise<void> {
-    if (onPhone.has(proposalId)) {
-      routing.delete(proposalId);
-      return;
-    }
+    // A request for it is under way already. That one ends the routing, on every way out of it:
+    // ending it here would reopen the row to the `phoneOnly` fallback before its route is written.
+    if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
     try {
       if (sent) {
@@ -905,11 +904,17 @@ export function createProposals(deps: ProposalDeps) {
    * a request when the owner changes the setting. Called by the timer `place` set, by the page's
    * and the assistant's reads, and by the worker's alarm, so a restarted worker does it too.
    * Gero's window is open for such a request already, or was: no second one is opened.
+   *
+   * Whatever the route says, the look settles the records first: a request that ran out is over,
+   * and its alert goes, though no page and no assistant read the list. A request whose route is
+   * still being decided (`routing`) is left to the step that decides it.
    */
   async function look(ref: WalletRef): Promise<void> {
     const wallet = openWallet(ref);
-    if (!wallet || !(await deps.flagOn()) || !(await deps.routeOn())) return;
-    const waiting = (await load(wallet)).filter(r => r.state === 'awaiting' && r.phoneAsked === undefined && !onPhone.has(r.id));
+    if (!wallet || !(await deps.flagOn())) return;
+    const records = await load(wallet);
+    if (!(await deps.routeOn())) return;
+    const waiting = records.filter(r => r.state === 'awaiting' && r.phoneAsked === undefined && !onPhone.has(r.id) && !routing.has(r.id));
     for (const record of waiting) {
       const input = await routeInput(wallet, record).catch(() => null);
       if (input && route(input) !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: false }).catch(() => undefined);

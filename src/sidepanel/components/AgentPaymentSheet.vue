@@ -21,7 +21,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useTranslation();
-const { walletId, waiting, justAnswered, names, now } = useAgentRequests();
+const { walletId, waiting, justAnswered, failed, names, now } = useAgentRequests();
 const shown = ref(false);
 // A request that asks on this computer brings the sheet up once. Closed by the owner, it stays
 // closed for that request (the bell's row opens it again); the next request brings it up again.
@@ -29,7 +29,10 @@ const shown = ref(false);
 // in the bell and brings nothing up, until the worker falls back to this computer for it.
 const raised = new Set<string>();
 // Gero Mini's own window, opened by the worker for a request (`?proposal=<id>`): it closes itself
-// once nothing waits any more and the outcome has been shown.
+// once nothing waits any more and the outcome has been shown. Only while the sheet is still up,
+// though: an owner who put it away went on to something else in that window, and it is theirs.
+// And never because the list could not be read (`failed`): that is no outcome, the request still
+// waits, and it is brought up again when the list is back.
 const ownWindow = typeof location !== 'undefined' && new URLSearchParams(location.search).has('proposal');
 let hadRequest = false;
 
@@ -45,8 +48,13 @@ watch(waiting, (list) => {
 
 watch(anything, (some) => {
   if (some) return;
+  const wasShown = shown.value;
   shown.value = false;
-  if (ownWindow && hadRequest) window.close();
+  if (failed.value) {
+    raised.clear();
+    return;
+  }
+  if (ownWindow && hadRequest && wasShown) window.close();
 });
 
 // Gone with a lock or a logout: the bell must not keep a count nobody updates.

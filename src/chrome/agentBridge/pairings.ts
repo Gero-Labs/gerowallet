@@ -205,6 +205,17 @@ function wholeScopes(value: unknown): AgentScopes | null {
   return scopes;
 }
 
+/** A change of some permissions: known names with boolean values, or null. Naming none changes nothing. */
+function scopesPatch(value: unknown): Partial<AgentScopes> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const patch: Partial<AgentScopes> = {};
+  for (const [key, on] of Object.entries(value)) {
+    if (!(AGENT_SCOPE_KEYS as readonly string[]).includes(key) || typeof on !== 'boolean') return null;
+    patch[key as AgentScope] = on;
+  }
+  return patch;
+}
+
 const sameScopes = (a: AgentScopes, b: AgentScopes): boolean => AGENT_SCOPE_KEYS.every(key => a[key] === b[key]);
 /** Whether `next` gives anything `now` does not hold. */
 const widens = (now: AgentScopes, next: AgentScopes): boolean => AGENT_SCOPE_KEYS.some(key => next[key] && !now[key]);
@@ -445,33 +456,59 @@ export function createPairingStore(kv: AgentKv, deps: { now: () => number; rando
     },
 
     /**
-     * Sets the wallet's permissions for all apps, and rewrites every live pairing of that wallet
-     * that follows them. Answers the stored set and the ids of the pairings it changed; null for
-     * anything that is no whole set of permissions, or no wallet.
+     * Changes the wallet's permissions for all apps, and rewrites every live pairing of that wallet
+     * that follows them. `raw` names the permissions to change (all of them, or some): they are
+     * laid over the set as it is stored when this change is written, so a page that read the set
+     * a moment ago gives back nothing that was taken away since. Answers the stored set and the
+     * ids of the pairings it changed; null for anything that is no such change, or no wallet.
      *
      * `mayWidenAll` is asked when the set itself would hold more than it does (it is what the next
-     * app starts with, follower or none), and `mayWiden` about every follower that would gain
-     * something, all before anything is written: one refusal, and nothing changes, the stored
-     * set included. `lostPropose` names the followers that lost the permission to propose.
+     * app starts with, follower or none), and `mayWiden` about every follower that this change
+     * would give something, all before anything is written: one refusal, and nothing changes, the
+     * stored set included. `lostPropose` names the followers that lost the permission to propose.
+     *
+     * A follower may lack a permission the set already held (it could not be given when the app
+     * was paired). It is brought level here when `mayWiden` allows that; a refusal holds back only
+     * that, never the change itself, so taking a permission from all apps always works.
      */
     setSharedScopes(
       wallet: WalletRef, raw: unknown, mayWiden: MayWiden,
       mayWidenAll: (now: AgentScopes, next: AgentScopes) => Promise<void> = async () => undefined,
     ): Promise<{ scopes: AgentScopes; changed: string[]; lostPropose: string[] } | null> {
-      const scopes = wholeScopes(raw);
-      if (!scopes || !Number.isSafeInteger(wallet.id) || !isWalletBinding(wallet.key)) return Promise.resolve(null);
+      const patch = scopesPatch(raw);
+      if (!patch || !Number.isSafeInteger(wallet.id) || !isWalletBinding(wallet.key)) return Promise.resolve(null);
       return exclusive(async () => {
         const now = await readShared(wallet.id);
+        // The phone request is never every app's: the set does not hold it.
+        const scopes: AgentScopes = { ...now, ...patch, phone: false };
         if (widens(now, scopes)) await mayWidenAll(now, { ...scopes });
-        const followers = (await scan()).live.filter(record => record.shared === true && namesWallet(record, wallet) && !sameScopes(record.scopes, scopes));
+        const followers = (await scan()).live.filter(record => record.shared === true && namesWallet(record, wallet));
+        const writes: { record: PairingRecord; next: AgentScopes }[] = [];
         for (const record of followers) {
-          if (widens(record.scopes, scopes)) await mayWiden({ ...viewOf(record), walletKey: record.walletKey }, { ...scopes });
+          const asked = { ...viewOf(record), walletKey: record.walletKey };
+          // What this change itself does to the follower: it loses what the set does not hold,
+          // and gains what the set gains.
+          const due = { ...record.scopes };
+          for (const key of AGENT_SCOPE_KEYS) {
+            if (!scopes[key] || scopes[key] !== now[key]) due[key] = scopes[key];
+          }
+          if (widens(record.scopes, due)) await mayWiden(asked, { ...due });
+          let next = due;
+          if (!sameScopes(due, scopes)) {
+            try {
+              await mayWiden(asked, { ...scopes });
+              next = { ...scopes };
+            } catch {
+              // It stays without what it lacked: that cannot be given now.
+            }
+          }
+          if (!sameScopes(record.scopes, next)) writes.push({ record, next });
         }
         await kv.set(sharedScopesKey(wallet.id), scopes);
-        for (const record of followers) await kv.set(keyOf(record.id), { ...record, scopes: { ...scopes } });
+        for (const { record, next } of writes) await kv.set(keyOf(record.id), { ...record, scopes: { ...next } });
         return {
-          scopes, changed: followers.map(record => record.id),
-          lostPropose: followers.filter(record => record.scopes.propose && !scopes.propose).map(record => record.id),
+          scopes, changed: writes.map(({ record }) => record.id),
+          lostPropose: writes.filter(({ record, next }) => record.scopes.propose && !next.propose).map(({ record }) => record.id),
         };
       });
     },

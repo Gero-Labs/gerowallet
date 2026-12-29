@@ -15,9 +15,11 @@ vi.mock('@/stores/featureFlagsStore', () => ({
 vi.mock('@/utils/networks', () => ({ default: { resolveAgentAccessChain: () => env.served } }));
 vi.mock('@/modules/dashboard/agentAccess/agentAccessClient', () => ({ createAgentAccessClient: () => ({}) }));
 
-import { AGENT_REQUEST_LINGER_MS, AGENT_REQUESTS_POLL_MS, AGENT_REQUESTS_RETRY_MS, useAgentRequests } from './useAgentRequests';
+import { AGENT_REQUEST_LINGER_MS, AGENT_REQUESTS_MISSES, AGENT_REQUESTS_POLL_MS, AGENT_REQUESTS_RETRY_MS, useAgentRequests } from './useAgentRequests';
 
 const NOW = 1_800_000_000_000;
+/** What the page's client throws: an error that carries the worker's code. */
+const refusal = (code: string) => Object.assign(new Error(code), { code });
 const request = (id: string, changes: Record<string, unknown> = {}) => ({ id, pairingId: '0a0b0c0d', walletId: 7, state: 'awaiting', createdAt: NOW, ...changes });
 
 let view: ReturnType<typeof mount> | undefined;
@@ -96,7 +98,7 @@ describe('the waiting payment requests of the open wallet', () => {
   });
 
   it('shows nothing after a refusal and waits before asking again', async () => {
-    const proposals = vi.fn().mockRejectedValue(new Error('NOT_ENABLED'));
+    const proposals = vi.fn().mockRejectedValue(refusal('NOT_ENABLED'));
     let api!: ReturnType<typeof useAgentRequests>;
     view = mount(defineComponent({ setup() { api = useAgentRequests({ proposals, status: vi.fn() } as never); return () => h('div'); } }));
     await flushPromises();
@@ -105,6 +107,71 @@ describe('the waiting payment requests of the open wallet', () => {
     expect(proposals).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_RETRY_MS);
     expect(proposals.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  // A dropped message port or a restarting worker answers nothing for a moment. The owner may be
+  // typing the spending password under a request just then: it must not vanish.
+  it('keeps the requests through a read that got no answer, and drops them only after several in a row', async () => {
+    let answers = true;
+    const proposals = vi.fn(async () => {
+      if (!answers) throw refusal('UNAVAILABLE');
+      return { proposals: [request('p1')] };
+    });
+    let api!: ReturnType<typeof useAgentRequests>;
+    view = mount(defineComponent({ setup() { api = useAgentRequests({ proposals, status: vi.fn(async () => ({ pairings: [] })) } as never); return () => h('div'); } }));
+    await flushPromises();
+    expect(api.waiting.value.map(p => p.id)).toEqual(['p1']);
+    expect(api.failed.value).toBe(false);
+    answers = false;
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(api.waiting.value.map(p => p.id)).toEqual(['p1']);
+    // Asked again at the next read, not after the long wait a refusal gets.
+    const calls = proposals.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(proposals.mock.calls.length).toBe(calls + 1);
+    // One answer, and the count of misses starts again.
+    answers = true;
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(api.failed.value).toBe(false);
+    answers = false;
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS * (AGENT_REQUESTS_MISSES - 1));
+    expect(api.waiting.value.map(p => p.id)).toEqual(['p1']);
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(api.waiting.value).toEqual([]);
+    // Lost, not answered: whoever shows them can tell the two apart.
+    expect(api.failed.value).toBe(true);
+  });
+
+  it('says so when the connector was switched off, which is a refusal and no lost read', async () => {
+    let on = true;
+    const proposals = vi.fn(async () => {
+      if (!on) throw refusal('NOT_ENABLED');
+      return { proposals: [request('p1')] };
+    });
+    let api!: ReturnType<typeof useAgentRequests>;
+    view = mount(defineComponent({ setup() { api = useAgentRequests({ proposals, status: vi.fn(async () => ({ pairings: [] })) } as never); return () => h('div'); } }));
+    await flushPromises();
+    on = false;
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(api.waiting.value).toEqual([]);
+    expect(api.failed.value).toBe(true);
+  });
+
+  // The worker marks a request approved before it sends it. Sending can take longer than an
+  // outcome is shown for, and the outcome must still be seen afterwards.
+  it('counts a request that is being sent as not finished, and shows its outcome from when this page saw it', async () => {
+    let list = [request('p1')];
+    const t = use(() => list);
+    await flushPromises();
+    list = [request('p1', { state: 'submitting', approvedAt: NOW })];
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    await vi.advanceTimersByTimeAsync(AGENT_REQUEST_LINGER_MS + AGENT_REQUESTS_POLL_MS);
+    expect(t.api.justAnswered.value.map(p => p.id)).toEqual(['p1']);
+    list = [request('p1', { state: 'submitted', approvedAt: NOW })];
+    await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+    expect(t.api.justAnswered.value.map(p => p.id)).toEqual(['p1']);
+    await vi.advanceTimersByTimeAsync(AGENT_REQUEST_LINGER_MS + 1_000);
+    expect(t.api.justAnswered.value).toEqual([]);
   });
 
   it('drops one wallet\'s requests when another wallet is opened, and asks for the new one', async () => {

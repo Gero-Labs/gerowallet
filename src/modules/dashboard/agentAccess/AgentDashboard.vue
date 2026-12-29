@@ -280,6 +280,7 @@ import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AgentPairDialog from './AgentPairDialog.vue';
+import { followProposalLinks, type LinkedPage } from './proposalLink';
 import AgentSettingsDialog from './AgentSettingsDialog.vue';
 import AgentUsage from './AgentUsage.vue';
 import AgentTrading from './AgentTrading.vue';
@@ -347,11 +348,8 @@ watch(proposalsOffered, (offered) => {
   if (offered && openedOnProposal && section.value === 'overview') section.value = 'payments';
 }, { immediate: true });
 // A link to a proposal that arrives while this page is open (the bell's row, a click on the
-// request's notification) goes to its tab as well.
-const page = getCurrentInstance()?.proxy as { $route?: { query?: Record<string, unknown> } } | null | undefined;
-watch(() => page?.$route?.query?.['proposal'], (proposal) => {
-  if (proposal && proposalsOffered.value) section.value = 'payments';
-});
+// request's notification) goes to its tab as well, every time it is followed.
+followProposalLinks(getCurrentInstance()?.proxy as LinkedPage | null | undefined, proposalsOffered, () => { section.value = 'payments'; });
 watch([toolsAvailable, checkoutOffered, proposalsOffered], ([available, checkout, payments]) => {
   if (section.value === 'payments') {
     if (!payments) section.value = 'overview';

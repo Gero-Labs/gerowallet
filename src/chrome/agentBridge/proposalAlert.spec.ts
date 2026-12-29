@@ -8,7 +8,8 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 function alerts(text: () => Promise<typeof TEXT | null> = async () => TEXT) {
   const show = vi.fn(async () => undefined);
   const clear = vi.fn();
-  return { ...createProposalAlerts({ text, show, clear }), show, clear };
+  const update = vi.fn(async () => true);
+  return { ...createProposalAlerts({ text, show, clear, update }), show, clear, update };
 }
 
 describe('the notification for a waiting payment request', () => {
@@ -63,6 +64,35 @@ describe('the notification for a waiting payment request', () => {
     await settle();
   });
 
+  // "Hide balances" turned on while a notification with the amount is on screen.
+  it('says what it says again, in place, when asked to: for every request that still waits and no other', async () => {
+    let text = TEXT;
+    const a = alerts(async () => text);
+    a.changed([ALERT, { ...ALERT, id: 'p2' }], []);
+    await settle();
+    a.changed([], ['p2']);
+    text = { title: TEXT.title, message: 'A payment is waiting for your approval.' };
+    a.refresh();
+    await settle();
+    // Changed where it is, never raised a second time: one the owner put away stays away.
+    expect(a.update.mock.calls).toEqual([[`${PROPOSAL_NOTIFICATION_PREFIX}p1`, text]]);
+    expect(a.show).toHaveBeenCalledTimes(2);
+  });
+
+  it('survives a notification that cannot be changed, and one whose text cannot be read', async () => {
+    let fail = false;
+    const a = alerts(async () => { if (fail) throw new Error('no text'); return TEXT; });
+    a.changed([ALERT], []);
+    await settle();
+    a.update.mockRejectedValueOnce(new Error('gone'));
+    expect(() => a.refresh()).not.toThrow();
+    await settle();
+    fail = true;
+    expect(() => a.refresh()).not.toThrow();
+    await settle();
+    expect(a.update).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the request back from its own notification only', () => {
     expect(proposalOfNotification(`${PROPOSAL_NOTIFICATION_PREFIX}p1`)).toBe('p1');
     expect(proposalOfNotification('dappParked:12')).toBeNull();
@@ -83,6 +113,7 @@ function mini(options: { panelTabs?: number[]; focused?: Record<number, boolean>
     get: vi.fn(async (windowId: number) => ({ id: windowId, focused: options.focused?.[windowId] === true })),
     getAll: vi.fn(async () => (options.popups ?? []).map(p => ({ id: p.id, tabs: [{ url: p.url }] }))),
     update: vi.fn(async () => undefined),
+    create: vi.fn(async () => undefined),
   };
   const deps = { panelTabs: () => options.panelTabs ?? [], url: (path: string) => `${BASE}${path}`, window, tabs, windows } as unknown as MiniDeps;
   return { deps, window, tabs, windows };
@@ -135,6 +166,23 @@ describe('a click on the notification opens the Payments tab', () => {
     const m = mini();
     await openPaymentsTab('p1', m.deps);
     expect(m.tabs.create).toHaveBeenCalledWith({ url: `${BASE}index.html#/agentic-wallet?proposal=p1` });
+    expect(m.windows.create).not.toHaveBeenCalled();
+  });
+
+  // Chrome may be running with no ordinary window (only the notification, or only a popup of
+  // Gero): there is nowhere to put a tab then.
+  it('opens a browser window on the request when no tab can be opened', async () => {
+    const m = mini();
+    m.tabs.create.mockRejectedValueOnce(new Error('No current window'));
+    await openPaymentsTab('p1', m.deps);
+    expect(m.windows.create).toHaveBeenCalledWith({ url: `${BASE}index.html#/agentic-wallet?proposal=p1`, focused: true });
+  });
+
+  it('never throws, with no window either', async () => {
+    const m = mini();
+    m.tabs.create.mockRejectedValueOnce(new Error('No current window'));
+    m.windows.create.mockRejectedValueOnce(new Error('no window'));
+    await expect(openPaymentsTab('p1', m.deps)).resolves.toBeUndefined();
   });
 });
 

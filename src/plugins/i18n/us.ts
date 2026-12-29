@@ -6257,6 +6257,8 @@ export default {
   'agentWallet.settings.limits': 'Payment limits',
   'agentWallet.settings.limitsShared': 'The apps that use these limits share the 24 hours.',
   'agentWallet.settings.limitsOwn': 'These replace the limits for all apps for this app, and its 24 hours are counted on their own.',
+  'agentWallet.settings.limitsReplace': 'Replace them with the limits below',
+  'agentWallet.settings.limitReplace': 'Replace it with the limit below',
   'agentWallet.settings.removeApp': 'Remove app',
   'agentWallet.services': 'x402 services',
   'agentWallet.compare': 'Compare quotes',

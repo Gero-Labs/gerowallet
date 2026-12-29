@@ -301,7 +301,12 @@ const proposalAlerts = createProposalAlerts({
   clear: (id) => {
     void chrome.notifications.clear(id).catch(() => undefined);
   },
+  update: (id, text) => chrome.notifications.update(id, { title: text.title, message: text.message }),
 });
+// "Hide balances" turned on or off while a request's notification is up: it says its amount, or
+// leaves it out, as the setting is now. (The worker's copy of the setting follows the wallet's
+// stored one, wherever it was changed.)
+watch(() => walletStore.config?.hideBalances === true, () => proposalAlerts.refresh());
 
 /** The approval route's flag, from the mirror the pages write (`AGENT_ROUTE_FLAG`). Off unless exactly true. */
 const routeFlagOn = async (): Promise<boolean> => (await readFeatureFlagMirror())[AGENT_ROUTE_FLAG] === true;
