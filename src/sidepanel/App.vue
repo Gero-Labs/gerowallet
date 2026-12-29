@@ -52,6 +52,9 @@
     <!-- Approval overlay: rendered whenever a signable session exists -->
     <DAppOverlay v-if="hasActiveWallet && !isLocked" />
 
+    <!-- A paired AI app's payment request: brought up here to be reviewed and approved. -->
+    <AgentPaymentSheet v-if="hasActiveWallet && !isLocked" ref="agentPaymentSheet" @count="agentRequestCount = $event" />
+
     <!-- Wallet switcher bottom sheet (available from header) -->
     <BottomSheet v-model="showWalletSwitcher" :title="t('miniGero.selectWallet')" height="85%">
       <WalletSelector
@@ -69,8 +72,10 @@
         surface="sidepanel"
         :open="showNotifications"
         :legacy-count="legacyCount"
+        :agent-requests="agentRequestCount"
         :earn-notices="earnNotices"
         @close="showNotifications = false"
+        @agent-requests="openAgentRequests()"
         @legacy="openDashboardCollectibles()"
         @earn="openEarnClaim($event)"
         @earn-read="markEarnRead()"
@@ -115,6 +120,7 @@ import WalletSelector from './components/WalletSelector.vue';
 import LockScreen from './components/LockScreen.vue';
 import DAppOverlay from './components/DAppOverlay.vue';
 import PendingRequestBanner from './components/PendingRequestBanner.vue';
+import AgentPaymentSheet from './components/AgentPaymentSheet.vue';
 import AgentUnlockBanner from './components/AgentUnlockBanner.vue';
 import BottomSheet from './components/BottomSheet.vue';
 import AnnouncementSheet from './components/AnnouncementSheet.vue';
@@ -165,6 +171,13 @@ initDappRequestHub();
 
 const showWalletSwitcher = ref(false);
 const showNotifications = ref(false);
+// A paired AI app's payment requests that wait: the bell lists them, and its row brings the sheet back.
+const agentPaymentSheet = ref<{ open: () => void } | null>(null);
+const agentRequestCount = ref(0);
+function openAgentRequests() {
+  showNotifications.value = false;
+  agentPaymentSheet.value?.open();
+}
 // Items stuck on a closed marketplace (NFT rescue): the inbox's "Needs you" row. Calling the
 // composable here starts its lookup with the panel; opening the sheet asks again (it also retries
 // a failed lookup). The lookup is off (count 0) unless the isNftMarketEnabled flag is on and the

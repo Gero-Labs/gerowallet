@@ -62,7 +62,7 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
   walletId: 7,
   canPair: true,
   pairings: [{
-    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting', name: null,
+    id: 'aabbccdd', port: 50_000, createdAt: 1, usedAt: 1, lastUsedAt: 1, walletIds: [7], link: 'waiting', name: null, shared: false,
     scopes: { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false },
   }],
   networks: ['Preprod'],
@@ -71,15 +71,29 @@ const status = (over: Partial<AgentAccessStatus> = {}): AgentAccessStatus => ({
 });
 
 const views: VueWrapper[] = [];
-async function render(shown: AgentAccessStatus, dashboard = false) {
+/**
+ * The row in Settings, or (`dashboard`) the Agentic Wallet page. On the page everything that is
+ * set for an app is in its settings dialog, so the first app's is opened (`settings`), as its
+ * Settings button does.
+ */
+async function render(shown: AgentAccessStatus, dashboard = false, settings = dashboard) {
   env.status = shown;
   env.activity.mockResolvedValue({ entries: [] });
   const global = { plugins: [createTestVuetify()] };
   const view = dashboard ? mount(AgentDashboard, { global }) : mount(AgentAccessSettingsRow, { props: { offer: true }, global });
   views.push(view);
   await flushPromises();
+  if (settings) await openSettings(view);
   return view;
 }
+async function openSettings(view: VueWrapper) {
+  const open = view.find('[data-test="agent-settings-open"]');
+  if (!open.exists()) return;
+  await open.trigger('click');
+  await flushPromises();
+}
+/** Remove, in the open settings dialog of an app: the dialog closes and the page asks to confirm. */
+const removeApp = (view: VueWrapper) => view.get('[data-test="agent-settings-remove"]').trigger('click');
 const pairButton = (view: VueWrapper) => view.findAll('button').find(button => button.text().includes('agentWallet.pair'));
 const box = (view: VueWrapper, scope: string) => view.findAll('.v-checkbox').find(item => item.text().includes(`scope.${scope}`))!.find('input');
 const disabled = (view: VueWrapper, scope: string) => box(view, scope).attributes('disabled') !== undefined;
@@ -209,7 +223,7 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     // What is off cannot be given; what is on can still be taken away, and the pairing removed.
     expect(disabled(view, 'history')).toBe(true);
     expect(disabled(view, 'balance')).toBe(false);
-    expect(view.text()).toContain('common.remove');
+    expect(view.find('[data-test="agent-settings-remove"]').attributes('disabled')).toBeUndefined();
     // The reason is Gero's, not that another wallet is open.
     expect(view.text()).not.toContain('settings.agentAccess.otherWalletHint');
   });
@@ -274,7 +288,7 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     let resolvePoll!: (value: AgentAccessStatus) => void;
     env.status = new Promise<AgentAccessStatus>(resolve => { resolvePoll = resolve; });
     await vi.advanceTimersByTimeAsync(3000);
-    await view.findAll('button').find(b => b.text() === 'common.remove')!.trigger('click');
+    await removeApp(view);
     env.status = status({ pairings: [] });
     await view.get('[data-test="confirm"]').trigger('click');
     await flushPromises();
@@ -288,7 +302,7 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     env.activity.mockRejectedValueOnce(new Error('unavailable'));
     const view = await render(status(), true);
     expect(view.text()).toContain('agentWallet.activityError');
-    expect(view.text()).toContain('common.remove');
+    expect(view.find('[data-test="agent-settings-remove"]').attributes('disabled')).toBeUndefined();
     expect(view.find('.recent').exists()).toBe(false);
     await view.findAll('button').find(b => b.text() === 'common.retry')!.trigger('click');
     await flushPromises();
@@ -313,7 +327,8 @@ describe('Agentic Wallet and the AI assistant access row', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (value: string) => { written.push(value); } } });
     try {
       env.pair.mockResolvedValueOnce({ code: 'temporary-example', pairing: { id: 'aabbccdd' } });
-      const view = await render(status(), true);
+      // Only the pair dialog is open: no app's settings under it.
+      const view = await render(status(), true, false);
       await pairButton(view)!.trigger('click');
       await flushPromises();
       // Each control has its own id, so nothing here depends on the order the rows are drawn in.
@@ -355,7 +370,9 @@ describe('Agentic Wallet and the AI assistant access row', () => {
 
   it('confirms removal and sends exactly the selected pairing ID', async () => {
     const view = await render(status(), true);
-    await view.findAll('button').find(b => b.text() === 'common.remove')!.trigger('click');
+    await removeApp(view);
+    // The settings dialog is gone, and nothing is removed before the question is answered.
+    expect(view.find('[data-test="agent-settings"]').exists()).toBe(false);
     expect(env.remove).not.toHaveBeenCalled();
     env.status = status({ pairings: [] });
     await view.get('[data-test="confirm"]').trigger('click');
@@ -395,7 +412,7 @@ describe('the name of a paired app', () => {
   async function pairing(shown: AgentAccessStatus) {
     env.pair.mockResolvedValueOnce({ code: 'temporary-example', pairing: { id: 'aabbccdd' } });
     env.setName.mockResolvedValue({ pairing: {} });
-    const view = await render(shown, true);
+    const view = await render(shown, true, false);
     await pairButton(view)!.trigger('click');
     await flushPromises();
     return view;
@@ -476,37 +493,40 @@ describe('the name of a paired app', () => {
     expect(row.text()).toContain('Claude Desktop');
   });
 
-  it('can be changed on the apps list, and taken away by saving an empty one', async () => {
+  it('can be changed in the app\'s settings, and taken away by saving an empty one', async () => {
     env.setName.mockResolvedValue({ pairing: {} });
     const view = await render(named('Claude Desktop'), true);
-    await view.get('[data-test="agent-rename"]').trigger('click');
-    expect(valueOf(view, 'agent-rename-name')).toBe('Claude Desktop');
-    await input(view, 'agent-rename-name').setValue(' Work Claude ');
-    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    expect(valueOf(view, 'agent-settings-name')).toBe('Claude Desktop');
+    // Nothing to save until something changed.
+    expect(view.get('[data-test="agent-settings-save"]').attributes('disabled')).toBeDefined();
+    await input(view, 'agent-settings-name').setValue(' Work Claude ');
+    await view.get('[data-test="agent-settings-save"]').trigger('click');
     await flushPromises();
     expect(env.setName.mock.calls).toEqual([['aabbccdd', 'Work Claude']]);
-    expect(view.find('[data-test="agent-rename-name"]').exists()).toBe(false);
+    // Saved: the dialog closes.
+    expect(view.find('[data-test="agent-settings"]').exists()).toBe(false);
 
-    await view.get('[data-test="agent-rename"]').trigger('click');
-    await input(view, 'agent-rename-name').setValue('');
-    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    await openSettings(view);
+    await input(view, 'agent-settings-name').setValue('');
+    await view.get('[data-test="agent-settings-save"]').trigger('click');
     await flushPromises();
     expect(env.setName.mock.calls.at(-1)).toEqual(['aabbccdd', '']);
   });
 
-  it('offers no Rename while names are not offered', async () => {
+  it('has no field while names are not offered', async () => {
     const view = await render(status(), true);
-    expect(view.find('[data-test="agent-rename"]').exists()).toBe(false);
+    expect(view.find('[data-test="agent-settings"]').exists()).toBe(true);
+    expect(view.find('[data-test="agent-settings-name"]').exists()).toBe(false);
   });
 
-  it('says so when the worker refuses a name', async () => {
+  it('says so when the worker refuses a name, and keeps the dialog and what was typed', async () => {
     env.setName.mockRejectedValueOnce(new AgentAccessError('BAD_NAME'));
     const view = await render(named(null), true);
-    await view.get('[data-test="agent-rename"]').trigger('click');
-    await input(view, 'agent-rename-name').setValue('x');
-    await view.get('[data-test="agent-rename-save"]').trigger('click');
+    await input(view, 'agent-settings-name').setValue('x');
+    await view.get('[data-test="agent-settings-save"]').trigger('click');
     await flushPromises();
-    expect(view.get('.agent-access-error').text()).toBe('settings.agentAccess.errors.badName');
+    expect(view.get('[data-test="agent-settings-error"]').text()).toBe('settings.agentAccess.errors.badName');
+    expect(valueOf(view, 'agent-settings-name')).toBe('x');
   });
 
   it('has its texts in all four languages, each in its own words', () => {

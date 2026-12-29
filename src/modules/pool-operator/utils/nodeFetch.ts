@@ -1,6 +1,8 @@
 import { Messaging } from '@/chrome/messaging';
+import type { NodeRequest } from '@/chrome/nodeRequest';
 import { MessageTypes } from '@/models/MessageTypes';
 import { poolOperatorStore } from '@/stores/poolOperatorStore';
+import type { KesRotateResponse } from '../types';
 
 /**
  * Resolve the auth token registered for the agent this URL belongs to.
@@ -51,9 +53,27 @@ interface NodeFetchResponse {
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- agent returns arbitrary JSON; callers narrow
 export async function nodeFetch(url: string, timeout = 10000): Promise<any> {
+  return sendToNode({ url, timeout, authToken: tokenForUrl(url) });
+}
+
+/** The node has no token saved in the wallet, so nothing was sent to it. */
+export class MissingNodeTokenError extends Error {
+  override name = 'MissingNodeTokenError';
+}
+
+/** Send the cold key to the pool's own agent, which rotates the KES keys. */
+export async function rotateKesOnNode(nodeUrl: string, coldKeyHex: string): Promise<KesRotateResponse> {
+  const url = `${nodeUrl}/kes-rotate`;
+  const authToken = tokenForUrl(url);
+  if (!authToken) throw new MissingNodeTokenError('No auth token saved for this node');
+  return sendToNode({ url, timeout: 60000, method: 'POST', body: JSON.stringify({ coldKeyHex }), authToken });
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- agent returns arbitrary JSON; callers narrow
+async function sendToNode(data: NodeRequest & { timeout: number }): Promise<any> {
   const result = (await Messaging.sendToBackgroundFromOptions({
     method: MessageTypes.SPO_NODE_FETCH,
-    data: { url, timeout, authToken: tokenForUrl(url) },
+    data,
   })) as NodeFetchResponse;
 
   // Handle Chrome runtime error format (no data wrapper)

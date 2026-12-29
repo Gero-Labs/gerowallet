@@ -193,11 +193,13 @@
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
                         :vault-deposit-count="vaultDepositCount"
+                        :agent-requests="agentRequestCount"
                         :vault-backups="vaultBackupRows"
                         :earn-notices="earnNotices"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
                         @vault-deposit="openClosedVaultDeposit()"
+                        @agent-requests="openAgentRequests()"
                         @vault-backup="openVaultBackup($event)"
                         @earn="openEarnClaim($event)"
                         @earn-read="markEarnRead()"
@@ -362,6 +364,7 @@ import WalletStore from '@/stores/walletStore';
 import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
+import { useAgentRequests } from '@/shared/composables/useAgentRequests';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
 import { holdsOffers } from './offerHold';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
@@ -663,6 +666,15 @@ watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshLegacyListings();
 const { deposits: vaultDeposits, count: vaultDepositCount, refresh: refreshVaultDeposits } = useClosedVaultDeposits();
 watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultDeposits(); }, { immediate: true });
 watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultDeposits(); });
+// Payment requests of paired AI apps that wait for an answer: the bell says so on every page, and
+// the row leads to the Payments tab of the Agentic Wallet page, where they are answered.
+const { waiting: agentRequestsWaiting } = useAgentRequests();
+const agentRequestCount = computed(() => agentRequestsWaiting.value.length);
+function openAgentRequests() {
+  notificationsMenu.value = false;
+  const first = agentRequestsWaiting.value[0];
+  vmProxy.$router.push({ path: '/agentic-wallet', query: first ? { proposal: first.id } : {} });
+}
 function openClosedVaultDeposit() {
   notificationsMenu.value = false;
   const first = vaultDeposits.value[0];
@@ -681,7 +693,7 @@ function openVaultBackup(vaultId: string) {
   vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } });
 }
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value + agentRequestCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });

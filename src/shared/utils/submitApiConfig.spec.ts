@@ -74,9 +74,7 @@ describe('validateSubmitApiInput: Nexus network guard', () => {
 
 describe('validateSubmitApiInput: provider network guard', () => {
   it.each([
-    ['https://cardano-mainnet.blockfrost.io/api/v0/tx/submit', 'Preprod'],
-    ['https://cardano-preprod.blockfrost.io/api/v0/tx/submit', 'Mainnet'],
-    ['https://Cardano-Preview.Blockfrost.io/api/v0/tx/submit', 'Preprod'],
+    ['https://Preview.Koios.rest/api/v1/submittx', 'Preprod'],
     ['https://api.koios.rest/api/v1/submittx', 'Preview'],
     ['https://preprod.koios.rest/api/v1/submittx', 'Mainnet'],
   ])('rejects %s on a %s wallet', (url, network) => {
@@ -86,13 +84,11 @@ describe('validateSubmitApiInput: provider network guard', () => {
   });
 
   it.each([
-    ['https://cardano-preprod.blockfrost.io/api/v0/tx/submit', 'Preprod'],
-    ['https://cardano-mainnet.blockfrost.io/api/v0/tx/submit', 'Mainnet'],
     ['https://api.koios.rest/api/v1/submittx', 'Mainnet'],
     ['https://preview.koios.rest/api/v1/submittx', 'Preview'],
     // Hosts it cannot place on a network are left alone.
     ['https://guild.koios.rest/api/v1/submittx', 'Mainnet'],
-    ['https://blockfrost.example/api/v0/tx/submit', 'Preprod'],
+    ['https://koios.example/api/v1/submittx', 'Preprod'],
     ['http://10.0.0.35:8090/api/submit/tx', 'Mainnet'],
   ])('accepts %s on a %s wallet', (url, network) => {
     expect(validateSubmitApiInput(base({ url }), network).errors).toEqual({});
@@ -102,8 +98,6 @@ describe('validateSubmitApiInput: provider network guard', () => {
 describe('submitApiPreset', () => {
   it.each([
     ['nexus', 'Preprod', 'https://nexus.gerowallet.io/api/transactions/submit?network=cardano-preprod', 'X-Api-Key'],
-    ['blockfrost', 'Mainnet', 'https://cardano-mainnet.blockfrost.io/api/v0/tx/submit', 'project_id'],
-    ['blockfrost', 'Preview', 'https://cardano-preview.blockfrost.io/api/v0/tx/submit', 'project_id'],
     ['koios', 'Mainnet', 'https://api.koios.rest/api/v1/submittx', ''],
     ['koios', 'Preprod', 'https://preprod.koios.rest/api/v1/submittx', ''],
     ['custom', 'Mainnet', '', ''],
@@ -113,7 +107,7 @@ describe('submitApiPreset', () => {
   });
 
   it.each(['Mainnet', 'Preprod', 'Preview'])('every provider preset passes validation on %s once its key is entered', network => {
-    for (const provider of ['nexus', 'blockfrost', 'koios'] as const) {
+    for (const provider of ['nexus', 'koios'] as const) {
       const preset = submitApiPreset(provider, network);
       const headerValue = preset.headerName ? 'key' : '';
       const v = validateSubmitApiInput(base({ ...preset, headerValue }), network);
@@ -126,7 +120,8 @@ describe('submitApiPreset', () => {
 describe('submitApiProvider', () => {
   it.each([
     ['https://nexus.gerowallet.io/api/transactions/submit?network=cardano-mainnet', 'nexus'],
-    ['https://cardano-preprod.blockfrost.io/api/v0/tx/submit', 'blockfrost'],
+    // No longer offered: an endpoint saved earlier is a custom one.
+    ['https://cardano-preprod.blockfrost.io/api/v0/tx/submit', null],
     ['https://api.koios.rest/api/v1/submittx', 'koios'],
     ['http://10.0.0.35:8090/api/submit/tx', null],
     ['not a url', null],
@@ -259,7 +254,7 @@ describe('validateStoredSubmitApiConfig', () => {
     'string',
     { ...stored, version: 2 },
     { ...stored, url: 'ftp://x' },
-    { ...stored, url: 'https://cardano-preprod.blockfrost.io/api/v0/tx/submit' },
+    { ...stored, url: 'https://preprod.koios.rest/api/v1/submittx' },
     { ...stored, headerName: null },
     { ...stored, hasAuth: false },
     { ...stored, fallbackToDefault: 'yes' },

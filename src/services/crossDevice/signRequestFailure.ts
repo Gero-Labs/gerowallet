@@ -10,6 +10,8 @@
 export function signRequestFailureKey(reason: string | undefined): string {
   switch (reason) {
     case 'expired': return 'crossDevice.requestExpired';
+    // A broadcast the relay could hand to no device: nobody saw it, so it was not "rejected".
+    case 'undelivered': return 'crossDevice.requestExpired';
     case 'needs_proof': return 'crossDevice.requestNeedsProof';
     case 'not_registered': return 'crossDevice.requestNotRegistered';
     default: return 'crossDevice.requestRejected';

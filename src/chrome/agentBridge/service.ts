@@ -9,7 +9,9 @@ import { SENDER, TARGET } from '@/chrome/config';
 import { focusOrCreatePopup } from '@/chrome/serialization';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { debugLog } from '@/utils/debug';
+import networks from '@/utils/networks';
 import {
   dappStakedLockedLovelace,
   totalListedLockedLovelace,
@@ -28,6 +30,7 @@ import { type AgentKv, createPairingStore } from './pairings';
 import type { AgentKey, AgentToken } from './reads';
 import { historyCheckpoint } from '@/services/historyCheckpoint';
 import { createPhoneOrigin, createProposals, type ProposalDeps } from './proposals';
+import { createProposalAlerts, openPaymentsTab, proposalAlertText, proposalOfNotification, showInMini } from './proposalAlert';
 import { proposalStoreDeps, proposalWalletFacts } from './proposalWiring';
 import type { Presence } from './route';
 import { AgentSettingsError, createAgentSettings } from './settings';
@@ -238,20 +241,72 @@ export interface ProposalExternals {
      * says who asked (`walletManager.phoneShowsAgentRequests`). Only then is one sent.
      */
     showsAgentRequests: () => boolean;
+    /** The labels of the paired signing phones that have not said so (`walletManager.phonesLackingAgentRequests`). */
+    lackingAgentRequests?: () => string[];
   };
 }
 let proposalExternals: ProposalExternals | null = null;
 const notStarted = (): Promise<never> => Promise.reject(new Error('agent bridge not started'));
 
-/** Gero's own window, on the Agentic Wallet page where the proposal waits. */
+/**
+ * What the owner's alerts need of the worker around the connector (`background.ts`): its texts in
+ * the wallet's language, and which tabs have a Gero Mini side panel connected.
+ */
+export interface AlertExternals {
+  say: (key: string, params?: Record<string, unknown>) => Promise<string>;
+  panelTabs: () => number[];
+}
+let alertExternals: AlertExternals | null = null;
+
+/** The browser's windows and tabs, as the alerts use them. */
+const surfaces = () => ({
+  panelTabs: () => alertExternals?.panelTabs() ?? [],
+  url: (path: string) => chrome.runtime.getURL(path),
+  window: focusOrCreatePopup,
+  tabs: chrome.tabs,
+  windows: chrome.windows,
+});
+
+/** Gero Mini, where a request that asks on this computer is reviewed and approved. */
 function openProposal(proposalId: string): void {
   try {
-    const url = chrome.runtime.getURL(`index.html#/agentic-wallet?proposal=${encodeURIComponent(proposalId)}`);
-    void focusOrCreatePopup(url, 1180, 860).catch(() => undefined);
+    void showInMini(proposalId, surfaces());
   } catch {
-    // No window could be opened: the proposal still waits on the page.
+    // No window could be opened: the proposal still waits in Gero.
   }
 }
+
+/** A payment request's coin is shown in whole coins, as the Payments tab shows it (a millionth). */
+const PROPOSAL_COIN_DECIMALS = 6;
+
+/**
+ * The wallet's own notification for a request that waits, whatever device it asks on: who asked
+ * (the name the owner gave the app) and how much. The address is not in it: a notification
+ * shortens it, and the owner checks it in full where they approve.
+ */
+const proposalAlerts = createProposalAlerts({
+  text: async (alert) => {
+    const say = alertExternals?.say;
+    const wallet = sessionOpen ? loggedWallet() : null;
+    if (!say || !wallet) return null;
+    const name = (await pairings.get(alert.pairingId))?.name;
+    const app = name || await say('settings.agentAccess.pairingName', { id: alert.pairingId });
+    const ticker = networks.resolveCurrencyTicker(wallet.chain, wallet.network) || '';
+    const amount = `${baseUnitsToDecimalString(alert.amount, PROPOSAL_COIN_DECIMALS)} ${ticker}`.trim();
+    return proposalAlertText(say, { app, amount, balancesHidden: !!walletStore.config?.hideBalances });
+  },
+  show: (id, text) => chrome.notifications.create(id, {
+    type: 'basic', iconUrl: chrome.runtime.getURL('public/logo128.png'), title: text.title, message: text.message,
+  }),
+  clear: (id) => {
+    void chrome.notifications.clear(id).catch(() => undefined);
+  },
+  update: (id, text) => chrome.notifications.update(id, { title: text.title, message: text.message }),
+});
+// "Hide balances" turned on or off while a request's notification is up: it says its amount, or
+// leaves it out, as the setting is now. (The worker's copy of the setting follows the wallet's
+// stored one, wherever it was changed.)
+watch(() => walletStore.config?.hideBalances === true, () => proposalAlerts.refresh());
 
 /** The approval route's flag, from the mirror the pages write (`AGENT_ROUTE_FLAG`). Off unless exactly true. */
 const routeFlagOn = async (): Promise<boolean> => (await readFeatureFlagMirror())[AGENT_ROUTE_FLAG] === true;
@@ -304,6 +359,7 @@ const proposals = createProposals({
   phone: {
     available: () => proposalExternals?.phone.available() === true,
     shows: phoneShowsRequests,
+    lacking: () => proposalExternals?.phone.lackingAgentRequests?.() ?? [],
     // No reader (the bridge has not been started) is no leave to sign here.
     rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
     // Who a request to the phone says asked: only with the approval route on and a phone that
@@ -316,9 +372,10 @@ const proposals = createProposals({
         return pairing ? pairing.name ?? null : undefined;
       },
     }),
-    request: (unsignedCbor, origin) => proposalExternals ? proposalExternals.phone.request(unsignedCbor, origin) : notStarted(),
+    request: (unsignedCbor, origin, onUnreachable) => proposalExternals ? proposalExternals.phone.request(unsignedCbor, origin, onUnreachable) : notStarted(),
   },
   notify: openProposal,
+  alert: proposalAlerts.changed,
 });
 
 // The wallet was locked, logged out or switched: every request still waiting for the owner is
@@ -386,6 +443,8 @@ const settings = createAgentSettings({
   proposals: proposals.owner,
   cancelProposals: proposals.cancelPairing,
   cancelAllProposals: proposals.cancelAll,
+  forgetProposalSettings: proposals.forgetPairing,
+  keepProposalSettings: proposals.keepPairings,
   proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
   phoneAvailable: () => proposalExternals?.phone.available() === true,
   routeFlagOn,
@@ -439,9 +498,21 @@ function lookAtProposals(): void {
  * a worker woken by the alarm needs it; a tick before the check is done dials nothing and leaves
  * the alarm as it is. A check that fails or never settles leaves the connector shut.
  */
-export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean>; proposals?: ProposalExternals }): void {
+export function startAgentBridge(deps: { lock: (walletId: number) => Promise<boolean>; sessionChecked: Promise<boolean>; proposals?: ProposalExternals; alerts?: AlertExternals }): void {
   lockWallet = deps.lock;
   proposalExternals = deps.proposals ?? null;
+  alertExternals = deps.alerts ?? null;
+  try {
+    // A click on a request's notification: the Payments tab, where it waits.
+    chrome.notifications?.onClicked.addListener((notificationId) => {
+      const proposalId = proposalOfNotification(notificationId);
+      if (!proposalId) return;
+      void openPaymentsTab(proposalId, surfaces());
+      void chrome.notifications.clear(notificationId).catch(() => undefined);
+    });
+  } catch {
+    // No notifications (tests): the request still waits on the page.
+  }
   sessionOpen = false;
   sessionSettled = false;
   const checked = deps.sessionChecked.then(ok => ok === true, () => false);

@@ -1,53 +1,33 @@
 <template>
-  <section class="proposals glass-panel pa-4">
-    <div class="d-flex align-center ga-2">
+  <!-- `compact`: Gero Mini's sheet, which has its own title: the requests that wait and the one just answered. -->
+  <section class="proposals" :class="{ 'glass-panel pa-4': !compact }">
+    <div v-if="!compact" class="d-flex align-center ga-2">
       <v-icon color="var(--g-accent)" size="20">mdi-cash-check</v-icon>
       <h2 class="t-heading">{{ t('agentWallet.proposals.title') }}</h2>
     </div>
-    <p class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
+    <p v-if="!compact" class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
     <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
     <v-progress-linear v-if="!state && !error" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
-      <!-- Where a request asks for approval: the owner's own setting, kept and applied by the worker.
-           Drawn only while the worker tells one (the approval route is on), and only for a wallet
-           that takes requests at all: the note below says so for one that does not. -->
-      <div v-if="state.route && state.supported" class="route glass-tier pa-4" data-test="proposal-route">
-        <div class="route-head">
-          <h3 class="t-body-lg">{{ t('agentWallet.route.title') }}</h3>
-          <GSegmented
-            :model-value="state.route.mode"
-            :options="modes"
-            :ariaLabel="t('agentWallet.route.title')"
-            @update:model-value="setMode"
-          />
-        </div>
-        <!-- One line for what the mode in force does, with room for the longest, so the panel keeps its height. -->
-        <p class="t-caption route-help" data-test="proposal-route-help">{{ modeHelp }}</p>
-        <!-- Why a mode cannot be chosen. Empty while both devices can be asked. -->
-        <div class="t-caption route-reason" :role="routeReason ? 'status' : undefined">
-          <span data-test="proposal-route-reason">{{ routeReason }}</span>
-          <v-btn
-            v-if="state.route.phone === 'none'"
-            variant="text"
-            size="small"
-            color="primary"
-            data-test="proposal-route-pair"
-            @click="openRemoteSigning"
-          >{{ t('crossDevice.settings.title') }}</v-btn>
-        </div>
-      </div>
       <GNote v-if="!state.supported" tone="info">{{ t('agentWallet.proposals.unsupported') }}</GNote>
-      <!-- A PassKey wallet approves on the phone only: with none paired, say how to get there. With
-           the setting drawn, its own line says so. -->
-      <GNote v-else-if="!state.route && !state.password && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
-      <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
+      <!-- A wallet that cannot approve on this computer approves on the phone only: with none
+           paired, say how to get there. (With the approval route on, a PassKey wallet approves here.) -->
+      <GNote v-else-if="!state.password && !state.passkey && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
+      <p v-if="!open.length && !recent.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
         <GNote tone="info" icon="mdi-robot-outline">
           {{ t('agentWallet.proposals.asked', { app: appName(item.pairingId) }) }}
         </GNote>
-        <dl class="t-body-sm">
+        <!-- With balances hidden nothing about the payment is drawn until its owner asks to see it. -->
+        <div v-if="masked(item)" class="d-flex align-center justify-space-between flex-wrap ga-2" data-test="proposal-hidden">
+          <span class="t-body-sm">{{ t('agentWallet.proposals.detailsHidden') }}</span>
+          <GButton :disabled="busy" data-test="proposal-reveal" @click="reveal(item)">
+            <v-icon start size="18">mdi-eye-outline</v-icon>{{ t('agentWallet.proposals.showDetails') }}
+          </GButton>
+        </div>
+        <dl v-else class="t-body-sm">
           <dt>{{ t('send.recipientAddress') }}</dt>
           <dd>
             <span class="g-mono">{{ item.to }}</span>
@@ -66,97 +46,37 @@
         <GNote v-if="item.phone" :tone="item.phone === 'waiting' ? 'info' : 'warning'" role="status">
           {{ t(phoneText[item.phone]) }}
         </GNote>
-        <!-- With the setting drawn, its own line says why this computer is left out. -->
-        <template v-if="!state.route">
-          <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
-          <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
-        </template>
+        <!-- Why this computer is left out, where the request is: the setting that decides where
+             requests ask is in the settings dialogs, not on this tab. -->
+        <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
+        <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
         <!-- The same buttons in the same places whatever device the request is on: only their words
              say which way it can be handed over. -->
         <div class="d-flex justify-end flex-wrap ga-2">
           <GButton tier="destructive" :disabled="busy" @click="act('reject', item)">{{ t('miniGero.reject') }}</GButton>
           <GButton
             v-if="state.supported && state.phone.available"
-            :disabled="busy || item.phone === 'waiting'"
+            :disabled="busy || item.phone === 'waiting' || item.phone === 'unreachable'"
             @click="act('phone', item)"
           >
             <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t(state.route ? 'agentWallet.route.sendToPhone' : 'agentWallet.proposals.approvePhone') }}
           </GButton>
-          <GButton v-if="state.supported && (state.password || state.passkey) && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
+          <GButton v-if="state.supported && (state.password || state.passkey) && !state.phone.required" tier="primary" :disabled="busy || masked(item)" @click="review = item">
             {{ t(state.route && item.phone === 'waiting' ? 'agentWallet.route.approveHere' : 'miniGero.approve') }}
           </GButton>
         </div>
       </article>
 
-      <form class="limits glass-tier pa-4" data-test="proposal-limits" @submit.prevent="saveLimits">
-        <h3 class="t-body-lg">{{ t('agentWallet.proposals.limits') }}</h3>
-        <p class="t-caption">{{ t('agentWallet.proposals.limitsHelp') }}</p>
-        <GNote v-if="state.limitsUnreadable" tone="error" role="alert">{{ t('agentWallet.proposals.limitsUnreadable') }}</GNote>
-        <div class="limit-fields">
-          <v-text-field
-            v-model="perPayment"
-            :label="t('agentWallet.proposals.perPayment')"
-            :placeholder="t('agentWallet.noLimit')"
-            :suffix="ticker"
-            inputmode="decimal"
-            maxlength="24"
-            persistent-placeholder
-            hide-details
-            autocomplete="off"
-            :disabled="busy"
-            variant="outlined"
-            density="comfortable"
-          />
-          <v-text-field
-            v-model="perDay"
-            :label="t('agentWallet.proposals.perDay')"
-            :placeholder="t('agentWallet.noLimit')"
-            :suffix="ticker"
-            inputmode="decimal"
-            maxlength="24"
-            persistent-placeholder
-            hide-details
-            autocomplete="off"
-            :disabled="busy"
-            variant="outlined"
-            density="comfortable"
-          />
-        </div>
-        <v-textarea
-          v-model="recipients"
-          class="g-mono"
-          :label="t('agentWallet.proposals.recipients')"
-          rows="3"
-          hide-details
-          autocomplete="off"
-          spellcheck="false"
-          :disabled="busy"
-          variant="outlined"
-          density="comfortable"
-        />
-        <!-- One line for the hint, an error or "not saved", so the panel keeps its height. -->
-        <p
-          class="t-caption"
-          :class="{ 'text-error': limitsError, 'text-warning': !limitsError && limitsChanged }"
-          :role="limitsError || limitsChanged ? 'alert' : undefined"
-        >
-          {{ limitsNote }}
-        </p>
-        <div class="d-flex justify-end">
-          <GButton type="submit" :disabled="busy || (!limitsChanged && !state.limitsUnreadable)">{{ t('common.save') }}</GButton>
-        </div>
-      </form>
-
-      <section v-if="settled.length" class="recent glass-tier pa-4">
-        <h3 class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
-        <article v-for="item in settled" :key="item.id" class="recent-row t-body-sm">
+      <section v-if="recent.length" class="recent glass-tier pa-4" data-test="proposals-recent">
+        <h3 v-if="!compact" class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
+        <article v-for="item in recent" :key="item.id" class="recent-row t-body-sm">
           <div class="d-flex justify-space-between flex-wrap ga-2">
-            <span class="g-num">{{ coin(item.amount) }}</span>
+            <span class="g-num">{{ balancesHidden ? HIDDEN : coin(item.amount) }}</span>
             <span>{{ t('agentWallet.proposals.state.' + item.state) }}</span>
           </div>
-          <span class="g-mono t-caption">{{ item.to }}</span>
+          <span v-if="!balancesHidden" class="g-mono t-caption">{{ item.to }}</span>
           <span class="t-caption">{{ appName(item.pairingId) }} · {{ time(item.createdAt) }}</span>
-          <span v-if="sent.includes(item.state)" class="g-mono t-caption">{{ item.txId }}</span>
+          <span v-if="!balancesHidden && sent.includes(item.state)" class="g-mono t-caption">{{ item.txId }}</span>
           <span v-if="item.state === 'uncertain'" class="t-caption">{{ t('agentWallet.proposals.uncertainHelp') }}</span>
         </article>
       </section>
@@ -203,21 +123,18 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { AGENT_ROUTE_AUTO_PUSH_MS } from '@/chrome/agentBridge/config';
-import type { PhoneNote, ProposalLimits, ProposalState, ProposalView } from '@/chrome/agentBridge/proposals';
-import { ASK_MODES, type AskMode } from '@/chrome/agentBridge/route';
+import type { PhoneNote, ProposalState, ProposalView } from '@/chrome/agentBridge/proposals';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
-import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
-import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
+import { AGENT_REQUEST_LINGER_MS } from '@/shared/composables/useAgentRequests';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
 import { createAgentAccessClient, type ProposalsState } from './agentAccessClient';
@@ -232,6 +149,8 @@ const props = defineProps<{
   now: number;
   /** What each paired app is called, by pairing id (the name its owner gave it). */
   names?: Record<string, string>;
+  /** Gero Mini: no heading, and of the answered requests only one answered a moment ago. */
+  compact?: boolean;
 }>();
 const { t } = useTranslation();
 const client = createAgentAccessClient();
@@ -247,6 +166,8 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const sent: readonly ProposalState[] = ['submitting', 'submitted', 'confirmed', 'uncertain', 'failed'];
 const phoneText: Record<PhoneNote, string> = {
   waiting: 'agentWallet.proposals.phoneWaiting',
+  unreachable: 'agentWallet.proposals.phoneUnreachable',
+  undelivered: 'agentWallet.proposals.phoneUndelivered',
   no_answer: 'agentWallet.proposals.phoneNoAnswer',
   cannot_show: 'agentWallet.proposals.phoneCannotShow',
 };
@@ -260,6 +181,10 @@ const failures: Record<string, string> = {
 
 const open = computed(() => (state.value?.proposals ?? []).filter(p => p.state === 'awaiting'));
 const settled = computed(() => (state.value?.proposals ?? []).filter(p => p.state !== 'awaiting'));
+// Gero Mini shows what became of the request that was just answered, not the history.
+const recent = computed(() => (props.compact
+  ? settled.value.filter(p => props.now - (p.settledAt ?? p.approvedAt ?? p.createdAt) < AGENT_REQUEST_LINGER_MS).slice(0, 1)
+  : settled.value));
 // The ticker and the network's name come from the wallet's own network registry.
 const chain = computed(() => walletStore.loggedWallet?.chain ?? '');
 const network = computed(() => walletStore.loggedWallet?.network ?? '');
@@ -278,48 +203,18 @@ function contactLine(address: string): string {
   return contact ? t('agentWallet.proposals.contact', { name: contact.name }) : t('agentWallet.proposals.noContact');
 }
 
-// "Ask me on". The worker tells the mode in force and which of the two devices can be asked; a
-// mode that needs a device that cannot be asked is not offered.
-const modes = computed<GSegmentedOption<AskMode>[]>(() => {
-  const route = state.value?.route;
-  if (!route) return [];
-  const computer = route.computer === 'ok';
-  const phone = route.phone === 'ok';
-  const offered: Record<AskMode, boolean> = { auto: computer && phone, computer, phone, both: computer && phone };
-  return ASK_MODES.map(mode => ({ value: mode, label: t(`agentWallet.route.${mode}`), disabled: !offered[mode], dataTest: `ask-on-${mode}` }));
-});
-const modeHelp = computed(() => {
-  const mode = state.value?.route?.mode;
-  if (!mode) return '';
-  return mode === 'auto' ? t('agentWallet.route.help.auto', { seconds: AGENT_ROUTE_AUTO_PUSH_MS / 1000 }) : t(`agentWallet.route.help.${mode}`);
-});
-/** Why a device cannot be asked: this computer's reason first, since it is the one the owner is at. */
-const routeReason = computed(() => {
-  const route = state.value?.route;
-  if (!route) return '';
-  if (route.computer === 'policy') return t('crossDevice.settings.policyRequireHint');
-  if (route.computer === 'policy_unknown') return t('agentWallet.proposals.policyUnknown');
-  if (route.computer === 'wallet') return t('agentWallet.proposals.needsPhone');
-  if (route.phone === 'none') return t('agentWallet.route.noPhone');
-  if (route.phone === 'old') return t('agentWallet.route.oldPhone');
-  return '';
-});
-/** Settings, on the Security tab, where Remote signing pairs a phone. */
-function openRemoteSigning() {
-  void requestSettingsTabOnLoad({ tab: 'security' });
+// "Hide balances" hides this too: amounts, addresses and transaction ids are drawn for a request
+// only once its owner asked to see that one, and never for the answered ones. A request cannot be
+// approved unseen, so Approve waits for it; Reject and the phone do not.
+const HIDDEN = '••••••';
+const balancesHidden = computed(() => !!walletStore.config?.hideBalances);
+const revealed = ref<ReadonlySet<string>>(new Set());
+const masked = (item: ProposalView) => balancesHidden.value && !revealed.value.has(item.id);
+function reveal(item: ProposalView) {
+  revealed.value = new Set([...revealed.value, item.id]);
 }
-async function setMode(mode: AskMode) {
-  if (busy.value || !state.value?.route || mode === state.value.route.mode) return;
-  busy.value = true;
-  error.value = '';
-  try {
-    apply(await client.proposals(props.walletId, 'askOn', { mode }));
-  } catch {
-    error.value = 'common.somethingWentWrong';
-  } finally {
-    busy.value = false;
-  }
-}
+// Hidden again: what was shown is covered again, an open confirmation included (`canApprove`).
+watch(balancesHidden, (hidden) => { if (hidden) revealed.value = new Set(); }, { flush: 'sync' });
 
 function close() {
   password.value = '';
@@ -331,7 +226,9 @@ function close() {
 const canApprove = computed(() => {
   const item = review.value;
   const current = state.value;
-  return !!item && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
+  // A request whose details are covered ("Hide balances") is not approved: turning that on, here
+  // or in another window, closes an open confirmation and takes its approval back.
+  return !!item && !masked(item) && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
     && !!current?.flag && current.supported && !current.phone.required && (current.password || !!current.passkey)
     && open.value.some(p => p.id === item.id && p.reviewId === item.reviewId);
 });
@@ -458,62 +355,6 @@ function passKeyFailed() {
   dialogError.value = 'agentWallet.proposals.signFailed';
 }
 
-// The limits are the owner's own, kept by the worker: none is built in.
-const perPayment = ref('');
-const perDay = ref('');
-const recipients = ref('');
-const limitsError = ref('');
-const shown = (limits: ProposalLimits | null | undefined) => ({
-  perPayment: limits?.perPayment ? baseUnitsToDecimalString(limits.perPayment, COIN_DECIMALS) : '',
-  perDay: limits?.perDay ? baseUnitsToDecimalString(limits.perDay, COIN_DECIMALS) : '',
-  recipients: (limits?.recipients ?? []).join('\n'),
-});
-const saved = computed(() => shown(state.value?.limits));
-const typedRecipients = () => recipients.value.split('\n').map(line => line.trim()).filter(Boolean);
-const limitsChanged = computed(() => !!state.value && (perPayment.value.trim() !== saved.value.perPayment
-  || perDay.value.trim() !== saved.value.perDay || typedRecipients().join('\n') !== saved.value.recipients));
-// The fields follow the stored limits unless the owner is typing others.
-watch(saved, (next, previous) => {
-  const before = previous ?? shown(null);
-  if (perPayment.value.trim() === before.perPayment) perPayment.value = next.perPayment;
-  if (perDay.value.trim() === before.perDay) perDay.value = next.perDay;
-  if (typedRecipients().join('\n') === before.recipients) recipients.value = next.recipients;
-}, { immediate: true });
-watch([perPayment, perDay, recipients], () => { limitsError.value = ''; });
-const limitsNote = computed(() => {
-  if (limitsError.value) return t(limitsError.value);
-  return limitsChanged.value ? t('agentWallet.proposals.limitsUnsaved') : t('agentWallet.proposals.recipientsHint');
-});
-
-/** A typed amount in the coin's smallest unit; null for an empty field; undefined when it is no amount. */
-function units(typed: string): string | null | undefined {
-  const text = typed.trim();
-  if (!text) return null;
-  const value = /^\d{1,11}(?:[.,]\d{1,6})?$/.test(text) ? decimalToBaseUnits(text.replace(',', '.'), COIN_DECIMALS) : BigInt(0);
-  return value > BigInt(0) ? value.toString() : undefined;
-}
-
-async function saveLimits() {
-  if (busy.value || !state.value) return;
-  const limits = { perPayment: units(perPayment.value), perDay: units(perDay.value), recipients: typedRecipients() };
-  if (limits.perPayment === undefined || limits.perDay === undefined || limits.recipients.some(line => /\s/.test(line) || line.length > 128)) {
-    limitsError.value = 'agentWallet.proposals.limitsInvalid';
-    return;
-  }
-  busy.value = true;
-  try {
-    apply(await client.proposals(props.walletId, 'limits', { limits }));
-    const next = shown(state.value?.limits);
-    perPayment.value = next.perPayment;
-    perDay.value = next.perDay;
-    recipients.value = next.recipients;
-  } catch (caught) {
-    limitsError.value = (caught as { code?: string } | null)?.code === 'BAD_REQUEST' ? 'agentWallet.proposals.limitsInvalid' : 'common.somethingWentWrong';
-  } finally {
-    busy.value = false;
-  }
-}
-
 onMounted(() => {
   void load();
   timer = setInterval(() => void load(), REFRESH_MS);
@@ -528,35 +369,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .proposals,
 article,
-.limits,
 .recent {
   display: grid;
   gap: var(--g-s-4);
   min-width: 0;
-}
-.route {
-  display: grid;
-  gap: var(--g-s-2);
-  min-width: 0;
-}
-.route-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--g-s-3);
-}
-/* Room for two lines: the longest text (Auto) wraps, and the panel must not grow when it is chosen. */
-.route-help {
-  min-height: 2.8em;
-  margin: 0;
-}
-.route-reason {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--g-s-2);
-  color: var(--g-text-2);
 }
 dl {
   display: grid;
@@ -576,19 +392,13 @@ p,
 .g-mono {
   overflow-wrap: anywhere;
 }
-.limit-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--g-s-3);
-}
 .recent-row {
   gap: var(--g-s-1);
   padding-top: var(--g-s-3);
   border-top: 1px solid var(--g-hairline-1);
 }
 @media (max-width: 640px) {
-  dl,
-  .limit-fields {
+  dl {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--g-s-2);
   }

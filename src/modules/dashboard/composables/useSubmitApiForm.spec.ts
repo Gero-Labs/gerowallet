@@ -69,14 +69,23 @@ describe('useSubmitApiForm', () => {
       expect(setup(null).provider.value).toBe('default');
     });
 
+    it('keeps an endpoint saved for the removed Blockfrost preset usable, as Custom', () => {
+      const url = 'https://cardano-mainnet.blockfrost.io/api/v0/tx/submit';
+      const form = setup({ ...SAVED, url });
+      expect(form.provider.value).toBe('custom');
+      expect(form.url.value).toBe(url);
+      expect(form.headerValueMode.value).toBe('saved');
+      expect(form.canSubmit.value).toBe(true);
+    });
+
     it('fills the URL and header name for the wallet network', () => {
       const form = setup(null);
-      form.selectProvider('blockfrost');
-      expect(form.url.value).toBe('https://cardano-mainnet.blockfrost.io/api/v0/tx/submit');
-      expect(form.headerName.value).toBe('project_id');
-      expect(form.provider.value).toBe('blockfrost');
-      expect(form.canSubmit.value).toBe(false); // the project ID is still missing
-      form.headerValue.value = 'mainnetKEY';
+      form.selectProvider('nexus');
+      expect(form.url.value).toBe('https://nexus.gerowallet.io/api/transactions/submit?network=cardano-mainnet');
+      expect(form.headerName.value).toBe('X-Api-Key');
+      expect(form.provider.value).toBe('nexus');
+      expect(form.canSubmit.value).toBe(false); // the API key is still missing
+      form.headerValue.value = 'nexus-key';
       expect(form.canSubmit.value).toBe(true);
     });
 
@@ -84,9 +93,9 @@ describe('useSubmitApiForm', () => {
       const form = setup(null);
       form.selectProvider('nexus');
       form.headerValue.value = 'nexus-key';
-      form.selectProvider('blockfrost');
+      form.selectProvider('koios');
       expect(form.headerValue.value).toBe('');
-      expect(form.payload(7)).toMatchObject({ headerName: 'project_id', headerValue: null });
+      expect(form.payload(7)).toMatchObject({ headerName: null, headerValue: null });
     });
 
     it('asks for a new key instead of keeping the saved one for another provider', () => {
