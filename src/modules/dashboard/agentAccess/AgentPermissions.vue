@@ -5,7 +5,7 @@
       :key="scope"
       :model-value="pairing.scopes[scope]"
       :label="t(`settings.agentAccess.scope.${scope}`)"
-      :disabled="busy || (!pairing.scopes[scope] && !canGrant)"
+      :disabled="busy || locked || (!pairing.scopes[scope] && !held?.[scope] && !canGrant)"
       color="primary"
       density="compact"
       hide-details
@@ -18,13 +18,21 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { AGENT_SCOPE_KEYS, type AgentScopes, type PairingView } from '@/chrome/agentBridge/pairings';
+import { AGENT_SCOPE_KEYS, type AgentScopes } from '@/chrome/agentBridge/pairings';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const props = defineProps<{
-  pairing: PairingView;
+  /** The permissions drawn: a pairing's, a draft of them, or the wallet's permissions for all apps. */
+  pairing: { scopes: AgentScopes };
   busy: boolean;
   canGrant: boolean;
+  /**
+   * What is held now, when `pairing.scopes` is a draft of a change: a tick taken off in the draft
+   * can be put back though nothing more may be given.
+   */
+  held?: AgentScopes;
+  /** Shown, not changed: an app's permissions while it uses the ones for all apps. */
+  locked?: boolean;
   research?: boolean;
   /** The open wallet is on a network the registry names an x402 network for. */
   payments?: boolean;

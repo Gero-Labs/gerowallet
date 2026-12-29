@@ -64,15 +64,18 @@
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
-  AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
+  AGENT_PAIRING_NAME_MAX, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
 } from './config';
 import { defaultAskMode, isAskMode, modeInForce, route, type AskMode, type Presence, type RouteInput } from './route';
-import type { AgentKv, WalletRef } from './pairings';
-import type { AgentErrorCode, AgentResponseBody } from './protocol';
+import { pairingName, type AgentKv, type WalletRef } from './pairings';
+import { isPairingId, type AgentErrorCode, type AgentResponseBody } from './protocol';
 import { isSignOrigin, type SignOrigin } from '@/services/crossDevice/protocol';
 import { assembleSigned, type OwnInput, payableAddress, proposalAmount, requiredSignatures, verifyProposedPayment } from './proposalVerify';
 import { AgentSettingsError } from './settings';
-import { proposalLimitsKey, proposalRouteKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords } from './walletRecords';
+import {
+  APP_LIMITS_PREFIX, APP_ROUTE_PREFIX, appLimitsKey, appLimitsPrefix, appOfKey, appRouteKey, appRoutePrefix,
+  proposalLimitsKey, proposalRouteKey, proposalsKey, PROPOSALS_PREFIX, removeProposalRecords,
+} from './walletRecords';
 
 export type ProposalState =
   | 'awaiting' // waits for the owner
@@ -91,7 +94,14 @@ export type ProposalState =
 export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
 
 /** How a request to the phone went, for the page. */
-export type PhoneNote = 'waiting' | 'no_answer' | 'cannot_show';
+/**
+ * Where a request stands with the owner's phone. `unreachable`: the relay could not wake the
+ * phone (no push route, a muted wallet, no single phone to name); the request is still open for
+ * it, should the owner open the app there, and Gero was opened on this computer meanwhile.
+ * `undelivered`: a request that could name no single phone (several are paired) reached none;
+ * that attempt is over, nothing waits anywhere for a phone, and the owner may send it again.
+ */
+export type PhoneNote = 'waiting' | 'unreachable' | 'undelivered' | 'no_answer' | 'cannot_show';
 
 export interface ProposalRecord {
   id: string;
@@ -134,17 +144,27 @@ export interface ProposalRecord {
  * used when the other cannot. `computer` and `phone` say whether each can be used, and why not:
  * the wallet cannot approve here (`wallet`), its signing policy leaves only the phone (`policy`)
  * or cannot be read (`policy_unknown`); no signing phone is paired (`none`), or the paired
- * phone's app does not show a request in full (`old`).
+ * phone's app does not show a request in full (`old`). `lacking` names, for `old`, the paired
+ * signing devices that have not said they show one, by the label each was paired under: the
+ * newest phone may be fine and an older pairing hold it back, and the owner must be able to
+ * tell which. Empty otherwise, and when the devices could not be read.
  */
 export interface RouteView {
   mode: AskMode;
   chosen: AskMode | null;
   computer: 'ok' | 'wallet' | 'policy' | 'policy_unknown';
   phone: 'ok' | 'none' | 'old';
+  lacking: string[];
 }
 
+/** The most device names a page is told. */
+const MAX_LACKING = 5;
+
+/** What an alert about a waiting request may say: who asked, how much and to whom. No bytes, no keys. */
+export type ProposalAlert = Pick<ProposalRecord, 'id' | 'pairingId' | 'amount' | 'to'>;
+
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
-export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
+export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot'>;
 
 export interface ProposalLimits {
   /** Most one payment may send, in the coin's smallest unit. Null: no limit. */
@@ -156,6 +176,18 @@ export interface ProposalLimits {
 }
 
 const NO_LIMITS: ProposalLimits = Object.freeze({ perPayment: null, perDay: null, recipients: [] }) as ProposalLimits;
+
+/**
+ * What one paired app has of its own, beside the wallet's settings that every app uses which has
+ * none: where its requests ask (null: the wallet's "Ask me on"), and its limits (null: the
+ * wallet's, unless `limitsUnreadable` says a stored entry of its own cannot be read, which
+ * refuses everything it asks for until its limits are saved again).
+ */
+export interface AppSettings {
+  askOn: AskMode | null;
+  limits: ProposalLimits | null;
+  limitsUnreadable: boolean;
+}
 
 /** The open, unlocked wallet as proposals need it. */
 export interface ProposalWallet extends WalletRef {
@@ -233,11 +265,19 @@ export interface ProposalDeps {
   historyThrough: () => number | null;
   /** Opens Gero's window on the proposal. Must not throw. */
   notify: (proposalId: string) => void;
+  /**
+   * Told, after the write, of the requests that began waiting for the owner in it and of the ones
+   * that stopped waiting (answered, run out, ended), whatever device they ask on. For the owner's
+   * alerts only: nothing is decided by it, and what it throws is dropped.
+   */
+  alert?: (started: ProposalAlert[], over: string[]) => void;
   phone: {
     /** Remote signing is on for the wallet and a signing device is paired. */
     available: () => boolean;
     /** Every paired signing phone said it shows a request in full (who asked, the whole address). */
     shows: () => boolean;
+    /** The labels of the paired signing phones that have NOT said so, for telling the owner which. */
+    lacking: () => string[];
     /**
      * The open wallet's rule, read reliably now. Only `not_required` lets the spending password
      * approve. It may read the wallet's own database, so it is never awaited inside this
@@ -252,7 +292,7 @@ export interface ProposalDeps {
      */
     origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
     /** One request to the phone. With an `origin` it is the marked request, else today's. */
-    request: (unsignedCbor: string, origin: SignOrigin | null) => Promise<PhoneAnswer>;
+    request: (unsignedCbor: string, origin: SignOrigin | null, onUnreachable?: () => void) => Promise<PhoneAnswer>;
   };
 }
 
@@ -317,7 +357,8 @@ function isRecord(value: unknown): value is ProposalRecord {
 }
 
 function viewOf(record: ProposalRecord): ProposalView {
-  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, phoneOnly: _only, ...view } = record;
+  // `phoneOnly` is told: a page must not bring up by itself what its owner asked to see on the phone.
+  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, ...view } = record;
   return view;
 }
 
@@ -358,6 +399,11 @@ export function createProposals(deps: ProposalDeps) {
     else busy.delete(id);
   };
   const onPhone = new Set<string>();
+  // Requests of the approval route whose place is still being decided by THIS worker. Such a row
+  // is stored with `phoneOnly` from the start, so no page brings it up by itself before the worker
+  // has said it asks here; while it is in this set the fallback for `phoneOnly` leaves it alone.
+  // A restart forgets the set, and the next read then opens Gero here: the fallback it is owed.
+  const routing = new Set<string>();
   // When each pairing was last turned away by the owner's limits, or by funds it may not know of.
   // In worker memory, like the unlock prompt's: a restart forgets it, which at worst gives one
   // more guess. Cleared when the owner saves their limits: that is their answer, not a guess.
@@ -379,8 +425,10 @@ export function createProposals(deps: ProposalDeps) {
         record.state = 'expired';
         record.settledAt = record.expiresAt;
         delete record.phone;
-      } else if (record.state === 'awaiting' && record.phone === 'waiting' && !onPhone.has(record.id)) {
+      } else if (record.state === 'awaiting' && (record.phone === 'waiting' || record.phone === 'unreachable') && !onPhone.has(record.id)) {
         // A request this worker no longer waits for (it was restarted): its answer reaches nobody.
+        // `unreachable` too is a request still out for a phone; left standing it would keep the
+        // owner's "Send to my phone" off until the proposal ran out.
         record.phone = 'no_answer';
       } else if (record.state === 'submitting' && !busy.has(record.id)) {
         // Signed bytes may have left before the worker stopped.
@@ -424,18 +472,21 @@ export function createProposals(deps: ProposalDeps) {
    */
   async function update<T>(wallet: WalletRef, work: (records: ProposalRecord[]) => T | Promise<T>): Promise<T> {
     const reopen: string[] = [];
+    let started: ProposalAlert[] = [];
+    let over: string[] = [];
     const result = await deps.kv.transaction(async () => {
       const stored = await deps.kv.get<unknown>(proposalsKey(wallet.id));
       // Taken before anything below changes the rows it was read into.
       const before = stored === undefined ? '[]' : JSON.stringify(stored);
       const records = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.walletId === wallet.id && r.walletKey === wallet.key);
+      const waited = new Set(records.filter(r => r.state === 'awaiting').map(r => r.id));
       const open = openWallet(wallet);
       settle(records, open ? { through: open.syncing ? null : deps.historyThrough() } : null);
       const value = await work(records);
       // A read can settle a lost listener before the alarm runs. Consume the fallback
       // in that same write, after checking for rejection or expiry, and notify only after commit.
       for (const record of records) {
-        if (!record.phoneOnly || record.phone === 'waiting') continue;
+        if (!record.phoneOnly || record.phone === 'waiting' || routing.has(record.id)) continue;
         if (record.state === 'awaiting') {
           if (!open || !(await deps.flagOn())) continue;
           reopen.push(record.id);
@@ -444,20 +495,54 @@ export function createProposals(deps: ProposalDeps) {
       }
       const next = trimmed(records);
       if (JSON.stringify(next) !== before) await deps.kv.set(proposalsKey(wallet.id), next);
+      const waiting = next.filter(r => r.state === 'awaiting');
+      started = waiting.filter(r => !waited.has(r.id)).map(({ id, pairingId, amount, to }) => ({ id, pairingId, amount, to }));
+      over = [...waited].filter(id => !waiting.some(r => r.id === id));
       return value;
     });
     if (reopen.length && openWallet(wallet)) reopen.forEach(id => deps.notify(id));
+    alerted(started, over);
     return result;
+  }
+
+  /** The owner's alerts are told, after the write that changed what waits. They decide nothing. */
+  function alerted(started: ProposalAlert[], over: string[]): void {
+    if (!deps.alert || (!started.length && !over.length)) return;
+    try {
+      deps.alert(started, over);
+    } catch {
+      // An alert that could not be shown or cleared changes nothing about the request.
+    }
   }
 
   /** The wallet's records, settled. A read is the same one step, so it never writes over a change. */
   const load = (wallet: WalletRef): Promise<ProposalRecord[]> => update(wallet, records => records.map(record => ({ ...record })));
 
-  /** The owner's limits. Throws when a stored entry cannot be read as limits. */
+  /** The wallet's limits, which every app uses that has none of its own. Throws when a stored entry cannot be read as limits. */
   async function limitsOf(wallet: ProposalWallet): Promise<ProposalLimits> {
     const stored = await deps.kv.get<unknown>(proposalLimitsKey(wallet.id));
     if (stored === undefined) return NO_LIMITS;
     return readLimits(stored, wallet.networkId);
+  }
+
+  /** The wallet's apps that have limits of their own, by pairing id, with the entry as stored (unread). */
+  async function ownLimits(walletId: number): Promise<Map<string, unknown>> {
+    const prefix = appLimitsPrefix(walletId);
+    return new Map((await deps.kv.entries(prefix)).map(([key, value]) => [key.slice(prefix.length), value]));
+  }
+
+  /**
+   * The limits one app's payment is judged by, and which of `others` count against their 24
+   * hours. An app with limits of its own is judged by them alone and counted alone. Every other
+   * app is judged by the wallet's limits and they share one allowance: the rows of every pairing
+   * that has none of its own, those of pairings that are gone included. Where an app is counted
+   * follows what it has NOW. Throws when the entry that applies cannot be read as limits. Only
+   * the private store is read, so this may run inside the store step.
+   */
+  async function judged(wallet: ProposalWallet, pairingId: string, others: ProposalRecord[]): Promise<{ limits: ProposalLimits; counted: ProposalRecord[] }> {
+    const own = await ownLimits(wallet.id);
+    if (own.has(pairingId)) return { limits: readLimits(own.get(pairingId), wallet.networkId), counted: others.filter(r => r.pairingId === pairingId) };
+    return { limits: await limitsOf(wallet), counted: others.filter(r => !own.has(r.pairingId)) };
   }
 
   function openWallet(ref: WalletRef): ProposalWallet | null {
@@ -466,8 +551,8 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
-   * Whether the owner's limits refuse one payment, beside the wallet's other rows. `others` must
-   * not hold the payment itself, so an open request is counted once.
+   * Whether limits refuse one payment, beside the rows that count against their 24 hours
+   * (`judged`). `others` must not hold the payment itself, so an open request is counted once.
    */
   function overLimit(limits: ProposalLimits, to: string, lovelace: bigint, others: ProposalRecord[]): boolean {
     if (limits.perPayment !== null && lovelace > BigInt(limits.perPayment)) return true;
@@ -492,19 +577,44 @@ export function createProposals(deps: ProposalDeps) {
    */
   const approvesHere = (wallet: ProposalWallet, routed: boolean): boolean => wallet.password || (routed && wallet.passkey);
 
-  /** The owner's choice of where requests ask; null while they have not chosen, or the entry is no mode. */
-  async function chosenMode(walletId: number): Promise<AskMode | null> {
+  /**
+   * The owner's choice of where requests ask; null while they have not chosen, or the entry is no
+   * mode. With `pairingId`, that app's own choice when it has one, else the wallet's.
+   */
+  async function chosenMode(walletId: number, pairingId?: string): Promise<AskMode | null> {
+    if (pairingId !== undefined) {
+      const own = await deps.kv.get<unknown>(appRouteKey(walletId, pairingId));
+      if (isAskMode(own)) return own;
+    }
     const stored = await deps.kv.get<unknown>(proposalRouteKey(walletId));
     return isAskMode(stored) ? stored : null;
   }
 
+  /**
+   * The paired signing devices that have not said they show a request in full, as a page may be
+   * told them. A label is what the device called itself when it was paired: it is cut and cleaned
+   * as a pairing's name is, so nothing in it can restyle the line it is shown in, and the list is
+   * bounded. A reader that fails names nothing.
+   */
+  function lackingDevices(): string[] {
+    try {
+      return deps.phone.lacking()
+        .map(label => (typeof label === 'string' ? pairingName([...label].slice(0, AGENT_PAIRING_NAME_MAX).join('')) ?? '' : ''))
+        .filter(Boolean).slice(0, MAX_LACKING);
+    } catch {
+      return [];
+    }
+  }
+
   /** Which of the two devices can be asked for the wallet now, and why not (`RouteView`). */
-  async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone'>> {
+  async function devices(wallet: ProposalWallet): Promise<Pick<RouteView, 'computer' | 'phone' | 'lacking'>> {
     const rule = await ruleOf(wallet.id);
+    const phone = !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok';
     return {
       // Asked only while the approval route is on.
       computer: !approvesHere(wallet, true) ? 'wallet' : rule === 'required' ? 'policy' : rule === 'unknown' ? 'policy_unknown' : 'ok',
-      phone: !deps.phone.available() ? 'none' : !deps.phone.shows() ? 'old' : 'ok',
+      phone,
+      lacking: phone === 'old' ? lackingDevices() : [],
     };
   }
 
@@ -522,7 +632,7 @@ export function createProposals(deps: ProposalDeps) {
    */
   async function routeInput(wallet: ProposalWallet, record: Pick<ProposalRecord, 'id' | 'pairingId' | 'createdAt'>): Promise<RouteInput> {
     const [chosen, usable, origin, presence] = await Promise.all([
-      chosenMode(wallet.id), devices(wallet), originOf(record.pairingId, record.id),
+      chosenMode(wallet.id, record.pairingId), devices(wallet), originOf(record.pairingId, record.id),
       deps.presence().then(state => (state === 'idle' || state === 'locked' ? state : 'active'), (): Presence => 'active'),
     ]);
     return {
@@ -572,11 +682,13 @@ export function createProposals(deps: ProposalDeps) {
         if (!open.supported) return 'WALLET_NOT_SUPPORTED';
         if (rule !== 'not_required') return policyStop(rule);
         // A pairing that may no longer propose, or limits that now refuse this payment (or cannot
-        // be read): the request is over, and the approval is not used.
+        // be read): the request is over, and the approval is not used. The limits are the app's
+        // own if it has any now, else the wallet's.
         let refused = !pairing;
         if (!refused) {
           try {
-            refused = overLimit(await limitsOf(open), found.to, BigInt(found.amount), records.filter(r => r !== found));
+            const { limits, counted } = await judged(open, found.pairingId, records.filter(r => r !== found));
+            refused = overLimit(limits, found.to, BigInt(found.amount), counted);
           } catch {
             refused = true;
           }
@@ -639,21 +751,32 @@ export function createProposals(deps: ProposalDeps) {
    * The request says who asked whenever it can, the owner's own included.
    */
   async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, sent?: { input?: RouteInput; reopen: boolean }): Promise<void> {
+    // A request for it is under way already. That one ends the routing, on every way out of it:
+    // ending it here would reopen the row to the `phoneOnly` fallback before its route is written.
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
     try {
       if (sent) {
-        const current = await deps.pairingNow(pairingId);
+        const current = await deps.pairingNow(pairingId).catch((error: unknown) => {
+          routing.delete(proposalId);
+          throw error;
+        });
         if (!current) {
+          routing.delete(proposalId);
           await end(wallet, proposalId);
           return;
         }
         if (!sent.input && !current.phone) {
+          routing.delete(proposalId);
           deps.notify(proposalId);
           return;
         }
       }
-      const origin = await originOf(pairingId, proposalId);
+      const origin = await originOf(pairingId, proposalId).catch((error: unknown) => {
+        routing.delete(proposalId);
+        throw error;
+      });
+      // The step that decides: after it the row says where it is, so its route is no longer open.
       const dispatch = await update(wallet, async (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return null;
@@ -665,14 +788,20 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.input) {
           // Presence, pairing and origin were asynchronous. Read the setting and flags
           // in the store step that claims the first automatic send.
-          if (!origin || !(await deps.routeOn())) return 'computer' as const;
-          const chosen = await chosenMode(wallet.id);
+          if (!origin || !(await deps.routeOn())) {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
+          const chosen = await chosenMode(wallet.id, pairingId);
           const where = route({
             ...sent.input, setting: chosen ?? defaultAskMode(deps.phone.available()),
             phoneUsable: deps.phone.available() && deps.phone.shows(),
             waitedMs: deps.now() - found.createdAt,
           });
-          if (where === 'computer') return 'computer' as const;
+          if (where === 'computer') {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
           openHere = sent.reopen && where === 'both';
         }
         found.phone = 'waiting';
@@ -680,7 +809,7 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.reopen && !openHere) found.phoneOnly = true;
         else delete found.phoneOnly;
         return { record: { ...found }, openHere };
-      });
+      }).finally(() => routing.delete(proposalId));
       if (!dispatch || !openWallet(wallet)) return;
       if (dispatch === 'computer') {
         if (sent?.reopen) deps.notify(proposalId);
@@ -692,7 +821,9 @@ export function createProposals(deps: ProposalDeps) {
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
-        const answer = await deps.phone.request(record.txCbor, origin);
+        const answer = await deps.phone.request(record.txCbor, origin, () => {
+          void phoneUnreachable(wallet, proposalId).catch(() => undefined);
+        });
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -701,6 +832,8 @@ export function createProposals(deps: ProposalDeps) {
           refused = true;
         } else if (answer.reason && PHONE_CANNOT_SHOW.includes(answer.reason)) {
           note = 'cannot_show';
+        } else if (answer.reason === 'undelivered') {
+          note = 'undelivered';
         }
       } catch {
         // No usable answer.
@@ -725,6 +858,18 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
+   * The relay could not wake the phone. The request stays open for it, and the owner must not be
+   * left with nothing: the note says so, and a request that had opened no window on this computer
+   * opens Gero here now (the write's own fallback for `phoneOnly`, as after "no answer").
+   */
+  async function phoneUnreachable(wallet: WalletRef, proposalId: string): Promise<void> {
+    await update(wallet, (records) => {
+      const found = records.find(r => r.id === proposalId);
+      if (found?.state === 'awaiting' && found.phone === 'waiting') found.phone = 'unreachable';
+    });
+  }
+
+  /**
    * Puts a request that was just stored where the owner's setting says (approval route on):
    * Gero's window, the phone, or both. Asked here for now under Auto, it is looked at again once
    * it has waited `AGENT_ROUTE_AUTO_PUSH_MS`; that timer is only a prompt, `look` decides.
@@ -733,7 +878,16 @@ export function createProposals(deps: ProposalDeps) {
     // Where to ask could not be worked out: here, where the owner sees the request in full.
     const input = await routeInput(wallet, record).catch(() => null);
     const where = input ? route(input) : 'computer';
+    // It asks here: the row says so before anything is opened, so a page may bring it up.
+    if (where !== 'phone') {
+      await update(wallet, (records) => {
+        const found = records.find(r => r.id === record.id);
+        if (found) delete found.phoneOnly;
+      }).catch(() => undefined);
+    }
+    // `askPhone` ends the routing itself, in the step that writes where the request is.
     if (input && where !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: where === 'phone' }).catch(() => undefined);
+    else routing.delete(record.id);
     if (where !== 'phone') deps.notify(record.id);
     if (where === 'computer') {
       const wait = Math.max(0, record.createdAt + AGENT_ROUTE_AUTO_PUSH_MS - deps.now());
@@ -750,11 +904,17 @@ export function createProposals(deps: ProposalDeps) {
    * a request when the owner changes the setting. Called by the timer `place` set, by the page's
    * and the assistant's reads, and by the worker's alarm, so a restarted worker does it too.
    * Gero's window is open for such a request already, or was: no second one is opened.
+   *
+   * Whatever the route says, the look settles the records first: a request that ran out is over,
+   * and its alert goes, though no page and no assistant read the list. A request whose route is
+   * still being decided (`routing`) is left to the step that decides it.
    */
   async function look(ref: WalletRef): Promise<void> {
     const wallet = openWallet(ref);
-    if (!wallet || !(await deps.flagOn()) || !(await deps.routeOn())) return;
-    const waiting = (await load(wallet)).filter(r => r.state === 'awaiting' && r.phoneAsked === undefined && !onPhone.has(r.id));
+    if (!wallet || !(await deps.flagOn())) return;
+    const records = await load(wallet);
+    if (!(await deps.routeOn())) return;
+    const waiting = records.filter(r => r.state === 'awaiting' && r.phoneAsked === undefined && !onPhone.has(r.id) && !routing.has(r.id));
     for (const record of waiting) {
       const input = await routeInput(wallet, record).catch(() => null);
       if (input && route(input) !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: false }).catch(() => undefined);
@@ -794,13 +954,15 @@ export function createProposals(deps: ProposalDeps) {
       if (mine.some(r => r.approvedAt !== undefined && now - r.approvedAt < AGENT_PROPOSAL_APPROVED_WAIT_MS)) return 'PROPOSAL_COOLDOWN';
       const away = turnedAway.get(pairing.id);
       if (away !== undefined && now - away < AGENT_PROPOSAL_COOLDOWN_MS) return 'PROPOSAL_COOLDOWN';
+      // The app's own limits if it has any, else the wallet's.
       let limits: ProposalLimits;
+      let counted: ProposalRecord[];
       try {
-        limits = await limitsOf(wallet);
+        ({ limits, counted } = await judged(wallet, pairing.id, records));
       } catch {
         return turnAway('OWNER_LIMIT');
       }
-      if (overLimit(limits, to, lovelace, records)) return turnAway('OWNER_LIMIT');
+      if (overLimit(limits, to, lovelace, counted)) return turnAway('OWNER_LIMIT');
       listed = limits.recipients.includes(to);
       return null;
     };
@@ -853,18 +1015,32 @@ export function createProposals(deps: ProposalDeps) {
       to, amount: lovelace.toString(), fee: verified.fee.toString(), txCbor, txId: verified.txId,
       signers: [...verified.signers], validUntilSlot, validUntilAt: now + AGENT_PROPOSAL_VALIDITY_MS,
       reviewId: deps.newId(), createdAt: now, expiresAt: now + AGENT_PROPOSAL_TTL_MS, state: 'awaiting',
+      // Where it asks is decided after the write (the owner's presence is asked for). Until then
+      // the row says "not on this computer", so a page that lists it in that moment brings up
+      // nothing by itself; `place` takes the mark off when the request asks here.
+      ...(routed ? { phoneOnly: true as const } : {}),
     };
+    if (routed) routing.add(record.id);
     // Judged again in the step that writes: two requests at the same moment cannot both pass.
     const late = await update(wallet, async (records) => {
       const code = await refusal(records);
       if (!code) records.push(record);
       return code;
+    }).catch((error: unknown) => {
+      routing.delete(record.id);
+      throw error;
     });
-    if (late) return fail(late);
+    if (late) {
+      routing.delete(record.id);
+      return fail(late);
+    }
 
     if (routed) {
       // The owner's setting decides where it asks. The pairing's `phone` permission is not looked at.
-      await place(wallet, record);
+      await place(wallet, record).catch((error: unknown) => {
+        routing.delete(record.id);
+        throw error;
+      });
     } else {
       // Straight to the phone only for an address the owner listed, for a pairing they allowed.
       // The plain request shortens the address and cannot say an assistant asked, so an address
@@ -907,6 +1083,27 @@ export function createProposals(deps: ProposalDeps) {
       return { available: deps.phone.available(), required: rule !== 'not_required', unknown: rule === 'unknown' };
     };
 
+    /** What each app has of its own, by pairing id. An app with nothing of its own is not listed. */
+    async function ownSettings(routed: boolean): Promise<Record<string, AppSettings>> {
+      const found: Record<string, AppSettings> = {};
+      const entry = (id: string): AppSettings => (found[id] ??= { askOn: null, limits: null, limitsUnreadable: false });
+      for (const [id, stored] of await ownLimits(wallet!.id)) {
+        try {
+          entry(id).limits = readLimits(stored, wallet!.networkId);
+        } catch {
+          entry(id).limitsUnreadable = true;
+        }
+      }
+      // Told only while the approval route is on, as the wallet's own setting is.
+      const prefix = appRoutePrefix(wallet!.id);
+      if (routed) {
+        for (const [key, stored] of await deps.kv.entries(prefix)) {
+          if (isAskMode(stored)) entry(key.slice(prefix.length)).askOn = stored;
+        }
+      }
+      return found;
+    }
+
     async function listed() {
       let limits: ProposalLimits | null = null;
       let limitsUnreadable = false;
@@ -924,8 +1121,17 @@ export function createProposals(deps: ProposalDeps) {
         passkey: routed && wallet!.passkey,
         proposals: (await load(wallet!)).map(viewOf), limits, limitsUnreadable,
         phone: await phone(), route: routeNow,
+        // The wallet's limits and setting above are every app's; these are the apps that have their own.
+        apps: await ownSettings(routed),
       };
     }
+    /** The app a setting is for: undefined for the wallet's own, which every app uses that has none. */
+    const appOf = (): string | undefined => {
+      const raw = data['pairingId'];
+      if (raw === undefined) return undefined;
+      if (!isPairingId(raw)) throw new AgentSettingsError('BAD_REQUEST');
+      return raw;
+    };
     if (action === 'list') {
       // The page reads the list every few seconds while it is open: a reason to look again.
       void look(wallet).catch(() => undefined);
@@ -933,33 +1139,55 @@ export function createProposals(deps: ProposalDeps) {
     }
 
     // Where requests ask: the owner's own choice, one of the four modes, or null for "not chosen".
+    // With `pairingId` it is that one app's, and null puts the app back on the wallet's setting.
     if (action === 'askOn') {
       if (!(await deps.routeOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+      const app = appOf();
+      const key = app === undefined ? proposalRouteKey(wallet.id) : appRouteKey(wallet.id, app);
       const mode = data['mode'];
-      if (mode === null) await deps.kv.remove(proposalRouteKey(wallet.id));
-      else if (isAskMode(mode)) await deps.kv.set(proposalRouteKey(wallet.id), mode);
+      if (mode === null) await deps.kv.remove(key);
+      else if (isAskMode(mode)) await deps.kv.set(key, mode);
       else throw new AgentSettingsError('BAD_REQUEST');
       // A request that waits here goes where the new setting says.
       void look(wallet).catch(() => undefined);
       return listed();
     }
 
+    // The limits: the wallet's, or with `pairingId` that one app's own. An app's own may be taken
+    // away (null), which puts it back on the wallet's; "no limit" of its own is kept as such,
+    // because for an app only an absent entry means "the wallet's".
     if (action === 'limits') {
-      let limits: ProposalLimits;
-      try {
-        limits = readLimits(data['limits'], wallet.networkId);
-      } catch {
-        throw new AgentSettingsError('BAD_REQUEST');
+      const app = appOf();
+      if (app !== undefined && data['limits'] === null) {
+        await deps.kv.remove(appLimitsKey(wallet.id, app));
+      } else {
+        let limits: ProposalLimits;
+        try {
+          limits = readLimits(data['limits'], wallet.networkId);
+        } catch {
+          throw new AgentSettingsError('BAD_REQUEST');
+        }
+        if (app !== undefined) await deps.kv.set(appLimitsKey(wallet.id, app), limits);
+        else if (limits.perPayment === null && limits.perDay === null && limits.recipients.length === 0) await deps.kv.remove(proposalLimitsKey(wallet.id));
+        else await deps.kv.set(proposalLimitsKey(wallet.id), limits);
       }
-      if (limits.perPayment === null && limits.perDay === null && limits.recipients.length === 0) await deps.kv.remove(proposalLimitsKey(wallet.id));
-      else await deps.kv.set(proposalLimitsKey(wallet.id), limits);
       turnedAway.clear();
-      // An open request the new limits refuse is over: the owner's later word wins over a review
-      // they have not answered, on the computer or on the phone. Newest first, so that of several
-      // that pass the day's limit only apart, the oldest stay.
-      await update(wallet, (records) => {
+      // An open request that the limits it is now judged by refuse is over: the owner's later word
+      // wins over a review they have not answered, on the computer or on the phone. Each request
+      // is judged by its own app's limits (`judged`), so saving one app's leaves the others'
+      // requests alone. Newest first, so that of several that pass the day's limit only apart, the
+      // oldest stay.
+      await update(wallet, async (records) => {
         for (const record of [...records].sort((a, b) => b.createdAt - a.createdAt)) {
-          if (record.state === 'awaiting' && overLimit(limits, record.to, BigInt(record.amount), records.filter(r => r !== record))) over(record);
+          if (record.state !== 'awaiting') continue;
+          let refused = true;
+          try {
+            const { limits, counted } = await judged(wallet, record.pairingId, records.filter(r => r !== record));
+            refused = overLimit(limits, record.to, BigInt(record.amount), counted);
+          } catch {
+            // Limits that cannot be read refuse everything.
+          }
+          if (refused) over(record);
         }
       });
       return listed();
@@ -1061,28 +1289,65 @@ export function createProposals(deps: ProposalDeps) {
     return listed();
   }
 
-  /** A wallet is being deleted: its proposals, limits and setting go with it. */
+  /** A wallet is being deleted: its proposals, limits and setting go with it, each app's own included. */
   async function forgetWallet(walletId: number): Promise<void> {
+    // What still waited ends with the wallet: its alerts go too.
+    const stored = await deps.kv.get<unknown>(proposalsKey(walletId));
+    const waited = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.state === 'awaiting').map(r => r.id);
     await deps.kv.remove(proposalsKey(walletId));
+    alerted([], waited);
     await deps.kv.remove(proposalLimitsKey(walletId));
     await deps.kv.remove(proposalRouteKey(walletId));
+    for (const prefix of [appLimitsPrefix(walletId), appRoutePrefix(walletId)]) {
+      for (const [key] of await deps.kv.entries(prefix)) await deps.kv.remove(key);
+    }
   }
+
+  /** Removes the apps' own entries that `gone` names by pairing id, in every wallet. */
+  async function dropOwn(gone: (pairingId: string) => boolean): Promise<void> {
+    await deps.kv.transaction(async () => {
+      for (const prefix of [APP_LIMITS_PREFIX, APP_ROUTE_PREFIX]) {
+        for (const [key] of await deps.kv.entries(prefix)) {
+          const app = appOfKey(key, prefix);
+          if (app !== null && gone(app)) await deps.kv.remove(key);
+        }
+      }
+    });
+  }
+
+  /** A pairing was removed: what it had of its own goes with it. */
+  const forgetPairing = (pairingId: string): Promise<void> => dropOwn(app => app === pairingId);
+
+  /**
+   * Drops what was kept for a pairing that is not there any more (one that expired unseen), given
+   * the ids of the live ones. Asked before a new pairing is made, so that none ever starts with
+   * the limits or the setting of an earlier one that had its id.
+   */
+  const keepPairings = (live: readonly string[]): Promise<void> => dropOwn(app => !live.includes(app));
 
   /** Ends every proposal still waiting for the owner that `which` names, in every wallet's list. */
   async function cancel(which: (record: ProposalRecord) => boolean): Promise<void> {
+    // What it ended no longer waits: the owner's alerts for it go, once the write is in. This
+    // write does not go through `update`, so it tells them itself.
+    const ended: string[] = [];
     await deps.kv.transaction(async () => {
+      ended.length = 0;
       for (const [key, value] of await deps.kv.entries(PROPOSALS_PREFIX)) {
         if (!Array.isArray(value)) continue;
         const records = value.filter(isRecord);
-        let changed = false;
+        const here: string[] = [];
         for (const record of records) {
           if (record.state !== 'awaiting' || !which(record)) continue;
           over(record);
-          changed = true;
+          here.push(record.id);
         }
-        if (changed) await deps.kv.set(key, records);
+        if (here.length) {
+          await deps.kv.set(key, records);
+          ended.push(...here);
+        }
       }
     });
+    alerted([], ended);
   }
 
   /** A pairing was removed or lost the permission: what it asked for and nobody answered yet is over. */
@@ -1094,7 +1359,7 @@ export function createProposals(deps: ProposalDeps) {
    */
   const cancelAll = (): Promise<void> => cancel(() => true);
 
-  return { propose, status, owner, look, forgetWallet, cancelPairing, cancelAll };
+  return { propose, status, owner, look, forgetWallet, forgetPairing, keepPairings, cancelPairing, cancelAll };
 }
 
 export type Proposals = ReturnType<typeof createProposals>;

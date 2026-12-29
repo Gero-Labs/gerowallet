@@ -30,7 +30,6 @@ import geroNoTextBitcoin from '@/assets/svg/gero-notext-bitcoin.svg'
 import geroNoTextSolana from '@/assets/svg/gero-notext-solana.svg'
 import nexusLogo from '@/assets/svg/nexus.svg'
 import koiosLogo from '@/assets/svg/koios.svg'
-import blockfrostLogo from '@/assets/img/blockfrost.png'
 import barChart from '@/assets/svg/bar-chart-07.svg'
 import coinsStacked from '@/assets/svg/coins-stacked-02.svg'
 import blog from '@/assets/svg/blog.svg'
@@ -159,7 +158,6 @@ export default {
   geroNoTextSolana,
   nexusLogo,
   koiosLogo,
-  blockfrostLogo,
   barChart,
   coinsStacked,
   blog,

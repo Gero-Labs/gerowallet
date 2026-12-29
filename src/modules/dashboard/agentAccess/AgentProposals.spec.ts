@@ -4,15 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageTypes } from '@/models/MessageTypes';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import AgentProposals from './AgentProposals.vue';
-import us from '@/plugins/i18n/us';
-import de from '@/plugins/i18n/de';
-import es from '@/plugins/i18n/es';
-import jp from '@/plugins/i18n/jp';
 
 const env = vi.hoisted(() => ({
-  proposals: vi.fn(), proposalBytes: vi.fn(), message: vi.fn(), settings: vi.fn(), contacts: {} as Record<string, { name: string; address: string }>,
+  proposals: vi.fn(), proposalBytes: vi.fn(), message: vi.fn(), contacts: {} as Record<string, { name: string; address: string }>,
   // The key bytes the PassKey prompt last handed the page, to see that the page wipes them.
   key: null as Uint8Array | null, passKeyFails: false,
+  config: {} as { hideBalances?: boolean },
 }));
 // The PassKey prompt itself (WebAuthn) cannot run here: a button that hands over key bytes, or fails.
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: {
@@ -27,11 +24,10 @@ vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: {
   },
   template: '<button type="button" class="passkey" :disabled="disabled" @click="press">security.authenticateWithPassKey</button>',
 } }));
-vi.mock('@/services/notify/notifyStorage', () => ({ requestSettingsTabOnLoad: env.settings }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.message } }));
 vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ proposals: env.proposals, proposalBytes: env.proposalBytes }) }));
 vi.mock('@/stores/walletStore', () => ({
-  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: { payment: [] }, get contacts() { return env.contacts; } },
+  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: { payment: [] }, get contacts() { return env.contacts; }, get config() { return env.config; } },
 }));
 vi.mock('@/utils/networks', () => ({
   default: { resolveCurrencyTicker: () => 'tTEST', resolveNetwork: () => ({ title: 'Test network' }) },
@@ -69,6 +65,7 @@ beforeEach(() => {
   env.proposals.mockReset();
   env.message.mockReset().mockResolvedValue({ data: { success: true } });
   env.contacts = {};
+  env.config = {};
 });
 afterEach(() => page?.unmount());
 
@@ -180,34 +177,23 @@ it('says what the phone did', async () => {
   expect(page.text()).toContain('agentWallet.proposals.phoneCannotShow');
 });
 
-it('saves the owner\'s limits in the coin\'s smallest unit, and none for empty fields', async () => {
-  await show(listed({ proposals: [] }));
-  expect(page.text()).toContain('agentWallet.proposals.empty');
-  const [perPayment, perDay] = page.findAll('input[inputmode=decimal]');
-  await perPayment.setValue('2.5');
-  await perDay.setValue('');
-  await page.get('textarea').setValue(` ${ADDRESS} \n\n`);
-  await page.get('form[data-test=proposal-limits]').trigger('submit');
-  await flushPromises();
-  expect(env.proposals).toHaveBeenCalledWith(7, 'limits', { limits: { perPayment: '2500000', perDay: null, recipients: [ADDRESS] } });
-});
-
-it('refuses a limit that is no amount without asking the worker', async () => {
-  await show(listed({ proposals: [] }));
-  await page.findAll('input[inputmode=decimal]')[0].setValue('lots');
-  await page.get('form[data-test=proposal-limits]').trigger('submit');
-  await flushPromises();
-  expect(page.text()).toContain('agentWallet.proposals.limitsInvalid');
-  expect(env.proposals.mock.calls.some(call => call[1] === 'limits')).toBe(false);
-});
-
-it('says so when the stored limits cannot be read, and when the wallet cannot approve', async () => {
-  await show(listed({ proposals: [], limits: null, limitsUnreadable: true }));
-  expect(page.text()).toContain('agentWallet.proposals.limitsUnreadable');
-  page.unmount();
+it('says so when the wallet cannot approve payment requests at all', async () => {
   await show(listed({ supported: false }));
   expect(page.text()).toContain('agentWallet.proposals.unsupported');
   expect(button('miniGero.approve')).toBeUndefined();
+});
+
+// The limits and where requests ask are set in the settings dialogs (`AgentSettingsDialog.spec.ts`),
+// for all apps or for one. This tab only shows requests and answers them.
+it('holds no setting: no limits and no "Ask me on", with the approval route on or off', async () => {
+  for (const state of [listed(), listed({ route: route() })]) {
+    await show(state);
+    expect(page.find('[data-test="proposal-limits"]').exists()).toBe(false);
+    expect(page.find('[data-test="proposal-route"]').exists()).toBe(false);
+    expect(page.findAll('input[inputmode=decimal]')).toHaveLength(0);
+    expect(page.find('textarea').exists()).toBe(false);
+    page.unmount();
+  }
 });
 
 it('lists what became of earlier requests, with the transaction id once one was sent', async () => {
@@ -227,86 +213,28 @@ it('lists what became of earlier requests, with the transaction id once one was 
 // "Ask me on": where an assistant's payment request asks for approval. The worker tells the page
 // the setting only while the approval route is on (`route`), and decides everything itself.
 const route = (changes: Record<string, unknown> = {}) => ({ mode: 'auto', chosen: null, computer: 'ok', phone: 'ok', ...changes });
-const radios = () => page.findAll('[data-test="proposal-route"] [role="radio"]');
-const radio = (mode: string) => page.get(`[data-test="ask-on-${mode}"]`);
-const checked = () => radios().filter(option => option.attributes('aria-checked') === 'true').map(option => option.attributes('data-test'));
-const disabled = () => radios().filter(option => option.attributes('disabled') !== undefined).map(option => option.attributes('data-test'));
-
-it('draws no setting while the approval route is off, and the buttons read as before', async () => {
+it('reads as before while the approval route is off: "Approve on my phone", and no "Send to my phone"', async () => {
   await show();
-  expect(page.find('[data-test="proposal-route"]').exists()).toBe(false);
   expect(button('agentWallet.proposals.approvePhone')).toBeDefined();
   expect(button('agentWallet.route.sendToPhone')).toBeUndefined();
 });
 
-it('shows the mode in force with one line that says what it does, and saves the owner\'s choice', async () => {
-  await show(listed({ route: route() }));
-  expect(radios().map(option => option.text())).toEqual([
-    'agentWallet.route.auto', 'agentWallet.route.computer', 'agentWallet.route.phone', 'agentWallet.route.both',
-  ]);
-  expect(checked()).toEqual(['ask-on-auto']);
-  expect(disabled()).toEqual([]);
-  expect(page.get('[data-test="proposal-route-help"]').text()).toBe('agentWallet.route.help.auto {"seconds":20}');
-  env.proposals.mockResolvedValue(listed({ route: route({ mode: 'phone', chosen: 'phone' }) }));
-  await radio('phone').trigger('click');
-  await flushPromises();
-  expect(env.proposals).toHaveBeenCalledWith(7, 'askOn', { mode: 'phone' });
-  expect(checked()).toEqual(['ask-on-phone']);
-  expect(page.get('[data-test="proposal-route-help"]').text()).toBe('agentWallet.route.help.phone');
-});
-
-it('has a line for every mode', async () => {
-  for (const mode of ['computer', 'phone', 'both']) {
-    await show(listed({ route: route({ mode, chosen: mode }) }));
-    expect(page.get('[data-test="proposal-route-help"]').text()).toBe(`agentWallet.route.help.${mode}`);
-    page.unmount();
-  }
-});
-
-it('disables what cannot work with no phone paired, says why, and opens Remote signing', async () => {
-  await show(listed({ route: route({ mode: 'computer', phone: 'none' }), phone: { available: false, required: false, unknown: false } }));
-  expect(checked()).toEqual(['ask-on-computer']);
-  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-phone', 'ask-on-both']);
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.route.noPhone');
-  await page.get('[data-test="proposal-route-pair"]').trigger('click');
-  expect(env.settings).toHaveBeenCalledWith({ tab: 'security' });
-  // A disabled mode saves nothing.
-  await radio('phone').trigger('click');
-  await flushPromises();
-  expect(env.proposals.mock.calls.some(call => call[1] === 'askOn')).toBe(false);
-});
-
-it('says so when the phone\'s app is too old to show the request, and offers no pairing for it', async () => {
-  await show(listed({ route: route({ mode: 'computer', chosen: 'phone', phone: 'old' }) }));
-  expect(checked()).toEqual(['ask-on-computer']);
-  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-phone', 'ask-on-both']);
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.route.oldPhone');
-  expect(page.find('[data-test="proposal-route-pair"]').exists()).toBe(false);
-});
-
-it('says why only the phone is asked when the owner\'s policy leaves this computer out, or cannot be read', async () => {
+// With the setting gone from this tab, the reason this computer cannot approve is said under the
+// request itself, with the approval route on as with it off.
+it('says under the request why only the phone can approve, with the approval route on too', async () => {
   await show(listed({ route: route({ mode: 'phone', chosen: 'computer', computer: 'policy' }), phone: { available: true, required: true, unknown: false } }));
-  expect(checked()).toEqual(['ask-on-phone']);
-  expect(disabled()).toEqual(['ask-on-auto', 'ask-on-computer', 'ask-on-both']);
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('crossDevice.settings.policyRequireHint');
+  expect(button('miniGero.approve')).toBeUndefined();
+  expect(page.get('[data-test="proposal-p1"]').text()).toContain('crossDevice.settings.policyRequireHint');
   page.unmount();
   await show(listed({ route: route({ mode: 'phone', computer: 'policy_unknown' }), phone: { available: true, required: true, unknown: true } }));
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.proposals.policyUnknown');
-  page.unmount();
-  await show(listed({ route: route({ mode: 'phone', computer: 'wallet' }), password: false }));
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toContain('agentWallet.proposals.needsPhone');
+  expect(page.get('[data-test="proposal-p1"]').text()).toContain('agentWallet.proposals.policyUnknown');
+  expect(page.get('[data-test="proposal-p1"]').text()).not.toContain('crossDevice.settings.policyRequireHint');
 });
 
-it('draws no setting for a wallet that takes no requests at all, and says that instead', async () => {
+it('says that a wallet takes no requests at all, and nothing about a phone', async () => {
   await show(listed({ supported: false, password: false, proposals: [], route: route({ mode: 'computer', computer: 'wallet', phone: 'none' }) }));
-  expect(page.find('[data-test="proposal-route"]').exists()).toBe(false);
   expect(page.text()).toContain('agentWallet.proposals.unsupported');
   expect(page.text()).not.toContain('agentWallet.proposals.needsPhone');
-});
-
-it('shows no reason while both devices can be asked', async () => {
-  await show(listed({ route: route() }));
-  expect(page.get('[data-test="proposal-route-reason"]').text()).toBe('');
 });
 
 it('offers "Send to my phone" for a request that waits here, and "Approve here instead" for one that went to the phone', async () => {
@@ -332,30 +260,6 @@ it('offers "Send to my phone" for a request that waits here, and "Approve here i
   await show(listed({ route: route(), proposals: [{ ...open, phone: 'no_answer' }] }));
   expect(names()).toEqual(['miniGero.reject', 'agentWallet.route.sendToPhone', 'miniGero.approve']);
   expect(button('agentWallet.route.sendToPhone')!.attributes('disabled')).toBeUndefined();
-});
-
-it('keeps the setting usable when saving it fails, and says so', async () => {
-  await show(listed({ route: route() }));
-  env.proposals.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NOT_AVAILABLE' }));
-  await radio('both').trigger('click');
-  await flushPromises();
-  expect(page.text()).toContain('common.somethingWentWrong');
-  expect(checked()).toEqual(['ask-on-auto']);
-});
-
-it('has the setting\'s texts in all four languages, each in its own words', () => {
-  const english = us as Record<string, string>;
-  const keys = Object.keys(english).filter(key => key.startsWith('agentWallet.route.'));
-  expect(keys).toHaveLength(13);
-  // "Computer" is the German word too.
-  const same = new Set(['de:agentWallet.route.computer']);
-  for (const [code, language] of [['de', de], ['es', es], ['jp', jp]] as [string, Record<string, string>][]) {
-    for (const key of keys) {
-      expect(language[key], `${code} ${key}`).toBeTruthy();
-      if (!same.has(`${code}:${key}`)) expect(language[key], `${code} ${key}`).not.toBe(english[key]);
-    }
-    expect(language['agentWallet.route.help.auto']).toContain('{seconds}');
-  }
 });
 
 // A PassKey wallet has no spending password. With the approval route on it approves here with a
@@ -522,4 +426,71 @@ it('keeps the password wallet\'s review as it is: a password field and no PassKe
   await button('miniGero.approve')!.trigger('click');
   expect(page.find('input[type=password]').exists()).toBe(true);
   expect(page.find('.passkey').exists()).toBe(false);
+});
+
+it('in Gero Mini shows no heading and, of the answered requests, only one answered a moment ago', async () => {
+  const answered = { ...open, id: 'p0', state: 'submitted', settledAt: undefined, approvedAt: NOW - 3_000 };
+  const old = { ...open, id: 'p-old', state: 'rejected', settledAt: NOW - 3_600_000 };
+  env.proposals.mockResolvedValue(listed({ proposals: [answered, old] }));
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.find('h2').exists()).toBe(false);
+  expect(page.text()).not.toContain('agentWallet.proposals.intro');
+  expect(page.text()).not.toContain('agentWallet.proposals.recent');
+  const rows = page.findAll('[data-test="proposals-recent"] .recent-row');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].text()).toContain('agentWallet.proposals.state.submitted');
+});
+
+it('in Gero Mini keeps the same review and buttons for a request that waits', async () => {
+  env.proposals.mockResolvedValue(listed());
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.text()).toContain(ADDRESS);
+  expect(button('miniGero.reject')).toBeTruthy();
+  expect(button('miniGero.approve')).toBeTruthy();
+});
+
+it('says when the phone could not be notified: it is still being waited for, so it is not asked twice', async () => {
+  await show(listed({ proposals: [{ ...open, phone: 'unreachable' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneUnreachable');
+  // The request to the phone is still open: a second one would be dropped by the worker.
+  expect(button('agentWallet.proposals.approvePhone')?.attributes('disabled')).toBeDefined();
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeUndefined();
+});
+
+it('says when no phone could be reached, and lets the owner send the request again', async () => {
+  await show(listed({ proposals: [{ ...open, phone: 'undelivered' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneUndelivered');
+  expect(button('agentWallet.proposals.approvePhone')?.attributes('disabled')).toBeUndefined();
+});
+
+it('draws nothing about a payment while balances are hidden, until its owner asks to see it', async () => {
+  env.config = { hideBalances: true };
+  const answered = { ...open, id: 'p0', state: 'rejected', settledAt: NOW };
+  await show(listed({ proposals: [open, answered] }));
+  expect(page.text()).toContain('agentWallet.proposals.detailsHidden');
+  expect(page.text()).not.toContain(ADDRESS);
+  expect(page.text()).not.toContain('2 tTEST');
+  // Nothing is approved unseen; rejecting needs no look.
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeDefined();
+  expect(button('miniGero.reject')?.attributes('disabled')).toBeUndefined();
+
+  await page.find('[data-test="proposal-reveal"]').trigger('click');
+  expect(page.find('[data-test="proposal-p1"]').text()).toContain(ADDRESS);
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeUndefined();
+  // The answered request stays covered.
+  expect(page.find('[data-test="proposals-recent"]').text()).not.toContain(ADDRESS);
+});
+
+it('covers an open confirmation when hide balances is enabled in another window', async () => {
+  const { reactive } = await import('vue');
+  env.config = reactive({ hideBalances: false });
+  await show();
+  await button('miniGero.approve')!.trigger('click');
+  expect(page.get('.dialog').text()).toContain(ADDRESS);
+  env.config.hideBalances = true;
+  await flushPromises();
+  expect(page.find('[data-test="proposal-hidden"]').exists()).toBe(true);
+  expect(page.text()).not.toContain(ADDRESS);
 });

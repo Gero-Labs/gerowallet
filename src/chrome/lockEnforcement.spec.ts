@@ -29,8 +29,7 @@ describe('security settings refuse while locked', () => {
   it.each([
     'SET_REMOTE_SIGNING_ENABLED',
     'SET_CROSS_DEVICE_POLICY',
-    'SET_SERVE_PROOFS_ENABLED',
-    'SET_DEVICE_SERVE_PROOFS',
+    'SET_PHONE_PROVING',
     'TRUST_CROSS_DEVICE',
     'UNTRUST_CROSS_DEVICE',
     // Notification settings: which wallets and events alert the user.

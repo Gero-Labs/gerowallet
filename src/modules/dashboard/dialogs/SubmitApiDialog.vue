@@ -212,7 +212,6 @@ const urlPlaceholder = computed(() => (provider.value === 'custom'
 const providerItems = computed<{ id: SubmitApiProviderChoice; label: string; logo: string | null }[]>(() => [
   { id: 'default', label: t('settings.submitApi.providerDefault'), logo: assets.geroNoText },
   { id: 'nexus', label: 'Nexus', logo: assets.nexusLogo },
-  { id: 'blockfrost', label: 'Blockfrost', logo: assets.blockfrostLogo },
   { id: 'koios', label: 'Koios', logo: assets.koiosLogo },
   { id: 'custom', label: t('settings.submitApi.statusCustom'), logo: null },
 ]);
@@ -321,7 +320,6 @@ const TEST_KEYS: Record<SubmitApiTestResult['kind'], string> = {
 // Provider-specific advice on an auth failure; anything else gets the generic message.
 const AUTH_KEYS: Partial<Record<SubmitApiProvider, string>> = {
   nexus: 'testAuthNexus',
-  blockfrost: 'testAuthBlockfrost',
 };
 
 function testKey(kind: SubmitApiTestResult['kind']): string {

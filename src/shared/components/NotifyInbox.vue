@@ -12,7 +12,7 @@
 
     <div class="notify-inbox__list">
       <!-- Needs you: critical service notices from Gero, sticky security items, the SPO key warning and items stuck on a closed marketplace -->
-      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || earnNotices.length > 0 || criticalNotices.length">
+      <template v-if="needsYou.length || kesVisible || legacyVisible || vaultDepositCount > 0 || vaultBackups.length > 0 || earnNotices.length > 0 || criticalNotices.length || agentRequests > 0">
         <div class="t-label notify-inbox__section">{{ $t('notify.inbox.needsYou') }}</div>
         <!-- First: a network or service issue affects everything below it. -->
         <button v-for="a in criticalNotices" :key="a.document.id" type="button" class="notify-inbox__row" :class="{ 'notify-inbox__row--read': !isUnread(a) }" @click="openAnnouncement(a)">
@@ -80,6 +80,16 @@
           </span>
           <span class="notify-inbox__meta"><span v-if="n.unread" class="notify-inbox__dot" aria-hidden="true"></span></span>
         </button>
+        <!-- A paired AI app's payment request that waits for an answer: worked out on this device,
+             so it shows whatever the request's own route and with push turned off. -->
+        <button v-if="agentRequests > 0" type="button" class="notify-inbox__row" data-test="inbox-agent-requests" @click="$emit('agentRequests')">
+          <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-robot-outline</v-icon></span>
+          <span class="notify-inbox__text">
+            <span class="notify-inbox__row-title">{{ tc('agentWallet.proposals.inboxTitle', agentRequests, { count: agentRequests }) }}</span>
+            <span class="notify-inbox__row-body">{{ $t('agentWallet.proposals.inboxBody') }}</span>
+          </span>
+          <span class="notify-inbox__meta"><span class="notify-inbox__dot" aria-hidden="true"></span></span>
+        </button>
         <!-- Funds that arrived at a closed-out vault (GV-91): a standing to-do too. -->
         <button v-if="vaultDepositCount > 0" type="button" class="notify-inbox__row" data-test="inbox-vault-deposit" @click="$emit('vaultDeposit')">
           <span class="notify-inbox__tile"><v-icon size="15" color="var(--g-text-1)">mdi-shield-alert-outline</v-icon></span>
@@ -137,7 +147,7 @@
         </button>
       </template>
 
-      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && !vaultBackups.length && !earnNotices.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
+      <div v-if="!items.length && !kesVisible && !legacyVisible && vaultDepositCount === 0 && agentRequests === 0 && !vaultBackups.length && !earnNotices.length && !criticalNotices.length && !fromGero.length" class="notify-inbox__empty">
         <v-icon size="small" color="var(--g-text-3)" class="mr-1">mdi-bell-check-outline</v-icon>
         {{ $t('navigation.nothingNew') }}
       </div>
@@ -186,8 +196,8 @@ import { openFullDashboard } from '@/shared/utils/openFullDashboard';
 // opens the full dashboard for everything that has no side-panel equivalent.
 /** A vault's dated backup path near or open (GV-70), as the host worked it out. */
 export interface InboxVaultBackup { readonly vaultId: string; readonly name?: string; readonly daysLeft: number; readonly opensAtMs: number; readonly passed: boolean }
-const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; vaultBackups?: readonly InboxVaultBackup[]; earnNotices?: readonly EarnNotice[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, vaultBackups: () => [], earnNotices: () => [] });
-const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'earn', id: EarnNotice['id']): void; (e: 'earnRead'): void; (e: 'settings'): void; (e: 'close'): void }>();
+const props = withDefaults(defineProps<{ open: boolean; kesVisible?: boolean; kesRemaining?: number | null; legacyCount?: number; vaultDepositCount?: number; agentRequests?: number; vaultBackups?: readonly InboxVaultBackup[]; earnNotices?: readonly EarnNotice[]; surface?: 'dashboard' | 'sidepanel' }>(), { surface: 'dashboard', legacyCount: 0, vaultDepositCount: 0, agentRequests: 0, vaultBackups: () => [], earnNotices: () => [] });
+const emit = defineEmits<{ (e: 'kes'): void; (e: 'legacy'): void; (e: 'vaultDeposit'): void; (e: 'agentRequests'): void; (e: 'vaultBackup', vaultId: string): void; (e: 'earn', id: EarnNotice['id']): void; (e: 'earnRead'): void; (e: 'settings'): void; (e: 'close'): void }>();
 const backupName = (b: InboxVaultBackup) => (b.name ? displayLabel(b.name) : t('gerovault.vault.title'));
 const { t, tc } = useTranslation();
 const router = getCurrentInstance()?.proxy?.$router;

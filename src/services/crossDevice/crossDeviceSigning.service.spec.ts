@@ -599,6 +599,91 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
     await resultP;
     requester.dispose();
   });
+
+  // WAKE_UNAVAILABLE: the relay reached nobody and could send no wake (no push route for the
+  // target, a muted wallet, or a request that named no target).
+  it('tells the caller once when the relay could not wake the target, and still delivers when it comes back', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `u-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 500,
+    });
+    const onUnreachable = vi.fn();
+    let settled: SignDecision | null = null;
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 200, onUnreachable });
+    void resultP.then((d) => { settled = d; });
+
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: bus.sent[0].reqId, to: approverId, reason: 'no_route' });
+    bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: bus.sent[0].reqId, to: approverId, reason: 'no_route' });
+    expect(onUnreachable).toHaveBeenCalledTimes(1);
+    // The request is not over: the owner may open the app on the phone themselves.
+    await new Promise((r) => setTimeout(r, 300)); // past the original ttl
+    expect(settled).toBeNull();
+
+    approverOnline = true;
+    await waitForSent(bus, 2);
+    const res = await signMessage<SignResponse>(
+      { type: 'SIGN_RESPONSE', reqId: bus.sent[1].reqId, nonce: 'rn', to: requesterId, deviceId: approverId, decision: 'approved', witnessSetCbor: 'a100' },
+      approverKp.privKeyHex,
+    );
+    bus.publish(res);
+    expect((await resultP).decision).toBe('approved');
+    expect(onUnreachable).toHaveBeenCalledTimes(1);
+    requester.dispose();
+  });
+
+  it('ends a request that named no target at once as undelivered, so it can be sent again', async () => {
+    const bus = makeManualBus();
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async () => null,
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `n-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 5000,
+    });
+    const onUnreachable = vi.fn();
+    // A long ttl: only the relay's answer can end it this soon.
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', ttlMs: 60_000, onUnreachable });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: bus.sent[0].reqId, to: '', reason: 'no_target' });
+    const result = await resultP;
+    expect(result).toMatchObject({ decision: 'rejected', reason: 'undelivered' });
+    // No device to wait for: the caller is given the end itself, not a note to wait.
+    expect(onUnreachable).not.toHaveBeenCalled();
+    requester.dispose();
+  });
+
+  it('ignores a WAKE_UNAVAILABLE for a request it is not waiting for, and a caller that throws', async () => {
+    const bus = makeManualBus();
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async () => null,
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `i-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 40,
+    });
+    const onUnreachable = vi.fn(() => { throw new Error('caller failed'); });
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000, onUnreachable });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: 'someone-elses', to: approverId, reason: 'no_route' });
+    expect(onUnreachable).not.toHaveBeenCalled();
+    bus.publish({ type: 'WAKE_UNAVAILABLE', reqId: bus.sent[0].reqId, to: approverId, reason: 'no_route' });
+    expect(onUnreachable).toHaveBeenCalledTimes(1);
+    // The target never comes back: the wait is bounded as after a wake.
+    expect((await resultP).reason).toBe('wake_timeout');
+    requester.dispose();
+  });
 });
 
 describe('crossDeviceSigning trusted-device gates', () => {
