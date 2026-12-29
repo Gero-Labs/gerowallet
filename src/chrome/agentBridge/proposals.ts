@@ -664,19 +664,16 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
-   * Whether a pairing still waits after a request of its own that ended with no payment: a moment
-   * after one nobody answered and after one refusal, long after a second refusal in a row (the
-   * request it made right before that one was refused too). A request that was ended for its
-   * owner (a lock, a wallet switch, limits that no longer allow it) is stored as a refusal and
-   * reads as one here, which only makes the wait longer.
+   * Whether a pairing still waits after a request of its own that ended with no payment: the
+   * same moment after one nobody answered and after every refusal, however many in a row. A
+   * second refusal in a row waited ten minutes for a day (2026-12-29); the owner hit it at once
+   * while testing and it went: saying no must never cost the owner a wait. One request of a
+   * pairing at a time, and this moment between two, is what keeps an app from nagging; the
+   * owner who has had enough takes its permission away.
    */
   function stillWaits(mine: ProposalRecord[], now: number): boolean {
-    const newestFirst = [...mine].sort((a, b) => b.createdAt - a.createdAt);
-    return newestFirst.some((record, i) => {
-      if (record.state !== 'rejected' && record.state !== 'expired') return false;
-      const again = record.state === 'rejected' && newestFirst[i + 1]?.state === 'rejected';
-      return now - (record.settledAt ?? record.createdAt) < (again ? AGENT_PROPOSAL_COOLDOWN_MS : AGENT_PROPOSAL_RETRY_WAIT_MS);
-    });
+    return mine.some(record => (record.state === 'rejected' || record.state === 'expired')
+      && now - (record.settledAt ?? record.createdAt) < AGENT_PROPOSAL_RETRY_WAIT_MS);
   }
 
   /** Ends a request found in the step that reads it: what it was allowed by is gone. */
