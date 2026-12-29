@@ -64,7 +64,8 @@
  */
 import {
   AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_BUILD_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_HISTORY, AGENT_PROPOSAL_MAX_RECIPIENTS,
-  AGENT_PAIRING_NAME_MAX, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
+  AGENT_PAIRING_NAME_MAX, AGENT_PROPOSAL_PHONE_PATIENCE_MS, AGENT_PROPOSAL_RETRY_WAIT_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS,
+  AGENT_ROUTE_AUTO_PUSH_MS,
 } from './config';
 import { defaultAskMode, isAskMode, modeInForce, route, type AskMode, type Presence, type RouteInput } from './route';
 import { pairingName, type AgentKv, type WalletRef } from './pairings';
@@ -291,8 +292,13 @@ export interface ProposalDeps {
      * is never awaited inside this module's store step.
      */
     origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
-    /** One request to the phone. With an `origin` it is the marked request, else today's. */
-    request: (unsignedCbor: string, origin: SignOrigin | null, onUnreachable?: () => void) => Promise<PhoneAnswer>;
+    /**
+     * One request to the phone. With an `origin` it is the marked request, else today's. `life`:
+     * `until` is when the proposal itself runs out (a phone that has to be woken is waited for
+     * until then, not for the short wake window, and nothing sent to it is valid past it);
+     * `signal` calls the request back when the proposal stops waiting before that.
+     */
+    request: (unsignedCbor: string, origin: SignOrigin | null, onUnreachable?: () => void, life?: PhoneRequestLife) => Promise<PhoneAnswer>;
   };
 }
 
@@ -384,6 +390,12 @@ function readLimits(value: unknown, networkId: number): ProposalLimits {
   return { perPayment: amount(value['perPayment']), perDay: amount(value['perDay']), recipients: [...new Set(recipients)] };
 }
 
+/** How long one request to the phone lives (`ProposalDeps['phone'].request`). */
+export interface PhoneRequestLife {
+  until: number;
+  signal: AbortSignal;
+}
+
 export function createProposals(deps: ProposalDeps) {
   // In this worker's memory: what is being signed or submitted, and which proposals have a phone
   // request out. A worker restart forgets both, and `settle` reads the stored state accordingly.
@@ -399,6 +411,11 @@ export function createProposals(deps: ProposalDeps) {
     else busy.delete(id);
   };
   const onPhone = new Set<string>();
+  // The request each proposal has out for a phone, so it can be called back the moment the
+  // proposal stops waiting (answered here, ended, run out). The phone is waited for as long as
+  // the proposal is open: left out, a phone that connects minutes later would still be handed a
+  // payment to approve that is already decided.
+  const phoneCalls = new Map<string, AbortController>();
   // Requests of the approval route whose place is still being decided by THIS worker. Such a row
   // is stored with `phoneOnly` from the start, so no page brings it up by itself before the worker
   // has said it asks here; while it is in this set the fallback for `phoneOnly` leaves it alone.
@@ -507,6 +524,8 @@ export function createProposals(deps: ProposalDeps) {
 
   /** The owner's alerts are told, after the write that changed what waits. They decide nothing. */
   function alerted(started: ProposalAlert[], over: string[]): void {
+    // What no longer waits is called back from the phone, with or without anyone to alert.
+    for (const id of over) phoneCalls.get(id)?.abort();
     if (!deps.alert || (!started.length && !over.length)) return;
     try {
       deps.alert(started, over);
@@ -644,6 +663,22 @@ export function createProposals(deps: ProposalDeps) {
     };
   }
 
+  /**
+   * Whether a pairing still waits after a request of its own that ended with no payment: a moment
+   * after one nobody answered and after one refusal, long after a second refusal in a row (the
+   * request it made right before that one was refused too). A request that was ended for its
+   * owner (a lock, a wallet switch, limits that no longer allow it) is stored as a refusal and
+   * reads as one here, which only makes the wait longer.
+   */
+  function stillWaits(mine: ProposalRecord[], now: number): boolean {
+    const newestFirst = [...mine].sort((a, b) => b.createdAt - a.createdAt);
+    return newestFirst.some((record, i) => {
+      if (record.state !== 'rejected' && record.state !== 'expired') return false;
+      const again = record.state === 'rejected' && newestFirst[i + 1]?.state === 'rejected';
+      return now - (record.settledAt ?? record.createdAt) < (again ? AGENT_PROPOSAL_COOLDOWN_MS : AGENT_PROPOSAL_RETRY_WAIT_MS);
+    });
+  }
+
   /** Ends a request found in the step that reads it: what it was allowed by is gone. */
   function over(record: ProposalRecord): void {
     record.state = 'rejected';
@@ -755,6 +790,10 @@ export function createProposals(deps: ProposalDeps) {
     // ending it here would reopen the row to the `phoneOnly` fallback before its route is written.
     if (onPhone.has(proposalId)) return;
     onPhone.add(proposalId);
+    // Made before anything is awaited: a proposal that stops waiting while its route is still
+    // being worked out is called back too, and then nothing is sent.
+    const call = new AbortController();
+    phoneCalls.set(proposalId, call);
     try {
       if (sent) {
         const current = await deps.pairingNow(pairingId).catch((error: unknown) => {
@@ -817,13 +856,22 @@ export function createProposals(deps: ProposalDeps) {
       }
       const { record, openHere } = dispatch;
       if (openHere) deps.notify(proposalId);
+      // The phone is waited for as long as the request is open. One that asks nowhere else does
+      // not wait that long in silence: after a while Gero brings it up here as well. Only a
+      // prompt, like every timer here: a restarted worker waits for no phone, and `settle` then
+      // gives the row its fallback.
+      if (record.phoneOnly) {
+        deps.later(() => {
+          void phoneSlow(wallet, proposalId).catch(() => undefined);
+        }, AGENT_PROPOSAL_PHONE_PATIENCE_MS);
+      }
       let note: PhoneNote | null = 'no_answer';
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
         const answer = await deps.phone.request(record.txCbor, origin, () => {
           void phoneUnreachable(wallet, proposalId).catch(() => undefined);
-        });
+        }, { until: record.expiresAt, signal: call.signal });
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -854,6 +902,7 @@ export function createProposals(deps: ProposalDeps) {
       });
     } finally {
       onPhone.delete(proposalId);
+      if (phoneCalls.get(proposalId) === call) phoneCalls.delete(proposalId);
     }
   }
 
@@ -867,6 +916,25 @@ export function createProposals(deps: ProposalDeps) {
       const found = records.find(r => r.id === proposalId);
       if (found?.state === 'awaiting' && found.phone === 'waiting') found.phone = 'unreachable';
     });
+  }
+
+  /**
+   * The phone has had a request for a while and has not answered. It stays out for the phone,
+   * which gets it whenever its owner opens the app while the request is open. But a request that
+   * opened nothing on this computer opens Gero here now as well, so it is not left to a
+   * notification alone. Nothing is done for a request this worker no longer has out for a
+   * phone: the answer it got, or `settle`, dealt with that one.
+   */
+  async function phoneSlow(wallet: WalletRef, proposalId: string): Promise<void> {
+    if (!onPhone.has(proposalId)) return;
+    const reopen = await update(wallet, async (records) => {
+      const found = records.find(r => r.id === proposalId);
+      if (found?.state !== 'awaiting' || !found.phoneOnly || found.phone !== 'waiting') return false;
+      if (!openWallet(wallet) || !(await deps.flagOn())) return false;
+      delete found.phoneOnly;
+      return true;
+    });
+    if (reopen && openWallet(wallet)) deps.notify(proposalId);
   }
 
   /**
@@ -950,7 +1018,7 @@ export function createProposals(deps: ProposalDeps) {
       const mine = records.filter(r => r.pairingId === pairing.id);
       if (mine.some(r => OPEN.includes(r.state))) return 'PROPOSAL_PENDING';
       const now = deps.now();
-      if (mine.some(r => (r.state === 'rejected' || r.state === 'expired') && now - (r.settledAt ?? r.createdAt) < AGENT_PROPOSAL_COOLDOWN_MS)) return 'PROPOSAL_COOLDOWN';
+      if (stillWaits(mine, now)) return 'PROPOSAL_COOLDOWN';
       if (mine.some(r => r.approvedAt !== undefined && now - r.approvedAt < AGENT_PROPOSAL_APPROVED_WAIT_MS)) return 'PROPOSAL_COOLDOWN';
       const away = turnedAway.get(pairing.id);
       if (away !== undefined && now - away < AGENT_PROPOSAL_COOLDOWN_MS) return 'PROPOSAL_COOLDOWN';

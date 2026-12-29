@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { PANEL_PLACE_MESSAGE } from '@/chrome/panelPlaces';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import type { FeatureKey } from '@/services/usageCounters/usageCatalogue';
@@ -46,6 +47,9 @@ let port: chrome.runtime.Port | null = null;
 let retryCount = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let resolvedTabId = '';
+// The window this panel sits in, read once and kept: a panel does not move to another window, and
+// "the current window" is surest when the panel loads, in the window its owner just opened it in.
+let ownWindowId: number | null = null;
 // Responses produced while the port was down; flushed on reconnect. Safe
 // because background now parks requests on disconnect instead of rejecting.
 const pendingResponses: Array<{ requestId: string; data: DAppResponseData; error: string | null }> = [];
@@ -123,10 +127,14 @@ function hasPendingEnable(origin: string): boolean {
   return requestQueue.value.some((r) => r.method === 'enable' && originOf(r) === origin);
 }
 
-function resolveTabId(): Promise<string> {
+/** The tab this panel was opened for, from its own address. A panel of the whole window has none. */
+function tabFromUrl(): string | null {
   const search = typeof window !== 'undefined' ? window.location.search : '';
-  const params = new URLSearchParams(search);
-  const fromUrl = params.get('tabId');
+  return new URLSearchParams(search).get('tabId');
+}
+
+function resolveTabId(): Promise<string> {
+  const fromUrl = tabFromUrl();
   if (fromUrl) return Promise.resolve(fromUrl);
   return new Promise((resolve) => {
     try {
@@ -151,6 +159,7 @@ function connect() {
   connectionLost.value = false;
   retryCount = 0;
   flushPendingResponses();
+  sayPlace(port);
 
   port.onMessage.addListener((message: DAppRequest | DAppLiveMessage) => {
     if (message?.type === 'dapp-live') {
@@ -189,6 +198,35 @@ function connect() {
     connectionLost.value = true;
     scheduleReconnect();
   });
+}
+
+/**
+ * Tells the worker where this panel is (`panelPlaces.ts`). A side panel is no tab, so the worker
+ * cannot ask Chrome which window holds it, and it needs that to bring this window forward for a
+ * payment request instead of opening a second Gero Mini. The tab is named only for a panel that
+ * was opened for one tab: the tab the port is registered under is, for a panel of the whole
+ * window, just the tab that was showing when it loaded.
+ */
+function sayPlace(to: chrome.runtime.Port): void {
+  const say = (windowId: number) => {
+    if (port !== to) return;
+    const forTab = Number.parseInt(tabFromUrl() ?? '', 10);
+    try {
+      to.postMessage({ type: PANEL_PLACE_MESSAGE, windowId, ...(Number.isInteger(forTab) && forTab >= 0 ? { tabId: forTab } : {}) });
+    } catch {
+      // The port died meanwhile: the next connect says it again.
+    }
+  };
+  if (ownWindowId !== null) return say(ownWindowId);
+  try {
+    chrome.windows.getCurrent((current) => {
+      if (chrome.runtime.lastError || typeof current?.id !== 'number') return;
+      ownWindowId ??= current.id;
+      say(ownWindowId);
+    });
+  } catch {
+    // No window to name here: a request then opens Gero Mini's own window, as before.
+  }
 }
 
 function scheduleReconnect() {

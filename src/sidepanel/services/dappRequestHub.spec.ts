@@ -332,3 +332,56 @@ describe('dappRequestHub', () => {
     expect(port.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'dapp-nack' }));
   });
 });
+
+// A side panel is no tab, so the worker cannot ask Chrome which window holds it: the panel says so
+// itself, and the worker brings that window forward for a payment request (panelPlaces.ts).
+describe('the panel says where it is', () => {
+  const inWindow = (current: { id?: number } | undefined) => {
+    vi.stubGlobal('chrome', {
+      runtime: { connect: vi.fn(() => port) },
+      tabs: { query: vi.fn((_q: unknown, cb: (tabs: Array<{ id: number }>) => void) => cb([{ id: 42 }])) },
+      windows: { getCurrent: vi.fn((cb: (win: { id?: number } | undefined) => void) => cb(current)) },
+    });
+  };
+  const places = (p: MockPort) => p.postMessage.mock.calls.map(([msg]) => msg).filter(msg => msg?.type === 'panel-place');
+
+  it('names its window once its port is up, as a panel of the whole window', async () => {
+    inWindow({ id: 40 });
+    const { initDappRequestHub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    expect(places(port)).toEqual([{ type: 'panel-place', windowId: 40 }]);
+  });
+
+  it('names its tab too when it was opened for one tab', async () => {
+    inWindow({ id: 40 });
+    window.history.replaceState(null, '', '?tabId=7');
+    try {
+      const { initDappRequestHub } = await import('./dappRequestHub');
+      await initDappRequestHub();
+      expect(chrome.runtime.connect).toHaveBeenCalledExactlyOnceWith({ name: 'mini-gero-dapp-channel:7' });
+      expect(places(port)).toEqual([{ type: 'panel-place', windowId: 40, tabId: 7 }]);
+    } finally {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  });
+
+  it('says it again to a worker it reconnected to', async () => {
+    inWindow({ id: 40 });
+    const { initDappRequestHub, hub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    port._drop();
+    const port2 = makePort();
+    vi.mocked(chrome.runtime.connect).mockReturnValueOnce(port2 as unknown as chrome.runtime.Port);
+    await hub._reconnectNow();
+    expect(places(port2)).toEqual([{ type: 'panel-place', windowId: 40 }]);
+    // Its window is read once: another window may be the one in front by now.
+    expect(chrome.windows.getCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing where its window cannot be read', async () => {
+    inWindow(undefined);
+    const { initDappRequestHub } = await import('./dappRequestHub');
+    await initDappRequestHub();
+    expect(places(port)).toEqual([]);
+  });
+});

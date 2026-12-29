@@ -101,7 +101,7 @@ describe('the notification for a waiting payment request', () => {
 });
 
 const BASE = 'chrome-extension://gero/';
-function mini(options: { panelTabs?: number[]; focused?: Record<number, boolean>; popups?: Array<{ id: number; url: string }>; dashboards?: Array<{ id: number; windowId: number }> } = {}) {
+function mini(options: { panels?: Array<{ windowId: number; tabId?: number }>; focused?: Record<number, boolean>; popups?: Array<{ id: number; url: string }>; dashboards?: Array<{ id: number; windowId: number }> } = {}) {
   const window = vi.fn(async () => undefined);
   const tabs = {
     get: vi.fn(async (tabId: number) => ({ id: tabId, windowId: tabId * 10, active: true })),
@@ -115,20 +115,58 @@ function mini(options: { panelTabs?: number[]; focused?: Record<number, boolean>
     update: vi.fn(async () => undefined),
     create: vi.fn(async () => undefined),
   };
-  const deps = { panelTabs: () => options.panelTabs ?? [], url: (path: string) => `${BASE}${path}`, window, tabs, windows } as unknown as MiniDeps;
+  const deps = { panels: () => options.panels ?? [], url: (path: string) => `${BASE}${path}`, window, tabs, windows } as unknown as MiniDeps;
   return { deps, window, tabs, windows };
 }
 
 describe('Gero Mini is brought up for a waiting request', () => {
   it('leaves it to a side panel that is open in the window the owner is looking at', async () => {
-    const m = mini({ panelTabs: [4], focused: { 40: true } });
+    const m = mini({ panels: [{ windowId: 40, tabId: 4 }], focused: { 40: true } });
     expect(await showInMini('p1', m.deps)).toBe('panel');
     expect(m.window).not.toHaveBeenCalled();
     expect(m.windows.update).not.toHaveBeenCalled();
   });
 
-  it('opens its own window on the request when the open side panel is in a window nobody looks at', async () => {
-    const m = mini({ panelTabs: [4], focused: { 40: false } });
+  // A request comes while the owner is in the AI app, so no browser window is the focused one:
+  // the Gero Mini that is open takes it, and no second Gero Mini opens beside it.
+  it('brings the browser window with the open side panel forward instead of opening a window of its own', async () => {
+    const m = mini({ panels: [{ windowId: 40, tabId: 4 }], focused: { 40: false } });
+    expect(await showInMini('p 1', m.deps)).toBe('panel');
+    expect(m.windows.update).toHaveBeenCalledWith(40, { focused: true });
+    expect(m.window).not.toHaveBeenCalled();
+  });
+
+  // A side panel opened for the whole window (the toolbar button) is on every tab of it, whatever
+  // tab was showing when it loaded.
+  it('counts a side panel opened for the whole window whatever tab that window shows', async () => {
+    const m = mini({ panels: [{ windowId: 40 }], focused: { 40: false } });
+    expect(await showInMini('p1', m.deps)).toBe('panel');
+    expect(m.tabs.get).not.toHaveBeenCalled();
+    expect(m.windows.update).toHaveBeenCalledWith(40, { focused: true });
+    expect(m.window).not.toHaveBeenCalled();
+  });
+
+  it('takes the side panel of the window the owner is looking at before one in another window', async () => {
+    const m = mini({ panels: [{ windowId: 30 }, { windowId: 40 }], focused: { 40: true } });
+    expect(await showInMini('p1', m.deps)).toBe('panel');
+    expect(m.windows.update).not.toHaveBeenCalled();
+    expect(m.window).not.toHaveBeenCalled();
+  });
+
+  it('opens its own window on the request when the side panel\'s window is gone or cannot be brought forward', async () => {
+    const gone = mini({ panels: [{ windowId: 40 }] });
+    gone.windows.get.mockRejectedValueOnce(new Error('No window with id: 40'));
+    expect(await showInMini('p 1', gone.deps)).toBe('window');
+    expect(gone.window).toHaveBeenCalledWith(`${BASE}sidepanel/index.html?proposal=p%201`, 470, 852);
+
+    const stuck = mini({ panels: [{ windowId: 40 }] });
+    stuck.windows.update.mockRejectedValueOnce(new Error('No window with id: 40'));
+    expect(await showInMini('p1', stuck.deps)).toBe('window');
+    expect(stuck.window).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens its own window on the request when no side panel is open', async () => {
+    const m = mini();
     expect(await showInMini('p 1', m.deps)).toBe('window');
     expect(m.window).toHaveBeenCalledWith(`${BASE}sidepanel/index.html?proposal=p%201`, 470, 852);
   });
@@ -188,9 +226,18 @@ describe('a click on the notification opens the Payments tab', () => {
 
 describe('selecting an available approval surface', () => {
   it('opens Mini when only a background tab has a tab-specific panel', async () => {
-    const m = mini({ panelTabs: [4], focused: { 40: true } });
+    const m = mini({ panels: [{ windowId: 40, tabId: 4 }], focused: { 40: true } });
     const backgroundTab = { id: 4, windowId: 40, active: false };
     m.tabs.get.mockResolvedValue(backgroundTab);
+    expect(await showInMini('p1', m.deps)).toBe('window');
+    expect(m.window).toHaveBeenCalledTimes(1);
+    expect(m.windows.update).not.toHaveBeenCalled();
+  });
+
+  // The tab was dragged into another window, and its panel went with it or closed: the window the
+  // panel named no longer shows it.
+  it('opens Mini when a tab-specific panel\'s tab is no longer in the window the panel named', async () => {
+    const m = mini({ panels: [{ windowId: 99, tabId: 4 }], focused: { 99: true, 40: true } });
     expect(await showInMini('p1', m.deps)).toBe('window');
     expect(m.window).toHaveBeenCalledTimes(1);
   });

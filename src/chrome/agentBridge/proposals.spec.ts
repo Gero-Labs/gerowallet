@@ -3,7 +3,10 @@ import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import * as ed25519 from '@noble/ed25519';
 import { blake2bHex } from 'blakejs';
-import { AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_TTL_MS, AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS } from './config';
+import {
+  AGENT_PROPOSAL_APPROVED_WAIT_MS, AGENT_PROPOSAL_COOLDOWN_MS, AGENT_PROPOSAL_PHONE_PATIENCE_MS, AGENT_PROPOSAL_RETRY_WAIT_MS, AGENT_PROPOSAL_TTL_MS,
+  AGENT_PROPOSAL_VALIDITY_MS, AGENT_ROUTE_AUTO_PUSH_MS,
+} from './config';
 import type { AskMode, Presence } from './route';
 import { createPhoneOrigin, createProposals, type PhoneAnswer, type ProposalDeps } from './proposals';
 import { AgentSettingsError } from './settings';
@@ -176,7 +179,7 @@ describe('an assistant proposes a payment', () => {
     expect((await t.list()).proposals).toEqual([]);
   });
 
-  it('keeps one open proposal per pairing, and makes it wait after a refusal or no answer', async () => {
+  it('keeps one open proposal per pairing, and makes it wait a moment after a refusal or no answer', async () => {
     const t = await setup();
     const first = await t.proposed();
     expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_PENDING' });
@@ -186,14 +189,58 @@ describe('an assistant proposes a payment', () => {
     await owner(t, { action: 'reject', proposalId: first });
     expect(await t.status(first)).toMatchObject({ status: 'rejected' });
     expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
-    t.state.now += AGENT_PROPOSAL_COOLDOWN_MS;
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS - 1;
+    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    t.state.now += 1;
     const second = await t.proposed();
 
     // Nobody answers: it expires, and the pairing waits again, counted from the expiry.
     t.state.now += AGENT_PROPOSAL_TTL_MS;
     expect(await t.status(second)).toMatchObject({ status: 'expired' });
     expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
-    t.state.now += AGENT_PROPOSAL_COOLDOWN_MS;
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS - 1;
+    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    t.state.now += 1;
+    expect((await t.propose()).ok).toBe(true);
+  });
+
+  // One no may be a wrong amount the owner had the assistant put right. A second no to the very
+  // next request is an app that keeps asking: it waits long, so no approval is worn out of anyone.
+  it('makes a pairing wait long once it was refused twice in a row', async () => {
+    const t = await setup();
+    const first = await t.proposed();
+    await owner(t, { action: 'reject', proposalId: first });
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
+    const second = await t.proposed();
+    await owner(t, { action: 'reject', proposalId: second });
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
+    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    t.state.now += AGENT_PROPOSAL_COOLDOWN_MS - AGENT_PROPOSAL_RETRY_WAIT_MS - 1;
+    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+    t.state.now += 1;
+    expect((await t.propose()).ok).toBe(true);
+    // Another pairing of the wallet was refused nothing.
+    expect((await t.propose(undefined, other(1))).ok).toBe(true);
+  });
+
+  it('counts two refusals as a row only when nothing else came between them', async () => {
+    const t = await setup();
+    const first = await t.proposed();
+    await owner(t, { action: 'reject', proposalId: first });
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
+    // The next one nobody answers.
+    await t.proposed();
+    t.state.now += AGENT_PROPOSAL_TTL_MS + AGENT_PROPOSAL_RETRY_WAIT_MS;
+    const third = await t.proposed();
+    await owner(t, { action: 'reject', proposalId: third });
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
+    const fourth = await t.proposed();
+    // And an approval between two refusals.
+    await owner(t, { action: 'approve', proposalId: fourth, reviewId: await t.reviewOf(fourth), password: 'correct' });
+    t.state.now += AGENT_PROPOSAL_APPROVED_WAIT_MS;
+    const fifth = await t.proposed();
+    await owner(t, { action: 'reject', proposalId: fifth });
+    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
     expect((await t.propose()).ok).toBe(true);
   });
 
@@ -2057,4 +2104,105 @@ it('leaves a request whose route is still being decided alone when a look lands 
   expect((await t.list()).proposals[0]).toMatchObject({ id, phone: 'waiting', phoneOnly: true });
   expect(t.notify).not.toHaveBeenCalled();
   expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+});
+
+describe('the phone is asked for as long as the request is open', () => {
+  /** What the first request to the phone was told about how long it lives. */
+  const lifeOf = (t: Awaited<ReturnType<typeof setup>>) => (t.phoneRequest.mock.calls[0] as unknown[])[3] as { until: number; signal: AbortSignal };
+  const onPhoneOnly = async () => {
+    const t = await setup();
+    Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+    let cbor = '';
+    let answer: (a: PhoneAnswer) => void = () => undefined;
+    t.phoneRequest.mockImplementationOnce((txCbor: string) => {
+      cbor = txCbor;
+      return new Promise<PhoneAnswer>((resolve) => { answer = resolve; });
+    });
+    const id = await t.proposed();
+    await t.flush();
+    return { t, id, cbor: () => cbor, answer: (a: PhoneAnswer) => answer(a) };
+  };
+
+  // The owner may pick the phone up minutes after its notification: the request to it ends with
+  // the request itself, not with a short wait for the phone to wake.
+  it('gives the request to the phone until the moment the request itself runs out', async () => {
+    const { t } = await onPhoneOnly();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(lifeOf(t)).toMatchObject({ until: T0 + AGENT_PROPOSAL_TTL_MS });
+  });
+
+  it('brings a request that asked only on the phone up here too after a while, and still takes the phone\'s answer', async () => {
+    const { t, id, cbor, answer } = await onPhoneOnly();
+    expect(t.notify).not.toHaveBeenCalled();
+    await t.tick(AGENT_PROPOSAL_PHONE_PATIENCE_MS - 1);
+    expect(t.notify).not.toHaveBeenCalled();
+    await t.tick(1);
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    expect(t.notify).toHaveBeenCalledWith(id);
+    // It still waits for the phone, and a page may now bring it up by itself.
+    const [shown] = (await t.list()).proposals;
+    expect(shown).toMatchObject({ id, state: 'awaiting', phone: 'waiting' });
+    expect(shown).not.toHaveProperty('phoneOnly');
+    // The owner picks the phone up after all: its approval is the one that is used.
+    answer({ decision: 'approved', witnessSetCbor: await t.witness(cbor(), true) });
+    await t.flush();
+    expect(t.submit).toHaveBeenCalledTimes(1);
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+    expect(t.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens nothing here for a request the phone answered in time', async () => {
+    const { t, id, cbor, answer } = await onPhoneOnly();
+    answer({ decision: 'approved', witnessSetCbor: await t.witness(cbor(), true) });
+    await t.flush();
+    expect(await t.status(id)).toMatchObject({ status: 'submitted' });
+    await t.tick(AGENT_PROPOSAL_PHONE_PATIENCE_MS);
+    expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  it('opens nothing here while the approval route is switched off meanwhile', async () => {
+    const { t } = await onPhoneOnly();
+    t.state.flag = false;
+    await t.tick(AGENT_PROPOSAL_PHONE_PATIENCE_MS);
+    expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  // Left out for the phone, a request that was answered here would still be handed to a phone
+  // that connects minutes later: a payment to approve that is already decided.
+  it('calls the request back from the phone once it no longer waits', async () => {
+    const refused = await onPhoneOnly();
+    expect(lifeOf(refused.t).signal.aborted).toBe(false);
+    await owner(refused.t, { action: 'reject', proposalId: refused.id });
+    expect(lifeOf(refused.t).signal.aborted).toBe(true);
+
+    // Approved on this computer while the phone still had it.
+    const approved = await onPhoneOnly();
+    await owner(approved.t, { action: 'approve', proposalId: approved.id, reviewId: await approved.t.reviewOf(approved.id), password: 'correct' });
+    expect(lifeOf(approved.t).signal.aborted).toBe(true);
+
+    // The wallet was locked: every waiting request is over.
+    const locked = await onPhoneOnly();
+    await locked.t.proposals.cancelAll();
+    expect(lifeOf(locked.t).signal.aborted).toBe(true);
+
+    // Run out unanswered.
+    const late = await onPhoneOnly();
+    late.t.state.now += AGENT_PROPOSAL_TTL_MS;
+    await late.t.list();
+    expect(lifeOf(late.t).signal.aborted).toBe(true);
+  });
+
+  // Gero is already open on a request its owner sent to the phone from there.
+  it('opens no second window for a request the owner sent to the phone from Gero', async () => {
+    const t = await setup();
+    t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => undefined));
+    const id = await t.proposed();
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    await owner(t, { action: 'phone', proposalId: id, reviewId: await t.reviewOf(id) });
+    await t.flush();
+    expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+    expect(lifeOf(t)).toMatchObject({ until: T0 + AGENT_PROPOSAL_TTL_MS });
+    await t.tick(AGENT_PROPOSAL_PHONE_PATIENCE_MS);
+    expect(t.notify).toHaveBeenCalledTimes(1);
+  });
 });
