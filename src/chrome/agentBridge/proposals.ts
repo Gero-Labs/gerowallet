@@ -94,7 +94,14 @@ export type ProposalState =
 export type TrustedDeviceRule = 'required' | 'not_required' | 'unknown';
 
 /** How a request to the phone went, for the page. */
-export type PhoneNote = 'waiting' | 'no_answer' | 'cannot_show';
+/**
+ * Where a request stands with the owner's phone. `unreachable`: the relay could not wake the
+ * phone (no push route, a muted wallet, no single phone to name); the request is still open for
+ * it, should the owner open the app there, and Gero was opened on this computer meanwhile.
+ * `undelivered`: a request that could name no single phone (several are paired) reached none;
+ * that attempt is over, nothing waits anywhere for a phone, and the owner may send it again.
+ */
+export type PhoneNote = 'waiting' | 'unreachable' | 'undelivered' | 'no_answer' | 'cannot_show';
 
 export interface ProposalRecord {
   id: string;
@@ -153,8 +160,11 @@ export interface RouteView {
 /** The most device names a page is told. */
 const MAX_LACKING = 5;
 
+/** What an alert about a waiting request may say: who asked, how much and to whom. No bytes, no keys. */
+export type ProposalAlert = Pick<ProposalRecord, 'id' | 'pairingId' | 'amount' | 'to'>;
+
 /** A record as a page sees it: no bytes, no key hashes, no identity digest. */
-export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot' | 'phoneOnly'>;
+export type ProposalView = Omit<ProposalRecord, 'txCbor' | 'signers' | 'walletKey' | 'validUntilSlot'>;
 
 export interface ProposalLimits {
   /** Most one payment may send, in the coin's smallest unit. Null: no limit. */
@@ -255,6 +265,12 @@ export interface ProposalDeps {
   historyThrough: () => number | null;
   /** Opens Gero's window on the proposal. Must not throw. */
   notify: (proposalId: string) => void;
+  /**
+   * Told, after the write, of the requests that began waiting for the owner in it and of the ones
+   * that stopped waiting (answered, run out, ended), whatever device they ask on. For the owner's
+   * alerts only: nothing is decided by it, and what it throws is dropped.
+   */
+  alert?: (started: ProposalAlert[], over: string[]) => void;
   phone: {
     /** Remote signing is on for the wallet and a signing device is paired. */
     available: () => boolean;
@@ -276,7 +292,7 @@ export interface ProposalDeps {
      */
     origin: (pairingId: string, proposalId: string) => Promise<SignOrigin | null>;
     /** One request to the phone. With an `origin` it is the marked request, else today's. */
-    request: (unsignedCbor: string, origin: SignOrigin | null) => Promise<PhoneAnswer>;
+    request: (unsignedCbor: string, origin: SignOrigin | null, onUnreachable?: () => void) => Promise<PhoneAnswer>;
   };
 }
 
@@ -341,7 +357,8 @@ function isRecord(value: unknown): value is ProposalRecord {
 }
 
 function viewOf(record: ProposalRecord): ProposalView {
-  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, phoneOnly: _only, ...view } = record;
+  // `phoneOnly` is told: a page must not bring up by itself what its owner asked to see on the phone.
+  const { txCbor: _bytes, signers: _signers, walletKey: _key, validUntilSlot: _slot, ...view } = record;
   return view;
 }
 
@@ -382,6 +399,11 @@ export function createProposals(deps: ProposalDeps) {
     else busy.delete(id);
   };
   const onPhone = new Set<string>();
+  // Requests of the approval route whose place is still being decided by THIS worker. Such a row
+  // is stored with `phoneOnly` from the start, so no page brings it up by itself before the worker
+  // has said it asks here; while it is in this set the fallback for `phoneOnly` leaves it alone.
+  // A restart forgets the set, and the next read then opens Gero here: the fallback it is owed.
+  const routing = new Set<string>();
   // When each pairing was last turned away by the owner's limits, or by funds it may not know of.
   // In worker memory, like the unlock prompt's: a restart forgets it, which at worst gives one
   // more guess. Cleared when the owner saves their limits: that is their answer, not a guess.
@@ -403,8 +425,10 @@ export function createProposals(deps: ProposalDeps) {
         record.state = 'expired';
         record.settledAt = record.expiresAt;
         delete record.phone;
-      } else if (record.state === 'awaiting' && record.phone === 'waiting' && !onPhone.has(record.id)) {
+      } else if (record.state === 'awaiting' && (record.phone === 'waiting' || record.phone === 'unreachable') && !onPhone.has(record.id)) {
         // A request this worker no longer waits for (it was restarted): its answer reaches nobody.
+        // `unreachable` too is a request still out for a phone; left standing it would keep the
+        // owner's "Send to my phone" off until the proposal ran out.
         record.phone = 'no_answer';
       } else if (record.state === 'submitting' && !busy.has(record.id)) {
         // Signed bytes may have left before the worker stopped.
@@ -448,18 +472,21 @@ export function createProposals(deps: ProposalDeps) {
    */
   async function update<T>(wallet: WalletRef, work: (records: ProposalRecord[]) => T | Promise<T>): Promise<T> {
     const reopen: string[] = [];
+    let started: ProposalAlert[] = [];
+    let over: string[] = [];
     const result = await deps.kv.transaction(async () => {
       const stored = await deps.kv.get<unknown>(proposalsKey(wallet.id));
       // Taken before anything below changes the rows it was read into.
       const before = stored === undefined ? '[]' : JSON.stringify(stored);
       const records = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.walletId === wallet.id && r.walletKey === wallet.key);
+      const waited = new Set(records.filter(r => r.state === 'awaiting').map(r => r.id));
       const open = openWallet(wallet);
       settle(records, open ? { through: open.syncing ? null : deps.historyThrough() } : null);
       const value = await work(records);
       // A read can settle a lost listener before the alarm runs. Consume the fallback
       // in that same write, after checking for rejection or expiry, and notify only after commit.
       for (const record of records) {
-        if (!record.phoneOnly || record.phone === 'waiting') continue;
+        if (!record.phoneOnly || record.phone === 'waiting' || routing.has(record.id)) continue;
         if (record.state === 'awaiting') {
           if (!open || !(await deps.flagOn())) continue;
           reopen.push(record.id);
@@ -468,10 +495,24 @@ export function createProposals(deps: ProposalDeps) {
       }
       const next = trimmed(records);
       if (JSON.stringify(next) !== before) await deps.kv.set(proposalsKey(wallet.id), next);
+      const waiting = next.filter(r => r.state === 'awaiting');
+      started = waiting.filter(r => !waited.has(r.id)).map(({ id, pairingId, amount, to }) => ({ id, pairingId, amount, to }));
+      over = [...waited].filter(id => !waiting.some(r => r.id === id));
       return value;
     });
     if (reopen.length && openWallet(wallet)) reopen.forEach(id => deps.notify(id));
+    alerted(started, over);
     return result;
+  }
+
+  /** The owner's alerts are told, after the write that changed what waits. They decide nothing. */
+  function alerted(started: ProposalAlert[], over: string[]): void {
+    if (!deps.alert || (!started.length && !over.length)) return;
+    try {
+      deps.alert(started, over);
+    } catch {
+      // An alert that could not be shown or cleared changes nothing about the request.
+    }
   }
 
   /** The wallet's records, settled. A read is the same one step, so it never writes over a change. */
@@ -710,21 +751,33 @@ export function createProposals(deps: ProposalDeps) {
    * The request says who asked whenever it can, the owner's own included.
    */
   async function askPhone(wallet: WalletRef, proposalId: string, pairingId: string, sent?: { input?: RouteInput; reopen: boolean }): Promise<void> {
-    if (onPhone.has(proposalId)) return;
+    if (onPhone.has(proposalId)) {
+      routing.delete(proposalId);
+      return;
+    }
     onPhone.add(proposalId);
     try {
       if (sent) {
-        const current = await deps.pairingNow(pairingId);
+        const current = await deps.pairingNow(pairingId).catch((error: unknown) => {
+          routing.delete(proposalId);
+          throw error;
+        });
         if (!current) {
+          routing.delete(proposalId);
           await end(wallet, proposalId);
           return;
         }
         if (!sent.input && !current.phone) {
+          routing.delete(proposalId);
           deps.notify(proposalId);
           return;
         }
       }
-      const origin = await originOf(pairingId, proposalId);
+      const origin = await originOf(pairingId, proposalId).catch((error: unknown) => {
+        routing.delete(proposalId);
+        throw error;
+      });
+      // The step that decides: after it the row says where it is, so its route is no longer open.
       const dispatch = await update(wallet, async (records) => {
         const found = records.find(r => r.id === proposalId);
         if (!found || found.state !== 'awaiting') return null;
@@ -736,14 +789,20 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.input) {
           // Presence, pairing and origin were asynchronous. Read the setting and flags
           // in the store step that claims the first automatic send.
-          if (!origin || !(await deps.routeOn())) return 'computer' as const;
+          if (!origin || !(await deps.routeOn())) {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
           const chosen = await chosenMode(wallet.id, pairingId);
           const where = route({
             ...sent.input, setting: chosen ?? defaultAskMode(deps.phone.available()),
             phoneUsable: deps.phone.available() && deps.phone.shows(),
             waitedMs: deps.now() - found.createdAt,
           });
-          if (where === 'computer') return 'computer' as const;
+          if (where === 'computer') {
+            delete found.phoneOnly;
+            return 'computer' as const;
+          }
           openHere = sent.reopen && where === 'both';
         }
         found.phone = 'waiting';
@@ -751,7 +810,7 @@ export function createProposals(deps: ProposalDeps) {
         if (sent?.reopen && !openHere) found.phoneOnly = true;
         else delete found.phoneOnly;
         return { record: { ...found }, openHere };
-      });
+      }).finally(() => routing.delete(proposalId));
       if (!dispatch || !openWallet(wallet)) return;
       if (dispatch === 'computer') {
         if (sent?.reopen) deps.notify(proposalId);
@@ -763,7 +822,9 @@ export function createProposals(deps: ProposalDeps) {
       let signatures: Map<string, string> | null = null;
       let refused = false;
       try {
-        const answer = await deps.phone.request(record.txCbor, origin);
+        const answer = await deps.phone.request(record.txCbor, origin, () => {
+          void phoneUnreachable(wallet, proposalId).catch(() => undefined);
+        });
         if (answer.decision === 'approved' && answer.witnessSetCbor) {
           // Only signatures by this wallet's keys over these exact bytes count as an approval.
           signatures = await requiredSignatures(record.txCbor, answer.witnessSetCbor, new Set(record.signers));
@@ -772,6 +833,8 @@ export function createProposals(deps: ProposalDeps) {
           refused = true;
         } else if (answer.reason && PHONE_CANNOT_SHOW.includes(answer.reason)) {
           note = 'cannot_show';
+        } else if (answer.reason === 'undelivered') {
+          note = 'undelivered';
         }
       } catch {
         // No usable answer.
@@ -796,6 +859,18 @@ export function createProposals(deps: ProposalDeps) {
   }
 
   /**
+   * The relay could not wake the phone. The request stays open for it, and the owner must not be
+   * left with nothing: the note says so, and a request that had opened no window on this computer
+   * opens Gero here now (the write's own fallback for `phoneOnly`, as after "no answer").
+   */
+  async function phoneUnreachable(wallet: WalletRef, proposalId: string): Promise<void> {
+    await update(wallet, (records) => {
+      const found = records.find(r => r.id === proposalId);
+      if (found?.state === 'awaiting' && found.phone === 'waiting') found.phone = 'unreachable';
+    });
+  }
+
+  /**
    * Puts a request that was just stored where the owner's setting says (approval route on):
    * Gero's window, the phone, or both. Asked here for now under Auto, it is looked at again once
    * it has waited `AGENT_ROUTE_AUTO_PUSH_MS`; that timer is only a prompt, `look` decides.
@@ -804,7 +879,16 @@ export function createProposals(deps: ProposalDeps) {
     // Where to ask could not be worked out: here, where the owner sees the request in full.
     const input = await routeInput(wallet, record).catch(() => null);
     const where = input ? route(input) : 'computer';
+    // It asks here: the row says so before anything is opened, so a page may bring it up.
+    if (where !== 'phone') {
+      await update(wallet, (records) => {
+        const found = records.find(r => r.id === record.id);
+        if (found) delete found.phoneOnly;
+      }).catch(() => undefined);
+    }
+    // `askPhone` ends the routing itself, in the step that writes where the request is.
     if (input && where !== 'computer') void askPhone(wallet, record.id, record.pairingId, { input, reopen: where === 'phone' }).catch(() => undefined);
+    else routing.delete(record.id);
     if (where !== 'phone') deps.notify(record.id);
     if (where === 'computer') {
       const wait = Math.max(0, record.createdAt + AGENT_ROUTE_AUTO_PUSH_MS - deps.now());
@@ -926,18 +1010,32 @@ export function createProposals(deps: ProposalDeps) {
       to, amount: lovelace.toString(), fee: verified.fee.toString(), txCbor, txId: verified.txId,
       signers: [...verified.signers], validUntilSlot, validUntilAt: now + AGENT_PROPOSAL_VALIDITY_MS,
       reviewId: deps.newId(), createdAt: now, expiresAt: now + AGENT_PROPOSAL_TTL_MS, state: 'awaiting',
+      // Where it asks is decided after the write (the owner's presence is asked for). Until then
+      // the row says "not on this computer", so a page that lists it in that moment brings up
+      // nothing by itself; `place` takes the mark off when the request asks here.
+      ...(routed ? { phoneOnly: true as const } : {}),
     };
+    if (routed) routing.add(record.id);
     // Judged again in the step that writes: two requests at the same moment cannot both pass.
     const late = await update(wallet, async (records) => {
       const code = await refusal(records);
       if (!code) records.push(record);
       return code;
+    }).catch((error: unknown) => {
+      routing.delete(record.id);
+      throw error;
     });
-    if (late) return fail(late);
+    if (late) {
+      routing.delete(record.id);
+      return fail(late);
+    }
 
     if (routed) {
       // The owner's setting decides where it asks. The pairing's `phone` permission is not looked at.
-      await place(wallet, record);
+      await place(wallet, record).catch((error: unknown) => {
+        routing.delete(record.id);
+        throw error;
+      });
     } else {
       // Straight to the phone only for an address the owner listed, for a pairing they allowed.
       // The plain request shortens the address and cannot say an assistant asked, so an address
@@ -1188,7 +1286,11 @@ export function createProposals(deps: ProposalDeps) {
 
   /** A wallet is being deleted: its proposals, limits and setting go with it, each app's own included. */
   async function forgetWallet(walletId: number): Promise<void> {
+    // What still waited ends with the wallet: its alerts go too.
+    const stored = await deps.kv.get<unknown>(proposalsKey(walletId));
+    const waited = (Array.isArray(stored) ? stored.filter(isRecord) : []).filter(r => r.state === 'awaiting').map(r => r.id);
     await deps.kv.remove(proposalsKey(walletId));
+    alerted([], waited);
     await deps.kv.remove(proposalLimitsKey(walletId));
     await deps.kv.remove(proposalRouteKey(walletId));
     for (const prefix of [appLimitsPrefix(walletId), appRoutePrefix(walletId)]) {
@@ -1220,19 +1322,27 @@ export function createProposals(deps: ProposalDeps) {
 
   /** Ends every proposal still waiting for the owner that `which` names, in every wallet's list. */
   async function cancel(which: (record: ProposalRecord) => boolean): Promise<void> {
+    // What it ended no longer waits: the owner's alerts for it go, once the write is in. This
+    // write does not go through `update`, so it tells them itself.
+    const ended: string[] = [];
     await deps.kv.transaction(async () => {
+      ended.length = 0;
       for (const [key, value] of await deps.kv.entries(PROPOSALS_PREFIX)) {
         if (!Array.isArray(value)) continue;
         const records = value.filter(isRecord);
-        let changed = false;
+        const here: string[] = [];
         for (const record of records) {
           if (record.state !== 'awaiting' || !which(record)) continue;
           over(record);
-          changed = true;
+          here.push(record.id);
         }
-        if (changed) await deps.kv.set(key, records);
+        if (here.length) {
+          await deps.kv.set(key, records);
+          ended.push(...here);
+        }
       }
     });
+    alerted([], ended);
   }
 
   /** A pairing was removed or lost the permission: what it asked for and nobody answered yet is over. */

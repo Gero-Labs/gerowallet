@@ -97,7 +97,9 @@ async function pair() {
 beforeEach(async () => {
   vi.stubGlobal('chrome', {
     runtime: { id: 'test', getURL: (url: string) => url },
-    windows: { onRemoved: { addListener: vi.fn(), removeListener: vi.fn() } },
+    // No Gero Mini window is open, so one is opened for a request that asks on this computer.
+    windows: { onRemoved: { addListener: vi.fn(), removeListener: vi.fn() }, getAll: async () => [], get: async () => null, update: async () => undefined },
+    tabs: { get: async () => null, query: async () => [], update: async () => undefined, create: async () => undefined },
     alarms: { onAlarm: { addListener: vi.fn() } },
   });
   fixture.popup.mockReset();
@@ -179,8 +181,9 @@ it('lets an assistant propose a payment only behind its own flag and permission,
     expect(answer).toMatchObject({ ok: true, result: { status: 'awaiting_approval' } });
     const proposalId = answer.result.proposalId as string;
     expect(JSON.stringify(answer)).not.toContain(own);
-    // Gero's own window opens on the proposal; the assistant put no text in its address.
-    expect(fixture.popup.mock.calls.at(-1)?.[0]).toBe(`index.html#/agentic-wallet?proposal=${proposalId}`);
+    // Gero Mini's own window opens on the proposal; the assistant put no text in its address.
+    await vi.waitFor(() => expect(fixture.popup.mock.calls.at(-1)?.[0]).toBe(`sidepanel/index.html?proposal=${proposalId}`));
+    expect(fixture.popup.mock.calls.at(-1)?.slice(1)).toEqual([470, 852]);
 
     const listed = await settings('AGENT_PROPOSALS', { walletId: 7, action: 'list' });
     const [shown] = (listed['result'] as { proposals: Array<Record<string, unknown>> }).proposals;

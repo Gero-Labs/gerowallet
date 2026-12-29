@@ -178,3 +178,20 @@ describe('NotifyInbox claims waiting on Earn', () => {
     expect(w.emitted('earn')).toBeUndefined();
   });
 });
+
+describe('NotifyInbox payment requests of paired AI apps', () => {
+  it('lists the waiting requests under "Needs you", singular and plural', () => {
+    expect(rowTitles(render({ agentRequests: 1 }))).toContain('1 payment request is waiting for you');
+    expect(rowTitles(render({ agentRequests: 3 }))).toContain('3 payment requests are waiting for you');
+  });
+
+  it('asks the host to open them when the row is clicked', async () => {
+    const w = render({ agentRequests: 2 });
+    await w.find('[data-test="inbox-agent-requests"]').trigger('click');
+    expect(w.emitted('agentRequests')).toHaveLength(1);
+  });
+
+  it('shows no row while nothing waits', () => {
+    expect(render().find('[data-test="inbox-agent-requests"]').exists()).toBe(false);
+  });
+});

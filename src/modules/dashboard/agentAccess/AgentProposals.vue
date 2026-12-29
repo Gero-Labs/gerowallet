@@ -1,10 +1,11 @@
 <template>
-  <section class="proposals glass-panel pa-4">
-    <div class="d-flex align-center ga-2">
+  <!-- `compact`: Gero Mini's sheet, which has its own title: the requests that wait and the one just answered. -->
+  <section class="proposals" :class="{ 'glass-panel pa-4': !compact }">
+    <div v-if="!compact" class="d-flex align-center ga-2">
       <v-icon color="var(--g-accent)" size="20">mdi-cash-check</v-icon>
       <h2 class="t-heading">{{ t('agentWallet.proposals.title') }}</h2>
     </div>
-    <p class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
+    <p v-if="!compact" class="t-body-sm">{{ t('agentWallet.proposals.intro') }}</p>
     <GNote v-if="error" tone="error" role="alert">{{ t(error) }}</GNote>
     <v-progress-linear v-if="!state && !error" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
@@ -13,13 +14,20 @@
       <!-- A wallet that cannot approve on this computer approves on the phone only: with none
            paired, say how to get there. (With the approval route on, a PassKey wallet approves here.) -->
       <GNote v-else-if="!state.password && !state.passkey && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
-      <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
+      <p v-if="!open.length && !recent.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
         <GNote tone="info" icon="mdi-robot-outline">
           {{ t('agentWallet.proposals.asked', { app: appName(item.pairingId) }) }}
         </GNote>
-        <dl class="t-body-sm">
+        <!-- With balances hidden nothing about the payment is drawn until its owner asks to see it. -->
+        <div v-if="masked(item)" class="d-flex align-center justify-space-between flex-wrap ga-2" data-test="proposal-hidden">
+          <span class="t-body-sm">{{ t('agentWallet.proposals.detailsHidden') }}</span>
+          <GButton :disabled="busy" data-test="proposal-reveal" @click="reveal(item)">
+            <v-icon start size="18">mdi-eye-outline</v-icon>{{ t('agentWallet.proposals.showDetails') }}
+          </GButton>
+        </div>
+        <dl v-else class="t-body-sm">
           <dt>{{ t('send.recipientAddress') }}</dt>
           <dd>
             <span class="g-mono">{{ item.to }}</span>
@@ -48,27 +56,27 @@
           <GButton tier="destructive" :disabled="busy" @click="act('reject', item)">{{ t('miniGero.reject') }}</GButton>
           <GButton
             v-if="state.supported && state.phone.available"
-            :disabled="busy || item.phone === 'waiting'"
+            :disabled="busy || item.phone === 'waiting' || item.phone === 'unreachable'"
             @click="act('phone', item)"
           >
             <v-icon start size="18">mdi-cellphone-check</v-icon>{{ t(state.route ? 'agentWallet.route.sendToPhone' : 'agentWallet.proposals.approvePhone') }}
           </GButton>
-          <GButton v-if="state.supported && (state.password || state.passkey) && !state.phone.required" tier="primary" :disabled="busy" @click="review = item">
+          <GButton v-if="state.supported && (state.password || state.passkey) && !state.phone.required" tier="primary" :disabled="busy || masked(item)" @click="review = item">
             {{ t(state.route && item.phone === 'waiting' ? 'agentWallet.route.approveHere' : 'miniGero.approve') }}
           </GButton>
         </div>
       </article>
 
-      <section v-if="settled.length" class="recent glass-tier pa-4">
-        <h3 class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
-        <article v-for="item in settled" :key="item.id" class="recent-row t-body-sm">
+      <section v-if="recent.length" class="recent glass-tier pa-4" data-test="proposals-recent">
+        <h3 v-if="!compact" class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
+        <article v-for="item in recent" :key="item.id" class="recent-row t-body-sm">
           <div class="d-flex justify-space-between flex-wrap ga-2">
-            <span class="g-num">{{ coin(item.amount) }}</span>
+            <span class="g-num">{{ balancesHidden ? HIDDEN : coin(item.amount) }}</span>
             <span>{{ t('agentWallet.proposals.state.' + item.state) }}</span>
           </div>
-          <span class="g-mono t-caption">{{ item.to }}</span>
+          <span v-if="!balancesHidden" class="g-mono t-caption">{{ item.to }}</span>
           <span class="t-caption">{{ appName(item.pairingId) }} · {{ time(item.createdAt) }}</span>
-          <span v-if="sent.includes(item.state)" class="g-mono t-caption">{{ item.txId }}</span>
+          <span v-if="!balancesHidden && sent.includes(item.state)" class="g-mono t-caption">{{ item.txId }}</span>
           <span v-if="item.state === 'uncertain'" class="t-caption">{{ t('agentWallet.proposals.uncertainHelp') }}</span>
         </article>
       </section>
@@ -122,6 +130,7 @@ import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import { AGENT_REQUEST_LINGER_MS } from '@/shared/composables/useAgentRequests';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
@@ -140,6 +149,8 @@ const props = defineProps<{
   now: number;
   /** What each paired app is called, by pairing id (the name its owner gave it). */
   names?: Record<string, string>;
+  /** Gero Mini: no heading, and of the answered requests only one answered a moment ago. */
+  compact?: boolean;
 }>();
 const { t } = useTranslation();
 const client = createAgentAccessClient();
@@ -155,6 +166,8 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const sent: readonly ProposalState[] = ['submitting', 'submitted', 'confirmed', 'uncertain', 'failed'];
 const phoneText: Record<PhoneNote, string> = {
   waiting: 'agentWallet.proposals.phoneWaiting',
+  unreachable: 'agentWallet.proposals.phoneUnreachable',
+  undelivered: 'agentWallet.proposals.phoneUndelivered',
   no_answer: 'agentWallet.proposals.phoneNoAnswer',
   cannot_show: 'agentWallet.proposals.phoneCannotShow',
 };
@@ -168,6 +181,10 @@ const failures: Record<string, string> = {
 
 const open = computed(() => (state.value?.proposals ?? []).filter(p => p.state === 'awaiting'));
 const settled = computed(() => (state.value?.proposals ?? []).filter(p => p.state !== 'awaiting'));
+// Gero Mini shows what became of the request that was just answered, not the history.
+const recent = computed(() => (props.compact
+  ? settled.value.filter(p => props.now - (p.settledAt ?? p.approvedAt ?? p.createdAt) < AGENT_REQUEST_LINGER_MS).slice(0, 1)
+  : settled.value));
 // The ticker and the network's name come from the wallet's own network registry.
 const chain = computed(() => walletStore.loggedWallet?.chain ?? '');
 const network = computed(() => walletStore.loggedWallet?.network ?? '');
@@ -186,6 +203,19 @@ function contactLine(address: string): string {
   return contact ? t('agentWallet.proposals.contact', { name: contact.name }) : t('agentWallet.proposals.noContact');
 }
 
+// "Hide balances" hides this too: amounts, addresses and transaction ids are drawn for a request
+// only once its owner asked to see that one, and never for the answered ones. A request cannot be
+// approved unseen, so Approve waits for it; Reject and the phone do not.
+const HIDDEN = '••••••';
+const balancesHidden = computed(() => !!walletStore.config?.hideBalances);
+const revealed = ref<ReadonlySet<string>>(new Set());
+const masked = (item: ProposalView) => balancesHidden.value && !revealed.value.has(item.id);
+function reveal(item: ProposalView) {
+  revealed.value = new Set([...revealed.value, item.id]);
+}
+// Hidden again: what was shown is covered again, an open confirmation included (`canApprove`).
+watch(balancesHidden, (hidden) => { if (hidden) revealed.value = new Set(); }, { flush: 'sync' });
+
 function close() {
   password.value = '';
   dialogError.value = '';
@@ -196,7 +226,9 @@ function close() {
 const canApprove = computed(() => {
   const item = review.value;
   const current = state.value;
-  return !!item && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
+  // A request whose details are covered ("Hide balances") is not approved: turning that on, here
+  // or in another window, closes an open confirmation and takes its approval back.
+  return !!item && !masked(item) && item.walletId === props.walletId && walletStore.loggedWallet?.id === props.walletId && !walletStore.isLocked
     && !!current?.flag && current.supported && !current.phone.required && (current.password || !!current.passkey)
     && open.value.some(p => p.id === item.id && p.reviewId === item.reviewId);
 });

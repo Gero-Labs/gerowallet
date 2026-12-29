@@ -9,6 +9,7 @@ const env = vi.hoisted(() => ({
   proposals: vi.fn(), proposalBytes: vi.fn(), message: vi.fn(), contacts: {} as Record<string, { name: string; address: string }>,
   // The key bytes the PassKey prompt last handed the page, to see that the page wipes them.
   key: null as Uint8Array | null, passKeyFails: false,
+  config: {} as { hideBalances?: boolean },
 }));
 // The PassKey prompt itself (WebAuthn) cannot run here: a button that hands over key bytes, or fails.
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: {
@@ -26,7 +27,7 @@ vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: {
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.message } }));
 vi.mock('./agentAccessClient', () => ({ createAgentAccessClient: () => ({ proposals: env.proposals, proposalBytes: env.proposalBytes }) }));
 vi.mock('@/stores/walletStore', () => ({
-  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: { payment: [] }, get contacts() { return env.contacts; } },
+  walletStore: { loggedWallet: { id: 7, chain: 'Cardano', network: 'Preprod' }, isLocked: false, utxos: [], keys: { payment: [] }, get contacts() { return env.contacts; }, get config() { return env.config; } },
 }));
 vi.mock('@/utils/networks', () => ({
   default: { resolveCurrencyTicker: () => 'tTEST', resolveNetwork: () => ({ title: 'Test network' }) },
@@ -64,6 +65,7 @@ beforeEach(() => {
   env.proposals.mockReset();
   env.message.mockReset().mockResolvedValue({ data: { success: true } });
   env.contacts = {};
+  env.config = {};
 });
 afterEach(() => page?.unmount());
 
@@ -424,4 +426,71 @@ it('keeps the password wallet\'s review as it is: a password field and no PassKe
   await button('miniGero.approve')!.trigger('click');
   expect(page.find('input[type=password]').exists()).toBe(true);
   expect(page.find('.passkey').exists()).toBe(false);
+});
+
+it('in Gero Mini shows no heading and, of the answered requests, only one answered a moment ago', async () => {
+  const answered = { ...open, id: 'p0', state: 'submitted', settledAt: undefined, approvedAt: NOW - 3_000 };
+  const old = { ...open, id: 'p-old', state: 'rejected', settledAt: NOW - 3_600_000 };
+  env.proposals.mockResolvedValue(listed({ proposals: [answered, old] }));
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.find('h2').exists()).toBe(false);
+  expect(page.text()).not.toContain('agentWallet.proposals.intro');
+  expect(page.text()).not.toContain('agentWallet.proposals.recent');
+  const rows = page.findAll('[data-test="proposals-recent"] .recent-row');
+  expect(rows).toHaveLength(1);
+  expect(rows[0].text()).toContain('agentWallet.proposals.state.submitted');
+});
+
+it('in Gero Mini keeps the same review and buttons for a request that waits', async () => {
+  env.proposals.mockResolvedValue(listed());
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  expect(page.text()).toContain(ADDRESS);
+  expect(button('miniGero.reject')).toBeTruthy();
+  expect(button('miniGero.approve')).toBeTruthy();
+});
+
+it('says when the phone could not be notified: it is still being waited for, so it is not asked twice', async () => {
+  await show(listed({ proposals: [{ ...open, phone: 'unreachable' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneUnreachable');
+  // The request to the phone is still open: a second one would be dropped by the worker.
+  expect(button('agentWallet.proposals.approvePhone')?.attributes('disabled')).toBeDefined();
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeUndefined();
+});
+
+it('says when no phone could be reached, and lets the owner send the request again', async () => {
+  await show(listed({ proposals: [{ ...open, phone: 'undelivered' }] }));
+  expect(page.text()).toContain('agentWallet.proposals.phoneUndelivered');
+  expect(button('agentWallet.proposals.approvePhone')?.attributes('disabled')).toBeUndefined();
+});
+
+it('draws nothing about a payment while balances are hidden, until its owner asks to see it', async () => {
+  env.config = { hideBalances: true };
+  const answered = { ...open, id: 'p0', state: 'rejected', settledAt: NOW };
+  await show(listed({ proposals: [open, answered] }));
+  expect(page.text()).toContain('agentWallet.proposals.detailsHidden');
+  expect(page.text()).not.toContain(ADDRESS);
+  expect(page.text()).not.toContain('2 tTEST');
+  // Nothing is approved unseen; rejecting needs no look.
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeDefined();
+  expect(button('miniGero.reject')?.attributes('disabled')).toBeUndefined();
+
+  await page.find('[data-test="proposal-reveal"]').trigger('click');
+  expect(page.find('[data-test="proposal-p1"]').text()).toContain(ADDRESS);
+  expect(button('miniGero.approve')?.attributes('disabled')).toBeUndefined();
+  // The answered request stays covered.
+  expect(page.find('[data-test="proposals-recent"]').text()).not.toContain(ADDRESS);
+});
+
+it('covers an open confirmation when hide balances is enabled in another window', async () => {
+  const { reactive } = await import('vue');
+  env.config = reactive({ hideBalances: false });
+  await show();
+  await button('miniGero.approve')!.trigger('click');
+  expect(page.get('.dialog').text()).toContain(ADDRESS);
+  env.config.hideBalances = true;
+  await flushPromises();
+  expect(page.find('[data-test="proposal-hidden"]').exists()).toBe(true);
+  expect(page.text()).not.toContain(ADDRESS);
 });
