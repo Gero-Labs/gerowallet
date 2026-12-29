@@ -45,8 +45,13 @@ export function shieldReasons(scan: { score?: unknown; reasons?: TxScanResponse[
   return [...found.values()];
 }
 
+/** What the banner of a high score says: the reasons themselves are in the risk badge's tooltip. */
+export function highRiskBannerKey(reasons: readonly ShieldReason[] | undefined): string {
+  return reasons?.length ? 'signTx.risk.highReasonsBody' : 'signTx.risk.highTooltip';
+}
+
 /**
- * What a high score says. The usual text blames the destination or the site, which is not what a
+ * What a high score's tooltip says. The usual text blames the destination or the site, which is not what a
  * reason about the wallet's value found, so with reasons shown it only points at the risk.
  */
 export function highRiskTextKey(reasons: readonly ShieldReason[] | undefined): string {

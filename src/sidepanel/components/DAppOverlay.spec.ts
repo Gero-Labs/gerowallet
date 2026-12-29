@@ -849,7 +849,7 @@ describe('dApp signTx: a Gero listing the transaction creates', () => {
     await flushPromises();
     // Output 0 is the listing contract's, output 1 the wallet's change.
     expect(vi.mocked(shield.scanTx).mock.calls[0][0].ownOutputs).toEqual([1]);
-    expect(wrapper.text()).toContain('signTx.risk.highReasonsTooltip');
+    expect(wrapper.text()).toContain('signTx.risk.highReasonsBody');
     expect(wrapper.text()).not.toContain('signTx.risk.highTooltip');
   });
 

@@ -5,19 +5,20 @@
         {{ t('signTx.transactionDetails') }}
       </span>
       <div class="d-flex align-center">
-        <v-tooltip location="top" v-if="riskBadge"  content-class="custom-tooltip" max-width="240">
+        <v-tooltip location="top" v-if="riskBadge" content-class="custom-tooltip" max-width="300">
           <template v-slot:activator="{ props: activatorProps }">
             <span
               class="risk-badge"
+              tabindex="0"
               :style="{ color: riskBadge.color, borderColor: riskBadge.color }"
               v-bind="activatorProps"
-
             >
               <v-icon :color="riskBadge.color" size="11" class="mr-1">{{ riskBadge.icon }}</v-icon>
               {{ t(`signTx.risk.${riskBadge.label}`) }}
             </span>
           </template>
           <span>{{ t(riskTooltipKey) }}</span>
+          <ShieldReasons class="mt-2" :reasons="riskReasons" />
         </v-tooltip>
         <v-progress-circular
           v-else-if="riskLoading"
@@ -37,8 +38,6 @@
         </v-tooltip>
       </div>
     </div>
-
-    <ShieldReasons class="tx-details-reasons" :reasons="riskReasons" />
 
     <div v-if="totals.isInternal" class="tx-internal-banner">
       <span class="white--text text-caption">{{ t('signTx.internalTransfer') }}</span>
@@ -243,7 +242,7 @@ const props = withDefaults(defineProps<{
   withdrawal?: TxDetailsWithdrawal | null;
   riskBadge?: TxDetailsRiskBadge | null;
   riskLoading?: boolean;
-  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed under the header. */
+  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed in the badge's tooltip. */
   riskReasons?: readonly ShieldReason[];
   /** Raw CBOR for the copy-to-clipboard button. Hidden when empty. */
   cborHex?: string;
@@ -342,10 +341,6 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.tx-details-reasons {
-  padding: var(--g-s-2) var(--g-s-3) 0;
 }
 
 .tx-details-divider {

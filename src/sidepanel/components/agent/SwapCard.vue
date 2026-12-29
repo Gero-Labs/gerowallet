@@ -45,10 +45,15 @@
       </div>
 
       <!-- Risk warning from CardanoShield -->
-      <div v-if="riskHigh" class="swap-card__risk">
-        {{ $t('copilot.swap.riskHigh') }}
+      <v-tooltip v-if="riskHigh" location="top" content-class="custom-tooltip" max-width="300" :disabled="riskReasons.length === 0">
+        <template v-slot:activator="{ props: activatorProps }">
+          <div class="swap-card__risk" :tabindex="riskReasons.length ? 0 : undefined" v-bind="activatorProps">
+            {{ $t('copilot.swap.riskHigh') }}
+            <v-icon v-if="riskReasons.length" size="14" color="error">mdi-information-outline</v-icon>
+          </div>
+        </template>
         <ShieldReasons :reasons="riskReasons" />
-      </div>
+      </v-tooltip>
 
       <!-- Submitted / failed -->
       <div v-if="submitResult === 'submitted'" class="swap-card__submitted">

@@ -101,7 +101,14 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     const wrapper = mountSummary(transaction());
     await flushPromises();
     expect(wrapper.getComponent(TransactionDetailsCard).props('riskReasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 60 } }]);
-    expect(wrapper.findAll('[data-testid="shield-reasons"] li').map((item) => item.text())).toEqual(['signTx.reason.sendsShare']);
+    // In the badge's tooltip only, which opens on hover.
+    const reasons = document.querySelector<HTMLElement>('.v-tooltip [data-testid="shield-reasons"]')!;
+    expect([...reasons.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['signTx.reason.sendsShare']);
+    expect(wrapper.find('.tx-details [data-testid="shield-reasons"]').exists()).toBe(false);
+    const tooltip = reasons.closest<HTMLElement>('.v-overlay__content')!;
+    expect(tooltip.style.display).toBe('none');
+    await wrapper.get('.risk-badge').trigger('mouseenter');
+    await vi.waitFor(() => expect(tooltip.style.display).not.toBe('none'));
   });
 
   it('shows a payment to someone else with its whole address, and change shortened only (GHSA-m39w-wppc-96w9)', async () => {
