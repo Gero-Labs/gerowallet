@@ -613,6 +613,40 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
     late.dispose();
   });
 
+  // The owner has the phone in hand by now: the request goes out the moment the relay's device
+  // list shows it, not at the next look.
+  it('re-issues as soon as the relay\'s device list shows the woken target, without waiting for the next look', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `d-${c++}`; })(),
+      wakePollMs: 600_000, // the look that is left is far away: only the device list can do it
+      wakeWindowMs: 600_000,
+    });
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000 });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    // A device list that does not show the target changes nothing.
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bus.sent.length).toBe(1);
+    // The target registered: the relay says so, and the fresh request leaves at once.
+    approverOnline = true;
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await waitForSent(bus, 2);
+    expect(bus.sent[1].reqId).not.toBe(bus.sent[0].reqId);
+    // Later device lists send nothing more for a request that is on the target's screen.
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bus.sent.length).toBe(2);
+    requester.dispose();
+    await resultP;
+  });
+
   // What the request was for was decided elsewhere meanwhile: a phone that connects later must
   // not be handed it.
   it('a request that is called back ends as cancelled, and nothing is re-issued when the target reconnects', async () => {

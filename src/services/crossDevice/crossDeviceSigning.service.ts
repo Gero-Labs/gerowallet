@@ -143,10 +143,15 @@ export interface CrossDeviceSigning {
 const DEFAULT_TTL_MS = 60_000;
 // When the target device is offline, the relay wakes it (APNs) and returns
 // WAKE_PENDING instead of delivering. We then wait up to WAKE_WINDOW_MS for it to
-// reconnect (polling the registry every WAKE_POLL_MS) and re-issue a FRESH request
-// once it's back — the interactive TTL is too short to survive a cold wake.
+// reconnect and re-issue a FRESH request once it's back — the interactive TTL is too
+// short to survive a cold wake. The relay says who is connected with a DEVICES
+// snapshot, sent when a device registers: that frame is what brings the re-issue, so
+// the owner who just opened the app is not kept waiting for a look at the registry
+// (it used to be looked at every 2 s, a wait the owner noticed, 2026-12-29).
+// WAKE_POLL_MS is what is left of that look: a safety net for a snapshot that never
+// came, rare enough that a slow one is right.
 const WAKE_WINDOW_MS = 120_000;
-const WAKE_POLL_MS = 2_000;
+const WAKE_POLL_MS = 15_000;
 // Cap re-issues so a relay that keeps reporting the target offline can't loop the
 // desktop forever (each online-detection re-issues; this bounds it).
 const MAX_WAKE_REISSUES = 3;
@@ -372,7 +377,17 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
     }
   }
 
+  // The registry looks of the requests that wait for a woken target (`onWake`).
+  const wakeLooks = new Set<() => void>();
+
   const unsubscribe = transport.onMessage((raw) => {
+    // Who is connected just changed. Looked at after this turn: whoever keeps the registry
+    // hears the same frame through its own listener, which may be called after this one.
+    if (wakeLooks.size && (raw as { type?: unknown } | null)?.type === 'DEVICES') {
+      setTimeout(() => {
+        for (const look of [...wakeLooks]) look();
+      }, 0);
+    }
     void handleInbound(raw);
   });
 
@@ -388,9 +403,11 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
       let pollTimer: ReturnType<typeof setInterval> | null = null;
       let checking = false;
 
+      let wakeLook: (() => void) | null = null;
       function stopWake(): void {
         if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
         if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        if (wakeLook) { wakeLooks.delete(wakeLook); wakeLook = null; }
       }
       const cancel = (): void => finish({ decision: 'rejected', reason: 'disposed' });
       const calledBack = (): void => finish({ decision: 'rejected', reason: 'cancelled' });
@@ -504,6 +521,9 @@ export function createCrossDeviceSigning(deps: CrossDeviceDeps): CrossDeviceSign
           }
         };
         void check(); // in case it is already back online
+        // The relay's next DEVICES snapshot brings the look; the timer is only the safety net.
+        wakeLook = () => { void check(); };
+        wakeLooks.add(wakeLook);
         pollTimer = setInterval(() => { void check(); }, wakePollMs);
       }
 
