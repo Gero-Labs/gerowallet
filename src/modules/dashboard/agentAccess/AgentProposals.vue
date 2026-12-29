@@ -1,6 +1,6 @@
 <template>
   <!-- `compact`: Gero Mini's sheet, which has its own title: the requests that wait and the one just answered. -->
-  <section class="proposals" :class="{ 'glass-panel pa-4': !compact }">
+  <section class="proposals" :class="compact ? 'proposals--compact' : 'glass-panel pa-4'">
     <div v-if="!compact" class="d-flex align-center ga-2">
       <v-icon color="var(--g-accent)" size="20">mdi-cash-check</v-icon>
       <h2 class="t-heading">{{ t('agentWallet.proposals.title') }}</h2>
@@ -15,7 +15,9 @@
            paired, say how to get there. (With the approval route on, a PassKey wallet approves here.) -->
       <GNote v-else-if="!state.password && !state.passkey && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
       <p v-if="!open.length && !recent.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
-      <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
+      <!-- Gero Mini's sheet is the frame already: there a request is drawn flat, with no card of
+           its own, which is room the review needs to fit without a scroll bar. -->
+      <article v-for="item in open" :key="item.id" :class="compact ? 'request--flat' : 'glass-tier pa-4'" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
         <GNote tone="info" icon="mdi-robot-outline">
           {{ t('agentWallet.proposals.asked', { app: appName(item.pairingId) }) }}
@@ -28,8 +30,10 @@
           </GButton>
         </div>
         <dl v-else class="t-body-sm">
-          <dt>{{ t('send.recipientAddress') }}</dt>
-          <dd>
+          <!-- `wide`: the address is checked character by character, so it keeps the whole width
+               on a narrow page, where every other value sits beside its label. -->
+          <dt class="wide">{{ t('send.recipientAddress') }}</dt>
+          <dd class="wide">
             <span class="g-mono">{{ item.to }}</span>
             <span class="t-caption contact">{{ contactLine(item.to) }}</span>
           </dd>
@@ -51,8 +55,9 @@
         <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
         <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
         <!-- The same buttons in the same places whatever device the request is on: only their words
-             say which way it can be handed over. -->
-        <div class="d-flex justify-end flex-wrap ga-2">
+             say which way it can be handed over. One group: on a narrow page two equal halves, the
+             odd one out across the whole row (`.actions`). -->
+        <div class="actions">
           <GButton tier="destructive" :disabled="busy" @click="act('reject', item)">{{ t('miniGero.reject') }}</GButton>
           <GButton
             v-if="state.supported && state.phone.available"
@@ -392,15 +397,63 @@ p,
 .g-mono {
   overflow-wrap: anywhere;
 }
+/* Gero Mini: tighter, and one request is told from the next by a line, not by a card. */
+.proposals--compact,
+.proposals--compact article {
+  gap: var(--g-s-3);
+}
+.request--flat + .request--flat {
+  padding-top: var(--g-s-4);
+  border-top: 1px solid var(--g-hairline-1);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--g-s-2);
+}
 .recent-row {
   gap: var(--g-s-1);
   padding-top: var(--g-s-3);
   border-top: 1px solid var(--g-hairline-1);
 }
+/* A narrow page (Gero Mini, a narrow dashboard). Label and value share a line, so the review is
+   half as tall and fits without a scroll bar; only the address keeps the whole width. */
 @media (max-width: 640px) {
   dl {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--g-s-2);
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--g-s-2) var(--g-s-3);
+    align-items: baseline;
+  }
+  dd {
+    justify-items: end;
+    text-align: end;
+  }
+  .wide {
+    grid-column: 1 / -1;
+  }
+  dd.wide {
+    justify-items: start;
+    text-align: start;
+  }
+  /* Two equal halves; the odd one out (the third button, or a lone one) takes the whole row, so
+     the group never ends on a ragged row. */
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .actions > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  /* A label too long for half the row (German) wraps inside its button instead of being cut. */
+  .actions :deep(.v-btn) {
+    height: auto;
+    min-height: calc(var(--v-btn-height) + 0px);
+    padding-block: var(--g-s-1);
+  }
+  .actions :deep(.v-btn__content) {
+    white-space: normal;
+    text-align: center;
   }
 }
 </style>

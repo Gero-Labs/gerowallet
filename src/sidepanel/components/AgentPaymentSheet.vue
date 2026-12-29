@@ -1,7 +1,9 @@
 <template>
   <!-- A paired AI app's payment request, brought up where the owner approves on this computer:
        the same review and the same buttons as the Payments tab of the Agentic Wallet page. -->
-  <BottomSheet v-model="shown" :title="t('agentWallet.proposals.title')" height="85%">
+  <!-- As tall as Gero Mini's sheets go, and no padding beyond the sheet's own: the review is to
+       fit without a scroll bar on a small window too. -->
+  <BottomSheet v-model="shown" :title="t('agentWallet.proposals.title')" height="92%">
     <div class="agent-payment-sheet" data-test="agent-payment-sheet">
       <AgentProposals v-if="shown && walletId !== null" compact :wallet-id="walletId" :now="now" :names="names" />
     </div>
@@ -66,9 +68,3 @@ function open() {
 }
 defineExpose({ open });
 </script>
-
-<style scoped>
-.agent-payment-sheet {
-  padding: 0 var(--g-s-4) var(--g-s-4);
-}
-</style>
