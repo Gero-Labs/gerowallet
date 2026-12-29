@@ -657,7 +657,6 @@ async function rotateKesRemote() {
     kesRotateSteps.value[0] = 'Cold key decrypted';
 
     // Step 2: Send cold key to node for signing
-    console.log('[KES] coldKeyHex length:', coldKeyHex?.length, 'sending to:', bpNode.value.url);
     kesRotateSteps.value.push('Sending to node for KES rotation...');
 
     const { rotateKesOnNode } = await import('../utils/nodeFetch');
@@ -673,7 +672,9 @@ async function rotateKesRemote() {
       kesRotateError.value = 'Unexpected response from node';
     }
   } catch (e) {
-    kesRotateError.value = getErrorMessage(e, 'Failed to rotate KES');
+    kesRotateError.value = e instanceof Error && e.name === 'MissingNodeTokenError'
+      ? t('poolOperator.kesNeedsToken')
+      : getErrorMessage(e, 'Failed to rotate KES');
   } finally {
     kesRotating.value = false;
   }
