@@ -451,6 +451,47 @@ it('in Gero Mini keeps the same review and buttons for a request that waits', as
   expect(button('miniGero.approve')).toBeTruthy();
 });
 
+// Gero Mini's sheet is narrow and is a frame already: a card inside it only costs room, and
+// the request then needs a scroll bar.
+it('in Gero Mini draws a request flat, with no card of its own, and on the page as a card', async () => {
+  env.proposals.mockResolvedValue(listed());
+  page = mount(AgentProposals, { props: { walletId: 7, now: NOW, compact: true }, global: { plugins: [createTestVuetify()] } });
+  await flushPromises();
+  const inMini = page.get('[data-test="proposal-p1"]');
+  expect(inMini.classes()).toContain('request--flat');
+  expect(inMini.classes()).not.toContain('glass-tier');
+  expect(page.get('section.proposals').classes()).toContain('proposals--compact');
+  page.unmount();
+
+  await show();
+  expect(page.get('[data-test="proposal-p1"]').classes()).toContain('glass-tier');
+  expect(page.get('[data-test="proposal-p1"]').classes()).not.toContain('request--flat');
+  expect(page.get('section.proposals').classes()).not.toContain('proposals--compact');
+});
+
+// The address is checked character by character, so it keeps the whole width. Every other value
+// sits beside its label on a narrow page (the style's rule), which is what saves the lines.
+it('gives the address a row of its own and leaves every other value beside its label', async () => {
+  await show();
+  const terms = page.findAll('[data-test="proposal-p1"] dt');
+  expect(terms.map(term => term.classes().includes('wide'))).toEqual([true, false, false, false, false]);
+  const values = page.findAll('[data-test="proposal-p1"] dd');
+  expect(values.map(value => value.classes().includes('wide'))).toEqual([true, false, false, false, false]);
+  expect(values[0].text()).toContain(ADDRESS);
+});
+
+// One group for the buttons of a request: on a narrow page it is two equal halves, and the odd
+// one out takes the whole row (the style's rule), so the row never ends ragged.
+it('keeps the buttons of a request in one group, whatever they are', async () => {
+  const names = () => page.findAll('[data-test="proposal-p1"] .actions > button').map(b => b.text());
+  await show(listed({ route: route() }));
+  expect(names()).toEqual(['miniGero.reject', 'agentWallet.route.sendToPhone', 'miniGero.approve']);
+  page.unmount();
+  // No phone to ask: two buttons, still the one group.
+  await show(listed({ phone: { available: false, required: false, unknown: false } }));
+  expect(names()).toEqual(['miniGero.reject', 'miniGero.approve']);
+});
+
 it('says when the phone could not be notified: it is still being waited for, so it is not asked twice', async () => {
   await show(listed({ proposals: [{ ...open, phone: 'unreachable' }] }));
   expect(page.text()).toContain('agentWallet.proposals.phoneUnreachable');
