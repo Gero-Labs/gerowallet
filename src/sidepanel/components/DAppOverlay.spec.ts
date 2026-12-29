@@ -840,6 +840,19 @@ describe('dApp signTx: a Gero listing the transaction creates', () => {
     expect(sign(wrapper).attributes('disabled')).toBeDefined();
   });
 
+  it('on mainnet, tells Cardano Shield which outputs are its own and gives the reasons of a high score', async () => {
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockClear().mockResolvedValueOnce({ score: 'high', reasons: [{ code: 'drains_wallet', share: 95 }] } as never);
+    WalletStore.state.loggedWallet = { ...WalletStore.state.loggedWallet, network: Network.MAINNET } as never;
+    overlay.currentRequest.value = signTxRequest(datum(OWN_PAYMENT, OWN_PAYMENT)) as never;
+    const wrapper = render();
+    await flushPromises();
+    // Output 0 is the listing contract's, output 1 the wallet's change.
+    expect(vi.mocked(shield.scanTx).mock.calls[0][0].ownOutputs).toEqual([1]);
+    expect(wrapper.text()).toContain('signTx.risk.highReasonsTooltip');
+    expect(wrapper.text()).not.toContain('signTx.risk.highTooltip');
+  });
+
   it('does not hold Sign for the wallet\'s own plain listing', async () => {
     overlay.currentRequest.value = signTxRequest(datum(OWN_PAYMENT, OWN_PAYMENT)) as never;
     const wrapper = render();

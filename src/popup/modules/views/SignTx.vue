@@ -17,6 +17,7 @@
           :totals="approvalCard.totals"
           :risk-badge="txRiskBadge"
           :risk-loading="shieldScanRuns && loading"
+          :risk-reasons="riskReasons"
           class="mb-2"
         />
         <!-- Same effects list and network guard as the side panel, in the same place, straight after
@@ -296,6 +297,7 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { PENDING_ACKNOWLEDGEMENT_SELECTOR, shieldRiskBadge, warningsBelow } from '@/shared/utils/approvalCues';
+import { ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import { useApprovalFreshness, awaitFreshApproval, StaleApprovalError } from "@/shared/composables/useApprovalFreshness";
 import type { Cip45Authorization } from '@/services/cip45/types';
@@ -558,6 +560,7 @@ const shieldScanRuns = ref(false);
 const shieldBadge = computed(() =>
   shieldScanRuns.value && !loading.value ? shieldRiskBadge(risks.value?.score) : null,
 );
+const riskReasons = computed(() => (shieldBadge.value ? shieldReasons(risks.value) : []));
 // What the header and the gauge show: Shield's verdict, raised by what the wallet reads in the transaction.
 const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
   inputsMisreported: inputsMisreported.value,
@@ -1146,6 +1149,7 @@ const init = async () => {
         toAddress: recipient.value,
         fromAddress: changeAddress.value,
         url: queryParams['website'] as string,
+        ownOutputs: ownOutputPositions(approvalSummary.value?.outputs),
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Cardano Shield scan timeout')), 10000)

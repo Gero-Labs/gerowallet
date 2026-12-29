@@ -96,6 +96,14 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     expect(wrapper.getComponent(TransactionDetailsCard).props('riskBadge')?.label).toBe('high');
   });
 
+  it('lists why Cardano Shield flagged the transaction', async () => {
+    mocks.scan.mockResolvedValueOnce({ score: 'medium', reasons: [{ code: 'sends_large_share', share: 60 }, { code: 'later_code' }] });
+    const wrapper = mountSummary(transaction());
+    await flushPromises();
+    expect(wrapper.getComponent(TransactionDetailsCard).props('riskReasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 60 } }]);
+    expect(wrapper.findAll('[data-testid="shield-reasons"] li').map((item) => item.text())).toEqual(['signTx.reason.sendsShare']);
+  });
+
   it('shows a payment to someone else with its whole address, and change shortened only (GHSA-m39w-wppc-96w9)', async () => {
     const recipient = 'addr1q8l7hny7x96fadvq8cukyqkcfca5xmkrvfrrkt7hp76v3qvssm7fz9ajmtd58ksljgkyvqu6gl23hlcfgv7um5v0rn8qtnzlfk';
     const change = 'addr1qx42424242424242424242424242424242424242424242kvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxqjhw070';
@@ -111,6 +119,7 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     const full = wrapper.findAll('[data-testid="tx-output-full-address"]');
     expect(full).toHaveLength(1);
     expect(full[0].text()).toBe(recipient);
+    expect(mocks.scan.mock.calls[0][0].ownOutputs).toEqual([1]);
     // Shortened, the swap the advisory describes changes only these few characters.
     expect(wrapper.findAll('.tx-output-addr')[0].text()).toBe('addr1q8l...tnzlfk');
     expect(wrapper.text()).not.toContain(change);
