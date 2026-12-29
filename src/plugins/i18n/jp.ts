@@ -10450,7 +10450,7 @@ export default {
   'slideConfirm.pay': 'スライドして支払う',
   'signTx.reason.title': 'Cardano Shieldが注意を促した理由',
   'signTx.reason.sendsShare': 'このトランザクションでは、ウォレットの価値の約{share}%を手放します。',
-  'signTx.reason.sendsCollectibles': '価格が不明なNFTまたはトークンを複数手放しますが、見返りはありません。',
+  'signTx.reason.sendsCollectibles': '価格が不明なNFTまたはトークンを複数手放しますが、見返りとして受け取るもののうち、価値を確認できるものはほとんど、またはまったくありません。',
   'signTx.reason.unprovenOwnAddress': 'ウォレットの価値の約{share}%が、自分のものに見えるアドレスに送られます。ただし、Cardano Shieldは本人のアドレスか確認できませんでした。',
   'signTx.reason.unreadableOrder': 'ウォレットの価値の約{share}%が、Cardano Shieldが読み取れない注文に送られます。そのため、誰が受け取るか判断できません。',
   'signTx.reason.receivesNothing': 'このトランザクションで受け取るものはありません。',

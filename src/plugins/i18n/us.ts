@@ -10764,7 +10764,7 @@ export default {
   'slideConfirm.pay': 'Slide to pay',
   'signTx.reason.title': 'Why Cardano Shield flagged this',
   'signTx.reason.sendsShare': "This sends away about {share}% of your wallet's value.",
-  'signTx.reason.sendsCollectibles': 'This sends away several NFTs or tokens with no known price, and nothing comes back for them.',
+  'signTx.reason.sendsCollectibles': 'This sends away several NFTs or tokens with no known price, and little or nothing of known value comes back for them.',
   'signTx.reason.unprovenOwnAddress': "About {share}% of your wallet's value goes to an address that looks like yours, but Cardano Shield could not confirm that it is.",
   'signTx.reason.unreadableOrder': "About {share}% of your wallet's value goes into an order Cardano Shield cannot read, so it cannot tell who gets paid.",
   'signTx.reason.receivesNothing': 'You get nothing back from this transaction.',

@@ -10697,7 +10697,7 @@ export default {
   'slideConfirm.pay': 'Zum Bezahlen schieben',
   'signTx.reason.title': 'Warum Cardano Shield dies markiert hat',
   'signTx.reason.sendsShare': 'Damit geben Sie etwa {share} % des Werts Ihrer Wallet ab.',
-  'signTx.reason.sendsCollectibles': 'Damit geben Sie mehrere NFTs oder Token ohne bekannten Preis ab und erhalten nichts dafür.',
+  'signTx.reason.sendsCollectibles': 'Damit geben Sie mehrere NFTs oder Token ohne bekannten Preis ab und erhalten dafür wenig oder nichts von bekanntem Wert.',
   'signTx.reason.unprovenOwnAddress': 'Etwa {share} % des Werts Ihrer Wallet gehen an eine Adresse, die wie Ihre aussieht. Cardano Shield konnte das aber nicht bestätigen.',
   'signTx.reason.unreadableOrder': 'Etwa {share} % des Werts Ihrer Wallet gehen in eine Order, die Cardano Shield nicht lesen kann. Daher ist unklar, wer das Geld erhält.',
   'signTx.reason.receivesNothing': 'Sie erhalten bei dieser Transaktion nichts zurück.',

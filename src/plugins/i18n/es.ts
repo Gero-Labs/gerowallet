@@ -10573,7 +10573,7 @@ export default {
   'slideConfirm.pay': 'Desliza para pagar',
   'signTx.reason.title': 'Por qué Cardano Shield marcó esto',
   'signTx.reason.sendsShare': 'Esto envía cerca del {share}% del valor de tu billetera.',
-  'signTx.reason.sendsCollectibles': 'Esto envía varios NFT o tokens sin precio conocido, y no recibes nada a cambio.',
+  'signTx.reason.sendsCollectibles': 'Esto envía varios NFT o tokens sin precio conocido, y a cambio recibes poco o nada de valor conocido.',
   'signTx.reason.unprovenOwnAddress': 'Cerca del {share}% del valor de tu billetera va a una dirección que parece tuya, pero Cardano Shield no pudo confirmarlo.',
   'signTx.reason.unreadableOrder': 'Cerca del {share}% del valor de tu billetera va a una orden que Cardano Shield no puede leer, así que no puede saber quién recibe el pago.',
   'signTx.reason.receivesNothing': 'No recibes nada a cambio en esta transacción.',
