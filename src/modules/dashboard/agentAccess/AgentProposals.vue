@@ -402,10 +402,20 @@ p,
    request with its buttons is to fit that without a scroll bar and with the address in full. */
 .proposals--compact,
 .proposals--compact article {
+  display: flex;
+  flex-direction: column;
   gap: var(--g-s-2);
 }
+/* The request takes the height the sheet has, and its buttons sit at the bottom of it: in a
+   window with room to spare they are where a sheet's actions are expected, not afloat under
+   the details. With no room to spare nothing changes: they follow the details. */
+.proposals--compact,
+.proposals--compact article {
+  flex: 1 0 auto;
+}
 .proposals--compact .actions {
-  margin-top: var(--g-s-1);
+  margin-top: auto;
+  padding-top: var(--g-s-1);
 }
 /* A plain line where the page draws a box: who asked, and where the request is. A warning keeps
    its box and colour. */

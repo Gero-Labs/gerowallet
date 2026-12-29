@@ -68,3 +68,13 @@ function open() {
 }
 defineExpose({ open });
 </script>
+
+<style scoped>
+/* As tall as the sheet's body at least, so the request inside can put its buttons at the bottom
+   when the window has room to spare. */
+.agent-payment-sheet {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+</style>
