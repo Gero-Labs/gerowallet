@@ -3,6 +3,7 @@
 // whatever device it asks on, and the two places it leads to. Gero Mini is where a request is
 // approved on this computer; the Payments tab is where a click on the notification goes.
 // Nothing here decides anything about a request: `proposals.ts` only tells it what waits.
+import type { PanelPlace } from '@/chrome/panelPlaces';
 import type { ProposalAlert } from './proposals';
 
 /** A notification of this feature is named by its request. */
@@ -99,8 +100,8 @@ export function createProposalAlerts(deps: ProposalAlertDeps) {
 }
 
 export interface MiniDeps {
-  /** The tabs whose Gero Mini side panel is connected to the worker. */
-  panelTabs: () => number[];
+  /** The Gero Mini side panels that are open, each where it said it is (`panelPlaces.ts`). */
+  panels: () => PanelPlace[];
   /** The address of an extension page. */
   url: (path: string) => string;
   /** Opens (or focuses) a window of that size on the address. */
@@ -115,20 +116,38 @@ const MINI_WIDTH = 470;
 const MINI_HEIGHT = 852;
 
 /**
- * Brings a waiting request up in Gero Mini, which lists what waits by itself: a side panel the
- * owner can see already shows it; otherwise Gero Mini's own window is focused, or opened on the
- * request. A side panel belongs to its tab: one that is connected for a tab in the background is
- * not on screen (and a hidden page reads no list), so only the ACTIVE tab of the FOCUSED window
- * counts. Never throws.
+ * The browser window whose Gero Mini side panel its window shows now: the focused window's before
+ * any other's. A panel opened for the whole window is on every tab of it. One opened for a single
+ * tab is on screen only while that tab is the one its window shows: behind another tab it is
+ * hidden, and a hidden page reads no list.
+ */
+async function panelWindow(deps: MiniDeps): Promise<{ id: number; focused: boolean } | null> {
+  let behind: number | null = null;
+  for (const panel of deps.panels()) {
+    if (typeof panel.tabId === 'number') {
+      const tab = await deps.tabs.get(panel.tabId).catch(() => null);
+      if (tab?.active !== true || tab.windowId !== panel.windowId) continue;
+    }
+    const holder = await deps.windows.get(panel.windowId).catch(() => null);
+    if (typeof holder?.id !== 'number') continue;
+    if (holder.focused) return { id: holder.id, focused: true };
+    behind ??= holder.id;
+  }
+  return behind === null ? null : { id: behind, focused: false };
+}
+
+/**
+ * Brings a waiting request up in Gero Mini, which lists what waits by itself. A side panel that
+ * is open takes it, in whatever browser window it is: that window is brought forward, and no
+ * second Gero Mini opens beside it. A request comes while its owner is in the AI app, so the
+ * browser is rarely the window in front then. With no side panel on screen, Gero Mini's own
+ * window is focused, or opened on the request. Never throws.
  */
 export async function showInMini(proposalId: string, deps: MiniDeps): Promise<'panel' | 'window' | 'none'> {
   try {
-    for (const tabId of deps.panelTabs()) {
-      const tab = await deps.tabs.get(tabId).catch(() => null);
-      if (typeof tab?.windowId !== 'number' || tab.active !== true) continue;
-      const holder = await deps.windows.get(tab.windowId).catch(() => null);
-      if (holder?.focused) return 'panel';
-    }
+    const panel = await panelWindow(deps);
+    // A window that went away meanwhile leaves the request to Gero Mini's own window.
+    if (panel && (panel.focused || await deps.windows.update(panel.id, { focused: true }).then(() => true, () => false))) return 'panel';
     const base = deps.url(MINI_PAGE);
     const popups = await deps.windows.getAll({ populate: true, windowTypes: ['popup'] }).catch(() => []);
     const open = popups.find(w => typeof w.id === 'number' && (w.tabs ?? []).some(t => typeof t.url === 'string' && t.url.startsWith(base)));

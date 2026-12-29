@@ -6,6 +6,7 @@
  */
 import { watch } from 'vue';
 import { SENDER, TARGET } from '@/chrome/config';
+import type { PanelPlace } from '@/chrome/panelPlaces';
 import { focusOrCreatePopup } from '@/chrome/serialization';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { resolveAccountIndex } from '@/shared/utils/walletAccount';
@@ -250,17 +251,17 @@ const notStarted = (): Promise<never> => Promise.reject(new Error('agent bridge 
 
 /**
  * What the owner's alerts need of the worker around the connector (`background.ts`): its texts in
- * the wallet's language, and which tabs have a Gero Mini side panel connected.
+ * the wallet's language, and where the open Gero Mini side panels are.
  */
 export interface AlertExternals {
   say: (key: string, params?: Record<string, unknown>) => Promise<string>;
-  panelTabs: () => number[];
+  panels: () => PanelPlace[];
 }
 let alertExternals: AlertExternals | null = null;
 
 /** The browser's windows and tabs, as the alerts use them. */
 const surfaces = () => ({
-  panelTabs: () => alertExternals?.panelTabs() ?? [],
+  panels: () => alertExternals?.panels() ?? [],
   url: (path: string) => chrome.runtime.getURL(path),
   window: focusOrCreatePopup,
   tabs: chrome.tabs,

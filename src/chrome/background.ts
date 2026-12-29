@@ -45,6 +45,7 @@ import { toDappError } from '@/chrome/dappError';
 import { applyDappRequestBadge } from '@/chrome/dappRequestBadge';
 import { isOwnExtensionPageSender, ownExtension } from '@/chrome/senderTrust';
 import { admitPanelPort, attachPanelPort, panelLiveRequestIds, rejectOtherWalletRequests, type PanelChannel } from '@/chrome/dappPanelSettlement';
+import { createPanelPlaces } from '@/chrome/panelPlaces';
 import { connectApprovedAccount, readConnectApproval, type ConnectApproval } from '@/chrome/connectApproval';
 import { CardanoEnableGate } from '@/chrome/cardanoEnableGate';
 import { createWorkerStart } from '@/chrome/workerStart';
@@ -665,6 +666,9 @@ if (sidePanelSupported) {
 // Mini-gero DApp channel — per-tab port routing
 // Port name format: "mini-gero-dapp-channel" or "mini-gero-dapp-channel:${tabId}"
 const miniGeroPorts = new Map<number, chrome.runtime.Port>();
+// The window each open side panel sits in (panelPlaces.ts): the tab key above is only the tab
+// that was showing when the panel loaded.
+const panelPlaces = createPanelPlaces();
 // Synthetic key generator for panels that connect without a resolvable tab id
 // (opened manually / pinned). Decrements so keys stay negative and never collide
 // with real chrome tab ids.
@@ -734,6 +738,9 @@ addWorkerConnectHandler((port) => {
   const tabId = admitPanelPort(port, ownExtension(), () => syntheticPortSeq--);
   if (tabId === null) return;
 
+  // Where this panel is, as it says itself: a payment request is brought up in the Gero Mini
+  // that is open, in whatever window it is (agentBridge/proposalAlert.ts).
+  panelPlaces.follow(port);
   // The panel is open now, so a "waiting for you" notification is stale.
   clearDappParkedNotification(tabId);
   // Settles answers once, parks requests when the panel closes and re-delivers
@@ -3468,7 +3475,7 @@ startAgentBridge({
   // The owner's alerts for a waiting payment request: the worker's texts, and where Gero Mini is open.
   alerts: {
     say: async (key, params) => String(i18n.t(key, await workerLocale(), params)),
-    panelTabs: () => [...miniGeroPorts.keys()].filter(tabId => tabId >= 0),
+    panels: () => panelPlaces.list(),
   },
   proposals: {
     // The wallet's own signer, as SIGN_TX uses it: the transaction comes from its bytes and nothing
