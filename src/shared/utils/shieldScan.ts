@@ -23,6 +23,7 @@ const REASON_KEYS: ReadonlyMap<unknown, { key: string; needsShare: boolean }> = 
   ['sends_collectibles', { key: 'signTx.reason.sendsCollectibles', needsShare: false }],
   ['unproven_own_address', { key: 'signTx.reason.unprovenOwnAddress', needsShare: true }],
   ['unreadable_order', { key: 'signTx.reason.unreadableOrder', needsShare: true }],
+  ['receives_little', { key: 'signTx.reason.receivesLittle', needsShare: true }],
   ['receives_nothing', { key: 'signTx.reason.receivesNothing', needsShare: false }],
 ]);
 

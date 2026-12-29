@@ -29,6 +29,8 @@ describe('shieldReasons', () => {
     expect(keys([{ code: 'sends_collectibles' }])).toEqual(['signTx.reason.sendsCollectibles']);
     expect(keys([{ code: 'unproven_own_address', share: 50 }])).toEqual(['signTx.reason.unprovenOwnAddress']);
     expect(keys([{ code: 'unreadable_order', share: 50 }])).toEqual(['signTx.reason.unreadableOrder']);
+    expect(shieldReasons({ score: 'medium', reasons: [{ code: 'receives_little', share: 95 }] }))
+      .toEqual([{ key: 'signTx.reason.receivesLittle', params: { share: 95 } }]);
   });
 
   it('shows none for a low or missing score: an ordinary payment also receives nothing', () => {

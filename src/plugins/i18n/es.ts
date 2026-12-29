@@ -10597,6 +10597,7 @@ export default {
   'signTx.reason.sendsCollectibles': 'Esto envía varios NFT o tokens sin precio conocido, y a cambio recibes poco o nada de valor conocido.',
   'signTx.reason.unprovenOwnAddress': 'Cerca del {share}% del valor de tu billetera va a una dirección que parece tuya, pero Cardano Shield no pudo confirmarlo.',
   'signTx.reason.unreadableOrder': 'Cerca del {share}% del valor de tu billetera va a una orden que Cardano Shield no puede leer, así que no puede saber quién recibe el pago.',
+  'signTx.reason.receivesLittle': 'Cerca del {share}% del valor de tu billetera va a este intercambio sin que recibas a cambio nada de valor conocido.',
   'signTx.reason.receivesNothing': 'No recibes nada a cambio en esta transacción.',
   'signTx.risk.highReasonsTooltip': 'Cardano Shield marcó esta transacción como de alto riesgo. Revisa los motivos que se muestran y firma solo si confías plenamente en el origen.',
 }
