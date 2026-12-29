@@ -89,7 +89,7 @@ describe('Cardano history rebuild', () => {
       ...deps, kv, now: () => now, wallet: () => wallet, flagOn: async () => true, funds,
       newId: vi.fn(), pairingNow: vi.fn(), sign: vi.fn(), submit: vi.fn(), notify: vi.fn(),
       routeOn: async () => false, presence: async () => 'active' as const, later: vi.fn(),
-      phone: { available: () => false, shows: () => false, rule: async () => 'not_required' as const, origin: async () => null, request: vi.fn() },
+      phone: { available: () => false, shows: () => false, lacking: () => [], rule: async () => 'not_required' as const, origin: async () => null, request: vi.fn() },
     });
     const read = () => service.status({ id: 'p' }, wallet, { proposalId: payment.id });
     vi.mocked(bg.syncService.setSync).mockRestore();

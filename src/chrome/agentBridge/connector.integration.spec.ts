@@ -61,7 +61,8 @@ vi.mock('lightweight-charts', () => ({
 }));
 vi.mock('@/shared/components/InfoTooltip.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div />' } }));
+// A dialog is its content, inline: an app's settings are in one.
+vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({ default: { template: '<div class="dialog"><slot /></div>' } }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/plugins/i18n', () => ({ default: { locale: 'us' }, getLocaleCode: () => 'en-US' }));
 vi.mock('@/chrome/messaging', () => ({
@@ -117,6 +118,8 @@ afterEach(async () => {
     await settings('AGENT_REMOVE_PAIRING', { id: key.slice('agentPairing:'.length) });
   }
   await removePrivate('agentAccess:enabled');
+  // What a test set for all apps must not be what the next test's pairing starts with.
+  for (const [key] of await getPrivateEntries('agentAccess:sharedScopes:')) await removePrivate(key);
   await removePrivate('featureFlags');
   vi.unstubAllGlobals();
 });
@@ -445,17 +448,32 @@ it('shows the row to another chain\'s wallet only when there is a pairing to rem
   }
 });
 
-it('shows a card of another wallet with its ticks narrowable but not widenable', async () => {
+/** Opens the settings dialog of the page's first app, as its Settings button does. */
+async function openAppSettings(page: ReturnType<typeof mount>) {
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings-open"]').exists()).toBe(true));
+  await page.get('[data-test="agent-settings-open"]').trigger('click');
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(true));
+}
+const boxes = (page: ReturnType<typeof mount>) => page.findAll('[data-test="agent-settings"] input[type="checkbox"]');
+async function saveSettings(page: ReturnType<typeof mount>) {
+  await page.get('[data-test="agent-settings-save"]').trigger('click');
+  await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(false));
+}
+
+it('shows an app of another wallet with its ticks narrowable but not widenable', async () => {
   await pair();
   walletStore.loggedWallet = { ...walletStore.loggedWallet, id: 8 };
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
+    await openAppSettings(row);
+    expect(boxes(row)).toHaveLength(8);
     // balance, tokens, history, address, staking, unlock, trading, x402: the four that are off cannot be ticked.
-    const disabled = row.findAll('input[type="checkbox"]').map(box => box.attributes('disabled') !== undefined);
+    const disabled = boxes(row).map(box => box.attributes('disabled') !== undefined);
     expect(disabled).toEqual([false, false, true, false, false, true, true, true]);
     expect(row.text()).toContain('settings.agentAccess.otherWalletHint');
-    expect(row.findAll('button').some(b => b.text().includes('common.remove'))).toBe(true);
+    // It cannot follow the permissions for all apps of a wallet that is not open.
+    expect(row.find('[data-test="permissions-same"]').exists()).toBe(false);
+    expect(row.find('[data-test="agent-settings-remove"]').attributes('disabled')).toBeUndefined();
   } finally {
     row.unmount();
   }
@@ -468,20 +486,28 @@ it('offers the payments tab and the two payment permissions only while proposals
     lock: fixture.lock, sessionChecked: Promise.resolve(true),
     proposals: { sign: async () => '', submit: async () => '', phone },
   });
-  const { id } = await pair();
+  await pair();
   featureFlagsStore.state.flags.isAgentProposalsEnabled = true;
   await writeFeatureFlagMirror({ isAgentAccessEnabled: true, isAgentProposalsEnabled: true });
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
+    await openAppSettings(row);
     // The eight of before and "Propose payments". The phone request is offered beside it once it is on.
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(9));
+    await vi.waitFor(() => expect(boxes(row)).toHaveLength(9));
     expect(row.find('[data-test="agent-payments"]').exists()).toBe(true);
     expect(row.text()).toContain('agentWallet.readOnly');
-    expect((await settings('AGENT_SET_SCOPES', { id, scopes: { propose: true } }))['success']).toBe(true);
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(10), { timeout: 8000 });
-    // An app that may propose payments is no longer only reading.
-    expect(row.text()).toContain('agentWallet.approvalNeeded');
+    // A new app uses the permissions for all apps: its own are chosen here, then given.
+    await row.get('[data-test="permissions-own"]').trigger('click');
+    const propose = row.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.propose'))!;
+    await propose.get('input').setValue(true);
+    await vi.waitFor(() => expect(boxes(row)).toHaveLength(10));
     expect(row.text()).toContain('agentWallet.proposals.phoneScopeHelp');
+    // Nothing is given before Save: the page still reads as read-only.
+    expect(row.text()).toContain('agentWallet.readOnly');
+    await saveSettings(row);
+    // An app that may propose payments is no longer only reading.
+    await vi.waitFor(() => expect(row.text()).toContain('agentWallet.approvalNeeded'), { timeout: 8000 });
+    expect((await fixture.link.pairings.list())[0]).toMatchObject({ shared: false, scopes: { propose: true, phone: false } });
   } finally {
     row.unmount();
     featureFlagsStore.state.flags.isAgentProposalsEnabled = false;
@@ -489,12 +515,17 @@ it('offers the payments tab and the two payment permissions only while proposals
   }
 }, 15000);
 
-it('lets the open wallet\'s own card be widened', async () => {
+it('lets the open wallet\'s own app be given more once it has its own permissions', async () => {
   await pair();
   const row = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
   try {
-    await vi.waitFor(() => expect(row.findAll('input[type="checkbox"]')).toHaveLength(8));
-    expect(row.findAll('input[type="checkbox"]').every(box => box.attributes('disabled') === undefined)).toBe(true);
+    await openAppSettings(row);
+    expect(boxes(row)).toHaveLength(8);
+    // A new app uses the permissions for all apps: they are shown, and changed in the settings for all apps.
+    expect(row.get('[data-test="permissions-same"]').attributes('aria-checked')).toBe('true');
+    expect(boxes(row).every(box => box.attributes('disabled') !== undefined)).toBe(true);
+    await row.get('[data-test="permissions-own"]').trigger('click');
+    expect(boxes(row).every(box => box.attributes('disabled') === undefined)).toBe(true);
     expect(row.text()).not.toContain('settings.agentAccess.otherWalletHint');
   } finally {
     row.unmount();
@@ -512,10 +543,35 @@ it('shows real bridge outcomes and writes permission changes back to the paired 
     expect(page.get('.recent').text()).toContain('agentWallet.result.blocked');
     expect(page.get('.recent').text()).toContain('wallet_status');
     expect(page.findAll('.stat strong').map(node => node.text())).toEqual(['50%', '1', '0']);
-    const history = page.findAll('.v-checkbox').find(box => box.text().includes('scope.history'))!;
+    await openAppSettings(page);
+    await page.get('[data-test="permissions-own"]').trigger('click');
+    const history = page.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.history'))!;
     await history.get('input').setValue(true);
-    await vi.waitFor(() => expect((history.get('input').element as HTMLInputElement).checked).toBe(true));
+    // Ticked, not saved: the assistant is still refused.
+    expect(await call('list_transactions')).toMatchObject({ code: 'SCOPE_DENIED' });
+    await saveSettings(page);
     expect(await call('list_transactions')).toMatchObject({ ok: true });
+  } finally {
+    page.unmount();
+  }
+});
+
+it('gives every app that follows them what the settings for all apps give, and the next app too', async () => {
+  const { call } = await pair();
+  expect(await call('list_transactions')).toMatchObject({ code: 'SCOPE_DENIED' });
+  const page = mount(AgentDashboard, { global: { plugins: [createTestVuetify()] } });
+  try {
+    await vi.waitFor(() => expect(page.get('[data-test="agent-settings-all"]').attributes('disabled')).toBeUndefined());
+    await page.get('[data-test="agent-settings-all"]').trigger('click');
+    await vi.waitFor(() => expect(page.find('[data-test="agent-settings"]').exists()).toBe(true));
+    const history = page.findAll('[data-test="agent-settings"] .v-checkbox').find(box => box.text().includes('scope.history'))!;
+    await history.get('input').setValue(true);
+    await saveSettings(page);
+    // The app paired before follows them: it may read the history now.
+    expect(await call('list_transactions')).toMatchObject({ ok: true });
+    // And an app paired afterwards starts with it.
+    const later = await settings('AGENT_PAIR_START');
+    expect(later['result']).toMatchObject({ pairing: { shared: true, scopes: { history: true } } });
   } finally {
     page.unmount();
   }

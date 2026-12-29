@@ -9,38 +9,10 @@
     <v-progress-linear v-if="!state && !error" indeterminate :aria-label="t('common.loading')" />
     <GButton v-if="!state && error" :disabled="busy" @click="load">{{ t('common.retry') }}</GButton>
     <template v-if="state">
-      <!-- Where a request asks for approval: the owner's own setting, kept and applied by the worker.
-           Drawn only while the worker tells one (the approval route is on), and only for a wallet
-           that takes requests at all: the note below says so for one that does not. -->
-      <div v-if="state.route && state.supported" class="route glass-tier pa-4" data-test="proposal-route">
-        <div class="route-head">
-          <h3 class="t-body-lg">{{ t('agentWallet.route.title') }}</h3>
-          <GSegmented
-            :model-value="state.route.mode"
-            :options="modes"
-            :ariaLabel="t('agentWallet.route.title')"
-            @update:model-value="setMode"
-          />
-        </div>
-        <!-- One line for what the mode in force does, with room for the longest, so the panel keeps its height. -->
-        <p class="t-caption route-help" data-test="proposal-route-help">{{ modeHelp }}</p>
-        <!-- Why a mode cannot be chosen. Empty while both devices can be asked. -->
-        <div class="t-caption route-reason" :role="routeReason ? 'status' : undefined">
-          <span data-test="proposal-route-reason">{{ routeReason }}</span>
-          <v-btn
-            v-if="state.route.phone === 'none'"
-            variant="text"
-            size="small"
-            color="primary"
-            data-test="proposal-route-pair"
-            @click="openRemoteSigning"
-          >{{ t('crossDevice.settings.title') }}</v-btn>
-        </div>
-      </div>
       <GNote v-if="!state.supported" tone="info">{{ t('agentWallet.proposals.unsupported') }}</GNote>
-      <!-- A PassKey wallet approves on the phone only: with none paired, say how to get there. With
-           the setting drawn, its own line says so. -->
-      <GNote v-else-if="!state.route && !state.password && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
+      <!-- A wallet that cannot approve on this computer approves on the phone only: with none
+           paired, say how to get there. (With the approval route on, a PassKey wallet approves here.) -->
+      <GNote v-else-if="!state.password && !state.passkey && !state.phone.available" tone="info">{{ t('agentWallet.proposals.needsPhone') }}</GNote>
       <p v-if="!open.length" class="t-body-sm">{{ t('agentWallet.proposals.empty') }}</p>
       <article v-for="item in open" :key="item.id" class="glass-tier pa-4" :data-test="'proposal-' + item.id">
         <!-- Everything below is what the built transaction pays. Nothing an assistant wrote is shown. -->
@@ -66,11 +38,10 @@
         <GNote v-if="item.phone" :tone="item.phone === 'waiting' ? 'info' : 'warning'" role="status">
           {{ t(phoneText[item.phone]) }}
         </GNote>
-        <!-- With the setting drawn, its own line says why this computer is left out. -->
-        <template v-if="!state.route">
-          <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
-          <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
-        </template>
+        <!-- Why this computer is left out, where the request is: the setting that decides where
+             requests ask is in the settings dialogs, not on this tab. -->
+        <p v-if="state.phone.unknown" class="t-caption" role="status">{{ t('agentWallet.proposals.policyUnknown') }}</p>
+        <p v-else-if="state.phone.required" class="t-caption">{{ t('crossDevice.settings.policyRequireHint') }}</p>
         <!-- The same buttons in the same places whatever device the request is on: only their words
              say which way it can be handed over. -->
         <div class="d-flex justify-end flex-wrap ga-2">
@@ -87,65 +58,6 @@
           </GButton>
         </div>
       </article>
-
-      <form class="limits glass-tier pa-4" data-test="proposal-limits" @submit.prevent="saveLimits">
-        <h3 class="t-body-lg">{{ t('agentWallet.proposals.limits') }}</h3>
-        <p class="t-caption">{{ t('agentWallet.proposals.limitsHelp') }}</p>
-        <GNote v-if="state.limitsUnreadable" tone="error" role="alert">{{ t('agentWallet.proposals.limitsUnreadable') }}</GNote>
-        <div class="limit-fields">
-          <v-text-field
-            v-model="perPayment"
-            :label="t('agentWallet.proposals.perPayment')"
-            :placeholder="t('agentWallet.noLimit')"
-            :suffix="ticker"
-            inputmode="decimal"
-            maxlength="24"
-            persistent-placeholder
-            hide-details
-            autocomplete="off"
-            :disabled="busy"
-            variant="outlined"
-            density="comfortable"
-          />
-          <v-text-field
-            v-model="perDay"
-            :label="t('agentWallet.proposals.perDay')"
-            :placeholder="t('agentWallet.noLimit')"
-            :suffix="ticker"
-            inputmode="decimal"
-            maxlength="24"
-            persistent-placeholder
-            hide-details
-            autocomplete="off"
-            :disabled="busy"
-            variant="outlined"
-            density="comfortable"
-          />
-        </div>
-        <v-textarea
-          v-model="recipients"
-          class="g-mono"
-          :label="t('agentWallet.proposals.recipients')"
-          rows="3"
-          hide-details
-          autocomplete="off"
-          spellcheck="false"
-          :disabled="busy"
-          variant="outlined"
-          density="comfortable"
-        />
-        <!-- One line for the hint, an error or "not saved", so the panel keeps its height. -->
-        <p
-          class="t-caption"
-          :class="{ 'text-error': limitsError, 'text-warning': !limitsError && limitsChanged }"
-          :role="limitsError || limitsChanged ? 'alert' : undefined"
-        >
-          {{ limitsNote }}
-        </p>
-        <div class="d-flex justify-end">
-          <GButton type="submit" :disabled="busy || (!limitsChanged && !state.limitsUnreadable)">{{ t('common.save') }}</GButton>
-        </div>
-      </form>
 
       <section v-if="settled.length" class="recent glass-tier pa-4">
         <h3 class="t-body-lg">{{ t('agentWallet.proposals.recent') }}</h3>
@@ -203,21 +115,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { AGENT_ROUTE_AUTO_PUSH_MS } from '@/chrome/agentBridge/config';
-import type { PhoneNote, ProposalLimits, ProposalState, ProposalView } from '@/chrome/agentBridge/proposals';
-import { ASK_MODES, type AskMode } from '@/chrome/agentBridge/route';
+import type { PhoneNote, ProposalState, ProposalView } from '@/chrome/agentBridge/proposals';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
-import GSegmented, { type GSegmentedOption } from '@/shared/components/GSegmented/GSegmented.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
-import { requestSettingsTabOnLoad } from '@/services/notify/notifyStorage';
 import { useApprovalFreshness } from '@/shared/composables/useApprovalFreshness';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import { baseUnitsToDecimalString, decimalToBaseUnits } from '@/shared/utils/amount';
+import { baseUnitsToDecimalString } from '@/shared/utils/amount';
 import { walletStore } from '@/stores/walletStore';
 import networks from '@/utils/networks';
 import { createAgentAccessClient, type ProposalsState } from './agentAccessClient';
@@ -276,49 +184,6 @@ function remaining(expiresAt: number): string {
 function contactLine(address: string): string {
   const contact = Object.values(walletStore.contacts ?? {}).find(entry => entry?.address === address);
   return contact ? t('agentWallet.proposals.contact', { name: contact.name }) : t('agentWallet.proposals.noContact');
-}
-
-// "Ask me on". The worker tells the mode in force and which of the two devices can be asked; a
-// mode that needs a device that cannot be asked is not offered.
-const modes = computed<GSegmentedOption<AskMode>[]>(() => {
-  const route = state.value?.route;
-  if (!route) return [];
-  const computer = route.computer === 'ok';
-  const phone = route.phone === 'ok';
-  const offered: Record<AskMode, boolean> = { auto: computer && phone, computer, phone, both: computer && phone };
-  return ASK_MODES.map(mode => ({ value: mode, label: t(`agentWallet.route.${mode}`), disabled: !offered[mode], dataTest: `ask-on-${mode}` }));
-});
-const modeHelp = computed(() => {
-  const mode = state.value?.route?.mode;
-  if (!mode) return '';
-  return mode === 'auto' ? t('agentWallet.route.help.auto', { seconds: AGENT_ROUTE_AUTO_PUSH_MS / 1000 }) : t(`agentWallet.route.help.${mode}`);
-});
-/** Why a device cannot be asked: this computer's reason first, since it is the one the owner is at. */
-const routeReason = computed(() => {
-  const route = state.value?.route;
-  if (!route) return '';
-  if (route.computer === 'policy') return t('crossDevice.settings.policyRequireHint');
-  if (route.computer === 'policy_unknown') return t('agentWallet.proposals.policyUnknown');
-  if (route.computer === 'wallet') return t('agentWallet.proposals.needsPhone');
-  if (route.phone === 'none') return t('agentWallet.route.noPhone');
-  if (route.phone === 'old') return t('agentWallet.route.oldPhone');
-  return '';
-});
-/** Settings, on the Security tab, where Remote signing pairs a phone. */
-function openRemoteSigning() {
-  void requestSettingsTabOnLoad({ tab: 'security' });
-}
-async function setMode(mode: AskMode) {
-  if (busy.value || !state.value?.route || mode === state.value.route.mode) return;
-  busy.value = true;
-  error.value = '';
-  try {
-    apply(await client.proposals(props.walletId, 'askOn', { mode }));
-  } catch {
-    error.value = 'common.somethingWentWrong';
-  } finally {
-    busy.value = false;
-  }
 }
 
 function close() {
@@ -458,62 +323,6 @@ function passKeyFailed() {
   dialogError.value = 'agentWallet.proposals.signFailed';
 }
 
-// The limits are the owner's own, kept by the worker: none is built in.
-const perPayment = ref('');
-const perDay = ref('');
-const recipients = ref('');
-const limitsError = ref('');
-const shown = (limits: ProposalLimits | null | undefined) => ({
-  perPayment: limits?.perPayment ? baseUnitsToDecimalString(limits.perPayment, COIN_DECIMALS) : '',
-  perDay: limits?.perDay ? baseUnitsToDecimalString(limits.perDay, COIN_DECIMALS) : '',
-  recipients: (limits?.recipients ?? []).join('\n'),
-});
-const saved = computed(() => shown(state.value?.limits));
-const typedRecipients = () => recipients.value.split('\n').map(line => line.trim()).filter(Boolean);
-const limitsChanged = computed(() => !!state.value && (perPayment.value.trim() !== saved.value.perPayment
-  || perDay.value.trim() !== saved.value.perDay || typedRecipients().join('\n') !== saved.value.recipients));
-// The fields follow the stored limits unless the owner is typing others.
-watch(saved, (next, previous) => {
-  const before = previous ?? shown(null);
-  if (perPayment.value.trim() === before.perPayment) perPayment.value = next.perPayment;
-  if (perDay.value.trim() === before.perDay) perDay.value = next.perDay;
-  if (typedRecipients().join('\n') === before.recipients) recipients.value = next.recipients;
-}, { immediate: true });
-watch([perPayment, perDay, recipients], () => { limitsError.value = ''; });
-const limitsNote = computed(() => {
-  if (limitsError.value) return t(limitsError.value);
-  return limitsChanged.value ? t('agentWallet.proposals.limitsUnsaved') : t('agentWallet.proposals.recipientsHint');
-});
-
-/** A typed amount in the coin's smallest unit; null for an empty field; undefined when it is no amount. */
-function units(typed: string): string | null | undefined {
-  const text = typed.trim();
-  if (!text) return null;
-  const value = /^\d{1,11}(?:[.,]\d{1,6})?$/.test(text) ? decimalToBaseUnits(text.replace(',', '.'), COIN_DECIMALS) : BigInt(0);
-  return value > BigInt(0) ? value.toString() : undefined;
-}
-
-async function saveLimits() {
-  if (busy.value || !state.value) return;
-  const limits = { perPayment: units(perPayment.value), perDay: units(perDay.value), recipients: typedRecipients() };
-  if (limits.perPayment === undefined || limits.perDay === undefined || limits.recipients.some(line => /\s/.test(line) || line.length > 128)) {
-    limitsError.value = 'agentWallet.proposals.limitsInvalid';
-    return;
-  }
-  busy.value = true;
-  try {
-    apply(await client.proposals(props.walletId, 'limits', { limits }));
-    const next = shown(state.value?.limits);
-    perPayment.value = next.perPayment;
-    perDay.value = next.perDay;
-    recipients.value = next.recipients;
-  } catch (caught) {
-    limitsError.value = (caught as { code?: string } | null)?.code === 'BAD_REQUEST' ? 'agentWallet.proposals.limitsInvalid' : 'common.somethingWentWrong';
-  } finally {
-    busy.value = false;
-  }
-}
-
 onMounted(() => {
   void load();
   timer = setInterval(() => void load(), REFRESH_MS);
@@ -528,35 +337,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .proposals,
 article,
-.limits,
 .recent {
   display: grid;
   gap: var(--g-s-4);
   min-width: 0;
-}
-.route {
-  display: grid;
-  gap: var(--g-s-2);
-  min-width: 0;
-}
-.route-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--g-s-3);
-}
-/* Room for two lines: the longest text (Auto) wraps, and the panel must not grow when it is chosen. */
-.route-help {
-  min-height: 2.8em;
-  margin: 0;
-}
-.route-reason {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--g-s-2);
-  color: var(--g-text-2);
 }
 dl {
   display: grid;
@@ -576,19 +360,13 @@ p,
 .g-mono {
   overflow-wrap: anywhere;
 }
-.limit-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--g-s-3);
-}
 .recent-row {
   gap: var(--g-s-1);
   padding-top: var(--g-s-3);
   border-top: 1px solid var(--g-hairline-1);
 }
 @media (max-width: 640px) {
-  dl,
-  .limit-fields {
+  dl {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--g-s-2);
   }

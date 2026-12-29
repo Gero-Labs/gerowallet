@@ -222,6 +222,35 @@ test('exposes isDeveloperToolsEnabled, off until the service says true exactly, 
   vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
 });
 
+test('exposes isPhoneProvingEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isPhoneProvingEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isPhoneProvingEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isPhoneProvingEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
 test('exposes isEternlImportEnabled, off until the service says true exactly, following a live flip', () => {
   featureFlagsStore.reset();
   expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);

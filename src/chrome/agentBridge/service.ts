@@ -238,6 +238,8 @@ export interface ProposalExternals {
      * says who asked (`walletManager.phoneShowsAgentRequests`). Only then is one sent.
      */
     showsAgentRequests: () => boolean;
+    /** The labels of the paired signing phones that have not said so (`walletManager.phonesLackingAgentRequests`). */
+    lackingAgentRequests?: () => string[];
   };
 }
 let proposalExternals: ProposalExternals | null = null;
@@ -304,6 +306,7 @@ const proposals = createProposals({
   phone: {
     available: () => proposalExternals?.phone.available() === true,
     shows: phoneShowsRequests,
+    lacking: () => proposalExternals?.phone.lackingAgentRequests?.() ?? [],
     // No reader (the bridge has not been started) is no leave to sign here.
     rule: walletId => proposalExternals ? proposalExternals.phone.rule(walletId) : Promise.resolve('unknown'),
     // Who a request to the phone says asked: only with the approval route on and a phone that
@@ -386,6 +389,8 @@ const settings = createAgentSettings({
   proposals: proposals.owner,
   cancelProposals: proposals.cancelPairing,
   cancelAllProposals: proposals.cancelAll,
+  forgetProposalSettings: proposals.forgetPairing,
+  keepProposalSettings: proposals.keepPairings,
   proposalsFlagOn: async () => (await readFeatureFlagMirror())[AGENT_PROPOSALS_FLAG] === true,
   phoneAvailable: () => proposalExternals?.phone.available() === true,
   routeFlagOn,

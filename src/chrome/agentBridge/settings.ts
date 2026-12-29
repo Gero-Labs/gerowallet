@@ -9,7 +9,7 @@ import type { AgentBridge } from './bridge';
 import networks from '@/utils/networks';
 import { MIN_BRIDGE_VERSION, RECOMMENDED_BRIDGE_VERSION } from './config';
 import type { LinkState } from './link';
-import { namesWallet, pairingName, type PairingStore } from './pairings';
+import { namesWallet, pairingName, type AgentScopes, type MayWiden, type PairingStore } from './pairings';
 import { isPairingId } from './protocol';
 
 export interface AgentSettingsDeps {
@@ -37,6 +37,10 @@ export interface AgentSettingsDeps {
   cancelProposals?: (pairingId: string) => Promise<void>;
   /** Ends every request still waiting: the connector was switched off. */
   cancelAllProposals?: () => Promise<void>;
+  /** Drops the payment settings a removed pairing had of its own (`proposals.ts` `forgetPairing`). */
+  forgetProposalSettings?: (pairingId: string) => Promise<void>;
+  /** Drops the payment settings kept for any pairing that is not among the live ones (`keepPairings`). */
+  keepProposalSettings?: (live: readonly string[]) => Promise<void>;
   /** The proposals flag. The payment permissions are given only while it is on. */
   proposalsFlagOn?: () => Promise<boolean>;
   /** Whether a phone can be asked for the open wallet: remote signing on and a signing device paired. */
@@ -55,7 +59,7 @@ export class AgentSettingsError extends Error {
   }
 }
 
-type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; walletId?: unknown; name?: unknown };
+type Data = { id?: unknown; enabled?: unknown; scopes?: unknown; shared?: unknown; walletId?: unknown; name?: unknown; pairingId?: unknown };
 
 function pairingIdOf(data: Data): string {
   if (!isPairingId(data.id)) throw new AgentSettingsError('BAD_REQUEST');
@@ -68,11 +72,40 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
     for (const id of ids) {
       deps.bridge.forget(id);
       await deps.cancelProposals?.(id);
+      await deps.forgetProposalSettings?.(id);
       // The removed pairing's connection ends now; its log goes once no frame can add to it.
       await deps.restart(id);
       await deps.activity.clear(id);
     }
   }
+
+  /**
+   * The rules of giving more, for one pairing (`mayWiden`) and for the wallet's permissions for
+   * all apps. Both are asked by the pairing store in the queued step that writes, about what is
+   * held then, and only the private store is awaited in them (the flag mirror is in it). Giving
+   * is held back like a pairing while the connector's flag or the owner's switch is off. The
+   * payment permissions have rules of their own, and the page hiding a tick is not one of them:
+   * given only while proposals are on, and the phone request only beside the permission to
+   * propose and where a phone can be asked.
+   */
+  async function givingAllowed(held: AgentScopes, next: AgentScopes): Promise<void> {
+    if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
+    if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
+    const gives = (scope: 'propose' | 'phone') => next[scope] && !held[scope];
+    if ((gives('propose') || gives('phone')) && !(await deps.proposalsFlagOn?.())) throw new AgentSettingsError('NOT_AVAILABLE');
+    if (gives('phone')) {
+      if (!next.propose) throw new AgentSettingsError('BAD_REQUEST');
+      if (deps.phoneAvailable?.() !== true) throw new AgentSettingsError('PHONE_UNAVAILABLE');
+    }
+  }
+  const mayWiden: MayWiden = async (pairing, next) => {
+    await givingAllowed(pairing.scopes, next);
+    // Read last, with nothing awaited between it and the write: the pairing's own wallet, open
+    // and unlocked. Otherwise the row of another wallet, still listed after a switch, could be
+    // widened by whoever sits at the wallet that is open now.
+    const wallet = deps.unlockedWallet();
+    if (!wallet || !namesWallet(pairing, wallet)) throw new AgentSettingsError('WRONG_WALLET');
+  };
 
   return {
     async AGENT_STATUS() {
@@ -88,6 +121,9 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
         enabled,
         // The open, unlocked wallet: only its pairings can be given more to read.
         walletId: wallet?.id ?? null,
+        // Its permissions for all apps: what a new app starts with, and what an app holds whose
+        // `shared` says it follows them.
+        sharedScopes: wallet ? await deps.pairings.sharedScopes(wallet.id) : null,
         // Whether a pairing can be made for it (its chain and network are served).
         canPair: !!wallet && wallet.unserved === null,
         connected: Object.values(states).includes('connected'),
@@ -124,7 +160,11 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       const wallet = deps.unlockedWallet();
       if (!wallet) throw new AgentSettingsError('NO_WALLET');
       if (wallet.unserved) throw new AgentSettingsError(wallet.unserved);
-      const created = await deps.pairings.create({ id: wallet.id, key: wallet.key });
+      // Nothing kept for an earlier pairing may meet the new one, should it get that one's id.
+      await deps.keepProposalSettings?.((await deps.pairings.list()).map(pairing => pairing.id));
+      // It starts with the wallet's permissions for all apps, less what cannot be given now.
+      const proposalsOn = (await deps.proposalsFlagOn?.()) === true;
+      const created = await deps.pairings.create({ id: wallet.id, key: wallet.key }, scope => scope !== 'propose' || proposalsOn);
       if (!created.ok) throw new AgentSettingsError(created.code);
       await deps.refresh();
       return { pairing: created.view, code: created.code };
@@ -162,33 +202,48 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
      * that writes it, and these checks run there: two requests sent at the same moment (one
      * taking a permission away, one naming it as on) are then judged one after the other, so the
      * second cannot give back what the first took without passing them.
+     *
+     * With `shared: true` the pairing is put (back) on the wallet's permissions for all apps and
+     * follows them; when those hold more than it does, that is giving, under the same rules. Any
+     * other change makes its permissions its own.
      */
     async AGENT_SET_SCOPES(data) {
       const id = pairingIdOf(data);
+      if (data.shared !== undefined) {
+        if (data.shared !== true) throw new AgentSettingsError('BAD_REQUEST');
+        const joined = await deps.pairings.followShared(id, mayWiden);
+        if (!joined) throw new AgentSettingsError('BAD_REQUEST');
+        if (joined.lost.includes('propose') || joined.lost.includes('phone')) await deps.cancelProposals?.(id);
+        return { pairing: joined.view };
+      }
       const asked = (data.scopes && typeof data.scopes === 'object' ? data.scopes : {}) as Record<string, unknown>;
-      const view = await deps.pairings.setScopes(id, data.scopes, async (pairing) => {
-        if (!(await deps.flagOn())) throw new AgentSettingsError('NOT_AVAILABLE');
-        if (!(await deps.switchOn())) throw new AgentSettingsError('NOT_ENABLED');
-        // The payment permissions have rules of their own, and the page hiding a tick is not one
-        // of them: given only while proposals are on, and the phone request only beside the
-        // permission to propose and where a phone can be asked. Only the private store is
-        // awaited here (the flag mirror is in it).
-        const gives = (scope: 'propose' | 'phone') => asked[scope] === true && !pairing.scopes[scope];
-        if ((gives('propose') || gives('phone')) && !(await deps.proposalsFlagOn?.())) throw new AgentSettingsError('NOT_AVAILABLE');
-        if (gives('phone')) {
-          const mayPropose = asked['propose'] === undefined ? pairing.scopes.propose : asked['propose'] === true;
-          if (!mayPropose) throw new AgentSettingsError('BAD_REQUEST');
-          if (deps.phoneAvailable?.() !== true) throw new AgentSettingsError('PHONE_UNAVAILABLE');
-        }
-        // Read last, with nothing awaited between it and the write.
-        const wallet = deps.unlockedWallet();
-        if (!wallet || !namesWallet(pairing, wallet)) throw new AgentSettingsError('WRONG_WALLET');
-      });
+      const view = await deps.pairings.setScopes(id, data.scopes, mayWiden);
       if (!view) throw new AgentSettingsError('BAD_REQUEST');
       // A payment permission taken away ends what the pairing asked under it: a request already
       // on the phone is not approved after the owner said the pairing may no longer ask.
       if (asked['propose'] === false || asked['phone'] === false) await deps.cancelProposals?.(id);
       return { pairing: view };
+    },
+
+    /**
+     * The open wallet's permissions for all apps: what a newly paired app starts with, and what
+     * every app of the wallet holds that was not given its own. Only for the open, unlocked wallet
+     * the connector serves, since the set is that wallet's. Taking from it works whatever the flag
+     * and the switch say; giving it more is giving every follower more, and the next app too, so
+     * it passes the rules of giving one pairing more.
+     */
+    async AGENT_SET_SHARED_SCOPES(data) {
+      const wallet = deps.unlockedWallet();
+      if (!wallet || wallet.unserved) throw new AgentSettingsError('WRONG_WALLET');
+      const result = await deps.pairings.setSharedScopes({ id: wallet.id, key: wallet.key }, data.scopes, mayWiden, async (now, next) => {
+        await givingAllowed(now, next);
+        // Read last: still the wallet this change was asked for.
+        const open = deps.unlockedWallet();
+        if (!open || open.id !== wallet.id || open.key !== wallet.key) throw new AgentSettingsError('WRONG_WALLET');
+      });
+      if (!result) throw new AgentSettingsError('BAD_REQUEST');
+      for (const id of result.lostPropose) await deps.cancelProposals?.(id);
+      return { scopes: result.scopes, changed: result.changed };
     },
 
     /**
@@ -222,6 +277,13 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
       if (!deps.proposals || !(await deps.flagOn()) || !(await deps.switchOn())) throw new AgentSettingsError('NOT_AVAILABLE');
       const wallet = deps.unlockedWallet();
       if (!wallet || wallet.unserved || wallet.id !== (data as Record<string, unknown>)['walletId']) throw new AgentSettingsError('WRONG_WALLET');
+      // A setting for one app (its own limits, its own "Ask me on") is taken only for a live
+      // pairing of this wallet.
+      const app = data.pairingId;
+      if (app !== undefined) {
+        const pairing = isPairingId(app) ? await deps.pairings.get(app) : null;
+        if (!pairing || !namesWallet(pairing, wallet)) throw new AgentSettingsError('BAD_REQUEST');
+      }
       return deps.proposals(data as Record<string, unknown>);
     },
 

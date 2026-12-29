@@ -67,29 +67,9 @@
             </v-radio>
           </v-radio-group>
 
-          <v-divider class="rs-divider" />
-
-          <!-- XDP master switch (R6) -->
-          <div class="rs-row d-flex align-center">
-            <div class="flex-grow-1">
-              <div class="rs-label">{{ $t('crossDevice.settings.serveProofs') }}</div>
-              <div class="rs-hint">{{ $t('crossDevice.settings.serveProofsHint') }}</div>
-            </div>
-            <v-switch
-              :model-value="serveProofs"
-              :loading="busy"
-              color="var(--g-accent)"
-              inset
-              hide-details
-              class="mt-0 ml-2"
-              @update:model-value="onToggleServeProofs"
-            />
-          </div>
-          <div v-if="serveProofs" class="rs-hint rs-serve-note">
-            {{ $t('crossDevice.settings.serveProofsRequirement') }}
-            <CommandBlock :command="dockerRunCommand" class="rs-command" />
-          </div>
-
+          <!-- "Prove for your phone" is not here: it is a Midnight setting, shown in a Midnight
+               wallet's proof server settings (`PhoneProvingCard.vue`), though it is kept with this
+               wallet's pairing. -->
           <v-divider class="rs-divider" />
 
           <!-- This device -->
@@ -153,22 +133,6 @@
               <div class="rs-fingerprint">{{ fingerprint(entry.device.pubKey) }}</div>
               <div v-if="entry.trusted && trustedAt(entry.device.deviceId)" class="rs-hint">
                 {{ $t('crossDevice.settings.trustedOn', { date: trustedAt(entry.device.deviceId) }) }}
-              </div>
-              <!-- XDP: per-device serving. Only for paired devices, and only
-                   once the master switch is on — a lone per-device toggle that
-                   silently does nothing is worse than not showing it. -->
-              <div v-if="entry.trusted && serveProofs" class="rs-serve d-flex align-center mt-1">
-                <v-switch
-                  :model-value="deviceServes(entry.device.deviceId)"
-                  :loading="busy"
-                  color="var(--g-accent)"
-                  inset
-                  hide-details
-                  density="compact"
-                  class="mt-0 mr-2"
-                  @update:model-value="onToggleDeviceServe(entry.device.deviceId, $event)"
-                />
-                <span class="rs-hint">{{ $t('crossDevice.settings.serveThisDevice') }}</span>
               </div>
             </div>
             <v-btn
@@ -328,8 +292,6 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import QRCodeStyling from 'qr-code-styling';
 import { remoteSigningStore, type CrossDeviceListEntry, type PairedResult } from '@/stores/remoteSigningStore';
 import { pairingFingerprint, type SigningPolicy } from '@/services/crossDevice/crossDeviceTrust';
-import { PROOF_SERVER_DOCKER_COMMAND as dockerRunCommand } from '@/chains/midnight/midnightConfig';
-import CommandBlock from '@/shared/components/CommandBlock.vue';
 import { encodePairingQr, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
 import type { RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import snackbar from '@/plugins/snackbar';
@@ -350,10 +312,6 @@ const enabled = computed(() => state.settings.enabled);
 // A1: on, but no valid wallet-control proof for this device (see remoteSigningStore).
 const needsProof = computed(() => remoteSigningStore.needsProof());
 const policy = computed(() => state.settings.policy);
-// XDP: master serving switch + per-device opt-in.
-const serveProofs = computed(() => state.settings.serveProofs === true);
-const deviceServes = (deviceId: string): boolean =>
-  state.settings.trustedDevices[deviceId]?.serveProofs === true;
 // Persistent pairing gates the policy toggle (survives the phone going offline).
 const hasPairedDevice = computed(() => remoteSigningStore.hasPairedDevice());
 
@@ -497,17 +455,6 @@ function cancelEnableAuth() {
 async function onPolicyChange(value: SigningPolicy) {
   if (value === 'require_remote' && !hasPairedDevice.value) return; // guarded in UI
   await remoteSigningStore.setPolicy(value);
-}
-
-// XDP (R6). No auth step and no confirm dialog, unlike enabling remote SIGNING:
-// serving a proof authorizes nothing — the tx is already signed, and the desktop
-// cannot alter what it proves. The toggles are the whole consent surface.
-async function onToggleServeProofs(value: boolean) {
-  await remoteSigningStore.setServeProofs(!!value);
-}
-
-async function onToggleDeviceServe(deviceId: string, value: boolean) {
-  await remoteSigningStore.setDeviceServeProofs(deviceId, !!value);
 }
 
 // SAS pairing: never trust straight from the list. Open a confirm step so the
@@ -691,15 +638,17 @@ onBeforeUnmount(() => {
 }
 .rs-title { font-size: 20px; font-weight: 600; color: var(--g-text-1); }
 .rs-row { padding: 6px 0; }
+/* A row is a text beside a switch. The text takes what is left and wraps in it. */
+.rs-row > .flex-grow-1 { min-width: 0; }
+/* The switch keeps its own width. As a flex item Vuetify's input grows and shrinks with the row
+   (`.v-input { flex: 1 1 auto }`, and its control column may shrink to nothing), so beside a long
+   text it was squeezed and its track stuck out past the dialog's edge, cut off. */
+.rs-row :deep(.v-switch) { flex: 0 0 auto; }
 .rs-label { font-size: 14px; font-weight: 600; color: var(--g-text-1); }
 .rs-hint { font-size: 12px; color: var(--g-text-3); line-height: 1.35; }
 .rs-radio-title { font-size: 14px; color: var(--g-text-1); }
 .rs-policy :deep(.v-radio) { align-items: flex-start; margin-bottom: 10px; }
 .rs-divider { margin: 14px 0; border-color: var(--g-hairline-1); }
-/* XDP serving: the docker command is a literal the user retypes, so it gets the
-   mono face; the per-device row sits under the device meta as a sub-control. */
-.rs-serve-note { margin-top: 6px; font-family: var(--g-font-mono); word-break: break-all; }
-.rs-serve :deep(.v-input--switch) { flex: 0 0 auto; }
 .rs-device {
   padding: 10px 12px;
   border: 1px solid var(--g-hairline-1);
@@ -776,8 +725,5 @@ onBeforeUnmount(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .rs-qr-scanline, .rs-qr-success { animation: none; }
-}
-.rs-command {
-  margin-top: var(--g-s-2);
 }
 </style>

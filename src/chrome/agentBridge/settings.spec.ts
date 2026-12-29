@@ -27,8 +27,10 @@ function setup(state: State = {}) {
   const proposals = vi.fn(async (data: Record<string, unknown>) => ({ asked: data['action'] }));
   const cancelProposals = vi.fn(async (_pairingId: string) => undefined);
   const cancelAllProposals = vi.fn(async () => undefined);
+  const forgetProposalSettings = vi.fn(async (_pairingId: string) => undefined);
+  const keepProposalSettings = vi.fn(async (_live: readonly string[]) => undefined);
   const settings = createAgentSettings({
-    proposals, cancelProposals, cancelAllProposals,
+    proposals, cancelProposals, cancelAllProposals, forgetProposalSettings, keepProposalSettings,
     proposalsFlagOn: async () => state.proposalsFlag ?? true,
     phoneAvailable: () => state.phone ?? true,
     routeFlagOn: async () => state.routeFlag ?? true,
@@ -41,7 +43,7 @@ function setup(state: State = {}) {
     linkStates: () => ({}),
     refresh, restart, forgetWallet,
   });
-  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet, proposals, cancelProposals, cancelAllProposals };
+  return { settings, kv, refresh, restart, state, pairings, activity, forgetWallet, proposals, cancelProposals, cancelAllProposals, forgetProposalSettings, keepProposalSettings };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -319,5 +321,117 @@ describe('agent settings messages', () => {
     const { settings, refresh } = setup();
     expect(await settings.AGENT_REFRESH({})).toEqual({});
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('settings for all apps, and one app\'s own', () => {
+  const FIRST = { balance: true, tokens: true, history: false, address: true, staking: true, unlock: false, trading: false, x402: false, propose: false, phone: false };
+  type Status = { sharedScopes: Record<string, boolean> | null; pairings: Array<{ id: string; shared: boolean; scopes: Record<string, boolean> }> };
+  const pair = async (t: ReturnType<typeof setup>) => ((await t.settings.AGENT_PAIR_START({})) as { pairing: { id: string; shared: boolean; scopes: Record<string, boolean> } }).pairing;
+  const statusOf = async (t: ReturnType<typeof setup>) => (await t.settings.AGENT_STATUS({})) as Status;
+
+  it('tells the page the open wallet\'s permissions for all apps, and which apps follow them', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    const own = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: own.id, scopes: { history: true } });
+    const status = await statusOf(t);
+    expect(status.sharedScopes).toEqual(FIRST);
+    expect(status.pairings.map(p => [p.id, p.shared])).toEqual([[follower.id, true], [own.id, false]]);
+    // No wallet open: there is no "all apps" to speak of.
+    t.state.walletId = null;
+    expect((await statusOf(t)).sharedScopes).toBeNull();
+  });
+
+  it('changes the permissions of every app that follows, and of no app that has its own', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    const own = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: own.id, scopes: { tokens: false } });
+    const answer = await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, history: true, propose: true } });
+    expect(answer).toMatchObject({ scopes: { history: true, propose: true }, changed: [follower.id] });
+    const status = await statusOf(t);
+    expect(status.sharedScopes).toMatchObject({ history: true, propose: true });
+    expect(status.pairings.find(p => p.id === follower.id)?.scopes).toMatchObject({ history: true, propose: true });
+    expect(status.pairings.find(p => p.id === own.id)?.scopes).toMatchObject({ history: false, propose: false, tokens: false });
+    // And a new app starts with them.
+    expect((await pair(t)).scopes).toMatchObject({ history: true, propose: true });
+  });
+
+  it('gives all apps more only as one app is given more: the connector on, proposals on for the payment permission, the wallet open', async () => {
+    const wider = { scopes: { ...FIRST, history: true } };
+    expect(await code(setup({ flag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ on: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_ENABLED');
+    expect(await code(setup({ walletId: null }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
+    expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
+    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true } }))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('none');
+    for (const scopes of [undefined, null, { history: true }, { ...FIRST, sign: true }, { ...FIRST, history: 'yes' }]) {
+      expect(await code(setup().settings.AGENT_SET_SHARED_SCOPES({ scopes }))).toBe('BAD_REQUEST');
+    }
+    // Nothing was stored by a refused change.
+    const t = setup({ flag: false });
+    await code(t.settings.AGENT_SET_SHARED_SCOPES(wider));
+    expect(await t.pairings.sharedScopes(7)).toEqual(FIRST);
+  });
+
+  it('takes from all apps with the flag and the switch off, and ends what an app asked under a permission it lost', async () => {
+    const t = setup();
+    const follower = await pair(t);
+    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true } });
+    expect(t.cancelProposals).not.toHaveBeenCalled();
+    t.state.flag = false;
+    t.state.on = false;
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, balance: false } }))).toBe('none');
+    expect((await t.pairings.get(follower.id))?.scopes).toMatchObject({ propose: false, balance: false });
+    expect(t.cancelProposals).toHaveBeenCalledWith(follower.id);
+  });
+
+  it('puts an app back on the permissions for all apps when asked, under the rules of giving it more', async () => {
+    const t = setup();
+    const app = await pair(t);
+    await t.settings.AGENT_SET_SCOPES({ id: app.id, scopes: { balance: false, propose: true } });
+    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, history: true } });
+    // From another wallet nothing is given: joining would give it `balance` and `history`.
+    t.state.walletId = 8;
+    expect(await code(t.settings.AGENT_SET_SCOPES({ id: app.id, shared: true }))).toBe('WRONG_WALLET');
+    t.state.walletId = 7;
+    const answer = await t.settings.AGENT_SET_SCOPES({ id: app.id, shared: true }) as { pairing: { shared: boolean; scopes: Record<string, boolean> } };
+    expect(answer.pairing).toMatchObject({ shared: true, scopes: { balance: true, history: true, propose: false } });
+    // It lost the payment permission by joining: what it asked under it is over.
+    expect(t.cancelProposals).toHaveBeenCalledWith(app.id);
+    expect(await code(t.settings.AGENT_SET_SCOPES({ id: app.id, shared: 'yes' }))).toBe('BAD_REQUEST');
+  });
+
+  it('starts a new app without a permission for all apps that cannot be given now, and it still follows', async () => {
+    const t = setup();
+    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true, history: true } });
+    t.state.proposalsFlag = false;
+    expect(await pair(t)).toMatchObject({ shared: true, scopes: { propose: false, history: true } });
+  });
+
+  it('drops what was kept for pairings that are gone before a new one is made, and what a removed one had of its own', async () => {
+    const t = setup();
+    const first = await pair(t);
+    expect(t.keepProposalSettings).toHaveBeenLastCalledWith([]);
+    const second = await pair(t);
+    expect(t.keepProposalSettings).toHaveBeenLastCalledWith([first.id]);
+    await t.settings.AGENT_REMOVE_PAIRING({ id: second.id });
+    expect(t.forgetProposalSettings).toHaveBeenCalledWith(second.id);
+  });
+
+  it('takes one app\'s own payment settings only for a pairing of the open wallet', async () => {
+    const t = setup();
+    const app = await pair(t);
+    const ask = { walletId: 7, action: 'limits', pairingId: app.id, limits: null };
+    expect(await t.settings.AGENT_PROPOSALS(ask)).toEqual({ asked: 'limits' });
+    expect(t.proposals).toHaveBeenLastCalledWith(ask);
+    for (const pairingId of ['00000000', '../7', 7, null]) {
+      expect(await code(t.settings.AGENT_PROPOSALS({ ...ask, pairingId }))).toBe('BAD_REQUEST');
+    }
+    // A pairing of the wallet that had this id before is not this wallet's app.
+    t.state.key = OTHER_KEY;
+    expect(await code(t.settings.AGENT_PROPOSALS(ask))).toBe('BAD_REQUEST');
+    expect(t.proposals).toHaveBeenCalledTimes(1);
   });
 });

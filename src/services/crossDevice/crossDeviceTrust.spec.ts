@@ -13,6 +13,7 @@ import {
   untrustDevice,
   pairingFingerprint,
   noteDeviceCapabilities,
+  signersNotShowingAgentRequests,
   signersShowAgentRequests,
   type RemoteSigningSettings,
 } from './crossDeviceTrust';
@@ -185,6 +186,23 @@ describe('what a pinned device says it can show (the marked request)', () => {
       expect(off.trustedDevices[DEV.deviceId].showsAgentRequests).toBe(false);
       expect(signersShowAgentRequests(off)).toBe(false);
     }
+  });
+
+  it('names the paired signers that have not said so, so the owner can be told which device it is', () => {
+    const OLD = { deviceId: 'bb22', pubKey: 'cafe', label: 'Old Pixel', platform: 'android' };
+    const two = trustDevice(withDevice(), OLD, 1001);
+    expect(signersNotShowingAgentRequests(two).map(d => d.label)).toEqual(['iPhone', 'Old Pixel']);
+    // One of the two says so: the other is the one that holds it back.
+    const one = noteDeviceCapabilities(two, [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(signersNotShowingAgentRequests(one).map(d => d.label)).toEqual(['Old Pixel']);
+    expect(signersShowAgentRequests(one)).toBe(false);
+    const both = noteDeviceCapabilities(one, [{ ...OLD, caps: [AGENT_REQUEST_CAP] }]);
+    expect(signersNotShowingAgentRequests(both)).toEqual([]);
+    expect(signersShowAgentRequests(both)).toBe(true);
+    // A device that holds no signing key is asked for nothing, so it holds nothing back.
+    const prover = { ...both, trustedDevices: { ...both.trustedDevices, cc33: { deviceId: 'cc33', pubKey: 'f00d', label: 'Desktop', platform: 'web', trustedAt: 1002, hasSigningKey: false } } };
+    expect(signersNotShowingAgentRequests(prover)).toEqual([]);
+    expect(signersNotShowingAgentRequests(defaultRemoteSigningSettings())).toEqual([]);
   });
 
   it('a device absent from the snapshot (a locked phone) keeps what it last said', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_MAX_PAIRINGS, AGENT_PAIRING_NAME_MAX, AGENT_PAIRING_UNUSED_TTL_MS } from './config';
-import { createPairingStore, pairingName } from './pairings';
+import { createPairingStore, DEFAULT_SCOPES, pairingName } from './pairings';
 import { countingRandom, freely, memoryKv, OTHER_KEY, WALLET } from './testKit';
 
 /**
@@ -291,5 +291,128 @@ describe('the name an owner gives a paired app', () => {
     expect((await pairings.list())[0].name).toBeNull();
     row['name'] = 7;
     expect(await pairings.get(id)).toBeNull();
+  });
+});
+
+describe('the permissions for all apps, which an app uses until it is given its own', () => {
+  const ALL = { balance: true, tokens: true, history: true, address: true, staking: true, unlock: true, trading: true, x402: true, propose: true, phone: false };
+  const refuse = async (): Promise<void> => { throw new Error('WRONG_WALLET'); };
+  const SHARED_KEY = 'agentAccess:sharedScopes:7';
+
+  it('are the first-pairing permissions until the owner sets them, and a new app starts with them and follows them', async () => {
+    const { pairings, kv } = setup();
+    expect(await pairings.sharedScopes(7)).toEqual(DEFAULT_SCOPES);
+    expect(kv.data.has(SHARED_KEY)).toBe(false);
+    const created = await pairings.create(WALLET);
+    expect(created).toMatchObject({ ok: true, view: { scopes: DEFAULT_SCOPES, shared: true } });
+  });
+
+  it('give a new app what the owner set for all apps, less what may not be given now', async () => {
+    const { pairings } = setup();
+    await pairings.setSharedScopes(WALLET, ALL, freely);
+    expect(await pairings.sharedScopes(7)).toEqual(ALL);
+    const all = await pairings.create(WALLET);
+    expect(all).toMatchObject({ ok: true, view: { scopes: ALL, shared: true } });
+    // The proposals flag is off, say: the app follows, without the permission that cannot be given.
+    const held = await pairings.create(WALLET, scope => scope !== 'propose');
+    expect(held).toMatchObject({ ok: true, view: { scopes: { ...ALL, propose: false }, shared: true } });
+  });
+
+  it('change every app of the wallet that follows them, and no app that has its own or is another wallet\'s', async () => {
+    const { pairings, kv } = setup();
+    const follower = await paired(pairings);
+    const own = await paired(pairings);
+    await pairings.setScopes(own, { tokens: false }, freely);
+    const elsewhere = await pairings.create({ id: 8, key: OTHER_KEY });
+    if (!elsewhere.ok) throw new Error(elsewhere.code);
+    const result = await pairings.setSharedScopes(WALLET, { ...DEFAULT_SCOPES, history: true, staking: false }, freely);
+    expect(result).toEqual({ scopes: { ...DEFAULT_SCOPES, history: true, staking: false }, changed: [follower], lostPropose: [] });
+    expect(kv.data.get(SHARED_KEY)).toEqual({ ...DEFAULT_SCOPES, history: true, staking: false });
+    expect(await pairings.get(follower)).toMatchObject({ scopes: { history: true, staking: false }, shared: true });
+    expect(await pairings.get(own)).toMatchObject({ scopes: { history: false, staking: true, tokens: false } });
+    expect((await pairings.get(own))?.shared).toBeUndefined();
+    expect(await pairings.get(elsewhere.view.id)).toMatchObject({ scopes: DEFAULT_SCOPES, shared: true });
+    // Wallet 8's permissions for all apps are its own.
+    expect(await pairings.sharedScopes(8)).toEqual(DEFAULT_SCOPES);
+  });
+
+  it('are left by an app the moment one of its permissions is changed, and joined again when asked', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    expect((await pairings.setScopes(id, { history: true }, freely))?.shared).toBe(false);
+    await pairings.setSharedScopes(WALLET, { ...DEFAULT_SCOPES, staking: false }, freely);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ history: true, staking: true });
+    // Back on the permissions for all apps: it takes them as they are now.
+    expect(await pairings.followShared(id, freely)).toEqual({
+      view: expect.objectContaining({ shared: true, scopes: { ...DEFAULT_SCOPES, staking: false } }),
+      // What joining took away, for the caller to end what was asked under it.
+      lost: ['history', 'staking'],
+    });
+    await pairings.setSharedScopes(WALLET, DEFAULT_SCOPES, freely);
+    expect((await pairings.get(id))?.scopes).toEqual(DEFAULT_SCOPES);
+  });
+
+  it('reads a pairing made before apps followed anything as having its own', async () => {
+    const { pairings, kv } = setup();
+    const id = await paired(pairings);
+    delete (kv.data.get('agentPairing:' + id) as Record<string, unknown>)['shared'];
+    expect((await pairings.list())[0].shared).toBe(false);
+    await pairings.setSharedScopes(WALLET, ALL, freely);
+    expect((await pairings.get(id))?.scopes).toEqual(DEFAULT_SCOPES);
+  });
+
+  it('ask before giving any following app more, and write nothing when one is refused', async () => {
+    const { pairings, kv } = setup();
+    const first = await paired(pairings);
+    const second = await paired(pairings);
+    const asked: string[] = [];
+    // Narrowing asks nobody, about the set or about a follower.
+    const all: string[] = [];
+    await pairings.setSharedScopes(WALLET, { ...DEFAULT_SCOPES, staking: false }, async (pairing) => { asked.push(pairing.id); }, async () => { all.push('asked'); });
+    expect(asked).toEqual([]);
+    expect(all).toEqual([]);
+    // Giving the set more asks about the set itself first, even with no follower to gain by it, and a refusal there writes nothing.
+    await expect(pairings.setSharedScopes(WALLET, { ...DEFAULT_SCOPES, staking: false, unlock: true }, freely, async (now, next) => {
+      expect([now.unlock, next.unlock]).toEqual([false, true]);
+      throw new Error('NOT_ENABLED');
+    })).rejects.toThrow('NOT_ENABLED');
+    expect((await pairings.sharedScopes(7)).unlock).toBe(false);
+    // Widening asks about every follower, with what it would hold, and one refusal stops all of it.
+    const wider = { ...DEFAULT_SCOPES, history: true };
+    await expect(pairings.setSharedScopes(WALLET, wider, async (pairing, target) => {
+      asked.push(pairing.id);
+      expect(target).toEqual(wider);
+      if (pairing.id === second) throw new Error('WRONG_WALLET');
+    })).rejects.toThrow('WRONG_WALLET');
+    expect(asked).toEqual([first, second]);
+    expect(kv.data.get(SHARED_KEY)).toEqual({ ...DEFAULT_SCOPES, staking: false });
+    for (const id of [first, second]) expect((await pairings.get(id))?.scopes).toMatchObject({ history: false, staking: false });
+    // Joining them again is a widening too, when they hold more than the app does.
+    await pairings.setScopes(first, { balance: false }, freely);
+    await expect(pairings.followShared(first, refuse)).rejects.toThrow('WRONG_WALLET');
+    expect(await pairings.get(first)).toMatchObject({ scopes: { balance: false } });
+    expect((await pairings.get(first))?.shared).toBeUndefined();
+  });
+
+  it('never hold the retired phone permission, and take only a whole set of known permissions', async () => {
+    const { pairings, kv } = setup();
+    const result = await pairings.setSharedScopes(WALLET, { ...ALL, phone: true }, freely);
+    expect(result?.scopes.phone).toBe(false);
+    for (const bad of [null, [], 'all', { history: true }, { ...ALL, sign: true }, { ...ALL, history: 'yes' }]) {
+      expect(await pairings.setSharedScopes(WALLET, bad, freely)).toBeNull();
+    }
+    expect(await pairings.setSharedScopes({ id: 7, key: 'not-a-digest' }, ALL, freely)).toBeNull();
+    // A stored entry that is no set of permissions reads as the first-pairing ones.
+    kv.data.set(SHARED_KEY, { history: 'yes' });
+    expect(await pairings.sharedScopes(7)).toEqual(DEFAULT_SCOPES);
+  });
+
+  it('go with the wallet when it is deleted, and stay when only an earlier wallet\'s pairings are forgotten', async () => {
+    const { pairings, kv } = setup();
+    await pairings.setSharedScopes(WALLET, ALL, freely);
+    await pairings.removeForWallet(7, WALLET.key);
+    expect(kv.data.has(SHARED_KEY)).toBe(true);
+    await pairings.removeForWallet(7);
+    expect(kv.data.has(SHARED_KEY)).toBe(false);
   });
 });
