@@ -17,6 +17,7 @@ import AgentPaymentSheet from './AgentPaymentSheet.vue';
 const request = (id: string) => ({ id, pairingId: '0a0b0c0d', state: 'awaiting' });
 let waiting = ref<Array<{ id: string; phoneOnly?: true }>>([]);
 let justAnswered = ref<Array<{ id: string }>>([]);
+let failed = ref(false);
 let sheet: ReturnType<typeof mount> | undefined;
 const show = () => { sheet = mount(AgentPaymentSheet); return sheet; };
 const close = vi.fn();
@@ -24,7 +25,8 @@ const close = vi.fn();
 beforeEach(() => {
   waiting = ref([]);
   justAnswered = ref([]);
-  env.api = { walletId: ref(7), waiting, justAnswered, names: ref({}), now: ref(0) };
+  failed = ref(false);
+  env.api = { walletId: ref(7), waiting, justAnswered, failed, names: ref({}), now: ref(0) };
   close.mockReset();
   vi.stubGlobal('close', close);
   window.history.replaceState(null, '', '/');
@@ -114,6 +116,36 @@ describe('Gero Mini brings a payment request up', () => {
     waiting.value = [];
     await nextTick();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  // The list can be lost to reads that got no answer (a restarting worker). That is no outcome:
+  // the request still waits, and the window that was opened for it stays.
+  it('keeps that window when the list was lost and not answered, and brings the request up again when it is back', async () => {
+    window.history.replaceState(null, '', '/?proposal=p1');
+    waiting.value = [request('p1')];
+    const w = show();
+    await flushPromises();
+    failed.value = true;
+    waiting.value = [];
+    await nextTick();
+    expect(close).not.toHaveBeenCalled();
+    expect(w.find('.sheet').exists()).toBe(false);
+    failed.value = false;
+    waiting.value = [request('p1')];
+    await nextTick();
+    expect(w.find('.sheet').exists()).toBe(true);
+  });
+
+  // The owner put the sheet away and went on to something else in that window: it is theirs now.
+  it('leaves that window open when its owner had closed the sheet before the request was answered', async () => {
+    window.history.replaceState(null, '', '/?proposal=p1');
+    waiting.value = [request('p1')];
+    const w = show();
+    await flushPromises();
+    await w.find('.dismiss').trigger('click');
+    waiting.value = [];
+    await nextTick();
+    expect(close).not.toHaveBeenCalled();
   });
 
   it('leaves that window open when it found nothing waiting, so Gero Mini can still be used', async () => {

@@ -105,8 +105,12 @@ export function createAgentAccessClient(send: Send = request => Messaging.sendTo
     setScopes: (id: string, scopes: Partial<AgentScopes>) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, scopes }),
     /** Puts an app (back) on the wallet's permissions for all apps. */
     followShared: (id: string) => call<{ pairing: PairingView }>('AGENT_SET_SCOPES', { id, shared: true }),
-    /** Sets the open wallet's permissions for all apps: every app that follows them changes with them. */
-    setSharedScopes: (scopes: AgentScopes) => call<{ scopes: AgentScopes; changed: string[] }>('AGENT_SET_SHARED_SCOPES', { scopes }),
+    /**
+     * Changes the named wallet's permissions for all apps: every app that follows them changes with
+     * them. `scopes` names what the owner changed; the worker refuses a wallet that is not the open one.
+     */
+    setSharedScopes: (walletId: number, scopes: Partial<AgentScopes>) =>
+      call<{ scopes: AgentScopes; changed: string[] }>('AGENT_SET_SHARED_SCOPES', { walletId, scopes }),
     /** Names a paired app, or takes its name away (empty). */
     setName: (id: string, name: string) => call<{ pairing: PairingView }>('AGENT_SET_NAME', { id, name }),
     activity: (id: string) => call<{ entries: ActivityEntry[] }>('AGENT_ACTIVITY', { id }),

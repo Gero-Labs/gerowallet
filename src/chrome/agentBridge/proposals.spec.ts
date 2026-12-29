@@ -2009,3 +2009,52 @@ it('keeps a phone-only request out of automatic desktop presentation while its r
   expect((await t.list()).proposals[0]).toMatchObject({ id, phoneOnly: true });
   expect(snapshot.proposals.filter(p => p['state'] === 'awaiting' && !p['phoneOnly'])).toHaveLength(0);
 });
+
+// The worker looks at the waiting requests on its alarm. With the approval route off (its default)
+// that look used to return before it read anything, so a request that ran out with no page open
+// and no assistant asking stayed "waiting" in its notification.
+describe('a request that ran out with nobody reading the list', () => {
+  it('is settled by the worker\'s own look while the approval route is off, and its alert is withdrawn', async () => {
+    const t = await setup();
+    const alert = vi.fn();
+    t.deps.alert = alert;
+    const id = await t.proposed();
+    expect(alert).toHaveBeenLastCalledWith([expect.objectContaining({ id })], []);
+    t.state.now += AGENT_PROPOSAL_TTL_MS + 1_000;
+    await t.proposals.look(WALLET);
+    expect(alert).toHaveBeenLastCalledWith([], [id]);
+    // It sent nothing to a phone: with the route off a look moves no request.
+    expect(t.phoneRequest).not.toHaveBeenCalled();
+  });
+});
+
+// A page reads the list every few seconds, and each read looks again. One that lands while a new
+// request's route is still being decided must leave that request to the step that decides it.
+it('leaves a request whose route is still being decided alone when a look lands meanwhile', async () => {
+  const t = await setup();
+  Object.assign(t.state, { route: true, marked: true, presence: 'idle' });
+  await owner(t, { action: 'askOn', mode: 'phone' });
+  const entered = Promise.withResolvers<void>();
+  const presence = Promise.withResolvers<'idle'>();
+  t.deps.presence = () => { entered.resolve(); return presence.promise; };
+  // The pairing is asked again right before a request leaves: held here, so the look runs in the gap.
+  const pairing = Promise.withResolvers<void>();
+  t.deps.pairingNow = async () => { await pairing.promise; return { phone: true }; };
+  t.phoneRequest.mockImplementationOnce(() => new Promise<PhoneAnswer>(() => undefined));
+  const creating = t.proposed();
+  await entered.promise;
+  const looking = t.proposals.look(WALLET);
+  await t.flush();
+  presence.resolve('idle');
+  const id = await creating;
+  await t.flush();
+  // A read in the gap: the request is the phone's, so nothing opens on this computer for it.
+  expect((await t.list()).proposals[0]).toMatchObject({ id, phoneOnly: true });
+  expect(t.notify).not.toHaveBeenCalled();
+  pairing.resolve();
+  await looking;
+  await t.flush();
+  expect((await t.list()).proposals[0]).toMatchObject({ id, phone: 'waiting', phoneOnly: true });
+  expect(t.notify).not.toHaveBeenCalled();
+  expect(t.phoneRequest).toHaveBeenCalledTimes(1);
+});

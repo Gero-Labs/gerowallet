@@ -231,10 +231,14 @@ export function createAgentSettings(deps: AgentSettingsDeps): Record<AgentBridge
      * the connector serves, since the set is that wallet's. Taking from it works whatever the flag
      * and the switch say; giving it more is giving every follower more, and the next app too, so
      * it passes the rules of giving one pairing more.
+     *
+     * The page names the wallet whose settings it showed, as it does for the limits: a save that
+     * was on its way while another window switched wallets changes nothing of the wallet open
+     * now. `scopes` names the permissions the owner changed, and only those change.
      */
     async AGENT_SET_SHARED_SCOPES(data) {
       const wallet = deps.unlockedWallet();
-      if (!wallet || wallet.unserved) throw new AgentSettingsError('WRONG_WALLET');
+      if (!wallet || wallet.unserved || wallet.id !== data.walletId) throw new AgentSettingsError('WRONG_WALLET');
       const result = await deps.pairings.setSharedScopes({ id: wallet.id, key: wallet.key }, data.scopes, mayWiden, async (now, next) => {
         await givingAllowed(now, next);
         // Read last: still the wallet this change was asked for.

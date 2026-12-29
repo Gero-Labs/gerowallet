@@ -103,6 +103,16 @@
         </div>
         <p class="t-caption">{{ t('agentWallet.proposals.limitsHelp') }}</p>
         <GNote v-if="limitsUnreadable" tone="error" role="alert">{{ t('agentWallet.proposals.limitsUnreadable') }}</GNote>
+        <!-- Limits that cannot be read are replaced on the owner's word only, never by a save made for something else. -->
+        <v-checkbox
+          v-if="limitsUnreadable && !limitsLocked"
+          v-model="limitsConfirmed"
+          :label="t('agentWallet.settings.limitsReplace')"
+          :disabled="busy"
+          density="compact"
+          hide-details
+          data-test="limits-replace"
+        />
         <!-- The same fields whichever limits are in use: an app on the limits for all apps sees
              those here, and cannot change them from its own settings. -->
         <div class="limit-fields">
@@ -178,6 +188,16 @@
           :disabled="!purchaseReady"
           variant="outlined"
           density="comfortable"
+          @update:model-value="purchaseTouched = true"
+        />
+        <v-checkbox
+          v-if="purchaseUnreadable"
+          v-model="purchaseConfirmed"
+          :label="t('agentWallet.settings.limitReplace')"
+          :disabled="busy"
+          density="compact"
+          hide-details
+          data-test="limit-replace"
         />
         <p class="t-caption" :class="{ 'text-error': purchaseError }" :role="purchaseError ? 'alert' : undefined" data-test="agent-limit-note">
           {{ t(purchaseError || 'agentWallet.limitHint') }}
@@ -267,18 +287,34 @@ const nameChanged = computed(() => !!props.app && props.status.naming === true &
  */
 const followed = props.app?.shared === true && mine.value && !!props.status.sharedScopes;
 const permissions = ref<From>(followed ? 'same' : 'own');
-// The settings for all apps are opened only for a wallet that has a set (the page sees to it).
-const scopes = reactive<AgentScopes>({ ...(props.app?.scopes ?? props.status.sharedScopes ?? DEFAULT_SCOPES) });
 const following = computed(() => !!props.app && permissions.value === 'same');
-const shownScopes = computed<AgentScopes>(() => (following.value && props.status.sharedScopes ? props.status.sharedScopes : scopes));
+/** What is held now, as the page last read it: the app's permissions, or the wallet's for all apps. */
+const heldScopes = computed<AgentScopes>(() => props.app?.scopes ?? props.status.sharedScopes ?? DEFAULT_SCOPES);
+/**
+ * Only what the owner changed in this dialog. Everything else is shown, and stays, as it is held
+ * now: the page reads the connector's state every few seconds, so a permission taken away in
+ * another window shows here, and a save here does not give it back.
+ */
+const touched = reactive<Partial<AgentScopes>>({});
+const scopes = computed<AgentScopes>(() => ({ ...heldScopes.value, ...touched }));
 // Should the wallet close under the open dialog, its set is gone a moment before the dialog is: nothing reads as changed then.
-const heldScopes = computed<AgentScopes>(() => props.app?.scopes ?? props.status.sharedScopes ?? scopes);
-const scopesEdited = computed(() => AGENT_SCOPE_KEYS.some(key => scopes[key] !== heldScopes.value[key]));
+const edits = computed(() => (props.app || props.status.sharedScopes
+  ? AGENT_SCOPE_KEYS.filter(key => touched[key] !== undefined && touched[key] !== heldScopes.value[key])
+  : []));
+const scopesEdited = computed(() => edits.value.length > 0);
+/**
+ * An app that uses the permissions for all apps is shown what it holds: it may lack one of them
+ * that could not be given when it was paired. One about to join them is shown what it would get.
+ */
+const shownScopes = computed<AgentScopes>(() => {
+  if (!following.value) return scopes.value;
+  return followed ? heldScopes.value : props.status.sharedScopes ?? heldScopes.value;
+});
 const scopesChanged = computed(() => (props.app
   ? following.value !== followed || (!following.value && scopesEdited.value)
   : scopesEdited.value));
 function setScope(scope: keyof AgentScopes, on: boolean) {
-  scopes[scope] = on;
+  touched[scope] = on;
 }
 const sameOrOwn = (part: string): GSegmentedOption<From>[] => [
   { value: 'same', label: t('agentWallet.settings.same'), dataTest: `${part}-same` },
@@ -319,9 +355,20 @@ const limitsError = ref('');
 /** An app that uses the limits for all apps is shown those, and changes them in the settings for all apps. */
 const limitsLocked = computed(() => !!props.app && limitsFrom.value === 'same');
 const shownLimits = computed<LimitsDraft>(() => (limitsLocked.value ? limitsDraft(pay.value?.limits) : limits));
-const limitsUnreadable = computed(() => (limitsLocked.value || !props.app ? pay.value?.limitsUnreadable === true : own.value?.limitsUnreadable === true));
+/**
+ * The limits the fields start from could not be read: the entry in use, or, for an app given its
+ * own while it has none that can be read, the limits for all apps it would start from.
+ */
+const limitsUnreadable = computed(() => {
+  if (!props.app || limitsLocked.value) return pay.value?.limitsUnreadable === true;
+  return own.value?.limitsUnreadable === true || (!own.value?.limits && pay.value?.limitsUnreadable === true);
+});
+/** The owner's word that the fields replace limits that could not be read. Typing in a field says so too. */
+const limitsConfirmed = ref(false);
+const limitsTouched = ref(false);
 function editLimits(field: keyof LimitsDraft, value: string) {
   limits[field] = value ?? '';
+  limitsTouched.value = true;
   limitsError.value = '';
 }
 const lines = (text: string): string => text.split('\n').map(line => line.trim()).filter(Boolean).join('\n');
@@ -329,9 +376,12 @@ const limitsEdited = computed(() => limits.perPayment.trim() !== limitsSaved.per
   || lines(limits.recipients) !== limitsSaved.recipients);
 const limitsChanged = computed(() => {
   if (!pay.value) return false;
-  if (limitsFrom.value !== limitsFromSaved) return true;
-  // Limits that cannot be read are put right by saving them again, changed or not.
-  return !limitsLocked.value && (limitsEdited.value || limitsUnreadable.value);
+  if (limitsLocked.value) return limitsFrom.value !== limitsFromSaved;
+  // Limits that cannot be read refuse every request. They are replaced only when the owner says
+  // so: a save made for anything else must not turn that into limits nobody chose, "no limit"
+  // (empty fields) least of all.
+  if (limitsUnreadable.value) return limitsTouched.value || limitsConfirmed.value;
+  return limitsFrom.value !== limitsFromSaved || limitsEdited.value;
 });
 
 // ── The x402 purchase limit (the worker's `AGENT_RESEARCH`), in the settings for all apps only ──
@@ -342,7 +392,12 @@ const purchase = ref('');
 let purchaseSaved = '';
 const purchaseError = ref('');
 const purchaseReady = computed(() => !!shop.value || purchaseUnreadable.value);
-const purchaseChanged = computed(() => purchaseReady.value && (purchase.value.trim() !== purchaseSaved || purchaseUnreadable.value));
+/** As for the limits above: a stored limit that cannot be read is replaced on the owner's word, or by what they type. */
+const purchaseConfirmed = ref(false);
+const purchaseTouched = ref(false);
+const purchaseChanged = computed(() => purchaseReady.value && (purchaseUnreadable.value
+  ? purchaseTouched.value || purchaseConfirmed.value
+  : purchase.value.trim() !== purchaseSaved));
 
 const changed = computed(() => nameChanged.value || scopesChanged.value || askChanged.value || limitsChanged.value || purchaseChanged.value);
 
@@ -411,10 +466,11 @@ function failure(caught: unknown): string {
 }
 
 /**
- * Saves what changed, and nothing else. What protects comes first: an app's limits and where it
- * asks are in place before a permission is given, so it never proposes under settings the owner
- * was about to change. Every value is checked here before anything is sent, and by the worker
- * again. On a failure the dialog stays open with what was typed, and says so.
+ * Saves what changed, and nothing else. What protects comes first: a permission is taken away
+ * before anything else, and an app's limits and where it asks are in place before one is given, so
+ * it never proposes under settings the owner was about to change. Of the permissions only what the
+ * owner changed here is sent. Every value is checked here before anything is sent, and by the
+ * worker again. On a failure the dialog stays open with what was typed, and says so.
  */
 async function save() {
   if (busy.value || !changed.value) return;
@@ -430,17 +486,44 @@ async function save() {
     purchaseError.value = 'agentWallet.limitInvalid';
     return;
   }
+  const app = props.app;
+  const patch = (on: boolean): Partial<AgentScopes> => Object.fromEntries(edits.value.filter(key => touched[key] === on).map(key => [key, on]));
+  const some = (change: Partial<AgentScopes>) => Object.keys(change).length > 0;
+  const edited = scopesChanged.value && !following.value;
+  const taken = edited ? patch(false) : {};
+  const given = edited ? patch(true) : {};
+  // Joining the permissions for all apps takes away, gives, or both: it is sent first only when it gives nothing.
+  const joins = scopesChanged.value && following.value;
+  const shared = props.status.sharedScopes;
+  const joinGives = !!app && (!shared || AGENT_SCOPE_KEYS.some(key => shared[key] && !app.scopes[key]));
+  /** One app's own permissions, or the wallet's for all apps (which names the wallet they were shown for). */
+  const sendScopes = async (change: Partial<AgentScopes>) => {
+    if (app) await client.setScopes(app.id, change);
+    else if (id !== null) await client.setSharedScopes(id, change);
+  };
   busy.value = true;
   let sent = false;
+  let part = '';
   try {
-    const app = props.app;
+    // Leaving the permissions for all apps with nothing given is sent here too, naming what was
+    // taken away, or nothing: any change makes the permissions the app's own.
+    if (some(taken) || (edited && !!app && followed && !some(given))) {
+      sent = true;
+      await sendScopes(taken);
+    }
+    if (app && joins && !joinGives) {
+      sent = true;
+      await client.followShared(app.id);
+    }
     if (app && nameChanged.value) {
       sent = true;
       await client.setName(app.id, name.value.trim());
     }
     if (id !== null && limitsChanged.value) {
       sent = true;
+      part = 'limits';
       await client.proposals(id, 'limits', app ? { pairingId: app.id, limits: limitsLocked.value ? null : nextLimits } : { limits: nextLimits });
+      part = '';
     }
     if (id !== null && askChanged.value) {
       sent = true;
@@ -452,19 +535,25 @@ async function save() {
       sent = true;
       await client.checkout(id, 'limit', { limit: nextPurchase });
     }
-    if (scopesChanged.value) {
+    if (some(given)) {
       sent = true;
-      if (!app) await client.setSharedScopes({ ...scopes });
-      else if (following.value) await client.followShared(app.id);
-      // Leaving the permissions for all apps sends every permission, so the app's own are exactly
-      // what the dialog showed; a change to an app's own sends only what changed.
-      else await client.setScopes(app.id, followed ? { ...scopes } : Object.fromEntries(AGENT_SCOPE_KEYS.filter(key => scopes[key] !== app.scopes[key]).map(key => [key, scopes[key]])));
+      await sendScopes(given);
+    }
+    if (app && joins && joinGives) {
+      sent = true;
+      await client.followShared(app.id);
     }
     emit('saved');
     emit('close');
   } catch (caught) {
     if (disposed) return;
-    error.value = failure(caught);
+    // The worker reads the limits again: an address of another network is one it refuses.
+    if (part === 'limits' && caught instanceof AgentAccessError && caught.code === 'BAD_REQUEST') {
+      limitsError.value = 'agentWallet.proposals.limitsInvalid';
+      error.value = t('agentWallet.proposals.limitsInvalid');
+    } else {
+      error.value = failure(caught);
+    }
     // Part of it may have been saved before the failure: the page reads the state again.
     if (sent) emit('saved');
   } finally {

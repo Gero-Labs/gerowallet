@@ -18,6 +18,8 @@ export interface ProposalAlertDeps {
   text: (alert: ProposalAlert) => Promise<AlertText | null>;
   show: (notificationId: string, text: AlertText) => Promise<unknown>;
   clear: (notificationId: string) => void;
+  /** Changes a notification that is up, in place. One the owner put away is not raised again by it. */
+  update?: (notificationId: string, text: AlertText) => Promise<unknown>;
 }
 
 /**
@@ -45,17 +47,27 @@ export function proposalOfNotification(notificationId: string): string | null {
 export function createProposalAlerts(deps: ProposalAlertDeps) {
   // Requests whose notification is wanted. One that stopped waiting while its text was still
   // being read is not shown, and one that stopped while it was being shown is cleared again.
-  const wanted = new Set<string>();
+  const wanted = new Map<string, ProposalAlert>();
+  const named = (id: string) => `${PROPOSAL_NOTIFICATION_PREFIX}${id}`;
 
   async function raise(alert: ProposalAlert): Promise<void> {
-    const id = `${PROPOSAL_NOTIFICATION_PREFIX}${alert.id}`;
     try {
       const text = await deps.text(alert);
       if (!text || !wanted.has(alert.id)) return;
-      await deps.show(id, text);
-      if (!wanted.has(alert.id)) deps.clear(id);
+      await deps.show(named(alert.id), text);
+      if (!wanted.has(alert.id)) deps.clear(named(alert.id));
     } catch {
       // No notification could be shown: the request still waits where it is listed.
+    }
+  }
+
+  async function say(alert: ProposalAlert): Promise<void> {
+    try {
+      const text = await deps.text(alert);
+      if (!text || !wanted.has(alert.id)) return;
+      await deps.update?.(named(alert.id), text);
+    } catch {
+      // It stays as it was.
     }
   }
 
@@ -64,18 +76,26 @@ export function createProposalAlerts(deps: ProposalAlertDeps) {
     for (const id of over) {
       wanted.delete(id);
       try {
-        deps.clear(`${PROPOSAL_NOTIFICATION_PREFIX}${id}`);
+        deps.clear(named(id));
       } catch {
         // Best effort.
       }
     }
     for (const alert of started) {
-      wanted.add(alert.id);
+      wanted.set(alert.id, alert);
       void raise(alert);
     }
   }
 
-  return { changed };
+  /**
+   * What a notification says depends on more than its request ("Hide balances" leaves the amount
+   * out). When that changed, the notifications that are up say it again, where they are.
+   */
+  function refresh(): void {
+    for (const alert of wanted.values()) void say(alert);
+  }
+
+  return { changed, refresh };
 }
 
 export interface MiniDeps {
@@ -86,7 +106,7 @@ export interface MiniDeps {
   /** Opens (or focuses) a window of that size on the address. */
   window: (url: string, width: number, height: number) => Promise<unknown>;
   tabs: Pick<typeof chrome.tabs, 'get' | 'query' | 'update' | 'create'>;
-  windows: Pick<typeof chrome.windows, 'get' | 'getAll' | 'update'>;
+  windows: Pick<typeof chrome.windows, 'get' | 'getAll' | 'update' | 'create'>;
 }
 
 const MINI_PAGE = 'sidepanel/index.html';
@@ -141,8 +161,14 @@ export async function openPaymentsTab(proposalId: string, deps: Pick<MiniDeps, '
       if (typeof existing.windowId === 'number') await deps.windows.update(existing.windowId, { focused: true });
       return;
     }
-    await deps.tabs.create({ url });
+    try {
+      await deps.tabs.create({ url });
+    } catch {
+      // No ordinary browser window to put a tab in (Chrome runs with none, or only a popup of
+      // Gero is open): the dashboard gets a window of its own.
+      await deps.windows.create({ url, focused: true });
+    }
   } catch {
-    // No tab could be opened: the request still waits on the page.
+    // Nothing could be opened: the request still waits on the page.
   }
 }

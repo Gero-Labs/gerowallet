@@ -6191,6 +6191,8 @@ export default {
   'agentWallet.settings.limits': 'Límites de pago',
   'agentWallet.settings.limitsShared': 'Las apps que usan estos límites comparten las 24 horas.',
   'agentWallet.settings.limitsOwn': 'Reemplazan, para esta app, los límites de todas las apps, y sus 24 horas se cuentan aparte.',
+  'agentWallet.settings.limitsReplace': 'Reemplazarlos por los límites de abajo',
+  'agentWallet.settings.limitReplace': 'Reemplazarlo por el límite de abajo',
   'agentWallet.settings.removeApp': 'Eliminar app',
   'agentWallet.services': 'Servicios x402',
   'agentWallet.compare': 'Comparar cotizaciones',

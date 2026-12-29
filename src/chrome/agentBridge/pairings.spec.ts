@@ -394,11 +394,49 @@ describe('the permissions for all apps, which an app uses until it is given its 
     expect((await pairings.get(first))?.shared).toBeUndefined();
   });
 
-  it('never hold the retired phone permission, and take only a whole set of known permissions', async () => {
+  // A whole set sent from a page is as old as that page's last read: a permission taken away in
+  // another window a moment before would be given back by it.
+  it('take a change of the permissions that are named, over the set as it is stored then', async () => {
+    const { pairings } = setup();
+    const id = await paired(pairings);
+    await pairings.setSharedScopes(WALLET, { history: true }, freely);
+    const result = await pairings.setSharedScopes(WALLET, { staking: false }, freely);
+    expect(result).toEqual({ scopes: { ...DEFAULT_SCOPES, history: true, staking: false }, changed: [id], lostPropose: [] });
+    expect((await pairings.get(id))?.scopes).toEqual({ ...DEFAULT_SCOPES, history: true, staking: false });
+    // Naming nothing changes nothing.
+    expect(await pairings.setSharedScopes(WALLET, {}, refuse)).toEqual({ scopes: { ...DEFAULT_SCOPES, history: true, staking: false }, changed: [], lostPropose: [] });
+  });
+
+  // An app paired while a permission of the set could not be given follows without it. Taking
+  // something else from all apps is not giving that app the permission it lacks.
+  it('take a permission from an app that follows them while it cannot be given one it lacks, and bring it level when it can', async () => {
+    const { pairings } = setup();
+    await pairings.setSharedScopes(WALLET, { propose: true }, freely);
+    const behind = await pairings.create(WALLET, scope => scope !== 'propose');
+    if (!behind.ok) throw new Error(behind.code);
+    const id = behind.view.id;
+    const asked: boolean[] = [];
+    const result = await pairings.setSharedScopes(WALLET, { staking: false }, async (_pairing, next) => {
+      asked.push(next.propose);
+      throw new Error('NOT_AVAILABLE');
+    });
+    expect(result).toEqual({ scopes: { ...DEFAULT_SCOPES, propose: true, staking: false }, changed: [id], lostPropose: [] });
+    expect((await pairings.get(id))?.scopes).toMatchObject({ staking: false, propose: false });
+    // It was asked whether the app may be brought level, and the refusal held back only that.
+    expect(asked).toEqual([true]);
+    // Once it may be given, the next change of the set brings it level.
+    await pairings.setSharedScopes(WALLET, { balance: false }, freely);
+    expect((await pairings.get(id))?.scopes).toMatchObject({ balance: false, staking: false, propose: true });
+    // A permission the change itself gives is still refused as a whole when one app may not have it.
+    await expect(pairings.setSharedScopes(WALLET, { history: true }, refuse)).rejects.toThrow('WRONG_WALLET');
+    expect((await pairings.sharedScopes(7)).history).toBe(false);
+  });
+
+  it('never hold the retired phone permission, and take only known permissions', async () => {
     const { pairings, kv } = setup();
     const result = await pairings.setSharedScopes(WALLET, { ...ALL, phone: true }, freely);
     expect(result?.scopes.phone).toBe(false);
-    for (const bad of [null, [], 'all', { history: true }, { ...ALL, sign: true }, { ...ALL, history: 'yes' }]) {
+    for (const bad of [null, [], 'all', { sign: true }, { ...ALL, sign: true }, { ...ALL, history: 'yes' }]) {
       expect(await pairings.setSharedScopes(WALLET, bad, freely)).toBeNull();
     }
     expect(await pairings.setSharedScopes({ id: 7, key: 'not-a-digest' }, ALL, freely)).toBeNull();

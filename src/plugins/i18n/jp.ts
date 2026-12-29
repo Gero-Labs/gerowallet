@@ -6083,6 +6083,8 @@ export default {
   "agentWallet.settings.limits": "支払いの上限",
   "agentWallet.settings.limitsShared": "この上限を使うアプリは、24時間の上限を共有します。",
   "agentWallet.settings.limitsOwn": "このアプリには、すべてのアプリの上限の代わりにこの上限が使われ、24時間の合計も別に数えられます。",
+  "agentWallet.settings.limitsReplace": "下の上限に置き換えます",
+  "agentWallet.settings.limitReplace": "下の購入上限に置き換えます",
   "agentWallet.settings.removeApp": "アプリを削除",
   "agentWallet.services": "x402サービス",
   "agentWallet.compare": "見積もりを比較",

@@ -348,7 +348,7 @@ describe('settings for all apps, and one app\'s own', () => {
     const follower = await pair(t);
     const own = await pair(t);
     await t.settings.AGENT_SET_SCOPES({ id: own.id, scopes: { tokens: false } });
-    const answer = await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, history: true, propose: true } });
+    const answer = await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, history: true, propose: true } });
     expect(answer).toMatchObject({ scopes: { history: true, propose: true }, changed: [follower.id] });
     const status = await statusOf(t);
     expect(status.sharedScopes).toMatchObject({ history: true, propose: true });
@@ -359,15 +359,15 @@ describe('settings for all apps, and one app\'s own', () => {
   });
 
   it('gives all apps more only as one app is given more: the connector on, proposals on for the payment permission, the wallet open', async () => {
-    const wider = { scopes: { ...FIRST, history: true } };
+    const wider = { walletId: 7, scopes: { ...FIRST, history: true } };
     expect(await code(setup({ flag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_AVAILABLE');
     expect(await code(setup({ on: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('NOT_ENABLED');
     expect(await code(setup({ walletId: null }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
     expect(await code(setup({ unserved: 'NETWORK_NOT_ALLOWED' }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('WRONG_WALLET');
-    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true } }))).toBe('NOT_AVAILABLE');
+    expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true } }))).toBe('NOT_AVAILABLE');
     expect(await code(setup({ proposalsFlag: false }).settings.AGENT_SET_SHARED_SCOPES(wider))).toBe('none');
-    for (const scopes of [undefined, null, { history: true }, { ...FIRST, sign: true }, { ...FIRST, history: 'yes' }]) {
-      expect(await code(setup().settings.AGENT_SET_SHARED_SCOPES({ scopes }))).toBe('BAD_REQUEST');
+    for (const scopes of [undefined, null, { sign: true }, { ...FIRST, sign: true }, { ...FIRST, history: 'yes' }]) {
+      expect(await code(setup().settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes }))).toBe('BAD_REQUEST');
     }
     // Nothing was stored by a refused change.
     const t = setup({ flag: false });
@@ -375,14 +375,39 @@ describe('settings for all apps, and one app\'s own', () => {
     expect(await t.pairings.sharedScopes(7)).toEqual(FIRST);
   });
 
+  // The message names the wallet whose settings the page showed, as the limits do: a save that was
+  // on its way while another window switched wallets must not write the other wallet's set.
+  it('changes the permissions for all apps only for the wallet the page named', async () => {
+    const t = setup();
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 8, scopes: { history: true } }))).toBe('WRONG_WALLET');
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { history: true } }))).toBe('WRONG_WALLET');
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: '7', scopes: { history: true } } as never))).toBe('WRONG_WALLET');
+    expect(await t.pairings.sharedScopes(7)).toEqual(FIRST);
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { history: true } }))).toBe('none');
+    expect((await t.pairings.sharedScopes(7)).history).toBe(true);
+  });
+
+  it('takes a permission from all apps while an app that follows them lacks one that cannot be given now', async () => {
+    const t = setup();
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { propose: true } });
+    t.state.proposalsFlag = false;
+    const app = await pair(t);
+    expect(app.scopes).toMatchObject({ propose: false, staking: true });
+    t.state.flag = false;
+    t.state.on = false;
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { staking: false } }))).toBe('none');
+    expect((await t.pairings.get(app.id))?.scopes).toMatchObject({ staking: false, propose: false });
+    expect((await t.pairings.sharedScopes(7))).toMatchObject({ staking: false, propose: true });
+  });
+
   it('takes from all apps with the flag and the switch off, and ends what an app asked under a permission it lost', async () => {
     const t = setup();
     const follower = await pair(t);
-    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true } });
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true } });
     expect(t.cancelProposals).not.toHaveBeenCalled();
     t.state.flag = false;
     t.state.on = false;
-    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, balance: false } }))).toBe('none');
+    expect(await code(t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, balance: false } }))).toBe('none');
     expect((await t.pairings.get(follower.id))?.scopes).toMatchObject({ propose: false, balance: false });
     expect(t.cancelProposals).toHaveBeenCalledWith(follower.id);
   });
@@ -391,7 +416,7 @@ describe('settings for all apps, and one app\'s own', () => {
     const t = setup();
     const app = await pair(t);
     await t.settings.AGENT_SET_SCOPES({ id: app.id, scopes: { balance: false, propose: true } });
-    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, history: true } });
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, history: true } });
     // From another wallet nothing is given: joining would give it `balance` and `history`.
     t.state.walletId = 8;
     expect(await code(t.settings.AGENT_SET_SCOPES({ id: app.id, shared: true }))).toBe('WRONG_WALLET');
@@ -405,7 +430,7 @@ describe('settings for all apps, and one app\'s own', () => {
 
   it('starts a new app without a permission for all apps that cannot be given now, and it still follows', async () => {
     const t = setup();
-    await t.settings.AGENT_SET_SHARED_SCOPES({ scopes: { ...FIRST, propose: true, history: true } });
+    await t.settings.AGENT_SET_SHARED_SCOPES({ walletId: 7, scopes: { ...FIRST, propose: true, history: true } });
     t.state.proposalsFlag = false;
     expect(await pair(t)).toMatchObject({ shared: true, scopes: { propose: false, history: true } });
   });
