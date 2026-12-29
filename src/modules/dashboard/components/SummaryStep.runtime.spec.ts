@@ -103,7 +103,7 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     expect(wrapper.getComponent(TransactionDetailsCard).props('riskReasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 60 } }]);
     // In the badge's tooltip only, which opens on hover.
     const reasons = document.querySelector<HTMLElement>('.v-tooltip [data-testid="shield-reasons"]')!;
-    expect([...reasons.querySelectorAll('li')].map((item) => item.textContent)).toEqual(['signTx.reason.sendsShare']);
+    expect(Array.from(reasons.querySelectorAll('li'), (item) => item.textContent)).toEqual(['signTx.reason.sendsShare']);
     expect(wrapper.find('.tx-details [data-testid="shield-reasons"]').exists()).toBe(false);
     const tooltip = reasons.closest<HTMLElement>('.v-overlay__content')!;
     expect(tooltip.style.display).toBe('none');
