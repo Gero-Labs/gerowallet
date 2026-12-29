@@ -540,6 +540,147 @@ describe('crossDeviceSigning wake / re-request (WAKE_PENDING)', () => {
     requester.dispose();
   });
 
+  // A payment request is open for minutes: its owner may pick the phone up long after the wake.
+  it('with `until`, waits for a woken target past the wake window and re-issues when it reconnects', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `u-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 40,
+    });
+    let settled: SignDecision | null = null;
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000, until: 1000 + 5_000 });
+    void resultP.then((d) => { settled = d; });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    await new Promise((r) => setTimeout(r, 150)); // far past the 40 ms wake window
+    expect(settled).toBeNull();
+    approverOnline = true;
+    await waitForSent(bus, 2);
+    const res = await signMessage<SignResponse>(
+      { type: 'SIGN_RESPONSE', reqId: bus.sent[1].reqId, nonce: 'rn', to: requesterId, deviceId: approverId, decision: 'approved', witnessSetCbor: 'a100' },
+      approverKp.privKeyHex,
+    );
+    bus.publish(res);
+    expect((await resultP).decision).toBe('approved');
+    requester.dispose();
+  });
+
+  it('with `until`, gives a woken target up at that time, however long the wake window is', async () => {
+    const bus = makeManualBus();
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async () => null,
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `v-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 60_000,
+    });
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000, until: 1000 + 60 });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    const result = await resultP;
+    expect(result).toMatchObject({ decision: 'rejected', reason: 'wake_timeout' });
+    requester.dispose();
+  });
+
+  it('with `until`, no request it sends is valid past that time, and none is sent once it has passed', async () => {
+    const bus = makeManualBus();
+    const make = () => createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async () => null,
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `x-${c++}`; })(),
+    });
+    const requester = make();
+    // 180 s to answer, but the request it belongs to ends in 3 s.
+    void requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 180_000, until: 1000 + 3_000 });
+    await waitForSent(bus, 1);
+    expect(bus.sent[0].expiresAt).toBe(Math.floor(1000 / 1000) + 3);
+    requester.dispose();
+
+    const late = make();
+    const result = await late.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 180_000, until: 1000 });
+    expect(result).toMatchObject({ decision: 'rejected', reason: 'expired' });
+    expect(bus.sent.length).toBe(1);
+    late.dispose();
+  });
+
+  // The owner has the phone in hand by now: the request goes out the moment the relay's device
+  // list shows it, not at the next look.
+  it('re-issues as soon as the relay\'s device list shows the woken target, without waiting for the next look', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `d-${c++}`; })(),
+      wakePollMs: 600_000, // the look that is left is far away: only the device list can do it
+      wakeWindowMs: 600_000,
+    });
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000 });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    // A device list that does not show the target changes nothing.
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bus.sent.length).toBe(1);
+    // The target registered: the relay says so, and the fresh request leaves at once.
+    approverOnline = true;
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await waitForSent(bus, 2);
+    expect(bus.sent[1].reqId).not.toBe(bus.sent[0].reqId);
+    // Later device lists send nothing more for a request that is on the target's screen.
+    bus.publish({ type: 'DEVICES', devices: [] });
+    await new Promise((r) => setTimeout(r, 40));
+    expect(bus.sent.length).toBe(2);
+    requester.dispose();
+    await resultP;
+  });
+
+  // What the request was for was decided elsewhere meanwhile: a phone that connects later must
+  // not be handed it.
+  it('a request that is called back ends as cancelled, and nothing is re-issued when the target reconnects', async () => {
+    const bus = makeManualBus();
+    let approverOnline = false;
+    const requester = createCrossDeviceSigning({
+      transport: bus.transport,
+      identity: { deviceId: requesterId, privKeyHex: requesterKp.privKeyHex },
+      resolvePubKey: async (id) => (id === approverId ? (approverOnline ? approverKp.pubKeyHex : null) : null),
+      now: () => 1000,
+      newId: (() => { let c = 0; return () => `c-${c++}`; })(),
+      wakePollMs: 5,
+      wakeWindowMs: 60_000,
+    });
+    const call = new AbortController();
+    const resultP = requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000, signal: call.signal });
+    await waitForSent(bus, 1);
+    bus.publish({ type: 'WAKE_PENDING', reqId: bus.sent[0].reqId, to: approverId });
+    call.abort();
+    expect(await resultP).toMatchObject({ decision: 'rejected', reason: 'cancelled' });
+    approverOnline = true;
+    await new Promise((r) => setTimeout(r, 60)); // several polls' worth
+    expect(bus.sent.length).toBe(1);
+
+    // Called back before it began: nothing is sent at all.
+    const before = new AbortController();
+    before.abort();
+    expect(await requester.requestSignature({ unsignedCbor: '84a4', stakeAddress: 'stake1', to: approverId, ttlMs: 10_000, signal: before.signal }))
+      .toMatchObject({ decision: 'rejected', reason: 'cancelled' });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(bus.sent.length).toBe(1);
+    requester.dispose();
+  });
+
   it('dispose() during a wake-wait stops the poll and resolves disposed', async () => {
     const bus = makeManualBus();
     let online = false;

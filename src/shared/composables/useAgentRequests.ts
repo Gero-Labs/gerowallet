@@ -135,15 +135,23 @@ export function useAgentRequests(client: Client = createAgentAccessClient()) {
     void refresh();
   });
 
+  // A hidden page reads nothing, and its timers are slowed. The worker brings the window of an
+  // open Gero Mini forward for a request, so the list is read the moment the page shows again.
+  const onShown = () => {
+    if (!document.hidden) void refresh();
+  };
+
   onMounted(() => {
     void refresh();
     timer = setInterval(() => void refresh(), AGENT_REQUESTS_POLL_MS);
     clock = setInterval(() => { now.value = Date.now(); }, 1_000);
+    document.addEventListener('visibilitychange', onShown);
   });
   onBeforeUnmount(() => {
     disposed = true;
     if (timer) clearInterval(timer);
     if (clock) clearInterval(clock);
+    document.removeEventListener('visibilitychange', onShown);
   });
 
   return { walletId, waiting, justAnswered, failed, names, now, refresh };

@@ -59,10 +59,19 @@ export const AGENT_ROUTE_IDLE_SECONDS = 60;
 /** How long a proposal waits for the owner. Past it, it reads as expired. */
 export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
 /**
- * After the owner refused a pairing's proposal, or left one unanswered, that pairing may not
- * propose again for this long: an assistant cannot keep Gero's window, or a phone, busy.
+ * The long wait before a pairing may propose again: after the owner refused it twice in a row
+ * (an app that keeps asking must not wear an approval out of anyone), and after the owner's
+ * limits, or funds it may not know of, turned it away (so neither can be searched for).
  */
 export const AGENT_PROPOSAL_COOLDOWN_MS = 10 * 60_000;
+/**
+ * The short wait before a pairing may propose again: after a request nobody answered, and after
+ * one refusal. The owner who missed a request, or had the assistant put an amount right, asks
+ * again at once; ten minutes of "wait" for that was the owner's own complaint (2026-12-29).
+ * Only one request of a pairing is open at a time and it stays open `AGENT_PROPOSAL_TTL_MS`, so
+ * an app nobody answers still cannot ask more often than that.
+ */
+export const AGENT_PROPOSAL_RETRY_WAIT_MS = 60_000;
 /**
  * After the owner approved a pairing's proposal, that pairing may not propose again for this
  * long: a second request right behind a yes ("it asked again") is how a payment gets approved twice.
@@ -79,8 +88,17 @@ export const AGENT_PROPOSAL_VALIDITY_MS = 15 * 60_000;
  * (`ANSWER_MS` in gero-agent), so `propose_send` must be answered well inside it.
  */
 export const AGENT_PROPOSAL_BUILD_MS = 10_000;
-/** How long one request to the phone waits for an answer, as Send's "Sign on another device". */
+/**
+ * How long the phone has to answer once the request is on its screen, as Send's "Sign on another
+ * device". A phone that has to be woken first is waited for as long as the request itself is
+ * open (`until` in `crossDeviceSigning.service.ts`), and gets a fresh request when it connects.
+ */
 export const AGENT_PROPOSAL_PHONE_TTL_MS = 180_000;
+/**
+ * How long a request that asked on the phone only waits there before Gero brings it up on this
+ * computer as well. The phone still gets it afterwards, for as long as the request is open.
+ */
+export const AGENT_PROPOSAL_PHONE_PATIENCE_MS = 120_000;
 /** Proposals kept per wallet: the open ones and the most recent settled ones. */
 export const AGENT_PROPOSAL_HISTORY = 30;
 /** Most addresses in the owner's list of allowed recipients. */

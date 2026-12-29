@@ -192,6 +192,33 @@ describe('the waiting payment requests of the open wallet', () => {
     await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS * 3);
     expect(t.proposals.mock.calls.length).toBe(calls);
   });
+
+  // The worker brings the window of an open Gero Mini forward for a request: the request has to
+  // be there when the window is, not at the next read.
+  it('reads nothing while the page is hidden, and at once when it shows again', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      const t = use(() => [request('p1')]);
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(AGENT_REQUESTS_POLL_MS);
+      expect(t.proposals).not.toHaveBeenCalled();
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(t.proposals).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(t.proposals).toHaveBeenCalledTimes(1);
+      expect(t.api.waiting.value.map(p => p.id)).toEqual(['p1']);
+      view?.unmount();
+      view = undefined;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await flushPromises();
+      expect(t.proposals).toHaveBeenCalledTimes(1);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
 });
 
 it('uses the current pairing name for the next request in an open panel', async () => {
