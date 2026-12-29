@@ -410,6 +410,7 @@ import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { walletStore } from '@/stores/walletStore';
 import blockchainApi from '@/api/blockchain-api';
 import snackbar from '@/plugins/snackbar';
+import { AGENT_SETUP } from '../utils/agentSetup';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 
 interface Ratio {
@@ -463,13 +464,6 @@ interface LeaderSchedule {
   slots?: LeaderScheduleSlot[];
 }
 
-/** gero-node-monitor `/kes-rotate` response body. */
-interface KesRotateResponse {
-  success?: boolean;
-  error?: string;
-  steps?: string[];
-}
-
 const { t } = useTranslation();
 const { poolId, isRegistered, isRetiring, retirementEpoch, registeredParams } = toRefs(poolOperatorStore);
 const { loggedWallet } = toRefs(walletStore);
@@ -515,9 +509,9 @@ const allNodes = computed(() => poolOperatorStore.nodes);
 
 
 const setupSteps = [
-  { title: t('poolOperator.step1Title'), code: 'curl -sSL https://raw.githubusercontent.com/Gero-Labs/gero-node-monitor/main/gero-node-monitor-server.py -o ~/gero-node-monitor-server.py' },
-  { title: t('poolOperator.step2Title'), code: 'mkdir -p ~/.gero-node-monitor/cache && python3 ~/gero-node-monitor-server.py --config' },
-  { title: t('poolOperator.step3Title'), code: 'sudo -E python3 ~/gero-node-monitor-server.py' },
+  { title: t('poolOperator.step1Title'), code: AGENT_SETUP.download },
+  { title: t('poolOperator.step2Title'), code: AGENT_SETUP.configure },
+  { title: t('poolOperator.step3Title'), code: AGENT_SETUP.start },
   { title: t('poolOperator.step4Title'), code: null },
 ];
 
@@ -666,20 +660,8 @@ async function rotateKesRemote() {
     console.log('[KES] coldKeyHex length:', coldKeyHex?.length, 'sending to:', bpNode.value.url);
     kesRotateSteps.value.push('Sending to node for KES rotation...');
 
-    const { Messaging } = await import('@/chrome/messaging');
-    const { MessageTypes } = await import('@/models/MessageTypes');
-
-    const result = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SPO_NODE_FETCH,
-      data: {
-        url: bpNode.value.url + '/kes-rotate',
-        timeout: 60000,
-        method: 'POST',
-        body: JSON.stringify({ coldKeyHex }),
-      },
-    }) as { data?: KesRotateResponse & { body?: KesRotateResponse } } | undefined;
-
-    const data = result?.data?.body || result?.data;
+    const { rotateKesOnNode } = await import('../utils/nodeFetch');
+    const data = await rotateKesOnNode(bpNode.value.url, coldKeyHex);
 
     if (data?.error) {
       kesRotateError.value = data.error;

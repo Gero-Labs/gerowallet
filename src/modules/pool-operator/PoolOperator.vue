@@ -221,7 +221,7 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios';
-import type { DisplayNode, NodeVersions, PoolInfo, LeaderSchedule, Ratio, KesRotateResponse } from './types';
+import type { DisplayNode, NodeVersions, PoolInfo, LeaderSchedule, Ratio } from './types';
 import { ref, computed, toRefs, onMounted, watch } from 'vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -229,6 +229,7 @@ import { poolOperatorStore, loadPoolOperatorConfig } from '@/stores/poolOperator
 import { walletStore } from '@/stores/walletStore';
 import blockchainApi from '@/api/blockchain-api';
 import snackbar from '@/plugins/snackbar';
+import { AGENT_SETUP } from './utils/agentSetup';
 
 import ColdKeySetup from './components/ColdKeySetup.vue';
 import PoolRegistrationForm from './components/PoolRegistrationForm.vue';
@@ -354,9 +355,9 @@ const currentNextCountdown = computed(() => {
 });
 
 const setupSteps = computed(() => [
-  { title: t('poolOperator.step1Title'), code: 'curl -sSL https://raw.githubusercontent.com/Gero-Labs/gero-node-monitor/main/gero-node-monitor-server.py -o ~/gero-node-monitor-server.py' },
-  { title: t('poolOperator.step2Title'), code: 'mkdir -p ~/.gero-node-monitor/cache && python3 ~/gero-node-monitor-server.py --config' },
-  { title: t('poolOperator.step3Title'), code: 'sudo -E python3 ~/gero-node-monitor-server.py' },
+  { title: t('poolOperator.step1Title'), code: AGENT_SETUP.download },
+  { title: t('poolOperator.step2Title'), code: AGENT_SETUP.configure },
+  { title: t('poolOperator.step3Title'), code: AGENT_SETUP.start },
   { title: t('poolOperator.step4Title'), code: undefined },
 ]);
 
@@ -490,17 +491,15 @@ async function rotateKesRemote() {
     }
     kesRotateSteps.value[0] = 'Cold key decrypted';
     kesRotateSteps.value.push('Sending to node...');
-    const { Messaging } = await import('@/chrome/messaging');
-    const { MessageTypes } = await import('@/models/MessageTypes');
-    const result = await Messaging.sendToBackgroundFromOptions({
-      method: MessageTypes.SPO_NODE_FETCH,
-      data: { url: bpNode.value.url + '/kes-rotate', timeout: 60000, method: 'POST', body: JSON.stringify({ coldKeyHex }) },
-    }) as { data?: KesRotateResponse & { body?: KesRotateResponse } };
-    const data = result?.data?.body || result?.data;
+    const { rotateKesOnNode } = await import('./utils/nodeFetch');
+    const data = await rotateKesOnNode(bpNode.value.url, coldKeyHex);
     if (data?.error) { kesRotateError.value = data.error; }
     else if (data?.success) { kesRotateSteps.value = ['Cold key decrypted', ...(data.steps || [])]; kesRotateSuccess.value = true; }
     else { kesRotateError.value = 'Unexpected response'; }
-  } catch (e: unknown) { kesRotateError.value = e instanceof Error ? e.message : 'Failed'; }
+  } catch (e: unknown) {
+    if (e instanceof Error && e.name === 'MissingNodeTokenError') kesRotateError.value = t('poolOperator.kesNeedsToken');
+    else kesRotateError.value = e instanceof Error ? e.message : 'Failed';
+  }
   finally { kesRotating.value = false; }
 }
 
