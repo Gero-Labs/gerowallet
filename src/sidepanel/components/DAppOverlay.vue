@@ -179,7 +179,7 @@
           <v-icon color="error" size="20" class="mr-2">mdi-shield-alert-outline</v-icon>
           <div class="tx-expired-text">
             <div class="tx-expired-title">{{ $t('signTx.highRiskTitle') }}</div>
-            <div class="tx-expired-body">{{ $t(highRiskTextKey(txRiskReasons)) }}</div>
+            <div class="tx-expired-body">{{ $t(highRiskBannerKey(txRiskReasons)) }}</div>
             <v-checkbox
               v-model="highRiskAck"
               color="error"
@@ -1436,7 +1436,7 @@ import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, b
 import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
 import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { shieldRiskBadge } from '@/shared/utils/approvalCues';
-import { highRiskTextKey, ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
+import { highRiskBannerKey, ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import { Messaging } from '@/chrome/messaging';
 import { SolanaDappErrorCode, bytesFromWire, encodeSolanaPanelError } from '@/chains/solana/solanaDappProtocol';

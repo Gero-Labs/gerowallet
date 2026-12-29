@@ -10790,5 +10790,6 @@ export default {
   'signTx.reason.unreadableOrder': "About {share}% of your wallet's value goes into an order Cardano Shield cannot read, so it cannot tell who gets paid.",
   'signTx.reason.receivesLittle': "About {share}% of your wallet's value goes into this trade with nothing of known value coming back for it.",
   'signTx.reason.receivesNothing': 'You get nothing back from this transaction.',
+  'signTx.risk.highReasonsBody': 'Cardano Shield flagged this transaction as high risk. Hover over the risk badge above to see why, and sign only if you fully trust the source.',
   'signTx.risk.highReasonsTooltip': 'Cardano Shield flagged this transaction as high risk. Check the reasons shown, and sign only if you fully trust the source.',
 }

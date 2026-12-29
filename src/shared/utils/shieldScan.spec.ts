@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DappScore, type ScanReason } from '@/models/cardano-shield-types';
-import { highRiskTextKey, ownOutputPositions, shieldReasons } from './shieldScan';
+import { highRiskBannerKey, highRiskTextKey, ownOutputPositions, shieldReasons } from './shieldScan';
 
 const keys = (reasons: unknown, score: unknown = 'high') =>
   shieldReasons({ score, reasons: reasons as ScanReason[] }).map(({ key }) => key);
@@ -55,4 +55,6 @@ describe('shieldReasons', () => {
 it('does not blame the destination when the reasons are about the value sent', () => {
   expect(highRiskTextKey([])).toBe('signTx.risk.highTooltip');
   expect(highRiskTextKey([{ key: 'signTx.reason.sendsShare', params: { share: 95 } }])).toBe('signTx.risk.highReasonsTooltip');
+  expect(highRiskBannerKey([])).toBe('signTx.risk.highTooltip');
+  expect(highRiskBannerKey([{ key: 'signTx.reason.sendsShare', params: { share: 95 } }])).toBe('signTx.risk.highReasonsBody');
 });
