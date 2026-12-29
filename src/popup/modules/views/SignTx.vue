@@ -81,7 +81,11 @@
         </TransactionCard>
         <v-row no-gutters style="flex: none; position: relative;">
           <v-col cols="12" class="justify-center text-center">
-            <TransactionRisk :risk="typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score" :loading="loading" />
+            <TransactionRisk
+              :risk="ownFinding ? txRiskBadge?.label : typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score"
+              :loading="loading && !ownFinding"
+              :own="ownFinding"
+            />
           </v-col>
           <div style="position: absolute; bottom: 0; right: 0;">
             <CopyButton x-small :value="request?.data ? request?.data.tx : ''" :title="'CBOR'"></CopyButton>
@@ -96,7 +100,7 @@
           :own-addresses="flowOwnAddresses"
           :own-utxos="provenOwnUtxos"
           :deposits="approvalDeposits"
-          :token-info="flowTokenInfo"
+          :token-info="resolveAssetInfo"
           :currency-symbol="networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)"
         />
         <!-- Pinned to the bottom edge of the scroll area, right above the controls, and drawn inside
@@ -328,6 +332,8 @@ import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import TransactionDetailsCard from '@/shared/components/TransactionDetailsCard.vue';
 import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
+import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
+import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
@@ -335,6 +341,7 @@ import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { networkStore } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { coalesceValueQuantities } from '@cardano-sdk/core';
@@ -402,7 +409,8 @@ const addresses = computed(() => {
 })
 
 // Every effect of the tx, from the same CBOR the signer hashes (shared with the
-// side panel). Asset names aren't resolved here, so units show truncated.
+// side panel), assets named as they are there.
+const resolveAssetInfo = useApprovalAssetInfo(() => walletStore);
 // The wallet UTxOs "You pay" counts are checked against the transactions that
 // created them (useProvenApprovalUtxos); a misstated one blocks Sign until acknowledged.
 const claimedOwnUtxos = computed<readonly Cardano.Utxo[]>(() => {
@@ -427,7 +435,7 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
       : null;
     return buildTxApprovalSummary(
       tx.value,
-      approvalContextFromKeys(keys.value, walletNetworkId, (unit) => ({ name: filters.truncate(unit), decimals: 0 }), {
+      approvalContextFromKeys(keys.value, walletNetworkId, resolveAssetInfo, {
         ownUtxos: provenOwnUtxos.value,
         deposits: approvalDepositsFrom(networkStore.epochParams),
         // The bytes `tx` was decoded from: a public message is shown only when they hash to
@@ -449,7 +457,6 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
 const flowOwnAddresses = computed(() => new Set(
   [...(keys.value?.payment ?? []), ...(keys.value?.change ?? [])].map((key) => key.address).filter((address): address is string => !!address),
 ));
-const flowTokenInfo = (unit: string) => ({ name: filters.truncate(unit), decimals: 0 });
 const approvalCard = computed(() =>
   approvalSummary.value ? toTransactionDetailsCardProps(approvalSummary.value, filters.truncate) : null,
 );
@@ -548,9 +555,16 @@ onBeforeUnmount(() => {
 // elsewhere none does, and "Unverified" would read as a scan that failed. A scan that answers with
 // nothing reads as unverified, never as no verdict.
 const shieldScanRuns = ref(false);
-const txRiskBadge = computed(() =>
+const shieldBadge = computed(() =>
   shieldScanRuns.value && !loading.value ? shieldRiskBadge(risks.value?.score) : null,
 );
+// What the header and the gauge show: Shield's verdict, raised by what the wallet reads in the transaction.
+const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
+  inputsMisreported: inputsMisreported.value,
+  ownUtxos: provenOwnUtxos.value,
+  registry: tokenMetadataStore.tokens,
+})));
+const ownFinding = computed(() => txRiskBadge.value?.source === 'gero');
 
 const txAutoSubmit = computed(() => {
   return config.value?.txAutoSubmit;

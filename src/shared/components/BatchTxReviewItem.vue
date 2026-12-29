@@ -40,7 +40,7 @@
       </div>
     </div>
 
-    <div v-if="riskBadge?.label === 'high'" class="batch-tx-item__banner mb-3" data-test="batch-tx-high-risk">
+    <div v-if="shieldBadge?.label === 'high'" class="batch-tx-item__banner mb-3" data-test="batch-tx-high-risk">
       <v-icon color="error" size="20" class="mr-2">mdi-shield-alert-outline</v-icon>
       <div>
         <div class="batch-tx-item__banner-title">{{ $t('signTx.highRiskTitle') }}</div>
@@ -83,14 +83,17 @@ import {
   toTransactionDetailsCardProps,
   type TxApprovalSummary,
 } from '@/shared/utils/txApprovalSummary';
+import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
+import { shieldRiskBadge } from '@/shared/utils/approvalCues';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import WalletStore from '@/stores/walletStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { Blockchain, Network } from '@/models/types';
 import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import cardanoShieldApi from '@/api/cardano-shield-api';
-import { DappScore, type TxScanResponse } from '@/models/cardano-shield-types';
+import type { TxScanResponse } from '@/models/cardano-shield-types';
 import { debugLog } from '@/utils/debug';
 
 interface Props {
@@ -187,15 +190,13 @@ const expired = computed(() => {
 // Cardano Shield, per transaction, mainnet only (as the single-transaction screen).
 const risk = ref<TxScanResponse | null>(null);
 const riskLoading = ref(false);
-const riskBadge = computed<{ color: string; icon: string; label: string } | null>(() => {
-  if (!risk.value) return null;
-  const score = risk.value.score as unknown;
-  const scoreStr = String(score ?? '').toLowerCase();
-  if (score === DappScore.high || scoreStr === 'high' || score === 2) return { color: 'var(--g-error)', icon: 'mdi-shield-alert', label: 'high' };
-  if (score === DappScore.medium || scoreStr === 'medium' || score === 1) return { color: 'var(--g-warning)', icon: 'mdi-shield-half-full', label: 'medium' };
-  if (score === DappScore.low || scoreStr === 'low' || score === 0) return { color: 'var(--g-success)', icon: 'mdi-shield-check', label: 'low' };
-  return { color: 'var(--g-text-3)', icon: 'mdi-shield-outline', label: 'unverified' };
-});
+const shieldBadge = computed(() => (risk.value ? shieldRiskBadge(risk.value.score) : null));
+// What the header shows: Shield's verdict, raised by what the wallet reads in the transaction.
+const riskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(summary.value, {
+  inputsMisreported: inputsMisreported.value,
+  ownUtxos: provenOwnUtxos.value,
+  registry: tokenMetadataStore.tokens,
+})));
 const UNKNOWN_RISK = { score: 'unknown', addressRisk: 'unknown', domainRisk: 'unknown', receivingRisk: false } as unknown as TxScanResponse;
 watch(() => props.txCbor, (cborHex) => {
   risk.value = null;
@@ -221,7 +222,7 @@ const blocked = computed(() =>
   || (!!summary.value?.requiresForeignValueAck && !foreignValueAck.value)
   || (!!summary.value?.requiresMarketAck && !marketAck.value)
   || (inputsMisreported.value && !inputsMisreportedAck.value)
-  || (riskBadge.value?.label === 'high' && !highRiskAck.value),
+  || (shieldBadge.value?.label === 'high' && !highRiskAck.value),
 );
 watch(blocked, (value) => emit('update:blocked', value), { immediate: true });
 

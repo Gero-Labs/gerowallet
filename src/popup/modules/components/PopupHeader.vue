@@ -8,7 +8,7 @@
         <v-avatar size="16">
           <img :src="favicon" :alt="t('common.dappWebsiteFavicon')" @error="faviconFailed = true" />
         </v-avatar>&nbsp;
-        <span style="color: var(--g-text-0)">{{ domain }}</span>
+        <DappOrigin :website="queryParams.website" />
         <v-progress-circular size="16" class="ml-1" indeterminate v-if="loading" color="var(--g-text-0)" width="3" />
         <v-avatar v-else rounded="0" size="16" class="ml-1 text-center">
           <v-img  :src="websiteRiskIcon" :alt="$t('common.websiteRiskIcon')" />
@@ -35,6 +35,7 @@
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, toRefs, computed, onMounted } from 'vue';
 import { DappRisk } from '@/models/cardano-shield-types';
+import DappOrigin from '@/shared/components/DappOrigin.vue';
 import Select from '@/shared/components/Select.vue';
 import cardanoShieldApi from '@/api/cardano-shield-api';
 import assets from '@/utils/assets';

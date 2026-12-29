@@ -8,7 +8,7 @@ vi.mock('@/chrome/messaging', () => ({ Messaging: {
   createInternalController: () => ({ requestData: mocks.request, returnData: mocks.returnData }),
   sendToBackgroundFromOptions: mocks.background,
 } }));
-vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: {}, isLocked: false }) }));
+vi.mock('@/stores/walletStore', async () => ({ walletStore: (await import('vue')).reactive({ loggedWallet: {}, isLocked: false, tokens: {} }) }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/plugins/snackbar', () => ({ default: { setError: mocks.error } }));
 vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
@@ -57,6 +57,13 @@ describe('popup CIP-103 batch approval', () => {
   it('hands the review every transaction of the request', async () => {
     const view = await render();
     expect(view.findComponent({ name: 'BatchTxReview' }).props('txCbors')).toEqual(['aa', 'bb']);
+  });
+
+  it('names the tokens of the batch, as the side panel does', async () => {
+    const unit = `${'ab'.repeat(28)}01`;
+    walletStore.tokens = { [unit]: { metadata: { ticker: 'HELD', decimals: 6 } } } as never;
+    const view = await render();
+    expect(view.findComponent({ name: 'BatchTxReview' }).props('tokenInfo')(unit)).toEqual({ name: 'HELD', decimals: 6 });
   });
 
   it('signs nothing while the review is blocked', async () => {

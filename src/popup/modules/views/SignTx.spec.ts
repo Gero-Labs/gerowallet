@@ -296,6 +296,15 @@ describe('Cardano signing: the risk verdict in the details card', () => {
     expect(card(view).props('riskBadge')).toMatchObject({ label: 'unverified' });
   });
 
+  it('flags what the wallet itself found risky when the scan fails, as its own finding', async () => {
+    mocks.summary.mockReturnValue({ requiresForeignValueAck: true });
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockRejectedValueOnce(new Error('synthetic scan failure'));
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(card(view).props('riskBadge')).toMatchObject({ label: 'high', source: 'gero' });
+  });
+
   it('shows no verdict where no scan runs (testnets)', async () => {
     const view = await render('ledger');
     expect(card(view).props('riskBadge')).toBeNull();

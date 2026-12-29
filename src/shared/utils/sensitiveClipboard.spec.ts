@@ -42,4 +42,14 @@ describe('copySensitiveText', () => {
     await vi.advanceTimersByTimeAsync(SENSITIVE_CLIPBOARD_CLEAR_MS);
     expect(board).toBe('code-1');
   });
+
+  it('clears when the user comes back, if the page was unfocused when the time was up', async () => {
+    clipboard.readText.mockRejectedValueOnce(new Error('Document is not focused'));
+    await copySensitiveText('word word');
+    await vi.advanceTimersByTimeAsync(SENSITIVE_CLIPBOARD_CLEAR_MS);
+    expect(board).toBe('word word');
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(board).toBe('');
+  });
 });
