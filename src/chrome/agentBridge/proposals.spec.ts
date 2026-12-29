@@ -204,43 +204,18 @@ describe('an assistant proposes a payment', () => {
     expect((await t.propose()).ok).toBe(true);
   });
 
-  // One no may be a wrong amount the owner had the assistant put right. A second no to the very
-  // next request is an app that keeps asking: it waits long, so no approval is worn out of anyone.
-  it('makes a pairing wait long once it was refused twice in a row', async () => {
+  // The owner's own complaint, twice (2026-12-29): no ten minutes of waiting after they said no.
+  // A second no in a row costs the same moment as the first.
+  it('makes a pairing wait the same moment after every refusal, however many in a row', async () => {
     const t = await setup();
-    const first = await t.proposed();
-    await owner(t, { action: 'reject', proposalId: first });
-    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
-    const second = await t.proposed();
-    await owner(t, { action: 'reject', proposalId: second });
-    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
-    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
-    t.state.now += AGENT_PROPOSAL_COOLDOWN_MS - AGENT_PROPOSAL_RETRY_WAIT_MS - 1;
-    expect(await t.propose()).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
-    t.state.now += 1;
-    expect((await t.propose()).ok).toBe(true);
-    // Another pairing of the wallet was refused nothing.
-    expect((await t.propose(undefined, other(1))).ok).toBe(true);
-  });
-
-  it('counts two refusals as a row only when nothing else came between them', async () => {
-    const t = await setup();
-    const first = await t.proposed();
-    await owner(t, { action: 'reject', proposalId: first });
-    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
-    // The next one nobody answers.
-    await t.proposed();
-    t.state.now += AGENT_PROPOSAL_TTL_MS + AGENT_PROPOSAL_RETRY_WAIT_MS;
-    const third = await t.proposed();
-    await owner(t, { action: 'reject', proposalId: third });
-    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
-    const fourth = await t.proposed();
-    // And an approval between two refusals.
-    await owner(t, { action: 'approve', proposalId: fourth, reviewId: await t.reviewOf(fourth), password: 'correct' });
-    t.state.now += AGENT_PROPOSAL_APPROVED_WAIT_MS;
-    const fifth = await t.proposed();
-    await owner(t, { action: 'reject', proposalId: fifth });
-    t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS;
+    for (let round = 0; round < 3; round++) {
+      const id = await t.proposed();
+      await owner(t, { action: 'reject', proposalId: id });
+      expect(await t.propose(), `round ${round}`).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+      t.state.now += AGENT_PROPOSAL_RETRY_WAIT_MS - 1;
+      expect(await t.propose(), `round ${round}`).toEqual({ ok: false, code: 'PROPOSAL_COOLDOWN' });
+      t.state.now += 1;
+    }
     expect((await t.propose()).ok).toBe(true);
   });
 

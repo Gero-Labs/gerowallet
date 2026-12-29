@@ -59,17 +59,17 @@ export const AGENT_ROUTE_IDLE_SECONDS = 60;
 /** How long a proposal waits for the owner. Past it, it reads as expired. */
 export const AGENT_PROPOSAL_TTL_MS = 10 * 60_000;
 /**
- * The long wait before a pairing may propose again: after the owner refused it twice in a row
- * (an app that keeps asking must not wear an approval out of anyone), and after the owner's
- * limits, or funds it may not know of, turned it away (so neither can be searched for).
+ * The long wait before a pairing may propose again, only after the owner's limits, or funds it
+ * may not know of, turned it away: so neither can be searched for. Nothing the owner does
+ * themselves (a refusal, a request left unanswered) leads to it.
  */
 export const AGENT_PROPOSAL_COOLDOWN_MS = 10 * 60_000;
 /**
  * The short wait before a pairing may propose again: after a request nobody answered, and after
- * one refusal. The owner who missed a request, or had the assistant put an amount right, asks
- * again at once; ten minutes of "wait" for that was the owner's own complaint (2026-12-29).
- * Only one request of a pairing is open at a time and it stays open `AGENT_PROPOSAL_TTL_MS`, so
- * an app nobody answers still cannot ask more often than that.
+ * every refusal. The owner who missed a request, or had the assistant put an amount right, asks
+ * again at once; ten minutes of "wait" for that was the owner's own complaint, twice
+ * (2026-12-29). Only one request of a pairing is open at a time, so an app cannot ask more often
+ * than once in this time.
  */
 export const AGENT_PROPOSAL_RETRY_WAIT_MS = 60_000;
 /**
