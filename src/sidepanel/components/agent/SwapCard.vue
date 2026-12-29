@@ -91,7 +91,7 @@ import { ownOutputPositions, shieldReasons, type ShieldReason } from '@/shared/u
 import { Messaging, type BackgroundResponse } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import { walletStore } from '@/stores/walletStore';
-import { DappScore } from '@/models/cardano-shield-types';
+import { shieldRiskBadge } from '@/shared/utils/approvalCues';
 import type { Keys } from '@/models/types';
 import type { SwapRoute } from '@/api/nexus-swap.api';
 
@@ -293,9 +293,14 @@ export default defineComponent({
     // -------------------------------------------------------------------
     // Sign handler: scanTx -> SIGN_TX -> submit
     // -------------------------------------------------------------------
+    // Only refines the scan, so a failure here must not cost the scan itself.
     function ownOutputsOf(cbor: string): number[] | undefined {
-      const own = new Set([...(walletStore.keys?.payment ?? []), ...(walletStore.keys?.change ?? [])].map((key) => key.address));
-      return ownOutputPositions(deserializeCardanoJsSdkTx(cbor).body.outputs.map((output) => ({ isOwn: own.has(String(output.address)) })));
+      try {
+        const own = new Set([...(walletStore.keys?.payment ?? []), ...(walletStore.keys?.change ?? [])].map((key) => key.address));
+        return ownOutputPositions(deserializeCardanoJsSdkTx(cbor).body.outputs.map((output) => ({ isOwn: own.has(String(output.address)) })));
+      } catch {
+        return undefined;
+      }
     }
 
     async function onSign() {
@@ -321,7 +326,7 @@ export default defineComponent({
             url: 'gero-copilot',
             ownOutputs: ownOutputsOf(cbor),
           });
-          if (scanResp.score === DappScore.high) {
+          if (shieldRiskBadge(scanResp.score).label === 'high') {
             riskHigh.value = true;
             riskReasons.value = shieldReasons(scanResp);
             // Abort signing on high risk (safety invariant 5)
