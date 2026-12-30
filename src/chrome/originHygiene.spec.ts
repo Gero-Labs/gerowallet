@@ -207,6 +207,20 @@ describe('embedding-site warning on popup approvals (PR #2 review)', () => {
     expect(bg).toContain('Messaging.sendToPopupInternal(tab.id, { ...request, embeddedIn: signDataPayload.embeddedIn })');
   });
 
+  it('a connect prompt carries no page data: a page could draw the prompt\'s own notices with it', () => {
+    const bg = read('chrome/background.ts');
+    for (const name of ['METHOD.enable', 'BITCOIN_METHOD.enable']) {
+      const start = bg.indexOf(`app.add(${name}, `);
+      expect(start, name).toBeGreaterThan(-1);
+      const body = bg.slice(start, bg.indexOf('\napp.add(', start + 10));
+      expect(body, name).toContain('promptSite(origin, send)');
+      expect(body, name).not.toContain('...request.data');
+    }
+    // What the prompt does get, whatever the page sent.
+    const site = promptSite('https://dapp.example', { tab: { url: 'https://dapp.example/x', favIconUrl: 'https://dapp.example/i.png' } } as chrome.runtime.MessageSender);
+    expect(Object.keys(site).sort()).toEqual(['embeddedIn', 'favIconUrl', 'website']);
+  });
+
   it('the Bitcoin connect and sign paths carry it to the side panel and the popup too', () => {
     const bg = read('chrome/background.ts');
     const handler = (name: string) => {
@@ -216,7 +230,7 @@ describe('embedding-site warning on popup approvals (PR #2 review)', () => {
     };
     const enable = handler('enable');
     expect(enable).toContain('const embeddedIn = embeddingSite(origin, send);');
-    expect(enable).toContain("sendToMiniGero('enable', { ...request.data, website: origin, embeddedIn }, tabId)");
+    expect(enable).toContain("sendToMiniGero('enable', promptSite(origin, send), tabId)");
     expect(enable).toContain('Messaging.sendToPopupInternal(tab.id, { ...request, embeddedIn })');
     for (const [name, payload] of [['signPsbt', 'btcSignPsbtPayload'], ['signMessage', 'btcSignMessagePayload']]) {
       const h = handler(name);

@@ -29,6 +29,22 @@ export interface DeriveAccountXpubDeps {
   decryptRootKey(encryptedPrivateKey: string, password: string): Uint8Array;
   /** The reader for a stored recovery phrase (decrypt, SecretPurpose.Mnemonic); throws on a wrong password. */
   decryptMnemonic(encryptedMnemonic: string, password: string): string;
+  /**
+   * The unlock back-off of the record that holds the secret (`throttledOpen`): `open` throws on a
+   * wrong password, which counts; during a wait it throws `UnlockThrottledError` instead.
+   */
+  throttled<T>(walletId: number, open: () => Promise<T>): Promise<T>;
+}
+
+/** Opens one stored secret with the spending password, under the wallet's back-off. */
+function openWithPassword<T>(walletId: number, open: () => T, deps: DeriveAccountXpubDeps): Promise<T> {
+  return deps.throttled(walletId, async () => {
+    try {
+      return open();
+    } catch {
+      throw new AddAccountError('wrong-password');
+    }
+  });
 }
 
 /**
@@ -57,13 +73,10 @@ export async function deriveAccountXpubFlow(
     if (!cached) throw new AddAccountError('locked');
     rootKeyBytes = Uint8Array.from(cached);
   } else if (wallet.encryptionMethod !== 'prf' && wallet.encryptedPrivateKey) {
-    if (typeof input.password !== 'string' || !input.password) throw new AddAccountError('wrong-password');
-    let decrypted: Uint8Array;
-    try {
-      decrypted = deps.decryptRootKey(wallet.encryptedPrivateKey, input.password);
-    } catch {
-      throw new AddAccountError('wrong-password');
-    }
+    const { password } = input;
+    if (typeof password !== 'string' || !password) throw new AddAccountError('wrong-password');
+    const { encryptedPrivateKey } = wallet;
+    const decrypted = await openWithPassword(wallet.id, () => deps.decryptRootKey(encryptedPrivateKey, password), deps);
     rootKeyBytes = Uint8Array.from(decrypted);
     decrypted.fill(0);
   } else {
@@ -88,12 +101,8 @@ export async function deriveAccountXpubFlow(
 async function phraseAccountKey(wallet: Wallet, accountIndex: number, password: unknown, deps: DeriveAccountXpubDeps): Promise<string> {
   if (wallet.encryptionMethod === 'prf' || !wallet.encryptedMnemonic) throw new AddAccountError('not-supported');
   if (typeof password !== 'string' || !password) throw new AddAccountError('wrong-password');
-  let mnemonic: string;
-  try {
-    mnemonic = deps.decryptMnemonic(wallet.encryptedMnemonic, password);
-  } catch {
-    throw new AddAccountError('wrong-password');
-  }
+  const { encryptedMnemonic } = wallet;
+  const mnemonic = await openWithPassword(wallet.id, () => deps.decryptMnemonic(encryptedMnemonic, password), deps);
   const chain = { chain: wallet.chain, network: wallet.network, addressType: wallet.addressType };
   const [own, account] = await deriveAccountXpubsFromMnemonic(mnemonic, [0, accountIndex], chain);
   if (!isSameWalletKey(wallet.chain, own.publicKey, wallet.publicKey)) throw new AddAccountError('not-supported');
