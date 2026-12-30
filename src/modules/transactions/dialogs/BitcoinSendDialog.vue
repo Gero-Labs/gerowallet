@@ -13,7 +13,9 @@
     :persistent="true"
     @close="closeDialog()"
   >
+    <BitcoinMaintenanceNotice v-if="paused" class="ma-5" />
     <BitcoinSendForm
+      v-else
       :open="props.modelValue"
       @close="closeDialog()"
       @busy="busy = $event"
@@ -30,6 +32,8 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
 import { stepDialogHeight } from '@/shared/dialogs/stepDialogHeight';
+import BitcoinMaintenanceNotice from '@/shared/components/BitcoinMaintenanceNotice.vue';
+import { useBitcoinMaintenance } from '@/shared/composables/useBitcoinMaintenance';
 import BitcoinSendForm from '@/modules/transactions/components/BitcoinSendForm.vue';
 import assts from '@/utils/assets';
 import networks from '@/utils/networks';
@@ -42,6 +46,9 @@ const emit = defineEmits<{
 
 const { t } = useTranslation();
 const busy = ref(false);
+// A send already under way stays on screen until it ends
+const maintenance = useBitcoinMaintenance();
+const paused = computed(() => maintenance.value && !busy.value);
 
 /** The review with a line of text under the password field was the tallest state: 727px in English,
  *  German and Spanish, measured in the browser on 2026-12-10 (the fee step with the

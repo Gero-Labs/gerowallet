@@ -11,7 +11,7 @@
           <span class="t-caption">{{ absoluteTime }} · {{ relativeTime }}</span>
         </div>
         <div class="tx-hero__actions">
-          <GButton v-if="canSpeedUp" tier="primary" compact data-test="speed-up" @click="speedUpOpen = true">
+          <GButton v-if="canSpeedUp && !maintenance" tier="primary" compact data-test="speed-up" @click="speedUpOpen = true">
             <v-icon size="small" start>mdi-speedometer</v-icon>
             {{ $t('bitcoin.speedUp.action') }}
           </GButton>
@@ -205,6 +205,7 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import TxGlyph from '@/modules/transactions/components/TxGlyph.vue';
+import { useBitcoinMaintenance } from '@/shared/composables/useBitcoinMaintenance';
 import BitcoinSpeedUpDialog from '@/modules/transactions/dialogs/BitcoinSpeedUpDialog.vue';
 import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
@@ -338,6 +339,8 @@ const feeRate = computed(() => {
 const speedUpId = ref('');
 const replacedId = ref('');
 const speedUpOpen = ref(false);
+// Hides the button only: a replacement already open is left to finish
+const maintenance = useBitcoinMaintenance();
 const canSpeedUp = computed(() =>
   !!tx.value.pending && speedUpId.value === tx.value.id && replacedId.value !== tx.value.id);
 

@@ -34,6 +34,7 @@ beforeEach(() => {
   deps = {
     baseAddress: own[0], addressType: 'segwit', network: 'Testnet', hardware: false,
     isOwn: (address) => own.includes(address),
+    underMaintenance: async () => false,
     addresses: vi.fn(async () => list),
     preparePayment: vi.fn(async () => psbtOf([own[0]]).toHex()),
     broadcast: vi.fn(async (txHex: string) => bitcoin.Transaction.fromHex(txHex).getId()),
@@ -205,5 +206,24 @@ describe('addressAnnouncer', () => {
     await announcer.announce(['a', 'b'], list, []);
     await announcer.announce(['a', 'b'], list, []);
     expect(emit.mock.calls.map(([topic]) => topic)).toEqual(['a', 'b', 'a']);
+  });
+});
+
+describe('while Bitcoin is under maintenance', () => {
+  beforeEach(() => { deps.underMaintenance = async () => true; });
+
+  it('refuses what can spend, before anything is built or asked', async () => {
+    for (const [method, params] of [
+      ['sendTransfer', { account: own[0], recipientAddress: OTHER, amount: '1000' }],
+      ['signPsbt', { account: own[0], psbt: psbtOf([own[0]]).toBase64() }],
+    ] as const) {
+      expect(await plan(method, params)).toMatchObject({ kind: 'error', code: 4100, message: expect.stringContaining('maintenance') });
+    }
+    expect(deps.preparePayment).not.toHaveBeenCalled();
+  });
+
+  it('still answers the addresses and signs messages', async () => {
+    expect(await plan('getAccountAddresses', { account: own[0] })).toMatchObject({ kind: 'answer' });
+    expect(await plan('signMessage', { account: own[0], message: 'hi' })).toMatchObject({ kind: 'approve' });
   });
 });

@@ -63,7 +63,6 @@ export type SearchGates = Record<SearchGate, boolean>;
 
 /** The feature flags the gates read. `featureFlagsStore` satisfies it. */
 export interface SearchFlags {
-  isBitcoinEnabled(): boolean;
   isRealFiEnabled(): boolean;
   /** FluidTokens lending on the Earn page (Cardano mainnet only). */
   isFluidLendingEnabled?(): boolean;
@@ -111,7 +110,6 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
   const chain = wallet?.chain ?? '';
   const network = wallet?.network ?? '';
   const isCardanoFamily = chain === Blockchain.CARDANO;
-  const bitcoin = flags.isBitcoinEnabled();
   const governance = !!networks.resolveGovernanceSupport(chain, network) && flags.isGovernanceEnabled();
   const transactions = !!networks.resolveTransactionsSupport(chain, network);
   return {
@@ -132,7 +130,7 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     // products are only offered on Cardano mainnet, which has both.
     realfi: !!networks.resolveStakingSupport(chain, network) || !!networks.resolveCashbackSupport(chain, network),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
-    ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
+    ordinals: !!networks.resolveOrdinalsSupport(chain, network),
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
     // NFTs, so search names the chain it can come from.

@@ -36,8 +36,12 @@ vi.mock('@/stores/walletStore', async () => {
     }),
   };
 });
-const flags = vi.hoisted(() => ({ payjoin: false }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isBitcoinPayjoinEnabled: () => flags.payjoin } }));
+const flags = vi.hoisted(() => ({ payjoin: false, maintenance: false }));
+vi.mock('@/stores/featureFlagsStore', async () => {
+  const { reactive } = await import('vue');
+  const state = reactive(flags);
+  return { featureFlagsStore: { flags: state, isBitcoinPayjoinEnabled: () => state.payjoin, isBitcoinUnderMaintenance: () => state.maintenance } };
+});
 const prices = vi.hoisted(() => ({ btcUsd: null as null | { lastPrice: number } }));
 vi.mock('@/stores/priceStore', () => ({ priceStore: prices }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
@@ -798,5 +802,32 @@ describe('BitcoinSendDialog errors before the send', () => {
     await settle();
     expect(toastMessages.at(-1)).toMatchObject({ theme: 'error', text: 'camera blocked' });
     expect(wrapper.text()).not.toContain('camera blocked');
+  });
+});
+
+describe('Bitcoin under maintenance', () => {
+  const live = async () => ((await import('@/stores/featureFlagsStore')).featureFlagsStore as unknown as { flags: typeof flags }).flags;
+  afterEach(async () => { (await live()).maintenance = false; wrapper.unmount(); });
+
+  it('says so in place of the form', async () => {
+    (await live()).maintenance = true;
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    await settle();
+    expect(wrapper.find('[data-test="bitcoin-maintenance"]').exists()).toBe(true);
+    expect(wrapper.findComponent({ name: 'BitcoinSendForm' }).exists()).toBe(false);
+  });
+
+  it('keeps a send that is already under way on screen until it ends', async () => {
+    getFeeEstimates.mockResolvedValue(LIVE);
+    mountDialog(true);
+    const form = wrapper.getComponent({ name: 'BitcoinSendForm' });
+    form.vm.$emit('busy', true);
+    (await live()).maintenance = true;
+    await Vue.nextTick();
+    expect(wrapper.findComponent({ name: 'BitcoinSendForm' }).exists()).toBe(true);
+    form.vm.$emit('busy', false);
+    await Vue.nextTick();
+    expect(wrapper.findComponent({ name: 'BitcoinSendForm' }).exists()).toBe(false);
   });
 });

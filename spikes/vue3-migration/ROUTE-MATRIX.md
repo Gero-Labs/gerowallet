@@ -78,7 +78,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/tx-flow/:id` | `tx-flow` | V09 | auth | unit: `modules/transactions/views/TxFlowWindow.spec.ts` | Open a Cardano transaction in the side panel and use Show flow diagram; open a second one while the window is open. |
 | `/gomining` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The GoMining page was removed: redirect to the dashboard (/)._ | - |
 | `/babylon` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_Babylon staking was removed: redirect to the dashboard (/)._ | - |
-| `/ordinals` | `ordinals` | V09 | auth, `isBitcoinEnabled`, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
+| `/ordinals` | `ordinals` | V09 | auth, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
 | `/thorchain` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Thorchain Swap page was removed: redirect to the dashboard (/)._ | - |
 | `/mempool` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Mempool Explorer page was removed: redirect to the dashboard (/)._ | - |
 | `/lightning` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Lightning & LNURL page was removed: redirect to the dashboard (/)._ | - |

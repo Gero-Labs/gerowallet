@@ -25,7 +25,6 @@
 <script setup lang="ts">
 import { computed, toRefs } from 'vue';
 import { walletStore } from '@/stores/walletStore';
-import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
 
 const { loggedWallet } = toRefs(walletStore);
@@ -48,7 +47,7 @@ const ITEMS: EcosystemItem[] = [
 const items = computed(() => {
   const chain = loggedWallet.value?.chain;
   const network = loggedWallet.value?.network;
-  if (!chain || !network || !featureFlagsStore.isBitcoinEnabled()) return [];
+  if (!chain || !network) return [];
   return ITEMS.filter((item) => item.supported.call(networks, chain, network));
 });
 </script>

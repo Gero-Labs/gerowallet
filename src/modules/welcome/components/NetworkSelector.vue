@@ -71,6 +71,7 @@ import { computed, ref, watch } from 'vue';
 import networks, { NetworkInfo } from '@/utils/networks';
 import { updateVuetifyTheme } from '@/plugins/vuetify';
 import { chainAvailable } from '@/shared/utils/walletAvailability';
+import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
 import { Blockchain } from '@/models/types';
@@ -115,9 +116,9 @@ const testnets = computed<NetworkInfo[]>(() => testnetsOf(activeFamily.value));
 const lastTestnet = ref<string | undefined>(undefined);
 watch(() => props.network, (net) => { if (isTestnet(net)) lastTestnet.value = net.network; }, { immediate: true });
 
-// A chain is pickable when it has a live network of the chosen kind: Bitcoin and Solana
-// Mainnet ship `comingSoon` (networks.ts) until their mainnet flags lift it, so on Mainnet
-// those tiles say "Soon" while on Testnet they open.
+// A chain is pickable when it has a live network of the chosen kind: Solana Mainnet ships
+// `comingSoon` (networks.ts) until its mainnet flag lifts it, so on Mainnet that tile says
+// "Soon" while on Testnet it opens.
 const networkForChain = (chain: string): NetworkInfo | undefined =>
   (kind.value === 'testnet' ? testnetFor(chain, lastTestnet.value) : mainnetOf(chain));
 const isFamilySelectable = (fam: Family): boolean => !!networkForChain(fam.name);
@@ -127,6 +128,7 @@ const isNetActive = (net: NetworkInfo): boolean =>
 
 /** What the chosen network is for. A network GeroWallet can only read says so before a wallet is made on it. */
 const noteKey = computed<string>(() => {
+  if (activeFamily.value === Blockchain.BITCOIN && featureFlagsStore.isBitcoinUnderMaintenance()) return 'bitcoin.maintenance.setupNote';
   if (kind.value === 'mainnet') return 'welcome.networkNoteMainnet';
   if (isReadOnlyNetwork(props.network)) return 'midnight.readOnly.label';
   return props.network.testnetNote ?? 'welcome.networkNoteTestnet';

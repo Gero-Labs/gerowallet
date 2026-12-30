@@ -10,7 +10,7 @@ import { Blockchain, Network } from '@/models/types';
 const h = vi.hoisted(() => ({ send: vi.fn(), eternl: false }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = {
-    isBitcoinEnabled: () => false, isBitcoinMainnetEnabled: () => false, isSolanaEnabled: () => false,
+    isBitcoinUnderMaintenance: () => false, isSolanaEnabled: () => false,
     isGoogleWalletEnabled: () => false,
     isEternlImportEnabled: () => h.eternl,
   };

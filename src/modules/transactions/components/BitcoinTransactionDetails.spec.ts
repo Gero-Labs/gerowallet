@@ -10,6 +10,9 @@ vi.mock('@/modules/transactions/dialogs/BitcoinSpeedUpDialog.vue', () => ({
   default: { name: 'BitcoinSpeedUpDialog', props: ['modelValue', 'txid'], emits: ['replaced'], template: '<div class="dialog" />' },
 }));
 
+const flags = vi.hoisted(() => ({ maintenance: false }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isBitcoinUnderMaintenance: () => flags.maintenance } }));
+
 const OWN = 'bc1qownaddress0000000000000000000000000000';
 const OTHER = 'bc1qsomeoneelse000000000000000000000000000';
 
@@ -189,6 +192,19 @@ describe('Bitcoin transaction details', () => {
         expect(wrapper.find('[data-test="speed-up"]').exists()).toBe(false);
         expect(wrapper.find('.tx-status').text()).toContain('bitcoin.speedUp.replaced');
       } finally {
+        wrapper.unmount();
+      }
+    });
+
+    it('is not offered while Bitcoin is under maintenance', async () => {
+      available(true);
+      flags.maintenance = true;
+      const wrapper = mountDetails(pendingSend);
+      try {
+        await flushPromises();
+        expect(wrapper.find('[data-test="speed-up"]').exists()).toBe(false);
+      } finally {
+        flags.maintenance = false;
         wrapper.unmount();
       }
     });

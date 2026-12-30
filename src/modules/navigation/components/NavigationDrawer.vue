@@ -478,7 +478,7 @@ const items = computed((): NavigationItemUnion[] => {
       title: t('navigation.ordinals'),
       icon: 'mdi-image-multiple-outline',
       link: '/ordinals',
-      enabled: networks.resolveOrdinalsSupport(loggedWallet.value?.chain, loggedWallet.value?.network) && featureFlagsStore.isBitcoinEnabled(),
+      enabled: networks.resolveOrdinalsSupport(loggedWallet.value?.chain, loggedWallet.value?.network),
     },
   ];
 

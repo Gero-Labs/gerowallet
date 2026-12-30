@@ -6734,6 +6734,7 @@ function wcBitcoinDeps(walletBg: WalletBg): WcBitcoinDeps {
     network: walletBg.network,
     hardware: isBitcoinHardwareType(walletBg.type),
     isOwn: (address) => walletBg.isOwnBitcoinAddress(address),
+    underMaintenance: async () => (await readFeatureFlagMirror())['isBitcoinUnderMaintenance'] === true,
     addresses: () => walletBg.bitcoinAccountAddresses(),
     preparePayment: async (recipientAddress, amount) => {
       const { medium } = await getBitcoinFeeEstimatorFor(walletBg.network).getFeeTiers();

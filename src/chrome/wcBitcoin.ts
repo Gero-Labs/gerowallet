@@ -27,6 +27,8 @@ export interface WcBitcoinDeps {
   network: string;
   hardware: boolean;
   isOwn(address: string): boolean;
+  /** Bitcoin is under maintenance: nothing that can spend is prepared or signed */
+  underMaintenance(): Promise<boolean>;
   addresses(): Promise<WcBitcoinAddress[]>;
   /** The unsigned PSBT of a payment, built as Send builds it */
   preparePayment(recipientAddress: string, amount: string): Promise<string>;
@@ -57,6 +59,9 @@ export async function planWcBitcoinRequest(method: string, rawParams: unknown, d
   // A request naming an account this wallet does not own is never answered
   if (account !== undefined && (typeof account !== 'string' || !deps.isOwn(account))) {
     return refuse(UNAUTHORIZED, 'Unauthorized: the account is not the one connected to this session');
+  }
+  if ((method === 'signPsbt' || method === 'sendTransfer') && await deps.underMaintenance()) {
+    return refuse(UNAUTHORIZED, 'Bitcoin is under maintenance in Gero. Open Gero to check, then try again');
   }
   switch (method) {
     case 'getAccountAddresses': {
