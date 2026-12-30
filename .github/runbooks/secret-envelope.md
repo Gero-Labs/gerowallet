@@ -130,6 +130,7 @@ await new Promise((ok, err) => {
 | T1 | Flag off, candidate build: unlock, sign, reveal recovery phrase on a legacy wallet | Works; formats unchanged (inspector) |
 | T2 | Flag on: Cardano legacy wallet (v2.6.3), unlock with password, sign a tx | Root key, mnemonic and 2FA fields become `gpw2`; counters show `migrated: 1`; receive/stake addresses unchanged; tx signs |
 | T3 | Flag on: Bitcoin wallet, unlock, send on testnet | Fields become `gpw2`; address unchanged; PSBT signs |
+| T3b | Flag on: Bitcoin wallet with a BIP-39 passphrase, created with the flag off; unlock, reveal the phrase, sign | Fields become `gpw2`; counters show `migrated: 1` and no `equivalence_fail`; address and passphrase unchanged |
 | T4 | Flag on: Midnight wallet, unlock, shielded and unshielded op on the test network | Fields become `gpw2`; addresses unchanged |
 | T5 | Flag on: wallet with 2FA; migrate, lock, unlock with password + TOTP | TOTP accepted |
 | T6 | Change spending password (flag on and off), then lock/unlock with the new password + 2FA | New password works; old refused; 2FA accepted; SPO cold key and Strike key still usable |
@@ -145,7 +146,7 @@ await new Promise((ok, err) => {
 
 | Date | Candidate version / commit | Tester | Device | T1–T13 result | Notes |
 |---|---|---|---|---|---|
-| | | | | | |
+| 2026-12-30 | Production build of `development` at `d83ed6ce7` plus the change that added T3b; upgraded in place from a build of tag `v2.8.4` (Bitcoin wallets were made on the candidate with the flag off) | Claude (scripted) | Apple silicon Mac, headless Chrome for Testing | Pass: T1, T3b, T7, T10, T11, T12. Pass in part: T2, T3, T4, T5, T6, T8, T9. Open: T13 | T1: with the flag off, legacy CryptoJS blobs still move to `gpw1` and the PBKDF2 key format, as designed; no `gpw2` is written. T2: a message was signed, not a transaction; the wallet used the frozen synthetic 2.6 blobs, planted in the database. T3: PSBT and message signed, nothing sent. T4: upgrade, phrase and addresses only, no Midnight transaction. T5: codes checked through the worker, because 2FA is switched off in the UI. T6: no Strike key in the test wallet. T8: the cold key opens to the same bytes, no KES rotation. T9: stored secrets unchanged, no PassKey prompt answered after the upgrade. T13: about 110 ms per signature on this Mac, no slow device measured. |
 
 ## 8. Release record
 
@@ -156,7 +157,7 @@ await new Promise((ok, err) => {
 
 ## 9. Residual exposure
 
-- **Wallets that never migrate.** A wallet is only upgraded after a password operation on release N or later with the flag on. Clients that stay on older versions, or never sign with the spending password (the only trigger), keep their existing formats, including legacy CryptoJS mnemonic blobs on old wallets.
+- **Wallets that never migrate.** A wallet is only upgraded after a password operation on release N or later with the flag on. Clients that stay on older versions, or never unlock or sign with the spending password, keep their existing formats, including legacy CryptoJS mnemonic blobs on old wallets.
 - **Copies taken before migration.** A disk image, a copied Chrome profile or a backup keeps the old blobs forever; migration cannot reach them. If such a copy may have leaked:
   1. Change the spending password (all fields are re-encrypted under the new one).
   2. If exposure is likely, move funds to a wallet with a new mnemonic.

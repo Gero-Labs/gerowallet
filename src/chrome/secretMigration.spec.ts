@@ -6,6 +6,8 @@ import { SecretPurpose, decrypt, decryptKeyBlob, decryptPrivateKey, encryptWithP
 import { encryptSecret } from '@/shared/utils/passwordSecret';
 import { isGpw2 } from '@/shared/utils/secretEnvelope';
 import { setEnvelopeV2EnabledForTest } from '@/shared/utils/envelopeV2Flag';
+import { sealableSeedText } from '@/shared/utils/seedSecret';
+import { deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
 import { SECRET_FORMAT_FIXTURES as F } from '@/shared/utils/__fixtures__/secretFormats';
 import {
   createDexieSecretStore,
@@ -85,6 +87,22 @@ function legacyCardanoStore(): MemoryStore {
   return store;
 }
 
+/** A Bitcoin wallet with a passphrase, as `createNewWallet` stores it with the flag off. */
+function passphraseStore(passphrase: string) {
+  const sealed = sealableSeedText(F.mnemonic, passphrase);
+  const key = deriveBitcoinRootKey({ mnemonic: F.mnemonic, passphrase }).privateKey;
+  if (!key) throw new Error('No Bitcoin root key');
+  const keyHex = Buffer.from(key).toString('hex');
+  const store = new MemoryStore();
+  store.wallets.set(1, {
+    id: 1,
+    chain: Blockchain.BITCOIN,
+    encryptedPrivateKey: encryptWithPassword(PW, keyHex),
+    encryptedMnemonic: encryptSecret(sealed, PW),
+  });
+  return { store, keyHex, sealed };
+}
+
 function configValue(store: MemoryStore, key: string): unknown {
   return store.config.get(1)!.find(r => r.key === key)!.value;
 }
@@ -142,6 +160,24 @@ describe('migrateWalletSecrets', () => {
     expect((await migrateWalletSecrets(3, PW, store)).outcome).toBe('migrated');
     expect(decryptPrivateKey(store.wallets.get(2)!.encryptedPrivateKey!, PW).toString('hex')).toBe(F.btcRootKeyHex);
     expect(decryptPrivateKey(store.wallets.get(3)!.encryptedPrivateKey!, PW).toString('hex')).toBe(seedHex);
+  });
+
+  it('migrates a Bitcoin wallet with a BIP-39 passphrase, and keeps the passphrase', async () => {
+    const { store, keyHex, sealed } = passphraseStore('Example 25th word');
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('migrated');
+    const row = store.wallets.get(1)!;
+    expect(isGpw2(row.encryptedPrivateKey) && isGpw2(row.encryptedMnemonic)).toBe(true);
+    expect(decryptPrivateKey(row.encryptedPrivateKey!, PW).toString('hex')).toBe(keyHex);
+    expect(decrypt(row.encryptedMnemonic!, PW, SecretPurpose.Mnemonic)).toBe(sealed);
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('already-current');
+  });
+
+  it('writes nothing when the stored passphrase does not derive the root key', async () => {
+    const { store } = passphraseStore('Example 25th word');
+    const before = { ...store.wallets.get(1)!, encryptedMnemonic: encryptSecret(sealableSeedText(F.mnemonic, 'another'), PW) };
+    store.wallets.set(1, before);
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('equivalence_fail');
+    expect(store.wallets.get(1)).toEqual(before);
   });
 
   it('writes nothing on a wrong password', async () => {

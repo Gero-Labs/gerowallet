@@ -4,11 +4,13 @@ import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { HDKey } from '@scure/bip32';
 import { Blockchain } from '@/models/types';
+import { openSeedText } from '@/shared/utils/seedSecret';
 
 /**
  * The root-key bytes a wallet stores in `encryptedPrivateKey`, re-derived from
- * its mnemonic. Mirrors `createWallet()` in gero-db.ts exactly:
- *  - Bitcoin: BIP-32 master private key (32 bytes) from the BIP-39 seed.
+ * its opened `encryptedMnemonic`. Mirrors `createNewWallet()` in gero-db.ts exactly:
+ *  - Bitcoin: BIP-32 master private key (32 bytes) from the BIP-39 seed. The text may
+ *    carry a BIP-39 passphrase (seedSecret.ts), which is part of that seed.
  *  - Midnight and Solana: the 64-byte BIP-39 seed itself.
  *  - Everything else (Cardano): the 96-byte Icarus / CIP-3 root key,
  *    `Bip32PrivateKey.fromBip39Entropy(entropy, '')`.
@@ -18,17 +20,18 @@ import { Blockchain } from '@/models/types';
  * `@cardano-sdk/crypto` so it works in the background bundle, whose pbkdf2 shim
  * breaks the SDK's BIP-32 derivation.
  */
-export function rootKeyFromMnemonic(chain: string | undefined, mnemonic: string): Uint8Array {
+export function rootKeyFromMnemonic(chain: string | undefined, seedText: string): Uint8Array {
   if (chain === Blockchain.BITCOIN) {
-    const key = HDKey.fromMasterSeed(bip39.mnemonicToSeedSync(mnemonic)).privateKey;
+    const { mnemonic, passphrase } = openSeedText(seedText);
+    const key = HDKey.fromMasterSeed(bip39.mnemonicToSeedSync(mnemonic, passphrase)).privateKey;
     if (!key) throw new Error('Could not derive Bitcoin root key');
     return key;
   }
   if (chain === Blockchain.MIDNIGHT || chain === Blockchain.SOLANA) {
-    return new Uint8Array(bip39.mnemonicToSeedSync(mnemonic));
+    return new Uint8Array(bip39.mnemonicToSeedSync(seedText));
   }
   // Icarus (CIP-3): PBKDF2-HMAC-SHA512(passphrase '', salt = entropy, 4096, 96), then clamp.
-  const entropy = Uint8Array.from(Buffer.from(bip39.mnemonicToEntropy(mnemonic), 'hex'));
+  const entropy = Uint8Array.from(Buffer.from(bip39.mnemonicToEntropy(seedText), 'hex'));
   const key = pbkdf2(sha512, new Uint8Array(0), entropy, { c: 4096, dkLen: 96 });
   key[0] &= 0b1111_1000;
   key[31] &= 0b0001_1111;
