@@ -8522,6 +8522,7 @@ export default {
   'cip45.sessions': 'CIP-45 Connections',
   'cip45.connectViaCip45': 'Connect via CIP-45',
   'cip45.noActiveSessions': 'No active CIP-45 connections',
+  'cip45.siteUnverified': "The connected app gave this website name itself. CIP-45 can't verify it. Continue only if you opened this connection yourself.",
 
   // WalletConnect
   'walletConnect.walletConnect': 'WalletConnect',

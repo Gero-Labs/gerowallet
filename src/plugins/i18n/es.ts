@@ -8383,6 +8383,7 @@ export default {
   'cip45.sessions': 'Conexiones CIP-45',
   'cip45.connectViaCip45': 'Conectar con CIP-45',
   'cip45.noActiveSessions': 'No hay conexiones CIP-45 activas',
+  'cip45.siteUnverified': 'La propia app conectada indicó este nombre de sitio web. CIP-45 no puede verificarlo. Continúa solo si tú iniciaste esta conexión.',
   'walletConnect.walletConnect': 'WalletConnect',
   'walletConnect.pairSubtitle': 'Usa un enlace o código QR de la aplicación que quieres conectar.',
   'walletConnect.connectViaPaste': 'Pegar enlace',

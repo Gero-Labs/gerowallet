@@ -1340,6 +1340,7 @@ export default {
   'cip45.pasteId': 'dApp-Peer-ID einfügen',
   'cip45.sessions': 'CIP-45-Verbindungen',
   'cip45.staleQr': 'Dieser QR-Code ist abgelaufen. Lade die dApp neu und scanne erneut',
+  'cip45.siteUnverified': 'Diesen Website-Namen hat die verbundene App selbst angegeben. CIP-45 kann ihn nicht bestätigen. Fahre nur fort, wenn du diese Verbindung selbst gestartet hast.',
   'cip45.title': 'CIP-45 Connect',
   'common.actions': 'Aktionen',
   'common.ada': 'ADA',

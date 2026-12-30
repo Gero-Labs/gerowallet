@@ -90,3 +90,12 @@ describe('signData entry points refuse a non-hex payload and Gero\'s reserved su
   it('WalletConnect cardano_signData', () => checksBefore(caseBlock(walletConnect, 'cardano_signData'), 'signDataRefusal(wcParams.payload)', 'routeWcSigningRequest('));
   it('CIP-45 signData', () => checksBefore(caseBlock(cip45, 'signData'), 'signDataRefusal(params.payload)', 'routeCip45SigningRequest('));
 });
+
+describe('CIP-45 approvals mark the website as named by the peer', () => {
+  const route = source.slice(source.indexOf('async function routeCip45SigningRequest('), source.indexOf('app.addToOptions(MessageTypes.CIP45_INVOKE'));
+
+  it('in the request, before either surface gets it, and in the popup address', () => {
+    checksBefore(route, 'peerNamedSite: true', 'sendToMiniGero(');
+    checksBefore(route, "peerNamed: '1'", 'focusOrCreatePopup(');
+  });
+});

@@ -5,7 +5,7 @@
         {{ t('signTx.transactionDetails') }}
       </span>
       <div class="d-flex align-center">
-        <RiskBadge :badge="riskBadge" :loading="riskLoading" :reasons="riskReasons" />
+        <RiskBadge :badge="riskBadge" :loading="riskLoading" :reasons="riskReasons" :site-unverified="siteUnverified" />
         <v-divider class="ml-2 mr-1" vertical />
         <v-tooltip location="top" v-if="cborHex"  content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
@@ -223,6 +223,8 @@ const props = withDefaults(defineProps<{
   riskLoading?: boolean;
   /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed in the badge's tooltip. */
   riskReasons?: readonly ShieldReason[];
+  /** A CIP-45 peer named the requesting website itself: said in the badge's tooltip. */
+  siteUnverified?: boolean;
   /** Raw CBOR for the copy-to-clipboard button. Hidden when empty. */
   cborHex?: string;
   /**
