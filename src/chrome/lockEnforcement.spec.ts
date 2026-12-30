@@ -122,3 +122,21 @@ describe('no unlock is granted on the page\'s word', () => {
     expect(optionsHandler('VERIFY_PRE_LOGIN_UNLOCK')).toContain('passKeyPrfOf(request.data)');
   });
 });
+
+describe('every handler that opens a secret with a password shares the back-off', () => {
+  const source = readFileSync(join(__dirname, 'background.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const handler = (name: string) => {
+    const start = source.indexOf(`app.addToOptions(MessageTypes.${name}, `);
+    expect(start, name).toBeGreaterThan(-1);
+    return source.slice(start, source.indexOf('\napp.addToOptions(', start + 10));
+  };
+
+  it.each(['REVEAL_MPC_SRP', 'SET_RECOVERY_PASSWORD'])('%s opens the device share under it', (name) => {
+    expect(handler(name)).toContain('decryptDeviceShare: throttledOpen(walletId, decryptDeviceShare),');
+  });
+
+  it('DERIVE_ACCOUNT_XPUB opens the root key and the phrase under it, and reports the wait', () => {
+    expect(handler('DERIVE_ACCOUNT_XPUB')).toContain('throttled: (walletId, open) => throttledOpen(walletId, open)(),');
+    expect(handler('DERIVE_ACCOUNT_XPUB')).toContain("error: 'throttled', retryAfterMs: error.retryAfterMs");
+  });
+});

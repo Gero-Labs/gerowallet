@@ -14,6 +14,8 @@
     </template>
     <span>{{ t(tooltipKey) }}</span>
     <ShieldReasons class="mt-2" :reasons="reasons" />
+    <!-- Not Shield's finding, so it stays out of its list. The verdict is the same with or without it. -->
+    <div v-if="siteUnverified" class="mt-2" data-testid="risk-site-unverified">{{ t('cip45.siteUnverified') }}</div>
   </v-tooltip>
   <v-progress-circular
     v-else-if="loading"
@@ -39,6 +41,8 @@ const props = defineProps<{
   loading?: boolean;
   /** Why Cardano Shield flagged the transaction (`shieldReasons()`). */
   reasons?: readonly ShieldReason[];
+  /** A CIP-45 peer named the requesting website itself, so the tooltip says it can't be verified. */
+  siteUnverified?: boolean;
 }>();
 
 const tooltipKey = computed(() => {

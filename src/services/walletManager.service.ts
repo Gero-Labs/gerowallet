@@ -67,7 +67,7 @@ import type { DeviceInfo } from '@/services/crossDevice/protocol';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 import { UnlockTargetChangedError } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, unlockThrottle, verifySecondFactor } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { PassKeyUnlockSetupRequiredError, verifyPassKeyUnlockProof } from '@/shared/utils/passKeyUnlockProof';
 import { GROUP_SECRET_FIELDS, resolveAccountIndex, secretsWallet, secretsWalletId, withGroupSecrets } from '@/shared/utils/walletAccount';
@@ -1312,19 +1312,11 @@ export class WalletManager {
 
     // Back-off after repeated wrong credentials, enforced here rather than in the
     // UI. A storage error reading the counter neither locks the user out nor lifts
-    // a back-off the worker has already counted.
-    await unlockThrottle.assertAllowed(settingsWalletId);
-
-    const valid = await this.checkUnlockCredentials(
+    // a back-off the worker has already counted. A throw is a missing configuration,
+    // not a wrong credential.
+    return withUnlockThrottle(settingsWalletId, () => this.checkUnlockCredentials(
       walletId, settingsWalletId, walletsMap, unlockCredential, totpCode, password, providedUnlockMethod, useWalletBg, passKeyPrf,
-    );
-    try {
-      if (valid) await unlockThrottle.recordSuccess(settingsWalletId);
-      else await unlockThrottle.recordFailure(settingsWalletId);
-    } catch {
-      // Counting is best-effort; the answer stands.
-    }
-    return valid;
+    ), { rejected: (valid) => !valid, rejection: () => false });
   }
 
   /** The credential check itself. Throws on a missing configuration (not counted as a wrong attempt). */

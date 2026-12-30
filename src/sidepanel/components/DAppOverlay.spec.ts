@@ -71,6 +71,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import DAppOverlay from './DAppOverlay.vue';
 import WalletStore from '@/stores/walletStore';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -960,5 +961,29 @@ describe('DAppOverlay WalletConnect session proposal', () => {
     await wrapper.get('[data-test="wc-reject"]').trigger('click');
     expect(mocks.reject).toHaveBeenCalledOnce();
     expect(mocks.approve).not.toHaveBeenCalled();
+  });
+});
+
+describe('DAppOverlay website named by the peer', () => {
+  const named = (method: 'signTx' | 'signData', peerNamedSite?: boolean) => ({
+    requestId: 'peer-1', method,
+    payload: { website: 'https://dapp.example', payload: '6869', address: 'stake1signer', ...(peerNamedSite && { peerNamedSite }) },
+  });
+
+  it.each(['signTx', 'signData'] as const)('%s says the site is unverified and shows no site icon', async method => {
+    overlay.currentRequest.value = named(method, true) as never;
+    const wrapper = render();
+    await flushPromises();
+    const mark = wrapper.get('.dapp-domain-info').getComponent(InfoTooltip);
+    expect(mark.props('text')).toBe('cip45.siteUnverified');
+    expect(wrapper.find('.favicon-img').exists()).toBe(false);
+  });
+
+  it('says nothing about a site the browser named', async () => {
+    overlay.currentRequest.value = named('signData') as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="peer-named-site"]').exists()).toBe(false);
+    expect(wrapper.find('.favicon-img').exists()).toBe(true);
   });
 });

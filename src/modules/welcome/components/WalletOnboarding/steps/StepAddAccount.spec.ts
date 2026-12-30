@@ -76,6 +76,17 @@ describe('adding an account to a recovery-phrase wallet', () => {
     expect(mocks.push).toHaveBeenCalledWith('/');
   });
 
+  it('shows the wait after too many wrong passwords', async () => {
+    mocks.send.mockResolvedValueOnce({ data: { success: false, error: 'throttled', retryAfterMs: 30_000 } });
+    const wrapper = render(daily);
+    await wrapper.find('input[type=password]').setValue('right');
+    await continueButton(wrapper).trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('unlockGuard.tooManyAttempts');
+    expect(wrapper.text()).not.toContain('errors.unknownError');
+  });
+
   it('says so when the password is wrong, and clears it', async () => {
     mocks.send.mockResolvedValueOnce({ data: { success: false, error: 'wrong-password' } });
     const wrapper = render(daily);

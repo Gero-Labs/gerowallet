@@ -54,7 +54,7 @@ import { approvalStillValid } from '@/chrome/approvalRelease';
 import { buildNodeRequest } from '@/chrome/nodeRequest';
 import { pinRequestConsent } from '@/chrome/requestConsent';
 import { unlockAfterStartup } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, isStrayLock, mustLockAfterLogin, preLoginGrants, setUnlockThrottleMessage, throttledOpen, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { createDexieDeviceShareStore, upgradeMpcDeviceShare } from '@/chrome/mpcDeviceShareUpgrade';
 import { ANSWER_FAILED_CODE } from '@/services/walletConnect/answerSize';
 import { cardanoUtxosAnswer } from '@/services/walletConnect/cardanoUtxosAnswer';
@@ -1198,7 +1198,9 @@ app.add(METHOD.enable, (request, sendResponse) => {
   };
 
   const favIconUrl = send.tab?.favIconUrl;
-  const enablePayload = { ...request.data, website: origin, favIconUrl, embeddedIn: embeddingSite(origin, request.send) };
+  // Only what the browser says about the site: page data in here could draw the prompt's own
+  // notices, such as WalletConnect's "domain verified".
+  const enablePayload = promptSite(origin, send);
 
   // CIP-30 is Cardano's API: a Bitcoin, Midnight or Solana wallet is never
   // offered to a Cardano dApp (the read handlers refuse it the same way).
@@ -3126,7 +3128,8 @@ app.addToOptions(MessageTypes.SET_RECOVERY_PASSWORD, async (request, sendRespons
       {
         getWallet: async (id) => (await getAllWallets())[id],
         getLoginShare: (idTok, ch, net) => api.mpc.getLoginShare(idTok, ch, net),
-        decryptDeviceShare,
+        // Counted with every other check of this wallet's secrets; a wait refuses.
+        decryptDeviceShare: throttledOpen(walletId, decryptDeviceShare),
         reconstructAndValidateEntropy,
         createMpcShareSet,
         encryptDeviceShare,
@@ -3295,7 +3298,8 @@ app.addToOptions(MessageTypes.REVEAL_MPC_SRP, async (request, sendResponse) => {
           return wallets[id];
         },
         getLoginShare,
-        decryptDeviceShare,
+        // Counted with every other check of this wallet's secrets; a wait refuses.
+        decryptDeviceShare: throttledOpen(walletId, decryptDeviceShare),
         reconstructAndValidateEntropy,
         entropyToMnemonic,
       },
@@ -3331,9 +3335,14 @@ app.addToOptions(MessageTypes.DERIVE_ACCOUNT_XPUB, async (request, sendResponse)
       sessionRootKey: (walletId) => mpcSessionCache.get(walletId),
       decryptRootKey: decryptPrivateKey,
       decryptMnemonic: (encryptedMnemonic, password) => decrypt(encryptedMnemonic, password, SecretPurpose.Mnemonic),
+      throttled: (walletId, open) => throttledOpen(walletId, open)(),
     });
     sendResponse({ id: request.id, data: { success: true, publicKey }, target: TARGET, sender: SENDER.extension });
   } catch (error) {
+    if (error instanceof UnlockThrottledError) {
+      sendResponse({ id: request.id, data: { success: false, error: 'throttled', retryAfterMs: error.retryAfterMs }, target: TARGET, sender: SENDER.extension });
+      return true;
+    }
     const code = (error as { code?: string })?.code ?? 'not-supported';
     sendResponse({ id: request.id, data: { success: false, error: code }, target: TARGET, sender: SENDER.extension });
   }
@@ -6210,7 +6219,8 @@ app.add(BITCOIN_METHOD.enable, (request, sendResponse) => {
   const embeddedIn = embeddingSite(origin, send);
 
   const handleMiniGeroBtcEnable = () => {
-    sendToMiniGero('enable', { ...request.data, website: origin, embeddedIn }, tabId)
+    // Browser-derived fields only, as on the Cardano path.
+    sendToMiniGero('enable', promptSite(origin, send), tabId)
       .then(handleResponse)
       .catch((err: unknown) => reply({ error: errorMessage(err) || APIError.InternalError }));
   };
@@ -7308,19 +7318,21 @@ app.addToOptions(MessageTypes.CIP45_VALIDATE_SESSION, async (request, sendRespon
  */
 async function routeCip45SigningRequest(
   portMethod: 'signTx' | 'signData',
-  data: Record<string, unknown>,
+  request: Record<string, unknown>,
   popupRoute: string,
   popupSize: [number, number],
 ): Promise<unknown> {
-  assertCip45SigningRequest(data);
+  assertCip45SigningRequest(request);
+  // `website` is what the peer says about itself; both approval surfaces must say so.
+  const data: Record<string, unknown> = { ...request, peerNamedSite: true };
   if (miniGeroPorts.size > 0) {
     const response = await sendToMiniGero(portMethod, data, undefined);
     return response.data;
   }
 
   const fakeRequest = { id: `cip45-${crypto.randomUUID()}`, data, origin: 'CIP-45', send: { tab: { id: -1 } } };
-  const website = String((data as { website?: unknown }).website ?? 'CIP-45');
-  const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?website=${encodeURIComponent(website)}`);
+  const query = new URLSearchParams({ website: String(data['website'] ?? 'CIP-45'), peerNamed: '1' });
+  const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?${query}`);
   const tab = await focusOrCreatePopup(popupURL, popupSize[0], popupSize[1]);
   const response = await Messaging.sendToPopupInternal(tab.id, fakeRequest) as BackgroundResponse;
   if (response.data !== undefined) return response.data;

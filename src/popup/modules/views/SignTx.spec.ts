@@ -37,7 +37,7 @@ vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
 vi.mock('@/popup/modules/components/PopupHeader.vue', () => ({ default: { template: '<main><slot /></main>' } }));
 vi.mock('@/popup/modules/components/DappAddress.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/popup/modules/components/TransactionCard.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('@/shared/components/RiskBadge.vue', () => ({ default: { name: 'RiskBadge', props: ['badge', 'loading', 'reasons'], template: '<div />' } }));
+vi.mock('@/shared/components/RiskBadge.vue', () => ({ default: { name: 'RiskBadge', props: ['badge', 'loading', 'reasons', 'siteUnverified'], template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyPasswordField.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/AnimatedQRCode.vue', () => ({ default: { template: '<div />' } }));
@@ -49,7 +49,7 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
   emits: ['update:marketAck'],
   template: '<div><button data-testid="ack-market" @click="$emit(\'update:marketAck\', true)">ack</button></div>',
 } }));
-vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading', 'riskReasons', 'cborHex'], template: '<div />' } }));
+vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading', 'riskReasons', 'siteUnverified', 'cborHex'], template: '<div />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
 
 import SignTx from './SignTx.vue';
@@ -84,7 +84,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 const devices = ['ledger', 'trezor-bridge', 'trezor-webusb'] as const;
 const walletTypes = { ledger: WalletType.Ledger, 'trezor-bridge': WalletType.Trezor, 'trezor-webusb': WalletType.Trezor, keystone: WalletType.Keystone };
-async function render(device: keyof typeof walletTypes) {
+async function render(device: keyof typeof walletTypes, query: Record<string, string> = {}) {
   walletStore.loggedWallet.type = walletTypes[device];
   featureFlagsStore.state.flags.isTrezorWebUsbEnabled = device === 'trezor-webusb';
   const view = mount(SignTx, { global: {
@@ -93,7 +93,7 @@ async function render(device: keyof typeof walletTypes) {
       // A checkbox that reports what the user does, as Vuetify's would.
       'v-checkbox': { props: ['modelValue'], emits: ['update:modelValue'], template: '<input type="checkbox" data-testid="decode-ack" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)" />' },
     },
-    config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $route: { query: {} } }) },
+    config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key, $route: { query } }) },
   } });
   await flushPromises();
   return view;
@@ -324,6 +324,14 @@ describe('Cardano signing: the risk verdict in the details card', () => {
     const badge = view.get('[data-testid="tx-decode-failed-banner"]').getComponent({ name: 'RiskBadge' });
     expect(badge.props('badge')).toMatchObject({ label: 'high' });
     expect(badge.props('reasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 95 } }]);
+  });
+
+  it('has the badge say a CIP-45 website is unverified, and only then', async () => {
+    expect(card(await render('ledger')).props('siteUnverified')).toBe(false);
+    expect(card(await render('ledger', { peerNamed: '1' })).props('siteUnverified')).toBe(true);
+    mocks.summary.mockReturnValue(null); mocks.card.mockReturnValue(null);
+    const undecoded = await render('ledger', { peerNamed: '1' });
+    expect(undecoded.get('[data-testid="tx-decode-failed-banner"]').getComponent({ name: 'RiskBadge' }).props('siteUnverified')).toBe(true);
   });
 
   it('gives the details card the transaction to copy', async () => {

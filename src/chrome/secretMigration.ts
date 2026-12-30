@@ -52,7 +52,11 @@ export type MigrationOutcome =
 
 export interface MigrationResult {
   outcome: MigrationOutcome;
-  /** New blobs written to the wallets row, for the caller's in-memory copy. */
+  /**
+   * The wallets-row blobs this run opened with the password or wrote and read back, for the
+   * caller's in-memory copies. A password change may have replaced them in storage since: a
+   * caller takes them only over the blob it held before the run.
+   */
   encryptedPrivateKey?: string;
   encryptedMnemonic?: string;
 }
@@ -253,9 +257,11 @@ async function migrate(walletId: number, password: string, store: SecretMigratio
     return { outcome: e instanceof MigrationError ? e.outcome : 'write_error' };
   }
 
-  if (Object.keys(next).length === 0 && planned.length === 0) return { outcome: 'already-current' };
+  const current: WalletBlobs = { encryptedPrivateKey: row.encryptedPrivateKey, encryptedMnemonic: row.encryptedMnemonic };
+  if (Object.keys(next).length === 0 && planned.length === 0) return { outcome: 'already-current', ...current };
 
-  return commitPlanned(walletId, password, store, { expected, next, rootKey, mnemonic }, planned);
+  const result = await commitPlanned(walletId, password, store, { expected, next, rootKey, mnemonic }, planned);
+  return result.outcome === 'migrated' ? { ...current, ...result } : result;
 }
 
 interface PlannedWalletRow {
