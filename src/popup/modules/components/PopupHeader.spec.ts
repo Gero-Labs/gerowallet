@@ -13,6 +13,7 @@ vi.mock('@/shared/composables/useTranslation', async () => {
 });
 
 import PopupHeader from './PopupHeader.vue';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { DappRisk } from '@/models/cardano-shield-types';
 
 enableAutoUnmount(afterEach);
@@ -26,7 +27,7 @@ async function open(query: Record<string, string>) {
     stubs: {
       'v-card': { template: '<div><slot /></div>' }, 'v-card-title': { template: '<div><slot /></div>' },
       'v-avatar': { template: '<div><slot /></div>' }, 'v-img': { props: ['src'], template: '<i data-testid="risk" :data-src="src" />' },
-      'v-icon': { template: '<i><slot /></i>' }, 'v-progress-circular': true,
+      'v-icon': { template: '<i><slot /></i>' }, 'v-progress-circular': true, 'v-tooltip': true,
     },
     config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) },
   } });
@@ -40,9 +41,9 @@ describe('PopupHeader website', () => {
   it('says a site named by the peer is unverified, and gives it no icon or safe mark', async () => {
     const view = await open({ website, peerNamed: '1' });
     expect(view.get('[data-testid="dapp-origin"]').text()).toBe(website);
-    expect(view.get('[data-testid="peer-named-site"]').text()).toContain('cip45.siteUnverified');
+    expect(view.getComponent(InfoTooltip).props('text')).toBe('cip45.siteUnverified');
     expect(view.find('img').exists()).toBe(false);
-    expect(risk(view)).toBe(`risk-${DappRisk.unknown}`);
+    expect(view.find('[data-testid="risk"]').exists()).toBe(false);
   });
 
   it('still shows a bad verdict on a site named by the peer', async () => {

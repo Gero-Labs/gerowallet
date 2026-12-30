@@ -51,7 +51,6 @@
 
       <!-- WalletConnect requests: the domain below is the peer's own claim. -->
       <WcVerifyNotice v-if="!wcProposal" :verification="currentRequest.payload?.wcVerify" class="mb-2" />
-      <PeerNamedSiteNotice v-if="currentRequest.payload?.peerNamedSite" class="mb-2" />
 
       <RequestNotice v-if="wcExpired" icon="mdi-clock-alert-outline" :text="$t('walletConnect.requestExpired')" :action="$t('common.close')" @action="rejectSign()" />
 
@@ -120,7 +119,10 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.signTxRequest') }}</h3>
-            <DappOrigin class="dapp-url" :website="requestWebsite" />
+            <div>
+              <DappOrigin class="dapp-url" :website="requestWebsite" />
+              <PeerNamedSiteMark v-if="currentRequest.payload?.peerNamedSite" class="ml-2" />
+            </div>
           </div>
         </div>
 
@@ -346,7 +348,10 @@
           </div>
           <div class="dapp-domain-info">
             <h3 class="white--text text-subtitle-1 font-weight-bold mb-0">{{ $t('miniGero.signDataRequest') }}</h3>
-            <DappOrigin class="dapp-url" :website="requestWebsite" />
+            <div>
+              <DappOrigin class="dapp-url" :website="requestWebsite" />
+              <PeerNamedSiteMark v-if="currentRequest.payload?.peerNamedSite" class="ml-2" />
+            </div>
           </div>
         </div>
 
@@ -1469,7 +1474,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, walletDisplayName } from '@/shared/utils/walletAccount';
 import { geroStore } from '@/stores/geroStore';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
-import PeerNamedSiteNotice from '@/shared/components/PeerNamedSiteNotice.vue';
+import PeerNamedSiteMark from '@/shared/components/PeerNamedSiteMark.vue';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
 import RequestNotice from '@/shared/components/RequestNotice.vue';
 import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';

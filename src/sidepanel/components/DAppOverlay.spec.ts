@@ -71,6 +71,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import DAppOverlay from './DAppOverlay.vue';
 import WalletStore from '@/stores/walletStore';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -973,7 +974,8 @@ describe('DAppOverlay website named by the peer', () => {
     overlay.currentRequest.value = named(method, true) as never;
     const wrapper = render();
     await flushPromises();
-    expect(wrapper.get('[data-testid="peer-named-site"]').text()).toContain('cip45.siteUnverified');
+    const mark = wrapper.get('.dapp-domain-info').getComponent(InfoTooltip);
+    expect(mark.props('text')).toBe('cip45.siteUnverified');
     expect(wrapper.find('.favicon-img').exists()).toBe(false);
   });
 

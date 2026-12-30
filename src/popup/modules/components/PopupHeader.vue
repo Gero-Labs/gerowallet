@@ -11,9 +11,10 @@
         </v-avatar>&nbsp;
         <DappOrigin :website="queryParams.website" />
         <v-progress-circular size="16" class="ml-1" indeterminate v-if="loading" color="var(--g-text-0)" width="3" />
-        <v-avatar v-else rounded="0" size="16" class="ml-1 text-center">
+        <v-avatar v-else-if="!peerNamed || badVerdict" rounded="0" size="16" class="ml-1 text-center">
           <v-img  :src="websiteRiskIcon" :alt="$t('common.websiteRiskIcon')" />
         </v-avatar>
+        <PeerNamedSiteMark v-if="peerNamed" class="ml-1" />
       </div>
       <div v-else>
         {{ $t('navigation.notAvailable') }}
@@ -21,7 +22,6 @@
     </v-card-title>
     <!-- WalletConnect approvals: the website above is the peer's own claim. -->
     <WcVerifyNotice v-if="showWebsite" :verification="wcVerification" class="mx-auto mt-1" />
-    <PeerNamedSiteNotice v-if="showWebsite && peerNamed" class="mx-auto mt-1" />
     <Select
       v-if="showWallet && loggedWallet"
       :model-value="loggedWallet"
@@ -45,7 +45,7 @@ import { walletStore } from '@/stores/walletStore';
 import filters from '@/shared/utils/filters';
 import { useRoute } from 'vue-router';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
-import PeerNamedSiteNotice from '@/shared/components/PeerNamedSiteNotice.vue';
+import PeerNamedSiteMark from '@/shared/components/PeerNamedSiteMark.vue';
 import RequestNotice from '@/shared/components/RequestNotice.vue';
 import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';
 import { readWcVerification, wcRiskUrl } from '@/services/walletConnect/verifyContext';
@@ -115,10 +115,11 @@ const peerNamed = computed(() => route.query['peerNamed'] === '1');
 const wcExpired = useWcRequestExpired(() => route.query['wcExpires']);
 const closeWindow = () => window.close();
 
+// A site the peer only claims to be must not lend it a safe mark; only a bad verdict shows beside it.
+const badVerdict = computed(() => dappRisk.value === DappRisk.blacklist || dappRisk.value === DappRisk.suspicious);
+
 const websiteRiskIcon = computed(() => {
-  // A site the peer only claims to be must not lend it a safe mark; a bad verdict still shows.
-  const vouched = peerNamed.value && dappRisk.value === DappRisk.whitelist;
-  return assets.resolveDappRisk(vouched ? DappRisk.unknown : dappRisk.value);
+  return assets.resolveDappRisk(dappRisk.value);
 });
 
 function validateDomain(s: string) {
