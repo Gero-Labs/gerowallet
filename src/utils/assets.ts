@@ -61,7 +61,6 @@ import cardanoBackground from '@/assets/cardanoBg.png'
 import cardanoBlueLogo from '@/assets/svg/cardano-blue.svg'
 import cardanoShieldLogo from '@/assets/svg/cardano_shield_logo.svg'
 import walletConnectLogo from '@/assets/svg/walletconnect.svg'
-import cardanoShieldBigLogo from '@/assets/img/cardano-shield/logo.png'
 import geroLogo from '@/assets/svg/gero-logo.svg'
 import geroDashboardText from '@/assets/gero-dashboard.svg'
 import geroText from '@/assets/svg/gero-text.svg'
@@ -72,10 +71,6 @@ import geroCardSS from '@/shared/assets/welcome/gero_card.png'
 import perpetualsSS from '@/shared/assets/welcome/perpetuals.png'
 import passKeySS from '@/shared/assets/welcome/passKey.png'
 import cashbackNewSS from '@/shared/assets/welcome/cashback_new.png'
-import riskLow from '@/assets/img/cardano-shield/risk-low.svg'
-import riskMedium from '@/assets/img/cardano-shield/risk-medium.svg'
-import riskHigh from '@/assets/img/cardano-shield/risk-high.svg'
-import riskUnknown from '@/assets/img/cardano-shield/risk-unknown.svg'
 import dappRiskSafe from '@/assets/img/cardano-shield/dapp-safe.png'
 import dappRiskPhishing from '@/assets/img/cardano-shield/dapp-phishing.png'
 import dappRiskSuspicious from '@/assets/img/cardano-shield/dapp-suspicious.png'
@@ -87,7 +82,7 @@ import piggyBankSvg from '@/assets/svg/piggybank.svg'
 import withdrawalSvg from '@/assets/svg/withdrawal.svg'
 import buyAda from '@/modules/dashboard/assets/buy-ada.png'
 import sellAda from '@/modules/dashboard/assets/sell-ada.png'
-import { DappRisk, DappScore } from '@/models/cardano-shield-types';
+import { DappRisk } from '@/models/cardano-shield-types';
 import google from '@/assets/svg/google.svg';
 import googleSvg from '@/assets/svg/googleWhite.svg'
 import googleOutlineSvg from '@/assets/svg/googleOutline.svg'
@@ -186,7 +181,6 @@ export default {
   depositSvg,
   cardanoShieldLogo,
   walletConnectLogo,
-  cardanoShieldBigLogo,
   geroLogo,
   geroDashboardText,
   geroText,
@@ -240,18 +234,6 @@ export default {
       case DappRisk.unknown:
       default:
         return dappRiskUnknown;
-    }
-  },
-  resolveCardanoShieldRisk(risk: string): string {
-    switch (DappScore[risk]) {
-      case DappScore.low:
-        return riskLow;
-      case DappScore.medium:
-        return riskMedium;
-      case DappScore.high:
-        return riskHigh;
-      default:
-        return riskUnknown;
     }
   },
   google,

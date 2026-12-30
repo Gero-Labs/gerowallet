@@ -37,7 +37,7 @@ vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
 vi.mock('@/popup/modules/components/PopupHeader.vue', () => ({ default: { template: '<main><slot /></main>' } }));
 vi.mock('@/popup/modules/components/DappAddress.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/popup/modules/components/TransactionCard.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('@/popup/modules/components/TransactionRisk.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/shared/components/RiskBadge.vue', () => ({ default: { name: 'RiskBadge', props: ['badge', 'loading', 'reasons'], template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyPasswordField.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/AnimatedQRCode.vue', () => ({ default: { template: '<div />' } }));
@@ -49,7 +49,7 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
   emits: ['update:marketAck'],
   template: '<div><button data-testid="ack-market" @click="$emit(\'update:marketAck\', true)">ack</button></div>',
 } }));
-vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading', 'riskReasons'], template: '<div />' } }));
+vi.mock('@/shared/components/TransactionDetailsCard.vue', () => ({ default: { name: 'TransactionDetailsCard', props: ['outputs', 'totals', 'withdrawal', 'riskBadge', 'riskLoading', 'riskReasons', 'cborHex'], template: '<div />' } }));
 vi.mock('@/shared/components/ToggleSwitch.vue', () => ({ default: { template: '<div />' } }));
 
 import SignTx from './SignTx.vue';
@@ -268,8 +268,7 @@ describe('Cardano signing: the cue above the controls', () => {
   });
 });
 
-// Cardano Shield's verdict sits in the details card's header, on the first screen: the gauge further
-// down starts out of view at the popup's size, and Sign does not wait for the score.
+// Cardano Shield's verdict sits in the details card's header, on the first screen. Sign does not wait for the score.
 describe('Cardano signing: the risk verdict in the details card', () => {
   const card = (view: View) => view.getComponent({ name: 'TransactionDetailsCard' });
   beforeEach(() => mocks.card.mockReturnValue({ outputs: [], totals: {}, withdrawal: null }));
@@ -313,6 +312,23 @@ describe('Cardano signing: the risk verdict in the details card', () => {
     walletStore.loggedWallet.network = Network.MAINNET;
     const view = await render('ledger');
     expect(card(view).props('riskBadge')).toMatchObject({ label: 'high', source: 'gero' });
+  });
+
+  it('shows the verdict beside the warning when the transaction cannot be read and there is no details card', async () => {
+    mocks.summary.mockReturnValue(null); mocks.card.mockReturnValue(null);
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockResolvedValueOnce({ score: 'high', reasons: [{ code: 'drains_wallet', share: 95 }] } as never);
+    walletStore.loggedWallet.network = Network.MAINNET;
+    const view = await render('ledger');
+    expect(view.findComponent({ name: 'TransactionDetailsCard' }).exists()).toBe(false);
+    const badge = view.get('[data-testid="tx-decode-failed-banner"]').getComponent({ name: 'RiskBadge' });
+    expect(badge.props('badge')).toMatchObject({ label: 'high' });
+    expect(badge.props('reasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 95 } }]);
+  });
+
+  it('gives the details card the transaction to copy', async () => {
+    const view = await render('ledger');
+    expect(card(view).props('cborHex')).toBeTruthy();
   });
 
   it('shows no verdict where no scan runs (testnets)', async () => {

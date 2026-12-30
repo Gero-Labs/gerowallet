@@ -5,28 +5,7 @@
         {{ t('signTx.transactionDetails') }}
       </span>
       <div class="d-flex align-center">
-        <v-tooltip location="top" v-if="riskBadge" content-class="custom-tooltip" max-width="300">
-          <template v-slot:activator="{ props: activatorProps }">
-            <span
-              class="risk-badge"
-              tabindex="0"
-              :style="{ color: riskBadge.color, borderColor: riskBadge.color }"
-              v-bind="activatorProps"
-            >
-              <v-icon :color="riskBadge.color" size="11" class="mr-1">{{ riskBadge.icon }}</v-icon>
-              {{ t(`signTx.risk.${riskBadge.label}`) }}
-            </span>
-          </template>
-          <span>{{ t(riskTooltipKey) }}</span>
-          <ShieldReasons class="mt-2" :reasons="riskReasons" />
-        </v-tooltip>
-        <v-progress-circular
-          v-else-if="riskLoading"
-          indeterminate
-          size="12"
-          width="2"
-          color="var(--g-icon-faint)"
-        />
+        <RiskBadge :badge="riskBadge" :loading="riskLoading" :reasons="riskReasons" />
         <v-divider class="ml-2 mr-1" vertical />
         <v-tooltip location="top" v-if="cborHex"  content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
@@ -171,8 +150,8 @@
 import { computed, ref, watch } from 'vue';
 import AssetIdentity from '@/shared/components/AssetIdentity.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
-import ShieldReasons from '@/shared/components/ShieldReasons.vue';
-import { highRiskTextKey, type ShieldReason } from '@/shared/utils/shieldScan';
+import RiskBadge from '@/shared/components/RiskBadge.vue';
+import type { ShieldReason } from '@/shared/utils/shieldScan';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t, tc } = useTranslation();
@@ -266,12 +245,6 @@ const props = withDefaults(defineProps<{
   unit: '₳',
   feeUnit: undefined,
   feeLabel: undefined,
-});
-
-const riskTooltipKey = computed(() => {
-  const badge = props.riskBadge;
-  if (badge?.source === 'gero') return `signTx.risk.${badge.label}OwnTooltip`;
-  return badge?.label === 'high' ? highRiskTextKey(props.riskReasons) : `signTx.risk.${badge?.label}Tooltip`;
 });
 
 /** Fee unit falls back to the amount unit when the caller doesn't split them. */
@@ -419,18 +392,6 @@ button.tx-asset-pill {
 .tx-asset-name {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.risk-badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: var(--g-r-control);
-  border: 1px solid;
-  background: transparent;
-  height: 20px;
 }
 
 .tx-summary-row {

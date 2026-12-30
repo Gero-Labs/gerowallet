@@ -107,28 +107,26 @@ describe('signTx approval surfaces share one summary', () => {
     const start = template.indexOf(body?.[0] ?? '<v-card-text');
     const end = template.indexOf('</v-card-text>');
     const at = (part: string) => template.indexOf(part);
-    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk', '<TxApprovalIntents', '<TxApprovalFlow']) {
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TxApprovalIntents', '<TxApprovalFlow']) {
       expect(at(part), part).toBeGreaterThan(start);
       expect(at(part), part).toBeLessThan(end);
     }
     // The effects, the warnings and their acknowledgements come straight after the details (as in the
-    // side panel), before the cards and the gauge, which no longer shrink and would push them out of view.
+    // side panel), before the cards, which no longer shrink and would push them out of view.
     for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
       expect(at(warning), warning).toBeGreaterThan(at('<TransactionDetailsCard'));
       expect(at(warning), warning).toBeLessThan(at('<TransactionCard'));
     }
     // Cardano Shield's verdict is on the first screen: in the details card's header, as in the side
-    // panel. The gauge comes after the warnings and the cards, so it starts out of view.
+    // panel. The decode-failed warning, shown when there is no details card, carries it then.
     const detailsCard = template.slice(at('<TransactionDetailsCard'), template.indexOf('/>', at('<TransactionDetailsCard')));
     expect(detailsCard).toMatch(/:risk-badge="txRiskBadge"/);
     expect(detailsCard).toMatch(/:risk-loading="/);
-    expect(at('<TransactionDetailsCard')).toBeLessThan(at('<TransactionRisk'));
-    for (const warning of ['<TxApprovalIntents', 'signTx.decodeFailedTitle']) {
-      expect(at(warning), warning).toBeLessThan(at('<TransactionRisk'));
-    }
+    expect(at('<RiskBadge')).toBeGreaterThan(at('signTx.decodeFailedTitle'));
+    expect(at('<RiskBadge')).toBeLessThan(at('<TransactionCard'));
     // The diagram is the last part of the summary, so it can never stand in front of the rest of it.
     // The last occurrence of each part: there are two TransactionCards.
-    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard', '<TransactionRisk']) {
+    for (const part of ['<DappAddress', '<TransactionDetailsCard', '<TransactionCard']) {
       expect(template.lastIndexOf(part), part).toBeLessThan(at('<TxApprovalFlow'));
     }
     // After it only the cue, which sticks to the bottom of the scroll area: it has to be the last
