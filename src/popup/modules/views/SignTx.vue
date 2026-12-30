@@ -7,9 +7,8 @@
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
         <DappAddress class="mb-2" :address="recipient" :risk="typeof risks?.addressRisk === 'number' ? DappRisk[risks.addressRisk] : risks?.addressRisk" />
         <!-- Every output, not just the first recipient (same card as the side panel). Its header
-             carries Cardano Shield's verdict, where the side panel shows it too: the gauge further
-             down starts out of view at the popup's size. Here Sign does not wait for the score (the
-             side panel holds it behind an acknowledgement on a high one). -->
+             carries Cardano Shield's verdict, where the side panel shows it too. Here Sign
+             does not wait for the score (the side panel holds it behind an acknowledgement on a high one). -->
         <TransactionDetailsCard
           v-if="approvalCard"
           :outputs="approvalCard.outputs"
@@ -18,12 +17,13 @@
           :risk-badge="txRiskBadge"
           :risk-loading="shieldScanRuns && loading"
           :risk-reasons="riskReasons"
+          :cbor-hex="request?.data?.tx"
           class="mb-2"
         />
         <!-- Same effects list and network guard as the side panel, in the same place, straight after
              the details: certificates, withdrawals, votes, proposals, mint/burn, collateral, reference
-             inputs, required signers, validity, and the blocking banners. The cards and the gauge below
-             no longer shrink, so anything after them starts out of view at the popup's size. -->
+             inputs, required signers, validity, and the blocking banners. The cards below no longer
+             shrink, so anything after them starts out of view at the popup's size. -->
         <TxApprovalIntents
           v-if="approvalSummary"
           :summary="approvalSummary"
@@ -53,6 +53,11 @@
             class="mt-2"
             :label="$t('signTx.decodeFailedAck')"
           />
+          <!-- There is no details card to carry the verdict and the copy button here. -->
+          <div class="d-flex align-center mt-2">
+            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" />
+            <CopyButton x-small class="ml-2" :value="request?.data?.tx" title="CBOR" />
+          </div>
         </v-alert>
         <TransactionCard v-if="swapDetails" :transaction="swapDetails.give" :risk="true">
           {{ $t('navigation.youreGiving') }}
@@ -80,18 +85,6 @@
             </div>
           </v-tooltip>
         </TransactionCard>
-        <v-row no-gutters style="flex: none; position: relative;">
-          <v-col cols="12" class="justify-center text-center">
-            <TransactionRisk
-              :risk="ownFinding ? txRiskBadge?.label : typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score"
-              :loading="loading && !ownFinding"
-              :own="ownFinding"
-            />
-          </v-col>
-          <div style="position: absolute; bottom: 0; right: 0;">
-            <CopyButton x-small :value="request?.data ? request?.data.tx : ''" :title="'CBOR'"></CopyButton>
-          </div>
-        </v-row>
         <!-- Display only, after every warning above: inputs to outputs, an input the wallet can't
              resolve shown as unknown. Drawn only beside a summary: when the summary could not be built,
              the decode-failed warning stands alone rather than next to a simpler, confident picture. -->
@@ -301,7 +294,7 @@ import { ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import { useApprovalFreshness, awaitFreshApproval, StaleApprovalError } from "@/shared/composables/useApprovalFreshness";
 import type { Cip45Authorization } from '@/services/cip45/types';
-import { DappRisk, DappScore, type TxScanResponse } from '@/models/cardano-shield-types';
+import { DappRisk, type TxScanResponse } from '@/models/cardano-shield-types';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { signRefusalText } from '@/shared/utils/txErrors';
 import { validateCip45Signing } from '@/services/cip45/signingAuthorization';
@@ -318,7 +311,7 @@ import { TxSignError } from '@/chrome/config';
 import rules from '@/utils/rules';
 import DappAddress from '@/popup/modules/components/DappAddress.vue';
 import TransactionCard from '@/popup/modules/components/TransactionCard.vue';
-import TransactionRisk from '@/popup/modules/components/TransactionRisk.vue';
+import RiskBadge from '@/shared/components/RiskBadge.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import {
@@ -553,7 +546,7 @@ onBeforeUnmount(() => {
   if (measureFrame) cancelAnimationFrame(measureFrame);
 });
 
-// Cardano Shield's verdict for the details card's header. Only where a scan runs (Cardano mainnet):
+// Cardano Shield's verdict for the risk badge. Only where a scan runs (Cardano mainnet):
 // elsewhere none does, and "Unverified" would read as a scan that failed. A scan that answers with
 // nothing reads as unverified, never as no verdict.
 const shieldScanRuns = ref(false);
@@ -561,13 +554,12 @@ const shieldBadge = computed(() =>
   shieldScanRuns.value && !loading.value ? shieldRiskBadge(risks.value?.score) : null,
 );
 const riskReasons = computed(() => (shieldBadge.value ? shieldReasons(risks.value) : []));
-// What the header and the gauge show: Shield's verdict, raised by what the wallet reads in the transaction.
+// What the badge shows: Shield's verdict, raised by what the wallet reads in the transaction.
 const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
   inputsMisreported: inputsMisreported.value,
   ownUtxos: provenOwnUtxos.value,
   registry: tokenMetadataStore.tokens,
 })));
-const ownFinding = computed(() => txRiskBadge.value?.source === 'gero');
 
 const txAutoSubmit = computed(() => {
   return config.value?.txAutoSubmit;

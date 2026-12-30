@@ -5,27 +5,7 @@
         {{ t('signTx.transactionDetails') }}
       </span>
       <div class="d-flex align-center">
-        <v-tooltip location="top" v-if="riskBadge"  content-class="custom-tooltip" max-width="240">
-          <template v-slot:activator="{ props: activatorProps }">
-            <span
-              class="risk-badge"
-              :style="{ color: riskBadge.color, borderColor: riskBadge.color }"
-              v-bind="activatorProps"
-
-            >
-              <v-icon :color="riskBadge.color" size="11" class="mr-1">{{ riskBadge.icon }}</v-icon>
-              {{ t(`signTx.risk.${riskBadge.label}`) }}
-            </span>
-          </template>
-          <span>{{ t(riskTooltipKey) }}</span>
-        </v-tooltip>
-        <v-progress-circular
-          v-else-if="riskLoading"
-          indeterminate
-          size="12"
-          width="2"
-          color="var(--g-icon-faint)"
-        />
+        <RiskBadge :badge="riskBadge" :loading="riskLoading" :reasons="riskReasons" />
         <v-divider class="ml-2 mr-1" vertical />
         <v-tooltip location="top" v-if="cborHex"  content-class="custom-tooltip">
           <template v-slot:activator="{ props: activatorProps }">
@@ -37,8 +17,6 @@
         </v-tooltip>
       </div>
     </div>
-
-    <ShieldReasons class="tx-details-reasons" :reasons="riskReasons" />
 
     <div v-if="totals.isInternal" class="tx-internal-banner">
       <span class="white--text text-caption">{{ t('signTx.internalTransfer') }}</span>
@@ -172,8 +150,8 @@
 import { computed, ref, watch } from 'vue';
 import AssetIdentity from '@/shared/components/AssetIdentity.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
-import ShieldReasons from '@/shared/components/ShieldReasons.vue';
-import { highRiskTextKey, type ShieldReason } from '@/shared/utils/shieldScan';
+import RiskBadge from '@/shared/components/RiskBadge.vue';
+import type { ShieldReason } from '@/shared/utils/shieldScan';
 import { useTranslation } from '@/shared/composables/useTranslation';
 
 const { t, tc } = useTranslation();
@@ -243,7 +221,7 @@ const props = withDefaults(defineProps<{
   withdrawal?: TxDetailsWithdrawal | null;
   riskBadge?: TxDetailsRiskBadge | null;
   riskLoading?: boolean;
-  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed under the header. */
+  /** Why Cardano Shield flagged the transaction (`shieldReasons()`), listed in the badge's tooltip. */
   riskReasons?: readonly ShieldReason[];
   /** Raw CBOR for the copy-to-clipboard button. Hidden when empty. */
   cborHex?: string;
@@ -267,12 +245,6 @@ const props = withDefaults(defineProps<{
   unit: '₳',
   feeUnit: undefined,
   feeLabel: undefined,
-});
-
-const riskTooltipKey = computed(() => {
-  const badge = props.riskBadge;
-  if (badge?.source === 'gero') return `signTx.risk.${badge.label}OwnTooltip`;
-  return badge?.label === 'high' ? highRiskTextKey(props.riskReasons) : `signTx.risk.${badge?.label}Tooltip`;
 });
 
 /** Fee unit falls back to the amount unit when the caller doesn't split them. */
@@ -342,10 +314,6 @@ function tooltipKeyForKind(kind: TxOutputKind): string {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.tx-details-reasons {
-  padding: var(--g-s-2) var(--g-s-3) 0;
 }
 
 .tx-details-divider {
@@ -424,18 +392,6 @@ button.tx-asset-pill {
 .tx-asset-name {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.risk-badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: var(--g-r-control);
-  border: 1px solid;
-  background: transparent;
-  height: 20px;
 }
 
 .tx-summary-row {

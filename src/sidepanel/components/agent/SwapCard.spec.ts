@@ -25,7 +25,10 @@ import SwapCard from './SwapCard.vue';
 async function sign() {
   const view = mount(SwapCard, {
     props: { intent: { type: 'swap', mode: 'amount', amount: '1' } as never },
-    global: { mocks: { $t: (key: string) => key } },
+    global: {
+      mocks: { $t: (key: string) => key },
+      stubs: { 'v-icon': true, 'v-tooltip': { template: '<div><slot name="activator" :props="{}" /><div class="tooltip"><slot /></div></div>' } },
+    },
   });
   await flushPromises();
   await view.get('button').trigger('click');
@@ -43,7 +46,7 @@ describe('assistant swap: the Cardano Shield scan before signing', () => {
     mocks.decode.mockReturnValue({ body: { outputs: [{ address: 'pool' }, { address: 'own-change' }, { address: 'own-payment' }] } });
     const view = await sign();
     expect(mocks.scanTx.mock.calls[0][0].ownOutputs).toEqual([1, 2]);
-    expect(view.get('[data-testid="shield-reasons"]').text()).toContain('signTx.reason.receivesNothing');
+    expect(view.get('.tooltip [data-testid="shield-reasons"]').text()).toContain('signTx.reason.receivesNothing');
     expect(mocks.message).not.toHaveBeenCalled();
   });
 

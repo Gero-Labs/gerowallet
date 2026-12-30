@@ -55,7 +55,7 @@ vi.mock('@/utils/rules', () => ({ default: { required: () => () => true } }));
 vi.mock('@/popup/modules/components/PopupHeader.vue', () => ({ default: { template: '<main><slot /></main>' } }));
 vi.mock('@/popup/modules/components/DappAddress.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/popup/modules/components/TransactionCard.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('@/popup/modules/components/TransactionRisk.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/shared/components/RiskBadge.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyPasswordField.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/PassKeyAuthButton.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/shared/components/AnimatedQRCode.vue', () => ({ default: { template: '<div />' } }));

@@ -45,7 +45,7 @@
       <v-icon color="error" size="20" class="mr-2">mdi-shield-alert-outline</v-icon>
       <div>
         <div class="batch-tx-item__banner-title">{{ $t('signTx.highRiskTitle') }}</div>
-        <div class="batch-tx-item__banner-body">{{ $t(highRiskTextKey(riskReasons)) }}</div>
+        <div class="batch-tx-item__banner-body">{{ $t(highRiskBannerKey(riskReasons)) }}</div>
         <v-checkbox v-model="highRiskAck" color="error" hide-details density="compact" class="mt-2" :label="$t('signTx.highRiskAck')" />
       </div>
     </div>
@@ -86,7 +86,7 @@ import {
 } from '@/shared/utils/txApprovalSummary';
 import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { shieldRiskBadge } from '@/shared/utils/approvalCues';
-import { highRiskTextKey, ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
+import { highRiskBannerKey, ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import WalletStore from '@/stores/walletStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
