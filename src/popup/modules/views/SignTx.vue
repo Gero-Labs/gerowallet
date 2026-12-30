@@ -17,7 +17,7 @@
           :risk-badge="txRiskBadge"
           :risk-loading="shieldScanRuns && loading"
           :risk-reasons="riskReasons"
-          :site-unverified="route.query['peerNamed'] === '1'"
+          :site-unverified="siteUnverified"
           :cbor-hex="request?.data?.tx"
           class="mb-2"
         />
@@ -56,7 +56,7 @@
           />
           <!-- There is no details card to carry the verdict and the copy button here. -->
           <div class="d-flex align-center mt-2">
-            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" :site-unverified="route.query['peerNamed'] === '1'" />
+            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" :site-unverified="siteUnverified" />
             <CopyButton x-small class="ml-2" :value="request?.data?.tx" title="CBOR" />
           </div>
         </v-alert>
@@ -1109,6 +1109,8 @@ const confirm = async () => {
 
 const vmProxy = getCurrentInstance()!.proxy
 const route = vmProxy.$route;
+// A CIP-45 peer named the requesting website itself.
+const siteUnverified = computed(() => route.query['peerNamed'] === '1');
 
 const init = async () => {
   let txCbor;
