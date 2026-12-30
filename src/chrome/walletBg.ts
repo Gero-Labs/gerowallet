@@ -81,9 +81,8 @@ import {
 } from '@/chrome/nftMarket/ownListings';
 import { findMarketTouch } from '@/chrome/nftMarket/marketGuard';
 import { consumeMarketAuthorization, hasMarketAuthorization } from '@/chrome/nftMarket/marketAllowance';
-import { SecretPurpose, decrypt, decryptPrivateKey, encryptWithPassword, isLegacyNestedKey } from '@/shared/utils/crypto';
-import { refreshEnvelopeV2Flag } from '@/shared/utils/envelopeV2Flag';
-import { migrateWalletSecrets, upgradeLegacyTextSecrets } from '@/chrome/secretMigration';
+import { SecretPurpose, decrypt, decryptPrivateKey } from '@/shared/utils/crypto';
+import { migrateWalletSecrets } from '@/chrome/secretMigration';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import type { BitcoinUtxo } from '@/api/bitcoin-api';
 import {
@@ -2317,66 +2316,27 @@ export class WalletBg {
       }, { rejected: () => false });
       // Silent upgrade of stored secrets. Non-blocking: a failed rewrite must
       // never break signing; it retries on the next password decrypt.
-      void this.upgradeStoredSecrets(buffer, password);
+      void this.upgradeStoredSecrets(password);
       return Bip32PrivateKey.fromBytes(buffer);
     }
   }
 
-  /**
-   * Which upgrade this session already found complete, so later signs skip the
-   * check: 'gpw2' (everything migrated, flag on) or 'gpw1' (no CryptoJS text blob
-   * left, flag off). A flag flip to on still runs the gpw2 migration once.
-   */
-  private storedSecretsCurrent: 'gpw1' | 'gpw2' | null = null;
+  /** True once this session found every password secret in `gpw2`, so later signs skip the check. */
+  private storedSecretsCurrent = false;
 
   /**
-   * Upgrade stored secrets after a successful password decrypt. With
-   * `isKeyEnvelopeV2Enabled` on, every password secret of the wallet moves to
-   * `gpw2` (see `secretMigration.ts`). With it off, the legacy nested root-key
-   * blob is rewritten to raw PBKDF2 hex and the old CryptoJS text blobs
-   * (mnemonic, 2FA data, legacy PIN hash) are re-sealed as `gpw1`.
+   * Upgrade stored secrets after a successful password decrypt: every password
+   * secret of the wallet moves to `gpw2` (see `secretMigration.ts`).
    */
-  private async upgradeStoredSecrets(rootKeyBuffer: Buffer, password: string): Promise<void> {
-    if (this.storedSecretsCurrent === 'gpw2') return;
+  private async upgradeStoredSecrets(password: string): Promise<void> {
+    if (this.storedSecretsCurrent) return;
     try {
-      const done = (outcome: string) => outcome === 'migrated' || outcome === 'already-current' || outcome === 'not-applicable';
-      if (!(await refreshEnvelopeV2Flag())) {
-        if (this.storedSecretsCurrent === 'gpw1') return;
-        if (isLegacyNestedKey(this.encryptedPrivateKey)) {
-          await this.migrateEncryptedPrivateKeyFormat(rootKeyBuffer, password);
-        }
-        const legacy = await upgradeLegacyTextSecrets(this.secretsWalletId, password);
-        if (legacy.encryptedMnemonic) this.encryptedMnemonic = legacy.encryptedMnemonic;
-        if (done(legacy.outcome)) this.storedSecretsCurrent = 'gpw1';
-        return;
-      }
       const result = await migrateWalletSecrets(this.secretsWalletId, password);
       if (result.encryptedPrivateKey) this.encryptedPrivateKey = result.encryptedPrivateKey;
       if (result.encryptedMnemonic) this.encryptedMnemonic = result.encryptedMnemonic;
-      if (done(result.outcome)) this.storedSecretsCurrent = 'gpw2';
+      this.storedSecretsCurrent = ['migrated', 'already-current', 'not-applicable'].includes(result.outcome);
     } catch (e) {
       debugLog('🔐 Stored-secret upgrade deferred (will retry on next unlock):', e);
-    }
-  }
-
-  /**
-   * Silently re-encrypt a legacy root-key blob into the current strong format.
-   *
-   * Legacy blobs wrapped the strong ChaCha20/PBKDF2 ciphertext in a weak crypto-ts
-   * (MD5, 1-iter) outer layer under the same password, negating the KDF cost. This
-   * rewrites the stored blob to the single strong layer on first password unlock,
-   * once per wallet (subsequent unlocks see raw-hex and skip). Best-effort: any
-   * failure is swallowed so it can never interfere with signing.
-   */
-  private async migrateEncryptedPrivateKeyFormat(rootKeyBuffer: Buffer, password: string): Promise<void> {
-    try {
-      const upgraded = encryptWithPassword(password, rootKeyBuffer.toString('hex'));
-      const { migrateEncryptedPrivateKey } = await import('@/db/gero-db');
-      await migrateEncryptedPrivateKey(this.secretsWalletId, upgraded);
-      this.encryptedPrivateKey = upgraded;
-      debugLog(`🔐 Migrated wallet ${this.id} private key to hardened KDF format`);
-    } catch (e) {
-      debugLog('🔐 Private-key KDF migration deferred (will retry on next unlock):', e);
     }
   }
 
@@ -3288,15 +3248,14 @@ export class WalletBg {
     }
 
     // Password wallet: verify by decryption.
-    let rootKey: Buffer;
     try {
-      rootKey = decryptPrivateKey(this.encryptedPrivateKey, password);
-    } catch (e) {
+      decryptPrivateKey(this.encryptedPrivateKey, password);
+    } catch {
       return false;
     }
     // A verified password is the moment to upgrade stored secrets (unlock
     // verifies here). Non-blocking, never affects the answer.
-    void this.upgradeStoredSecrets(rootKey, password);
+    void this.upgradeStoredSecrets(password);
     return true;
   }
 

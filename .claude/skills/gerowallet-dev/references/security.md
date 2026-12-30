@@ -53,18 +53,18 @@ The reason is written into the code: the entry-point check runs before the appro
 
 ## Crypto
 
-Do not invent a scheme. Two exist:
+Do not invent a scheme. The one in use is `gpw2` (below). Two older ones are still read, never written for a stored wallet secret:
 
 | Data | Scheme |
 |---|---|
 | Root key at rest | PBKDF2-HMAC-SHA512 (c=19162, dkLen=32) -> ChaCha20-Poly1305, stored hex as `salt(32)\|nonce(12)\|tag(16)\|ciphertext` |
 | Small UTF-8 secrets (mnemonic, MPC device share, 2FA) | `gpw1.<base64url>` = Argon2id (t=2, m=19456 KiB, p=1) -> XChaCha20-Poly1305, KDF params pinned in the versioned header |
 
-The old crypto-ts/CryptoJS outer AES wrap (MD5, one iteration) was **removed** because it negated PBKDF2 under the same password. Legacy nested blobs are still readable and are migrated to the single strong layer on first password unlock, best-effort so a failed rewrite can never break signing. Do not reintroduce an outer wrap.
+The old crypto-ts/CryptoJS outer AES wrap (MD5, one iteration) was **removed** because it negated PBKDF2 under the same password. Legacy nested blobs are still readable and move to `gpw2` on first password unlock, best-effort so a failed rewrite can never break signing. Do not reintroduce an outer wrap.
 
-A third format, `gpw2.` (`src/shared/utils/secretEnvelope.ts`), is Argon2id -> XChaCha20-Poly1305 with the header as AEAD associated data and a purpose byte that binds each blob to its field (`SecretPurpose`). It is written only while the `isKeyEnvelopeV2Enabled` kill switch is on. Do not infer reader compatibility from a release number: verify the actual recovery artifact against every stored format. Turning the writer flag off does not remove already-written `gpw2` data. Follow the [forward-recovery procedure](../../../../spikes/vue3-migration/RELEASE-READINESS.md); do not roll back to an older package with unverified readers.
+The current format, `gpw2.` (`src/shared/utils/secretEnvelope.ts`), is Argon2id -> XChaCha20-Poly1305 with the header as AEAD associated data and a purpose byte that binds each blob to its field (`SecretPurpose`). Every stored password secret is written in it; there is no flag. Do not infer reader compatibility from a release number: verify the actual recovery artifact against every stored format. Follow the [forward-recovery procedure](../../../../spikes/vue3-migration/RELEASE-READINESS.md); do not roll back to an older package with unverified readers.
 
-**Always write stored password secrets through `sealTextSecret` / `sealKeySecret`** (`src/shared/utils/secretWriters.ts`), never `encrypt` / `encryptWithPassword` directly: they pick `gpw2` or the current format from the flag. With the flag on, `src/chrome/secretMigration.ts` upgrades a wallet's existing secrets after a successful password decrypt (key-equivalence check, in-memory read-back, compare-and-swap per IndexedDB, storage read-back). A new secret stored under the spending password must be added to `CONFIG_SECRET_FIELDS` (`walletSecretFields.ts`) or it keeps the old password after a password change.
+**Always write stored password secrets through `sealTextSecret` / `sealKeySecret`** (`src/shared/utils/secretWriters.ts`), never `encrypt` / `encryptWithPassword` directly: they write `gpw2`. `src/chrome/secretMigration.ts` upgrades a wallet's existing secrets after a successful password decrypt (key-equivalence check, in-memory read-back, compare-and-swap per IndexedDB, storage read-back). A new secret stored under the spending password must be added to `CONFIG_SECRET_FIELDS` (`walletSecretFields.ts`) or it keeps the old password after a password change.
 
 Release, rollout, rollback and device-test procedure: `.github/runbooks/secret-envelope.md`. **Never publish a build that fails `node scripts/check-secret-envelope-readers.mjs`** (run it against the tag before cutting a hotfix): it cannot open migrated wallets.
 

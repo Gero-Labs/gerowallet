@@ -1,7 +1,6 @@
 import { Buffer } from 'buffer';
 import { SecretPurpose, decrypt as pwDecrypt } from '@/shared/utils/crypto';
-import { resealTextSecret } from '@/shared/utils/secretWriters';
-import { isLegacySecret } from '@/shared/utils/passwordSecret';
+import { sealTextSecret } from '@/shared/utils/secretWriters';
 import { isGpw2 } from '@/shared/utils/secretEnvelope';
 
 const PW_TAG = 'pw.v1';
@@ -42,16 +41,9 @@ function splitEnvelope(envelope: string): { tag: string; body: string; tagged: b
     : { tag: '', body: envelope, tagged: false };
 }
 
-/**
- * Encrypt a device share. `replaces` is the envelope this one takes the place of
- * (a re-split, a format upgrade): a password share is then never sealed in a
- * weaker format than the one it replaces.
- */
-export async function encryptDeviceShare(deviceShare: string, secret: DeviceShareSecret, replaces?: string): Promise<string> {
+export async function encryptDeviceShare(deviceShare: string, secret: DeviceShareSecret): Promise<string> {
   if (secret.kind === 'password') {
-    const previous = replaces ? splitEnvelope(replaces) : null;
-    const previousBody = previous && previous.tag !== PRF_TAG ? previous.body : undefined;
-    return `${PW_TAG}:${await resealTextSecret(deviceShare, secret.password, SecretPurpose.MpcShare, previousBody)}`;
+    return `${PW_TAG}:${await sealTextSecret(deviceShare, secret.password, SecretPurpose.MpcShare)}`;
   }
   const key = await prfAesKey(secret.prfOutput, secret.saltId);
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -67,16 +59,13 @@ export async function encryptDeviceShare(deviceShare: string, secret: DeviceShar
 }
 
 /**
- * True when a password-encrypted device share is stored in a format older than
- * the current writer: a legacy (CryptoJS) blob, tagged or not, or, with
- * `envelopeV2` on, anything short of `gpw2`. PRF shares are never upgraded here.
+ * True when a password-encrypted device share is stored in anything older than
+ * `gpw2`, tagged or not. PRF shares are never upgraded here.
  */
-export function deviceShareNeedsUpgrade(envelope: string, envelopeV2: boolean): boolean {
+export function deviceShareNeedsUpgrade(envelope: string): boolean {
   const { tag, body, tagged } = splitEnvelope(envelope);
   if (tagged && tag !== PW_TAG) return false;
-  if (isGpw2(body)) return false;
-  if (!isLegacySecret(body)) return envelopeV2; // gpw1
-  return true;
+  return !isGpw2(body);
 }
 
 export async function decryptDeviceShare(envelope: string, secret: DeviceShareSecret): Promise<string> {

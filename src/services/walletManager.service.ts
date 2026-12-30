@@ -1438,7 +1438,7 @@ export class WalletManager {
         if (unlockValid) {
           // A verified password: move old stored secret formats forward. Never blocks or fails unlock.
           void import('@/chrome/secretMigration')
-            .then(m => m.upgradeSecretsAfterPasswordDecrypt(settingsWalletId, unlockCredential as string))
+            .then(m => m.migrateWalletSecrets(settingsWalletId, unlockCredential as string))
             .catch(() => {});
         }
       }

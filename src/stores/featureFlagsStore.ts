@@ -241,12 +241,6 @@ export interface FeatureFlags {
   // The suggestion of Gero's own stake pool (useRecommendedPool.ts). Default ON and a remote
   // KILL-SWITCH, like the DRep's: only an explicit false hides it.
   isRecommendedPoolEnabled: boolean;
-  // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
-  // and for the on-unlock migration to it. Every release since the reader-only one
-  // opens gpw2, so turning this off only stops new gpw2 writes. Read by the
-  // background and the UI through the chrome.storage mirror; see
-  // src/shared/utils/envelopeV2Flag.ts.
-  isKeyEnvelopeV2Enabled: boolean;
   /**
    * Origins allowed to draw from the Nexus shared-pool collateral. A dApp must be
    * on this Gero-curated list AND already connected by the user before the wallet
@@ -332,7 +326,6 @@ const featureFlagsState = reactive<FeatureFlagsState>({
       isRatingPromptEnabled: true,
       isRecommendedDRepEnabled: true,
       isRecommendedPoolEnabled: true,
-    isKeyEnvelopeV2Enabled: false,
     collateralTrustedDapps: [],
   },
   isInitialized: false,
@@ -511,8 +504,6 @@ export const featureFlagsStore = {
       featureFlagService.getFlag<boolean>('isRecommendedDRepEnabled', true) !== false;
     featureFlagsState.flags.isRecommendedPoolEnabled =
       featureFlagService.getFlag<boolean>('isRecommendedPoolEnabled', true) !== false;
-    // gpw2 writer + migration ships DARK; writers read this mirror before each write.
-    featureFlagsState.flags.isKeyEnvelopeV2Enabled = featureFlagService.getFlag('isKeyEnvelopeV2Enabled', false);
     featureFlagsState.flags.collateralTrustedDapps = featureFlagService.getFlag<string[]>('collateralTrustedDapps', []);
     // Fallbacks (the service has no flags yet) would overwrite the background's
     // last known values with all-off; mirror only flags the server sent.
@@ -719,11 +710,6 @@ export const featureFlagsStore = {
     });
     featureFlagService.onFlagChange('isUsageCountersEnabled', (newValue) => {
       featureFlagsState.flags['isUsageCountersEnabled'] = newValue !== false;
-      persistFlagsForBackground();
-    });
-    featureFlagService.onFlagChange('isKeyEnvelopeV2Enabled', (newValue) => {
-      featureFlagsState.flags['isKeyEnvelopeV2Enabled'] = newValue === true;
-      // Mirror the live flip (on or off) so writers and the migration see it immediately.
       persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('collateralTrustedDapps', (newValue) => {
@@ -1275,7 +1261,6 @@ export const featureFlagsStore = {
       isRatingPromptEnabled: true,
       isRecommendedDRepEnabled: true,
       isRecommendedPoolEnabled: true,
-      isKeyEnvelopeV2Enabled: false,
       collateralTrustedDapps: [],
     };
     featureFlagsState.isInitialized = false;
