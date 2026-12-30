@@ -45,7 +45,7 @@ vi.mock('@/db/wallet-db', () => ({
   }),
 }));
 vi.mock('@/shared/utils/crypto', () => ({ decryptPrivateKey: env.decrypt, decrypt: vi.fn(), SecretPurpose: { Mnemonic: 'mnemonic', SecurityData: 'security' } }));
-vi.mock('@/chrome/secretMigration', () => ({ upgradeSecretsAfterPasswordDecrypt: vi.fn(async () => ({ outcome: 'already-current' })) }));
+vi.mock('@/chrome/secretMigration', () => ({ migrateWalletSecrets: vi.fn(async () => ({ outcome: 'already-current' })) }));
 vi.mock('@/chrome/mpcSessionCache', () => ({ mpcSessionCache: { get: vi.fn(), clear: vi.fn(), clearAll: vi.fn() } }));
 vi.mock('@/chrome/mpcLoginShareCache', () => ({ mpcLoginShareCache: { clear: vi.fn(), clearAll: env.clearLoginShares } }));
 vi.mock('@/stores/loading', () => ({ default: { setLoading: vi.fn(), setRestoring: vi.fn(), setText: vi.fn(), setProgress: vi.fn() } }));

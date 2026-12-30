@@ -224,11 +224,11 @@ Before a rollout, prepare a recovery candidate that meets every condition:
    unlock, change the spending password, reopen again, and perform supported
    test-network signing on Cardano, Bitcoin, and Midnight. Exercise password,
    PassKey, and relevant hardware paths. Use synthetic wallets only.
-7. Recheck those wallets after worker termination and browser restart. Test
-   flag-on migration and flag-off recovery; already migrated wallets must remain
-   readable when `isKeyEnvelopeV2Enabled` is turned off.
+7. Recheck those wallets after worker termination and browser restart. The
+   release moves stored secrets to `gpw2` on the first unlock; the forward
+   recovery package must read every one of them.
 
-Turning off that flag stops new migrations; it does not undo prior writes.
+Stored secrets are never written back to an older format.
 Do not ask users for passwords, phrases, private keys, or encrypted blobs when
 collecting recovery evidence. The existing runbook's format labels and outcome
 counters are the appropriate diagnostic output.

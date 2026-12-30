@@ -114,8 +114,8 @@ that exact ZIP (`.github/runbooks/chrome-web-store.md`). `ci-cd.yml` alone never
 
 ### Security
 - Write stored password secrets through `sealTextSecret` / `sealKeySecret` in
-  `secretWriters.ts`. They select field-specific current formats or purpose-bound
-  `gpw2` when enabled. Preserve legacy readers; PRF encryption is separate.
+  `secretWriters.ts`: always purpose-bound `gpw2`. Existing secrets move to it on
+  unlock (`secretMigration.ts`). Preserve legacy readers; PRF encryption is separate.
 - Background script isolation for sensitive operations
 - Never log sensitive data
 - Use `debugLog()` for dev logging

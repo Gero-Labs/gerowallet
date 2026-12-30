@@ -162,16 +162,6 @@ export function isRawEncryptedKey(blob: string): boolean {
 }
 
 /**
- * True only for the legacy nested root-key blob (crypto-ts outer wrap around the
- * PBKDF2 hex). This — not `!isRawEncryptedKey` — is the condition for the
- * one-time unlock rewrite to raw hex: a `gpw2` blob is not raw hex either, and
- * rewriting it to raw hex would silently downgrade it to PBKDF2.
- */
-export function isLegacyNestedKey(blob: string): boolean {
-  return typeof blob === 'string' && blob.length > 0 && !isRawEncryptedKey(blob) && !isGpw2(blob);
-}
-
-/**
  * Decrypt a root key (Cardano Bip32 bytes, or BTC/Midnight raw key bytes)
  * stored under the spending password. Single reader for every format:
  *  - `gpw2.` purpose-bound Argon2id envelope,

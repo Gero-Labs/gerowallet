@@ -5,8 +5,6 @@ import {
   decrypt,
   decryptKeyBlob,
   decryptPrivateKey,
-  isLegacyNestedKey,
-  isRawEncryptedKey,
 } from './crypto';
 import { resolvePrivateKey } from './resolver';
 import { BitcoinAdapter } from '@/chains/bitcoin/bitcoinAdapter';
@@ -58,19 +56,6 @@ describe('root-key reader (decryptPrivateKey)', () => {
     for (const format of ROOT_FORMATS) {
       expect(Buffer.from(adapter.decryptPrivateKey(F.btcRootKey[format], F.pw)).toString('hex')).toBe(F.btcRootKeyHex);
     }
-  });
-});
-
-describe('root-key format classification (drives the unlock rewrite)', () => {
-  it('only the legacy nested blob is eligible for the raw-hex rewrite', () => {
-    expect(isLegacyNestedKey(F.rootKey.legacyNested)).toBe(true);
-    expect(isLegacyNestedKey(F.btcRootKey.legacyNested)).toBe(true);
-    expect(isLegacyNestedKey(F.rootKey.rawHex)).toBe(false);
-    // A gpw2 root key is not raw hex either. Rewriting it to raw hex would be a
-    // silent downgrade to PBKDF2, so it must NOT be classified as legacy.
-    expect(isRawEncryptedKey(F.rootKey.gpw2)).toBe(false);
-    expect(isLegacyNestedKey(F.rootKey.gpw2)).toBe(false);
-    expect(isLegacyNestedKey('')).toBe(false);
   });
 });
 

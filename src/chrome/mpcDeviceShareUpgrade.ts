@@ -1,5 +1,4 @@
 import type Dexie from 'dexie';
-import { refreshEnvelopeV2Flag } from '@/shared/utils/envelopeV2Flag';
 import {
   decryptDeviceShare,
   deviceShareNeedsUpgrade,
@@ -11,8 +10,7 @@ import { debugLog } from '@/utils/debug';
 /**
  * Upgrade an MPC wallet's password-encrypted device share to the current format
  * after it has just been proven correct (the unlock reconstructed the wallet's own
- * xpub from it). An old CryptoJS (MD5, 1 iteration) share becomes `gpw1`, or `gpw2`
- * with `isKeyEnvelopeV2Enabled` on; a `gpw1` share becomes `gpw2` with the flag on.
+ * xpub from it): an old CryptoJS (MD5, 1 iteration) or `gpw1` share becomes `gpw2`.
  *
  * Same safety rules as the secret migration: the re-sealed share is opened in
  * memory, written with a compare-and-swap on the wallets row, then read back from
@@ -67,10 +65,10 @@ export async function upgradeMpcDeviceShare(
     const row = await store.getWallet(walletId);
     const stored = row?.mpcDeviceShare;
     if (!stored || row?.mpcDeviceShareNext) return 'skipped';
-    if (!deviceShareNeedsUpgrade(stored, await refreshEnvelopeV2Flag())) return 'current';
+    if (!deviceShareNeedsUpgrade(stored)) return 'current';
 
     const plain = await decryptDeviceShare(stored, secret);
-    const next = await encryptDeviceShare(plain, secret, stored);
+    const next = await encryptDeviceShare(plain, secret);
     if ((await decryptDeviceShare(next, secret)) !== plain) return 'failed';
 
     if (!(await store.casDeviceShare(walletId, stored, next))) return 'failed';
