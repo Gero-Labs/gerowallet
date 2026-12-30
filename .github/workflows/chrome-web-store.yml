@@ -552,8 +552,8 @@ jobs:
   # gerowallet-e2e-tests' release rehearsal (tests/release/upgrade-recovery.spec.ts), on
   # one disposable profile and without uninstalling: the old release creates a Midnight
   # wallet (password, then PassKey) and two Cardano wallets through its own UI, the
-  # candidate (this run's tested package, the exact bytes) is installed over it with the
-  # gpw2 migration on, then the recovery package with it off; each stage restarts the
+  # candidate (this run's tested package, the exact bytes) is installed over it and
+  # moves the stored secrets to gpw2, then the recovery package; each stage restarts the
   # browser and checks wallets, addresses, recovery phrase, signing key and backup
   # state. Offline: every request is answered locally, no network or funds are used.
   upgrade-rehearsal:

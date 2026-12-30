@@ -1181,21 +1181,6 @@ export async function updatePrivateKeyAndMnemonic(
 }
 
 /**
- * Persist a re-encrypted private key WITHOUT bumping `passwordLastUpdate`.
- *
- * Used by the silent one-time upgrade of legacy (weak-outer-KDF) root-key blobs
- * on unlock. The password itself is unchanged, so the password-age timestamp must
- * not move — that distinguishes migration from a real spending-password change.
- */
-export async function migrateEncryptedPrivateKey(
-  walletId: number,
-  encryptedPrivateKey: string
-): Promise<void> {
-  const db: Dexie = await getDb();
-  await db['wallets'].update(walletId, { encryptedPrivateKey });
-}
-
-/**
  * Derive BIP32 public key (xpub) from mnemonic phrase
  * @param mnemonic - The mnemonic phrase
  * @returns The public key (xpub) in bech32 format

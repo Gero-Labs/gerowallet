@@ -684,8 +684,7 @@ export async function setRecoveryPasswordFlow(
   // mismatch, before step 1.
   await reconstructAndValidateEntropy(next.deviceShare, next.loginShare, wallet.publicKey);
 
-  // Sealed no weaker than the device share it replaces.
-  const encryptedNextDeviceShare = await encryptDeviceShare(next.deviceShare, secret, wallet.mpcDeviceShare);
+  const encryptedNextDeviceShare = await encryptDeviceShare(next.deviceShare, secret);
 
   // 1. Stage next (old device share still primary).
   await setMpcDeviceShareNext(walletId, encryptedNextDeviceShare);

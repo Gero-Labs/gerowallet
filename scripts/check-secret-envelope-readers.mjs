@@ -2,7 +2,7 @@
  * Release guard: refuse to build a ref whose stored-secret readers cannot open
  * the `gpw2` envelope.
  *
- * Once any user's wallet has been migrated to `gpw2` (flag `isKeyEnvelopeV2Enabled`),
+ * Once any user's wallet has been moved to `gpw2` (on first unlock from 2.8.5 on),
  * a build without the gpw2 readers reports "wrong password" for that wallet: a
  * lockout. That is exactly what a rollback or hotfix cut from an older tag would
  * ship. See .github/runbooks/secret-envelope.md.
