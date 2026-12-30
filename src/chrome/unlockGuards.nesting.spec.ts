@@ -4,10 +4,11 @@
 // waits for itself until the worker restarts. No type or lint rule sees that, so this spec
 // follows the calls each check makes, through the source, and fails when one reaches another.
 //
-// It resolves names, not types: `x.open()` is followed into every worker-side function called
-// `open`. To keep unrelated code out, one call chain gets a single step through a name that
-// several files define (MAX_GUESSES), and built-in names (`get`, and Dexie's `open`) are not followed at all. So a
-// check nested deeper than that, or behind a computed name, is not seen.
+// It resolves names, not types: `x.verify()` is followed into every worker-side function called
+// `verify`. To keep unrelated code out, one call chain gets a single step through a name that
+// several files define (MAX_GUESSES), and names of built-in methods (`get`, Dexie's `open`) are
+// not followed at all. So a check nested deeper than that, behind a method with such a name, or
+// behind a computed name, is not seen.
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import Dexie from 'dexie';
