@@ -135,6 +135,7 @@
           :risk-badge="txRiskBadge"
           :risk-loading="txRiskLoading"
           :risk-reasons="txRiskReasons"
+          :site-unverified="!!currentRequest.payload?.peerNamedSite"
           :cbor-hex="txCborForSummary"
           class="mb-3"
         />

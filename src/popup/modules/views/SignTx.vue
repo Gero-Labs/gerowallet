@@ -17,6 +17,7 @@
           :risk-badge="txRiskBadge"
           :risk-loading="shieldScanRuns && loading"
           :risk-reasons="riskReasons"
+          :site-unverified="route.query['peerNamed'] === '1'"
           :cbor-hex="request?.data?.tx"
           class="mb-2"
         />
@@ -55,7 +56,7 @@
           />
           <!-- There is no details card to carry the verdict and the copy button here. -->
           <div class="d-flex align-center mt-2">
-            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" />
+            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" :site-unverified="route.query['peerNamed'] === '1'" />
             <CopyButton x-small class="ml-2" :value="request?.data?.tx" title="CBOR" />
           </div>
         </v-alert>
