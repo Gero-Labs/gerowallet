@@ -244,14 +244,12 @@
     "chains": [
       "bitcoin"
     ],
-    "requiredFeatures": [
-      "isBitcoinEnabled"
-    ],
+    "requiredFeatures": [],
     "keywords": [
       "BTC",
       "bitcoin"
     ],
-    "body": "Bitcoin is currently available on Testnet4 when the feature and test-network setup are enabled. Mainnet is marked Soon. Use the matching test network and test funds; do not send Mainnet BTC to a test-network address."
+    "body": "Add a wallet and choose Bitcoin. Mainnet uses real BTC. To try things out first, choose Testnet (Testnet4) and use test coins. Do not send Mainnet BTC to a test-network address."
   },
   {
     "id": "bitcoin-receive",
@@ -260,9 +258,7 @@
     "chains": [
       "bitcoin"
     ],
-    "requiredFeatures": [
-      "isBitcoinEnabled"
-    ],
+    "requiredFeatures": [],
     "keywords": [
       "BTC",
       "receive",
@@ -278,9 +274,7 @@
     "chains": [
       "bitcoin"
     ],
-    "requiredFeatures": [
-      "isBitcoinEnabled"
-    ],
+    "requiredFeatures": [],
     "keywords": [
       "BTC",
       "send",
@@ -297,9 +291,7 @@
     "chains": [
       "bitcoin"
     ],
-    "requiredFeatures": [
-      "isBitcoinEnabled"
-    ],
+    "requiredFeatures": [],
     "keywords": [
       "BTC",
       "pending",
@@ -314,9 +306,7 @@
     "chains": [
       "bitcoin"
     ],
-    "requiredFeatures": [
-      "isBitcoinEnabled"
-    ],
+    "requiredFeatures": [],
     "keywords": [
       "BTC",
       "missing",

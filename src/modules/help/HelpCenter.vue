@@ -111,7 +111,6 @@ const context = computed(() => ({
   features: featureFlagsStore.state.isInitialized ? {
     isGeroCardEnabled: featureFlagsStore.isGeroCardEnabled(),
     isRealFiEnabled: featureFlagsStore.isRealFiEnabled(),
-    isBitcoinEnabled: featureFlagsStore.isBitcoinEnabled(),
   } : {},
   cardSupported: isHelpReady(walletStore) && walletHelpChain(walletStore.loggedWallet?.chain) === chain.value
     ? !!networks.resolveGeroCardSupport(walletStore.loggedWallet.chain, walletStore.loggedWallet.network) : undefined,

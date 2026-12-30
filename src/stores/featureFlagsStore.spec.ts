@@ -466,3 +466,18 @@ test('exposes isFestiveLookEnabled, off until the service says true exactly, fol
   expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
   vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
 });
+
+test('isBitcoinUnderMaintenance is off until the service answers an exact true, and reset() turns it off', () => {
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
+  const serve = (value: unknown) => {
+    vi.mocked(featureFlagService.getFlag).mockImplementation(((key: string, fallback: unknown) =>
+      key === 'isBitcoinUnderMaintenance' ? value : fallback) as never);
+    featureFlagsStore.loadFlags();
+  };
+  serve('true');
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
+  serve(true);
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(true);
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
+});

@@ -242,6 +242,7 @@
                   </v-toolbar>
                   <!-- A critical service notice from Gero: one banner at most, under the app bar. -->
                   <AnnouncementBanner />
+                  <BitcoinMaintenanceNotice class="ma-2" />
                   <v-row no-gutters v-if="shouldBackup && !isWalletEmpty">
                     <v-col cols="12">
                       <v-alert
@@ -371,6 +372,7 @@ import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
 import { announcementsStore } from '@/stores/announcementsStore';
+import BitcoinMaintenanceNotice from '@/shared/components/BitcoinMaintenanceNotice.vue';
 import AnnouncementBanner from '@/shared/components/announcements/AnnouncementBanner.vue';
 import AnnouncementDialog from '@/shared/components/announcements/AnnouncementDialog.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';

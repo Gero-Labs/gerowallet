@@ -3,11 +3,9 @@ import { Blockchain, Network } from '@/models/types';
 import networks from '@/utils/networks';
 import { chainAvailable, networkAvailable } from './walletAvailability';
 
-const flags = vi.hoisted(() => ({ solana: false, solanaMainnet: false, bitcoin: false, bitcoinMainnet: false }));
+const flags = vi.hoisted(() => ({ solana: false, solanaMainnet: false }));
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
-    isBitcoinEnabled: () => flags.bitcoin,
-    isBitcoinMainnetEnabled: () => flags.bitcoinMainnet,
     isSolanaEnabled: () => flags.solana,
     isSolanaMainnetEnabled: () => flags.solanaMainnet,
   },
@@ -18,8 +16,6 @@ const net = (chain: string, network: string) => networks.resolveNetwork(chain, n
 afterEach(() => {
   flags.solana = false;
   flags.solanaMainnet = false;
-  flags.bitcoin = false;
-  flags.bitcoinMainnet = false;
 });
 
 describe('networkAvailable', () => {
@@ -41,15 +37,10 @@ describe('networkAvailable', () => {
     expect(networkAvailable(devnet)).toBe(true);
   });
 
-  it('each mainnet flag opens its own chain only', () => {
-    flags.solana = true;
-    flags.bitcoin = true;
-    flags.solanaMainnet = true;
-    expect(networkAvailable(net(Blockchain.BITCOIN, Network.MAINNET))).toBe(false);
-    flags.solanaMainnet = false;
-    flags.bitcoinMainnet = true;
-    expect(networkAvailable(net(Blockchain.SOLANA, Network.MAINNET))).toBe(false);
+  it('Bitcoin is always available, Mainnet and Testnet, whatever the flags say', () => {
+    expect(chainAvailable(Blockchain.BITCOIN)).toBe(true);
     expect(networkAvailable(net(Blockchain.BITCOIN, Network.MAINNET))).toBe(true);
+    expect(networkAvailable(net(Blockchain.BITCOIN, Network.TESTNET))).toBe(true);
   });
 
   it('Cardano is never gated, and an unknown network is not available', () => {

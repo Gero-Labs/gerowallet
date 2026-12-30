@@ -397,14 +397,6 @@ export default {
         networkMagic: 2
       }
     },
-    // Bitcoin visibility is gated by the isBitcoinEnabled feature flag (gero-sync),
-    // enforced in NetworkSelector.isFamilySelectable — NOT by removing the entries.
-    // With the flag OFF the Bitcoin family renders as a disabled "Soon" tile and no
-    // wallet can be created, so BTC stays hidden from onboarding; flip the flag to
-    // reveal it without a client release. (Replaces the old BITCOIN_REMOVED_2_7
-    // comment-out; mainnet stays comingSoon until validated — testnet is live.)
-    // The isBitcoinMainnetEnabled flag (gero-sync, default off) lifts Mainnet's comingSoon
-    // through networkAvailable() without a release; nothing else reads comingSoon.
     // Bitcoin Mainnet
     {
       icon: bitcoinLogo,
@@ -412,7 +404,6 @@ export default {
       title: 'Bitcoin Mainnet',
       blockchain: Blockchain.BITCOIN,
       network: Network.MAINNET,
-      comingSoon: true,
       supportedHardware: true,
       networkId: 0,
       currencySymbol: '\u20BF',  // ₿ symbol

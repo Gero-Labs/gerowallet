@@ -6,11 +6,10 @@ import NetworkSelector from './NetworkSelector.vue';
 import networks from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
 
-const flags = vi.hoisted(() => ({ solana: false, solanaMainnet: false, bitcoin: false, bitcoinMainnet: false }));
+const flags = vi.hoisted(() => ({ solana: false, solanaMainnet: false, bitcoinMaintenance: false }));
 vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
-    isBitcoinEnabled: () => flags.bitcoin,
-    isBitcoinMainnetEnabled: () => flags.bitcoinMainnet,
+    isBitcoinUnderMaintenance: () => flags.bitcoinMaintenance,
     isSolanaEnabled: () => flags.solana,
     isSolanaMainnetEnabled: () => flags.solanaMainnet,
   },
@@ -36,17 +35,17 @@ const picked = (wrapper: ReturnType<typeof mountSelector>) => wrapper.emitted('c
 afterEach(() => {
   flags.solana = false;
   flags.solanaMainnet = false;
-  flags.bitcoin = false;
-  flags.bitcoinMainnet = false;
+  flags.bitcoinMaintenance = false;
 });
 
 describe('NetworkSelector', () => {
   it('marks a chain that cannot be picked yet with the corner ribbon, read as part of its name', () => {
+    flags.solana = true;
     const wrapper = mountSelector();
-    const bitcoin = tileFor(wrapper, Blockchain.BITCOIN)!;
+    const solana = tileFor(wrapper, Blockchain.SOLANA)!;
 
-    expect(bitcoin.attributes('disabled')).toBeDefined();
-    const ribbon = bitcoin.find('.chain-tile__ribbon');
+    expect(solana.attributes('disabled')).toBeDefined();
+    const ribbon = solana.find('.chain-tile__ribbon');
     expect(ribbon.text()).toBe('welcome.soon');
     expect(ribbon.attributes('aria-hidden')).toBeUndefined();
     expect(wrapper.findAll('.chain-tile__ribbon')).toHaveLength(wrapper.findAll('button.chain-tile:disabled').length);
@@ -97,32 +96,11 @@ describe('NetworkSelector', () => {
     expect(tileFor(onTestnet(), Blockchain.SOLANA)).toBeUndefined();
   });
 
-  it('isSolanaMainnetEnabled lifts only Solana Mainnet, never Bitcoin Mainnet', () => {
-    flags.solana = true;
-    flags.solanaMainnet = true;
-    flags.bitcoin = true;
-    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
-  });
-
-  it('with isBitcoinEnabled on and isBitcoinMainnetEnabled off, Bitcoin is Testnet only', async () => {
-    flags.bitcoin = true;
-    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
-
-    const testnet = mountSelector(Blockchain.BITCOIN, Network.TESTNET);
-    expect(tileFor(testnet, Blockchain.BITCOIN)?.attributes('disabled')).toBeUndefined();
-    expect(kindFor(testnet, 'testnet').attributes('disabled')).toBeUndefined();
-    await kindFor(testnet, 'mainnet').trigger('click');
-    expect(picked(testnet)).toMatchObject({ blockchain: Blockchain.CARDANO, network: Network.MAINNET });
-  });
-
-  it('isBitcoinMainnetEnabled makes Bitcoin Mainnet pickable, and the tile opens on Mainnet', async () => {
-    flags.bitcoin = true;
-    flags.bitcoinMainnet = true;
+  it('Bitcoin is pickable with every flag off, and its tile opens on Mainnet', async () => {
     const wrapper = mountSelector();
     const bitcoin = tileFor(wrapper, Blockchain.BITCOIN)!;
     expect(bitcoin.attributes('disabled')).toBeUndefined();
     expect(bitcoin.find('.chain-tile__ribbon').exists()).toBe(false);
-
     await bitcoin.trigger('click');
     expect(picked(wrapper)).toMatchObject({ blockchain: Blockchain.BITCOIN, network: Network.MAINNET });
 
@@ -131,17 +109,12 @@ describe('NetworkSelector', () => {
     expect(picked(testnet)).toMatchObject({ blockchain: Blockchain.BITCOIN, network: Network.MAINNET });
   });
 
-  it('isBitcoinMainnetEnabled alone does not open Bitcoin: isBitcoinEnabled is still the master gate', () => {
-    flags.bitcoinMainnet = true;
-    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
-    expect(tileFor(onTestnet(), Blockchain.BITCOIN)?.attributes('disabled')).toBeDefined();
-  });
-
-  it('isBitcoinMainnetEnabled lifts only Bitcoin Mainnet, never another coming-soon network', () => {
-    flags.solana = true;
-    flags.bitcoin = true;
-    flags.bitcoinMainnet = true;
-    expect(tileFor(mountSelector(), Blockchain.SOLANA)?.attributes('disabled')).toBeDefined();
+  it('under maintenance Bitcoin can still be picked, and the note under the network says so', () => {
+    flags.bitcoinMaintenance = true;
+    const note = (chain: string) => mountSelector(chain).get('[data-test="network-note"]').text();
+    expect(note(Blockchain.BITCOIN)).toBe('bitcoin.maintenance.setupNote');
+    expect(note(Blockchain.CARDANO)).toBe('welcome.networkNoteMainnet');
+    expect(tileFor(mountSelector(), Blockchain.BITCOIN)?.attributes('disabled')).toBeUndefined();
   });
 
   it('labels Midnight Preview read-only in GeroWallet for now, and no other network', () => {

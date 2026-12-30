@@ -29,6 +29,8 @@
            (MidnightNoticeSlot.vue). Renders nothing otherwise. -->
       <MidnightNoticeSlot v-if="isMidnight" layout="panel" class="home-upgrade-banner" @send-again="showMidnightSend = true" />
 
+      <BitcoinMaintenanceNotice class="ma-3" />
+
       <!-- Funds still being confirmed are in the balance (issue 1515). A dot in a corner of the
            balance says so, with the words in its tooltip; it moves nothing. -->
       <div class="home-balance">
@@ -222,6 +224,7 @@ import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import BitcoinMaintenanceNotice from '@/shared/components/BitcoinMaintenanceNotice.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
 

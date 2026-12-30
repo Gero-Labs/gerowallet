@@ -133,7 +133,6 @@ describe('settingResults', () => {
 describe('chain isolation', () => {
   /** Every flag on: isolation must hold even with every feature switched on. */
   const flags: SearchFlags = {
-    isBitcoinEnabled: () => true,
     isRealFiEnabled: () => true,
     isGeroCardEnabled: () => true,
     isBlogEnabled: () => true,
@@ -323,7 +322,7 @@ describe('chain isolation', () => {
 
 describe('Midnight and DUST', () => {
   const flags: SearchFlags = {
-    isBitcoinEnabled: () => true, isRealFiEnabled: () => true, isGeroCardEnabled: () => true,
+    isRealFiEnabled: () => true, isGeroCardEnabled: () => true,
     isBlogEnabled: () => true, isCopilotEnabled: () => true,
     isPoolOperatorEnabled: () => true, isDeveloperToolsEnabled: () => true, isGovernanceEnabled: () => true, isGovernanceVotingEnabled: () => true,
     isCrossDeviceSigningEnabled: () => true, isLiveChatEnabled: () => true,

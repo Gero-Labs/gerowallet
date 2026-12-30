@@ -93,7 +93,6 @@ beforeEach(async () => {
   await (await getDb()).table('wallets').clear();
   await (await getDb()).table('config').where('key').equals('gero.hardwareReconnect.v1').delete();
   vi.spyOn(flags, 'isSolanaEnabled').mockReturnValue(true);
-  vi.spyOn(flags, 'isBitcoinEnabled').mockReturnValue(true);
   vi.spyOn(webauthn, 'evaluatePrfForWallet').mockImplementation(async () => fakeOutput());
 });
 afterEach(() => vi.restoreAllMocks());
@@ -267,20 +266,22 @@ describe('Gero JSON restore', () => {
     expect(webauthn.evaluatePrfForWallet).not.toHaveBeenCalled();
   });
   it('checks chain release flags on opening and again on commit', async () => {
-    vi.mocked(flags.isBitcoinEnabled).mockReturnValue(false);
     vi.mocked(flags.isSolanaEnabled).mockReturnValue(false);
-    const blocked = await open(file);
-    expect(blocked.choices.filter(w => !w.passkey).every(w => w.issue === 'unavailable')).toBe(true);
-    vi.mocked(flags.isBitcoinEnabled).mockReturnValue(true);
-    vi.spyOn(flags, 'isBitcoinMainnetEnabled').mockReturnValue(false);
-    expect((await open(pack([{ ...btc, network: Network.MAINNET }]))).choices[0].issue).toBe('unavailable');
-    const r = await open(pack([btc]));
+    const blocked = await open(pack([btc, sol]));
+    expect(Object.fromEntries(blocked.choices.map(w => [w.chain, w.issue]))).toEqual({ [Blockchain.BITCOIN]: undefined, [Blockchain.SOLANA]: 'unavailable' });
+    vi.mocked(flags.isSolanaEnabled).mockReturnValue(true);
+    vi.spyOn(flags, 'isSolanaMainnetEnabled').mockReturnValue(false);
+    expect((await open(pack([{ ...sol, network: Network.MAINNET }]))).choices[0].issue).toBe('unavailable');
+    const r = await open(pack([sol]));
     await r.verify(0, password);
-    vi.mocked(flags.isBitcoinEnabled).mockReturnValue(false);
+    vi.mocked(flags.isSolanaEnabled).mockReturnValue(false);
     await expect(r.save([0])).rejects.toThrow();
     expect(await getAllWallets()).toEqual({});
-    vi.mocked(flags.isBitcoinEnabled).mockReturnValue(true);
+    vi.mocked(flags.isSolanaEnabled).mockReturnValue(true);
     await r.save([0]);
+  });
+  it('restores a Bitcoin Mainnet wallet with no flag', async () => {
+    expect((await open(pack([{ ...btc, network: Network.MAINNET }]))).choices[0].issue).toBeUndefined();
   });
   it('round trips gpw1 with watch-only and malformed reference entries', async () => {
     const row = { ...btc, encryptedMnemonic: encryptSecret(bip39.entropyToMnemonic('00'.repeat(32)), password) };

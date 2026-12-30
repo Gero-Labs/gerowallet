@@ -26,7 +26,6 @@ vi.mock('@/stores/featureFlagsStore', () => ({
   featureFlagsStore: {
     isGovernanceEnabled: () => true,
     isGovernanceVotingEnabled: () => false,
-    isBitcoinEnabled: () => false,
     isRealFiEnabled: () => false,
     isGeroCardEnabled: () => false,
     isBlogEnabled: () => false,

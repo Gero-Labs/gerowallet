@@ -51,7 +51,7 @@ Mini-Gero is a focused subset of the dashboard. Anything not in the side panel i
 **⛓️ Multi-Chain Support**
 - **Cardano** — staking, CIP-1694 governance, native assets, NFTs, dApp connector
 - **Midnight** — shielded transfers, NIGHT/DUST management, proof server, and a shielded proving consent flow
-- **Bitcoin** — wallet and transaction flows behind the Bitcoin feature flag
+- **Bitcoin** — wallet and transaction flows
 
 **⛓️ Cardano Native Features**
 - **Staking**: delegate to stake pools and earn rewards

@@ -669,12 +669,7 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       swap: (c, n) => networks.resolveSwapSupport(c, n),
       transactions: (c, n) => networks.resolveTransactionHistorySupport(c, n),
       card: (c, n) => networks.resolveGeroCardSupport(c, n),
-      // Bitcoin-dependent routes — gated by both the chain's own support flag AND the
-      // isBitcoinEnabled feature flag. The flag is the master gate for Bitcoin (it replaced
-      // removing the networks.ts entries): with it OFF these must redirect to '/' even for an
-      // existing BTC wallet created while it was ON, closing the direct-URL gap for
-      // #/ordinals etc. (Same AND-the-flag pattern as poolOperator below.)
-      ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
+      ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
       // live values (not a hard false) so gero-sync can turn it on without a release;

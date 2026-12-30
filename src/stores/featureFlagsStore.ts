@@ -23,14 +23,10 @@ export interface FeatureFlags {
   isBlogEnabled: boolean;
   isHelpCenterEnabled: boolean;
   isPhysicalCardOrderingEnabled: boolean;
-  // Master visibility gate for the Bitcoin chain in onboarding. Default OFF: Bitcoin
-  // is hidden (shown as a "Soon" teaser) until flipped ON via gero-sync — this
-  // replaces the hardcoded BITCOIN_REMOVED_2_7 comment-out in networks.ts.
-  isBitcoinEnabled: boolean;
-  // Bitcoin Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
-  // only Testnet can be picked. ON lifts that without a release; Bitcoin still needs
-  // isBitcoinEnabled. UI-only: read by the welcome screen's NetworkSelector and nothing else.
-  isBitcoinMainnetEnabled: boolean;
+  // Bitcoin itself has no flag since 2.8.5. This one says its sync or another Bitcoin feature is
+  // under maintenance. Default OFF, only an exact true turns it on: a notice on Bitcoin wallets,
+  // and Send, Speed up and WalletConnect payments pause (useBitcoinMaintenance.ts, wcBitcoin.ts).
+  isBitcoinUnderMaintenance: boolean;
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
@@ -268,8 +264,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isBlogEnabled: false,
     isHelpCenterEnabled: false,
     isPhysicalCardOrderingEnabled: false,
-    isBitcoinEnabled: false,
-    isBitcoinMainnetEnabled: false,
+    isBitcoinUnderMaintenance: false,
     isSolanaEnabled: false,
     isSolanaMainnetEnabled: false,
     isTrezorWebUsbEnabled: false,
@@ -410,8 +405,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBlogEnabled = featureFlagService.getFlag('isBlogEnabled', false);
     featureFlagsState.flags.isHelpCenterEnabled = featureFlagService.getFlag('isHelpCenterEnabled', false);
     featureFlagsState.flags.isPhysicalCardOrderingEnabled = featureFlagService.getFlag('isPhysicalCardOrderingEnabled', false);
-    featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
-    featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
+    featureFlagsState.flags.isBitcoinUnderMaintenance = (featureFlagService.getFlag('isBitcoinUnderMaintenance', false) as unknown) === true;
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
     featureFlagsState.flags.isSolanaMainnetEnabled = featureFlagService.getFlag('isSolanaMainnetEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
@@ -529,11 +523,8 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isPhysicalCardOrderingEnabled', (newValue) => {
       featureFlagsState.flags['isPhysicalCardOrderingEnabled'] = newValue === true;
     });
-    featureFlagService.onFlagChange('isBitcoinEnabled', (newValue) => {
-      featureFlagsState.flags['isBitcoinEnabled'] = newValue === true;
-    });
-    featureFlagService.onFlagChange('isBitcoinMainnetEnabled', (newValue) => {
-      featureFlagsState.flags['isBitcoinMainnetEnabled'] = newValue === true;
+    featureFlagService.onFlagChange('isBitcoinUnderMaintenance', (newValue) => {
+      featureFlagsState.flags['isBitcoinUnderMaintenance'] = newValue === true;
     });
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
@@ -750,21 +741,11 @@ export const featureFlagsStore = {
   },
 
   /**
-   * Whether the Bitcoin chain is visible/selectable in onboarding. Driven by the
-   * gero-sync `isBitcoinEnabled` flag (default off). Replaces the hardcoded
-   * BITCOIN_REMOVED_2_7 hide so BTC can be turned on without a client release.
+   * Whether Bitcoin sync or another Bitcoin feature is under maintenance (default false, and false
+   * until the flags load; only an exact true turns it on). Pauses what spends, never hides a wallet.
    */
-  isBitcoinEnabled(): boolean {
-    return featureFlagsState.flags.isBitcoinEnabled;
-  },
-
-  /**
-   * Whether Bitcoin Mainnet can be picked in onboarding. Driven by the gero-sync
-   * `isBitcoinMainnetEnabled` flag (default off); without it Mainnet stays the
-   * `comingSoon` entry networks.ts ships. Bitcoin as a whole still needs `isBitcoinEnabled`.
-   */
-  isBitcoinMainnetEnabled(): boolean {
-    return featureFlagsState.flags.isBitcoinMainnetEnabled;
+  isBitcoinUnderMaintenance(): boolean {
+    return featureFlagsState.flags.isBitcoinUnderMaintenance === true;
   },
 
   /**
@@ -1206,8 +1187,7 @@ export const featureFlagsStore = {
       isBlogEnabled: false,
       isHelpCenterEnabled: false,
       isPhysicalCardOrderingEnabled: false,
-      isBitcoinEnabled: false,
-      isBitcoinMainnetEnabled: false,
+      isBitcoinUnderMaintenance: false,
       isSolanaEnabled: false,
       isSolanaMainnetEnabled: false,
       isPoolOperatorEnabled: false,

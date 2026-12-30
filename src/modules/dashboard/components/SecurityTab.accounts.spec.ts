@@ -33,7 +33,7 @@ vi.mock('@/stores/walletStore', () => ({
   walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }),
   default: { hasBackup: () => true, setWebsiteProtection: vi.fn() },
 }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSolanaEnabled:()=>false, isBitcoinEnabled:()=>false, isBitcoinMainnetEnabled:()=>false, isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSolanaEnabled:()=>false, isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { state: { settings: { enabled: false } }, needsProof: () => false, ensureLoaded: async () => {} } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.send } }));
 vi.mock('@/db/gero-db', () => ({ getAllWallets: env.profile }));

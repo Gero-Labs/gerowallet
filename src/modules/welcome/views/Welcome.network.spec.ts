@@ -12,8 +12,8 @@ const h = vi.hoisted(() => ({
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const store = {
-    isFestiveLookEnabled: () => false, isMultiAccountEnabled: () => false, isBitcoinEnabled: () => true,
-    isBitcoinMainnetEnabled: () => false, isSolanaEnabled: () => false, isSolanaMainnetEnabled: () => false,
+    isFestiveLookEnabled: () => false, isMultiAccountEnabled: () => false, isBitcoinUnderMaintenance: () => false,
+    isSolanaEnabled: () => false, isSolanaMainnetEnabled: () => false,
   };
   return { default: store, featureFlagsStore: store };
 });
@@ -50,8 +50,9 @@ describe('the network a new wallet opens on', () => {
   it.each([
     [Blockchain.CARDANO, Network.PREPROD, Blockchain.CARDANO],
     [Blockchain.MIDNIGHT, Network.PREVIEW, Blockchain.MIDNIGHT],
+    [Blockchain.BITCOIN, Network.TESTNET, Blockchain.BITCOIN],
     // No live mainnet of its own yet.
-    [Blockchain.BITCOIN, Network.TESTNET, Blockchain.CARDANO],
+    [Blockchain.SOLANA, Network.DEVNET, Blockchain.CARDANO],
     [Blockchain.MIDNIGHT, Network.MAINNET, Blockchain.MIDNIGHT],
   ])('after a %s %s wallet was hovered is %s Mainnet', async (chain, network, expected) => {
     const flow = await startAfterHovering(chain, network);

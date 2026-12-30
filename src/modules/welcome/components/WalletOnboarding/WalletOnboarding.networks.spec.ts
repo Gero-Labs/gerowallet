@@ -3,19 +3,17 @@ import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, ref } from 'vue';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import networks, { type NetworkInfo } from '@/utils/networks';
 import { Blockchain, Network } from '@/models/types';
 import WalletOnboarding from './WalletOnboarding.vue';
 
-const flags = vi.hoisted(() => ({ bitcoinMainnet: false }));
 vi.mock('@/plugins/i18n', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@/plugins/vuetify', () => ({ updateVuetifyTheme: vi.fn() }));
 vi.mock('@/shared/utils/webauthn-prf', () => ({ isPrfSupported: async () => false }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const store = {
-    isBitcoinEnabled: () => true,
-    isBitcoinMainnetEnabled: () => flags.bitcoinMainnet,
+    isBitcoinUnderMaintenance: () => false,
     isSolanaEnabled: () => true,
     isSolanaMainnetEnabled: () => false,
     isMultiAccountEnabled: () => false,
@@ -26,7 +24,6 @@ vi.mock('@/stores/featureFlagsStore', () => {
 });
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { flags.bitcoinMainnet = false; });
 
 // Holds the choice the way Welcome.vue does.
 function welcome(chain: string, network: string) {
@@ -49,8 +46,8 @@ describe('leaving Testnet for Mainnet', () => {
     [Blockchain.CARDANO, Network.PREVIEW, Blockchain.CARDANO],
     [Blockchain.MIDNIGHT, Network.PREPROD, Blockchain.MIDNIGHT],
     [Blockchain.MIDNIGHT, Network.PREVIEW, Blockchain.MIDNIGHT],
-    // No live mainnet of their own yet.
-    [Blockchain.BITCOIN, Network.TESTNET, Blockchain.CARDANO],
+    [Blockchain.BITCOIN, Network.TESTNET, Blockchain.BITCOIN],
+    // No live mainnet of its own yet.
     [Blockchain.SOLANA, Network.DEVNET, Blockchain.CARDANO],
   ])('%s %s goes to %s Mainnet', async (chain, network, expected) => {
     const { wrapper, selected, pick } = welcome(chain, network);

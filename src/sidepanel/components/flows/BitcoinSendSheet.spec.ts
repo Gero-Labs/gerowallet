@@ -20,7 +20,8 @@ vi.mock('@/stores/walletStore', async () => {
     }),
   };
 });
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isBitcoinPayjoinEnabled: () => false } }));
+const flags = vi.hoisted(() => ({ maintenance: false }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isBitcoinPayjoinEnabled: () => false, isBitcoinUnderMaintenance: () => flags.maintenance } }));
 vi.mock('@/stores/priceStore', () => ({ priceStore: { btcUsd: null } }));
 vi.mock('@/shared/composables/useCurrencyConverter', () => ({
   useCurrencyConverter: () => ({ convertFiat: (value: number) => value, getCurrencySymbol: () => '$' }),

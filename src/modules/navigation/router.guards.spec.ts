@@ -18,7 +18,7 @@ vi.mock('vue-router', async importOriginal => {
 vi.mock('@/stores/walletStore', () => ({ default: { state: state.wallet }, walletStore: state.wallet }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = { state: { isInitialized: true }, ...Object.fromEntries([
-    'GeroCard', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'Bitcoin', 'HelpCenter', 'Vaults', 'AgentAccess', 'DeveloperTools',
+    'GeroCard', 'PoolOperator', 'RealFi', 'Governance', 'GovernanceVoting', 'Copilot', 'HelpCenter', 'Vaults', 'AgentAccess', 'DeveloperTools',
   ].map(key => [`is${key}Enabled`, () => state.enabled])) };
   return { default: flags, featureFlagsStore: flags };
 });
@@ -100,9 +100,11 @@ describe('production options router guards', () => {
     state.supported = false;
     await router.push('/swap');
     expect(router.currentRoute.value.path).toBe('/');
+    await router.push('/ordinals');
+    expect(router.currentRoute.value.path).toBe('/');
     state.supported = true;
     state.enabled = false;
-    await router.push('/ordinals');
+    await router.push('/pool-operator');
     expect(router.currentRoute.value.path).toBe('/');
     await router.push('/missing/deep/path');
     expect(router.currentRoute.value.path).toBe('/');
