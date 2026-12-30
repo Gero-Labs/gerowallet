@@ -6,7 +6,7 @@
 //
 // It resolves names, not types: `x.open()` is followed into every worker-side function called
 // `open`. To keep unrelated code out, one call chain gets a single step through a name that
-// several files define (MAX_GUESSES), and built-in names (`get`) are not followed at all. So a
+// several files define (MAX_GUESSES), and built-in names (`get`, and Dexie's `open`) are not followed at all. So a
 // check nested deeper than that, or behind a computed name, is not seen.
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
