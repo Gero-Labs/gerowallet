@@ -233,6 +233,15 @@ describe('migrateWalletSecrets', () => {
     expect(isGpw2(configValue(store, 'encryptedTotpSecret'))).toBe(true);
   });
 
+  it('returns the stored blobs when there is nothing left to do, so a caller holding older ones catches up', async () => {
+    const store = legacyCardanoStore();
+    await migrateWalletSecrets(1, PW, store);
+    const row = store.wallets.get(1)!;
+    expect(await migrateWalletSecrets(1, PW, store)).toEqual({
+      outcome: 'already-current', encryptedPrivateKey: row.encryptedPrivateKey, encryptedMnemonic: row.encryptedMnemonic,
+    });
+  });
+
   it('serializes concurrent unlocks into one migration', async () => {
     const store = legacyCardanoStore();
     const results = await Promise.all([1, 2, 3].map(() => migrateWalletSecrets(1, PW, store)));

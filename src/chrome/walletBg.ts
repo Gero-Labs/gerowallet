@@ -131,7 +131,7 @@ import {
 import { DEBUG_ENABLED, debugLog } from '@/utils/debug';
 import type { GroupedAddress } from '@/chrome/serialization';
 import { signDataCip8 } from '@/chrome/serialization';
-import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, withGroupSecrets } from '@/shared/utils/walletAccount';
+import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, secretsWalletId, withGroupSecrets } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 // Static (see gero-db.ts): no inlined dynamic-import namespace in the background bundle.
 import { deriveSolanaKeypairFromMnemonic } from '@/chains/solana/solanaKeyManager';
@@ -2326,15 +2326,33 @@ export class WalletBg {
 
   /**
    * Upgrade stored secrets after a successful password decrypt: every password
-   * secret of the wallet moves to `gpw2` (see `secretMigration.ts`).
+   * secret of the wallet moves to `gpw2` (see `secretMigration.ts`). The copies in
+   * memory (this wallet, and the store's logged wallet, which is persisted) follow,
+   * each only if it still holds the blob it held before: a password change that
+   * finished meanwhile has already put newer ones there.
    */
   private async upgradeStoredSecrets(password: string): Promise<void> {
     if (this.storedSecretsCurrent) return;
     try {
+      const fields = ['encryptedPrivateKey', 'encryptedMnemonic'] as const;
+      type Blobs = Partial<Record<(typeof fields)[number], string>>;
+      const blobsOf = (holder: Blobs | null): Blobs => ({ encryptedPrivateKey: holder?.encryptedPrivateKey, encryptedMnemonic: holder?.encryptedMnemonic });
+      const loggedWallet = () => WalletStore.state.loggedWallet;
+      const ownBefore = blobsOf(this);
+      const loggedBefore = blobsOf(loggedWallet());
+
       const result = await migrateWalletSecrets(this.secretsWalletId, password);
-      if (result.encryptedPrivateKey) this.encryptedPrivateKey = result.encryptedPrivateKey;
-      if (result.encryptedMnemonic) this.encryptedMnemonic = result.encryptedMnemonic;
       this.storedSecretsCurrent = ['migrated', 'already-current', 'not-applicable'].includes(result.outcome);
+
+      /** The upgraded blobs that replace what `holder` still holds from before. */
+      const replacements = (holder: Blobs, before: Blobs): Blobs => Object.fromEntries(fields
+        .filter((field) => result[field] && holder[field] && holder[field] === before[field] && holder[field] !== result[field])
+        .map((field) => [field, result[field]]));
+      Object.assign(this, replacements(this, ownBefore));
+      const logged = loggedWallet();
+      if (!logged || secretsWalletId(logged) !== this.secretsWalletId) return;
+      const updates = replacements(logged, loggedBefore);
+      if (Object.keys(updates).length > 0) WalletStore.setLoggedWallet({ ...logged, ...updates });
     } catch (e) {
       debugLog('🔐 Stored-secret upgrade deferred (will retry on next unlock):', e);
     }

@@ -7,6 +7,7 @@ import { Blockchain, Network, WalletType, type Wallet } from '@/models/types';
 import { deriveAccountXpubs, deriveAccountXpubsFromMnemonic } from '@/shared/utils/softwareAccounts';
 import { deriveBitcoinAccountXpub } from '@/chains/bitcoin/bitcoinKeyManager';
 import { AddAccountError, deriveAccountXpubFlow } from './addAccountKeys';
+import { UNLOCK_FREE_ATTEMPTS, UnlockThrottledError, createUnlockThrottle, throttledOpen } from './unlockGuards';
 
 // The Midnight key manager's Cardano helpers load stores that reach for chrome messaging.
 vi.mock('@/chrome/storeMessagingBg', () => ({ default: { broadcastUpdate: vi.fn() } }));
@@ -45,9 +46,20 @@ async function wallets(): Promise<Record<number, Wallet>> {
   };
 }
 
+function memoryThrottle() {
+  const data = new Map<string, unknown>();
+  return createUnlockThrottle({
+    get: async (key) => data.get(key),
+    set: async (key, value) => { data.set(key, value); },
+    remove: async (key) => { data.delete(key); },
+  });
+}
+
 function deps(overrides: { session?: Uint8Array; root?: Bip32PrivateKey; phrase?: string } = {}) {
   const decrypted: Uint8Array[] = [];
+  const throttle = memoryThrottle();
   return {
+    throttled: <T>(walletId: number, open: () => Promise<T>) => throttledOpen(walletId, open, throttle)(),
     decrypted,
     getWallets: wallets,
     sessionRootKey: vi.fn((id: number) => (id === 3 ? overrides.session : undefined)),
@@ -100,6 +112,20 @@ describe('deriveAccountXpubFlow', () => {
     expect(await failure(deriveAccountXpubFlow({ walletId: 9, accountIndex: 1 }, deps()))).toBe('not-found');
     await expect(deriveAccountXpubFlow({ walletId: 1, accountIndex: 2 ** 31, password: 'right' }, deps())).rejects.toThrow();
   });
+});
+
+describe('deriveAccountXpubFlow back-off', () => {
+  it.each([['the root key', 1, 1], ['the recovery phrase', 6, 6], ['the root key, asked from an added account', 2, 1]])(
+    'wrong passwords for %s count toward the secrets record, then even the right one waits', async (_name, walletId, secretsId) => {
+      const d = deps();
+      const throttled = vi.spyOn(d, 'throttled');
+      for (let n = 0; n < UNLOCK_FREE_ATTEMPTS; n++) {
+        expect(await failure(deriveAccountXpubFlow({ walletId, accountIndex: 2, password: 'wrong' }, d))).toBe('wrong-password');
+      }
+      await expect(deriveAccountXpubFlow({ walletId, accountIndex: 2, password: 'right' }, d)).rejects.toBeInstanceOf(UnlockThrottledError);
+      expect(new Set(throttled.mock.calls.map(([id]) => id))).toEqual(new Set([secretsId]));
+    },
+  );
 });
 
 describe('deriveAccountXpubFlow on Bitcoin', () => {

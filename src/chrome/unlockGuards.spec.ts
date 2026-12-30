@@ -12,6 +12,7 @@ import {
   isStrayLock,
   mustLockAfterLogin,
   setUnlockThrottleMessage,
+  throttledOpen,
   unlockDelayAfter,
   verifySecondFactor,
   withUnlockThrottle,
@@ -223,6 +224,35 @@ describe('withUnlockThrottle: one back-off for every check of a wallet group\'s 
     await expect(refused).rejects.toBeInstanceOf(UnlockThrottledError);
     c.advance(UNLOCK_BASE_DELAY_MS);
     await expect(withUnlockThrottle(1, async () => true, outcome, throttle)).resolves.toBe(true);
+  });
+
+  it('requests sent together get no more guesses than requests sent one by one', async () => {
+    const throttle = createUnlockThrottle(memoryStorage());
+    let checked = 0;
+    const guess = () => withUnlockThrottle(1, async () => { checked++; return false; }, outcome, throttle);
+    const results = await Promise.allSettled(Array.from({ length: UNLOCK_FREE_ATTEMPTS * 4 }, guess));
+    expect(checked).toBe(UNLOCK_FREE_ATTEMPTS);
+    expect(results.filter((r) => r.status === 'rejected' && r.reason instanceof UnlockThrottledError)).toHaveLength(UNLOCK_FREE_ATTEMPTS * 3);
+  });
+
+  it('an attempt on one wallet does not hold up another wallet', async () => {
+    const throttle = createUnlockThrottle(memoryStorage());
+    let finish: (ok: boolean) => void = () => undefined;
+    const slow = withUnlockThrottle(1, () => new Promise<boolean>((resolve) => { finish = resolve; }), outcome, throttle);
+    await expect(withUnlockThrottle(2, async () => true, outcome, throttle)).resolves.toBe(true);
+    finish(true);
+    await expect(slow).resolves.toBe(true);
+  });
+
+  it('throttledOpen passes its arguments on, counts a throw and refuses during the wait', async () => {
+    const throttle = createUnlockThrottle(memoryStorage());
+    const open = throttledOpen(1, async (blob: string, password: string) => {
+      if (password !== 'right') throw wrongSecret;
+      return `opened ${blob}`;
+    }, throttle);
+    await expect(open('blob', 'right')).resolves.toBe('opened blob');
+    for (let n = 0; n < UNLOCK_FREE_ATTEMPTS; n++) await expect(open('blob', 'wrong')).rejects.toBe(wrongSecret);
+    await expect(open('blob', 'right')).rejects.toBeInstanceOf(UnlockThrottledError);
   });
 
   it('never counts a failure that is not a wrong secret', async () => {
