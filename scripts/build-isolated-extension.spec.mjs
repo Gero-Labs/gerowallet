@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execPath } from 'node:process';
+// The global `process` is a browser stub here (nodePolyfills in vitest.config.mts): no PATH, so no npm.
+import { env, execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 // Run the real builder against a disposable stub project. Only the prepare task
@@ -39,7 +40,7 @@ function build(mode) {
     const result = spawnSync(execPath, [builder, root], {
       cwd: root,
       encoding: 'utf8',
-      env: { ...process.env, MANIFEST_KEY: 'inherited', TEST_MANIFEST_MODE: mode },
+      env: { ...env, MANIFEST_KEY: 'inherited', TEST_MANIFEST_MODE: mode },
       timeout: 30000,
     });
     if (result.error) throw result.error;
