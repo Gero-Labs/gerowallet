@@ -51,6 +51,7 @@
 
       <!-- WalletConnect requests: the domain below is the peer's own claim. -->
       <WcVerifyNotice v-if="!wcProposal" :verification="currentRequest.payload?.wcVerify" class="mb-2" />
+      <PeerNamedSiteNotice v-if="currentRequest.payload?.peerNamedSite" class="mb-2" />
 
       <RequestNotice v-if="wcExpired" icon="mdi-clock-alert-outline" :text="$t('walletConnect.requestExpired')" :action="$t('common.close')" @action="rejectSign()" />
 
@@ -1468,6 +1469,7 @@ import ledgerUtils from '@/shared/utils/ledger';
 import { accountIndexFromKeys, deriveSigningAccountKey, resolveAccountIndex, walletDisplayName } from '@/shared/utils/walletAccount';
 import { geroStore } from '@/stores/geroStore';
 import ConnectAccountPicker from '@/shared/components/ConnectAccountPicker.vue';
+import PeerNamedSiteNotice from '@/shared/components/PeerNamedSiteNotice.vue';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
 import RequestNotice from '@/shared/components/RequestNotice.vue';
 import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';
@@ -1527,6 +1529,8 @@ interface ApprovalPayload {
   cip45Authorization?: Cip45Authorization;
   /** WalletConnect requests: the Verify API verdict on the claimed `website`. */
   wcVerify?: unknown;
+  /** CIP-45 requests: `website` is the peer's own claim, attested by nothing. */
+  peerNamedSite?: boolean;
   /** When the dApp stops waiting for a WalletConnect request, in milliseconds */
   wcExpiresAt?: number;
   data?: {
@@ -1611,7 +1615,9 @@ const spendingPassword = ref('');
 const showPassword = ref(false);
 const signing = ref(false);
 const signError = ref('');
-const faviconFailed = ref(false);
+const faviconBroken = ref(false);
+// A site the peer only claims to be must not lend it its icon: the request's own icon shows instead.
+const faviconFailed = computed(() => faviconBroken.value || !!currentRequest.value?.payload?.peerNamedSite);
 
 const enableDomain = computed(() => {
   const website = currentRequest.value?.payload?.website || '';
@@ -1650,7 +1656,7 @@ function onFaviconError() {
   if (faviconAttempt.value < faviconSources.value.length - 1) {
     faviconAttempt.value += 1; // try next source
   } else {
-    faviconFailed.value = true; // exhausted → globe fallback
+    faviconBroken.value = true; // exhausted → globe fallback
   }
 }
 
@@ -2401,7 +2407,7 @@ watch(currentRequest, () => {
   showPassword.value = false;
   signing.value = false;
   signError.value = '';
-  faviconFailed.value = false;
+  faviconBroken.value = false;
   faviconAttempt.value = 0;
   decodeFailedAck.value = false;
   networkMismatchAck.value = false;

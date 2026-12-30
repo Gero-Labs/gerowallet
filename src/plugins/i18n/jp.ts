@@ -8272,6 +8272,7 @@ export default {
   "cip45.sessions": "CIP-45の接続",
   "cip45.connectViaCip45": "CIP-45で接続",
   "cip45.noActiveSessions": "有効なCIP-45接続はありません",
+  "cip45.siteUnverified": "このウェブサイト名は、接続中のアプリが自ら申告したものです。CIP-45では検証できません。この接続を自分で開始した場合にのみ続けてください。",
   "walletConnect.walletConnect": "WalletConnect",
   "walletConnect.pairSubtitle": "接続するアプリのリンクまたはQRコードを使います。",
   "walletConnect.connectViaPaste": "リンクを貼り付け",

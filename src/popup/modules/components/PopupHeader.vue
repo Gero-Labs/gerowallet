@@ -5,7 +5,8 @@
     <v-card-title class="justify-center py-0" style="font-size: 16px;" v-if="showWebsite">
       <span style="color: var(--g-text-label)">{{ $t('common.labelColon', { label: $t('navigation.websiteLabel') }) }}&nbsp;</span>
       <div v-if="domain" style="display: contents;">
-        <v-avatar size="16">
+        <v-icon v-if="peerNamed" size="16">mdi-web</v-icon>
+        <v-avatar v-else size="16">
           <img :src="favicon" :alt="t('common.dappWebsiteFavicon')" @error="faviconFailed = true" />
         </v-avatar>&nbsp;
         <DappOrigin :website="queryParams.website" />
@@ -20,6 +21,7 @@
     </v-card-title>
     <!-- WalletConnect approvals: the website above is the peer's own claim. -->
     <WcVerifyNotice v-if="showWebsite" :verification="wcVerification" class="mx-auto mt-1" />
+    <PeerNamedSiteNotice v-if="showWebsite && peerNamed" class="mx-auto mt-1" />
     <Select
       v-if="showWallet && loggedWallet"
       :model-value="loggedWallet"
@@ -43,6 +45,7 @@ import { walletStore } from '@/stores/walletStore';
 import filters from '@/shared/utils/filters';
 import { useRoute } from 'vue-router';
 import WcVerifyNotice from '@/shared/components/WcVerifyNotice.vue';
+import PeerNamedSiteNotice from '@/shared/components/PeerNamedSiteNotice.vue';
 import RequestNotice from '@/shared/components/RequestNotice.vue';
 import { useWcRequestExpired } from '@/shared/composables/useWcRequestExpired';
 import { readWcVerification, wcRiskUrl } from '@/services/walletConnect/verifyContext';
@@ -105,12 +108,17 @@ const wcVerification = computed(() => {
   return readWcVerification({ state, origin: typeof origin === 'string' ? origin : undefined });
 });
 
+// Set by the background on CIP-45 approvals: the website is the peer's own claim.
+const peerNamed = computed(() => route.query['peerNamed'] === '1');
+
 // Same source, `wcExpires`: a closed popup answers the request as declined, which nobody waits for any more.
 const wcExpired = useWcRequestExpired(() => route.query['wcExpires']);
 const closeWindow = () => window.close();
 
 const websiteRiskIcon = computed(() => {
-  return assets.resolveDappRisk(dappRisk.value)
+  // A site the peer only claims to be must not lend it a safe mark; a bad verdict still shows.
+  const vouched = peerNamed.value && dappRisk.value === DappRisk.whitelist;
+  return assets.resolveDappRisk(vouched ? DappRisk.unknown : dappRisk.value);
 });
 
 function validateDomain(s: string) {

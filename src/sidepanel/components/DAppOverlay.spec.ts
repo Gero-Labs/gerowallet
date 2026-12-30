@@ -962,3 +962,26 @@ describe('DAppOverlay WalletConnect session proposal', () => {
     expect(mocks.approve).not.toHaveBeenCalled();
   });
 });
+
+describe('DAppOverlay website named by the peer', () => {
+  const named = (method: 'signTx' | 'signData', peerNamedSite?: boolean) => ({
+    requestId: 'peer-1', method,
+    payload: { website: 'https://dapp.example', payload: '6869', address: 'stake1signer', ...(peerNamedSite && { peerNamedSite }) },
+  });
+
+  it.each(['signTx', 'signData'] as const)('%s says the site is unverified and shows no site icon', async method => {
+    overlay.currentRequest.value = named(method, true) as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.get('[data-testid="peer-named-site"]').text()).toContain('cip45.siteUnverified');
+    expect(wrapper.find('.favicon-img').exists()).toBe(false);
+  });
+
+  it('says nothing about a site the browser named', async () => {
+    overlay.currentRequest.value = named('signData') as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="peer-named-site"]').exists()).toBe(false);
+    expect(wrapper.find('.favicon-img').exists()).toBe(true);
+  });
+});

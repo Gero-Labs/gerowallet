@@ -7308,19 +7308,21 @@ app.addToOptions(MessageTypes.CIP45_VALIDATE_SESSION, async (request, sendRespon
  */
 async function routeCip45SigningRequest(
   portMethod: 'signTx' | 'signData',
-  data: Record<string, unknown>,
+  request: Record<string, unknown>,
   popupRoute: string,
   popupSize: [number, number],
 ): Promise<unknown> {
-  assertCip45SigningRequest(data);
+  assertCip45SigningRequest(request);
+  // `website` is what the peer says about itself; both approval surfaces must say so.
+  const data: Record<string, unknown> = { ...request, peerNamedSite: true };
   if (miniGeroPorts.size > 0) {
     const response = await sendToMiniGero(portMethod, data, undefined);
     return response.data;
   }
 
   const fakeRequest = { id: `cip45-${crypto.randomUUID()}`, data, origin: 'CIP-45', send: { tab: { id: -1 } } };
-  const website = String((data as { website?: unknown }).website ?? 'CIP-45');
-  const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?website=${encodeURIComponent(website)}`);
+  const query = new URLSearchParams({ website: String(data['website'] ?? 'CIP-45'), peerNamed: '1' });
+  const popupURL = chrome.runtime.getURL(`index.html#/${popupRoute}?${query}`);
   const tab = await focusOrCreatePopup(popupURL, popupSize[0], popupSize[1]);
   const response = await Messaging.sendToPopupInternal(tab.id, fakeRequest) as BackgroundResponse;
   if (response.data !== undefined) return response.data;
