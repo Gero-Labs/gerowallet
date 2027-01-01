@@ -64,6 +64,21 @@ export async function addOrUpdateContact(id: number, contact, address?: string) 
   }
 }
 
+/**
+ * Adds contacts whose address is not saved yet, in one step: a saved contact keeps its name.
+ * Returns the ones added.
+ */
+export async function addMissingContacts(id: number, contacts: readonly { name: string; address: string }[]): Promise<{ name: string; address: string }[]> {
+  const db: Dexie = await getDb(id);
+  const table = db.table('contacts');
+  return db.transaction('rw', table, async () => {
+    const held = await table.bulkGet(contacts.map(contact => contact.address));
+    const missing = contacts.filter((_, i) => !held[i]);
+    await table.bulkAdd(missing.map(({ name, address }) => ({ name, address, handle: null })));
+    return missing;
+  });
+}
+
 export async function removeContact(id: number, address: string) {
   const db: Dexie = await getDb(id);
   await db.table('contacts').delete(address);

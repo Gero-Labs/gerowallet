@@ -4,10 +4,12 @@
        a landing, not a login. 'storefront' (wallets exist, logged out): the
        left sign-in panel already carries logo + Welcome!, so this leads with
        the product pitch and a Get Started CTA for adding another wallet. -->
-  <div class="onb-hero glass-liquid">
+  <div class="onb-hero glass-panel glass-tiers-lit">
     <div class="onb-hero__head onb-rise" style="--onb-d: 0ms">
       <template v-if="variant === 'first-run'">
-        <img :src="geroDashboard" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        <FestiveLogo>
+          <img :src="geroNoText" class="onb-hero__logo" :alt="i18n.locale === 'jp' ? '' : $t('welcome.geroWallet')" />
+        </FestiveLogo>
         <i18n-t
           v-if="i18n.locale === 'jp'"
           keypath="welcome.welcomeWithBrand"
@@ -27,10 +29,6 @@
         <GButton tier="primary" class="onb-hero__cta" @click="$emit('get-started')">
           {{ variant === 'first-run' ? $t('welcome.createFirstWallet') : $t('welcome.getStarted') }}
           <v-icon end>mdi-arrow-right</v-icon>
-        </GButton>
-        <GButton v-if="showEternlPreview" tier="secondary" @click="$emit('preview-eternl')">
-          <v-icon start>mdi-file-import-outline</v-icon>
-          {{ $t('welcome.eternl.title') }}
         </GButton>
       </div>
     </div>
@@ -65,20 +63,21 @@
 <script setup lang="ts">
 import IsoMultichainScene from './IsoMultichainScene.vue';
 import IsoFeatureScene from './IsoFeatureScene.vue';
-import { geroDashboard } from '@/utils/assets';
+import FestiveLogo from '@/shared/festive/FestiveLogo.vue';
+import { geroNoText } from '@/utils/assets';
 import i18n from '@/plugins/i18n';
 import GButton from '@/shared/components/GButton/GButton.vue';
 
-withDefaults(defineProps<{ variant?: 'first-run' | 'storefront'; showEternlPreview?: boolean }>(), {
+withDefaults(defineProps<{ variant?: 'first-run' | 'storefront' }>(), {
   variant: 'first-run',
 });
 
-defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
+defineEmits<{ (e: 'get-started'): void }>();
 </script>
 <style scoped>
-/* The hero sits directly on the chain imagery: the glass-liquid material,
+/* The hero sits directly on the chain imagery with the shared frosted panel,
    rounded as a sheet like the onboarding card it swaps with. The feature
-   tiles nest inside it on glass-tier. Type comes from the ramp classes in
+   tiles nest inside it on glass-tier, lit like the wallet search field. Type comes from the ramp classes in
    the markup; these rules only lay out.
    Vertical sizes (padding, logo, scene, tile art) follow the viewport height,
    so the whole hero fits the window without a scrollbar down to ~560px tall;
@@ -120,6 +119,8 @@ defineEmits<{ (e: 'get-started'): void; (e: 'preview-eternl'): void }>();
 .onb-hero__logo {
   width: clamp(56px, calc(28vh - 100px), 140px);
   height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
   margin-bottom: var(--g-s-1);
 }
 

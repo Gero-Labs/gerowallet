@@ -322,7 +322,7 @@ watch(
   gap: var(--g-s-3);
   padding: var(--g-s-4) var(--g-s-5);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .withdraw-gate__notice {
   display: flex;
@@ -374,7 +374,7 @@ watch(
   gap: var(--g-s-1);
   padding: var(--g-s-3) var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 .withdraw-gate__summary-value {
   color: var(--g-text-1);

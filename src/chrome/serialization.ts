@@ -952,7 +952,7 @@ type LegacyUtxoStructure = { inputs: LegacyTxInput[]; outputs: LegacyTxOutput[] 
 type SdkLikeValue = { coins?: bigint | number | string; assets?: Map<string, bigint> };
 type SdkLikeOutput = { address?: string; value?: SdkLikeValue };
 type SdkLikeInput = { txId?: string; index?: number };
-type LegacyTxRecord = {
+export type LegacyTxRecord = {
   id?: string;
   tx_hash?: string;
   hash?: string;
@@ -966,7 +966,10 @@ type LegacyTxRecord = {
   tx_size?: number;
   epoch_no?: number;
   pending?: boolean;
+  otherConfirmations?: TransactionConfirmation[];
 };
+
+export type TransactionConfirmation = Pick<LegacyTxRecord, 'block_hash' | 'block_height' | 'absolute_slot' | 'epoch_no' | 'tx_timestamp'>;
 
 /**
  * Creates legacy UTXO structure from Cardano JS SDK transaction format

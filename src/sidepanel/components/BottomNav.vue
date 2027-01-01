@@ -11,6 +11,13 @@
       <v-icon :size="tab.center ? 28 : 22" :color="isActive(tab) ? activeColor : 'var(--g-text-3)'">
         {{ isActive(tab) ? tab.activeIcon : tab.icon }}
       </v-icon>
+      <span
+        v-if="tab.count"
+        class="nav-count t-caption g-num"
+        role="img"
+        :aria-label="$t('earn.hub.badge', { n: tab.count })"
+        data-test="nav-count"
+      >{{ tab.count }}</span>
     </button>
   </nav>
 </template>
@@ -18,6 +25,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
 import { useMiniNavigation, NavTab } from '../composables/useMiniNavigation';
+import { markUsageSource } from '@/services/usageCounters/usageSource';
 
 const router = useRouter();
 const { navTabs, activeTab } = useMiniNavigation();
@@ -31,7 +39,7 @@ const emit = defineEmits<{
 
 // Action tabs (swap) have no route, so they never read as "active".
 function isActive(tab: NavTab): boolean {
-  return !!tab.route && activeTab.value === tab.route;
+  return !!tab.route && (activeTab.value === tab.route || !!tab.within?.includes(activeTab.value));
 }
 
 function onTab(tab: NavTab) {
@@ -40,6 +48,7 @@ function onTab(tab: NavTab) {
     return;
   }
   if (tab.route && activeTab.value !== tab.route) {
+    markUsageSource('menu');
     router.push(tab.route).catch(() => {});
   }
 }
@@ -60,6 +69,7 @@ function onTab(tab: NavTab) {
 }
 
 .nav-tab {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -78,6 +88,18 @@ function onTab(tab: NavTab) {
 
 .nav-tab.active {
   background: color-mix(in srgb, var(--g-accent) 12%, transparent);
+}
+
+.nav-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  padding: 0 var(--g-s-1);
+  border-radius: var(--g-r-pill);
+  background: var(--g-accent);
+  color: var(--g-on-accent);
+  line-height: 16px;
 }
 
 .nav-tab.center {

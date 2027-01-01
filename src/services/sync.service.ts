@@ -1,16 +1,18 @@
-import { readHistoryTx } from '@/utils/musashiHistory';
+import { readMusashiRegistration } from '@/utils/musashiHistory';
 import Dexie, { IndexableType, Table } from 'dexie';
 import { Api } from '@/api/api';
 import { Tip, Blockchain, Provider, Network } from '@/models/types';
 import LoadingState from '@/stores/loading';
 import NetworkStore from '@/stores/networkStore';
 import { chunkArray } from 'array-chunk-by-size';
-import { Cardano } from '@cardano-sdk/core';
+import type { Cardano } from '@cardano-sdk/core';
 import { AxiosResponse } from 'axios';
 import { parseHttpError } from '@/shared/utils/parser';
 import { WalletBg } from '@/chrome/walletBg';
+import type { LegacyTxRecord, TransactionConfirmation } from '@/chrome/serialization';
 import { debugLog } from '@/utils/debug';
 import { notifyHooks } from '@/services/notify/notifyHooks';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 import blockchainApi from '@/api/blockchain-api';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
@@ -42,8 +44,10 @@ import {
   type BtcUtxo,
   type BtcAccount,
 } from '@/chains/bitcoin/bitcoinWireSync';
+import { forgetConfirmedSends } from '@/chains/bitcoin/sendRecords';
 import type { UnifiedTransaction } from '@/chains/bitcoin/bitcoinTransactionParser';
 import { getStakeRegistrationState, StakeAccountError } from '@/shared/utils/stakeRegistration';
+import { decodeConfirmedTransaction } from '@/shared/utils/confirmedTransaction';
 import { StakeAccountExpectations } from '@/services/stakeAccountExpectations';
 
 /** A Solana message that changes nothing but the sync time rewrites the store at most this often. */
@@ -54,13 +58,22 @@ export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
  * Manages blockchain sync, account info, transactions, assets, and rewards
  */
 export class SyncService {
+  private decodeHistory(cbor: string, hash: string) {
+    const decoded = decodeConfirmedTransaction(cbor, hash);
+    if (this.walletBg.network !== Network.MUSASHI || 'body' in decoded) return decoded;
+    // The confirmed decoder already checked the exact body hash. Enrich only the
+    // registration shape we know. Other unknown certificates keep the verified ID.
+    try {
+      return readMusashiRegistration(cbor, hash);
+    } catch {
+      return decoded;
+    }
+  }
+
   private walletBg: WalletBg | null = null;
   private api: Api;
-  // CBOR-heal state: tx hashes already retried this service-worker lifetime
-  // (the SW dying and restarting naturally allows an occasional retry), plus
-  // a timestamp throttle so the heal pass doesn't scan the tx table on every
-  // ~20s tip push.
-  private cborHealAttempted = new Set<string>();
+  // Track when each unresolved confirmation is due. Frequent tip pushes share the global throttle.
+  private cborHealAttempted = new Map<string, { block: string; retryAt: number; delay: number }>();
   private lastCborHealAt = 0;
   private rewardsRefreshInFlight: Promise<void> | null = null;
   private lastRewardsAttemptAt: number | null = null;
@@ -241,27 +254,47 @@ export class SyncService {
    * Handle a chain rollback by deleting transactions above the rollback point
    * and resetting the sync checkpoint.
    */
-  async handleRollback(rollbackToSlot: number): Promise<void> {
+  async handleRollback(rollbackToSlot: number, rollbackToHeight?: number): Promise<void> {
+    if (!Number.isSafeInteger(rollbackToSlot) || rollbackToSlot < 0) return;
     debugLog(`Handling rollback to slot ${rollbackToSlot}`);
 
     const db = await this.walletBg.getDb();
 
-    // Delete transactions that are above the rollback point
+    // Cardano catch-up can supply a real block height but zero for the slot.
+    // Prefer the slot whenever known. Never treat an omitted height as genesis.
+    const aboveFork = (slot?: number, height?: number): boolean => {
+      if (slot != null && Number.isSafeInteger(slot) && slot > 0) return slot > rollbackToSlot;
+      return this.walletBg.chain === Blockchain.CARDANO && rollbackToHeight != null
+        && Number.isSafeInteger(rollbackToHeight) && rollbackToHeight >= 0
+        && height != null && Number.isSafeInteger(height) && height > rollbackToHeight;
+    };
+    const withdrawn = (point: TransactionConfirmation) => aboveFork(point.absolute_slot, point.block_height);
+    // A later duplicate can be withdrawn while its original confirmation survives.
     const txTable = db.table('transactions');
-    const allTxs = await txTable.toArray();
-    const invalidTxIds = allTxs
-      .filter((tx: { absolute_slot?: number }) => tx.absolute_slot && tx.absolute_slot > rollbackToSlot)
-      .map((tx: { id: IndexableType }) => tx.id);
-
-    if (invalidTxIds.length > 0) {
-      await txTable.bulkDelete(invalidTxIds);
-      debugLog(`Deleted ${invalidTxIds.length} invalidated transactions`);
-    }
+    await db.transaction('rw', txTable, async () => {
+      const removed = [];
+      const surviving = [];
+      for (const tx of await txTable.toArray()) {
+        if (tx.pending) continue;
+        if (withdrawn(tx)) {
+          removed.push(tx.id);
+        } else if (tx.otherConfirmations?.some(withdrawn)) {
+          tx.otherConfirmations = tx.otherConfirmations.filter((point: TransactionConfirmation) => !withdrawn(point));
+          if (!tx.otherConfirmations.length) delete tx.otherConfirmations;
+          surviving.push(tx);
+        } else {
+          continue;
+        }
+        this.cborHealAttempted.delete(tx.tx_hash || tx.id);
+      }
+      if (removed.length) await txTable.bulkDelete(removed);
+      if (surviving.length) await txTable.bulkPut(surviving);
+    });
 
     // Reset sync checkpoint to before the rollback point
     // gero-sync will push new fork blocks via normal SYNC flow
     const syncInfo = await this.walletBg.getLastSyncInfo();
-    if (syncInfo && syncInfo.slot > rollbackToSlot) {
+    if (syncInfo && aboveFork(syncInfo.slot, syncInfo.height)) {
       await db.table('sync').put({
         id: 1,
         height: 0,
@@ -300,8 +333,18 @@ export class SyncService {
       if (syncObject.rewards) {
         promises.push(this.walletBg.setAccountRewards(syncObject.rewards));
       }
-      if (!historyCommitted && syncObject.transactions) {
-        promises.push(this.walletBg.setAccountTransactions(syncObject.transactions));
+      const historyWrite = !historyCommitted && syncObject.transactions
+        ? this.walletBg.setAccountTransactions(syncObject.transactions)
+        : undefined;
+      if (historyWrite) {
+        promises.push(historyWrite);
+        // A history write that fails is told to the history checkpoint (historyCheckpoint.ts)
+        // whatever else this frame does: the tip and the stored cursor move past its block all
+        // the same, as they always did, so its transactions will not come again.
+        const lost = (): void => {
+          void historyCheckpoint.applied(this.walletBg.id, { slot: syncObject.block?.slot, stored: false, answer: false, rebuilt: false }, syncObject);
+        };
+        void historyWrite.then((written) => { if (written !== true) lost(); }, lost);
       }
       if (syncObject.epoch_params) {
         promises.push(this.walletBg.setEpochParams(syncObject.epoch_params));
@@ -313,25 +356,58 @@ export class SyncService {
       if (syncObject.addresses && Array.isArray(syncObject.addresses) && syncObject.addresses.length > 0) {
         promises.push(this.syncKeys(syncObject.addresses));
       }
-      // Check if server addresses exceed our credential range — resubscribe if needed
+      // Every answer to a SUBSCRIBE names the wallet's used addresses. One past the credential
+      // range grows it, once and for good: the range is stored, so later worker starts
+      // subscribe with it from the outset instead of growing and re-subscribing again.
       if (syncObject.addresses && Array.isArray(syncObject.addresses)) {
         const expanded = this.walletBg.expandCredentialsIfNeeded(syncObject.addresses);
         if (expanded) {
-          debugLog(`🔄 Resubscribing with expanded credentials (${expanded.length})`);
           // The payment keys the CIP-113 addresses are built from grew with the range.
-          webSocketService.resubscribe(0, expanded, this.walletBg.programmableSubscriptionAddresses());
+          const programmable = this.walletBg.programmableSubscriptionAddresses();
+          const changed = webSocketService.subscriptionDiffers(expanded, programmable);
+          // The added addresses' history comes only from a replay from block 0: owed, and
+          // asked for once this set's answer is in (below), so a worker that dies first
+          // still asks on a later start.
+          await this.walletBg.saveCredentialRange(changed);
           notifyHooks.credentialsChanged(); // the push registration's credential set grew too (§8.2 step 4)
-          return; // resubscribe will trigger a new catch-up with the full credential set
+          if (changed) {
+            debugLog(`🔄 Resubscribing with expanded credentials (${expanded.length})`);
+            // From the same cursor: gero-sync answers with the grown set's UTxOs and the gap.
+            webSocketService.resubscribe(webSocketService.getLastSyncedBlock(), expanded, programmable);
+            return;
+          }
+        }
+        // The answer to a back-fill (historyBackfill) and a rebuild's (historyCommitted) start none.
+        if (!historyCommitted && !syncObject.historyBackfill && this.walletBg.historyBackfillDue() &&
+            webSocketService.backfillHistory()) {
+          // Counted as its SUBSCRIBE goes out: a worker killed mid-replay has used this try.
+          await this.walletBg.noteHistoryBackfillStarted();
         }
       }
       // Apply server-provided UTxOs — set on store, resolve assets, persist to DB
       if (syncObject.utxos && Array.isArray(syncObject.utxos)) {
         const converted = convertNexusUtxos(syncObject.utxos);
         debugLog(`Applying ${converted.length} server UTxOs`);
-        promises.push(this.walletBg.applyUtxos(converted, true));
+        // Gero Sync omits an unavailable snapshot. An explicit empty array withdraws every outpoint.
+        if (syncObject.type === 'SYNC' && syncObject.utxos.length === 0) {
+          promises.push(this.walletBg.applyUtxos([], true, true, { replaceEmpty: true }));
+        } else {
+          promises.push(this.walletBg.applyUtxos(converted, true));
+        }
       }
       if (promises.length > 0) {
         await Promise.all(promises);
+      }
+      // Empty replays need no write. Keep the retry marker if storage failed.
+      if (syncObject.historyBackfill === true && (!historyWrite || await historyWrite)) {
+        await this.walletBg.completeHistoryBackfill();
+      }
+      // And a frame whose history is stored (or that had none to store). The checkpoint only
+      // records: nothing here waits for it.
+      if (historyCommitted || !historyWrite || (await historyWrite) === true) {
+        void historyCheckpoint.applied(this.walletBg.id, {
+          slot: syncObject.block?.slot, stored: true, answer: Array.isArray(syncObject.addresses), rebuilt: historyCommitted,
+        }, syncObject);
       }
       // Fallback for unregistered stake addresses: gero-sync sends either `account:
       // null` OR a zero-filled account object (controlled_amount "0") until the stake
@@ -421,6 +497,7 @@ export class SyncService {
         { mempoolComplete: payload['catch_up_total'] == null },
       );
       WalletStore.setTransactions(merged);
+      forgetConfirmedSends(this.walletBg.id, merged);
     }
 
     // 2) UTxOs — full current set per contract; replace + recompute bitcoinBalance
@@ -1030,7 +1107,7 @@ export class SyncService {
               return txCborsResult.data.map((txCbor: any) => {
                 let txDeserialized: Cardano.Tx | {} = {};
                 if (txCbor.cbor) {
-                  txDeserialized = readHistoryTx(txCbor.cbor, txCbor.tx_hash, this.walletBg.network === Network.MUSASHI);
+                  txDeserialized = this.decodeHistory(txCbor.cbor, txCbor.tx_hash);
                 }
                 const tx = txMap.get(txCbor.tx_hash);
                 return {
@@ -1060,18 +1137,15 @@ export class SyncService {
   }
 
   /**
-   * Re-fetch CBOR for confirmed transactions that were stored without it.
+   * Recover missing signed bytes and reconcile confirmations seen in more than one block.
    *
    * A wallet synced seconds after a block (gero-sync tip push) can race the
    * backend's async transaction_cbor writer, which typically runs 30s-10min
    * behind the tip: the sync payload then carries `cbor: null` and the record
    * is stored "thin" - no `body`, so isCardanoTx() is false and tx-type
    * detection (Internal / DEX venue chips), metadata and the detail view all
-   * degrade. The CBOR is available shortly after, so retry here: newest
-   * records first, one bounded batch per pass, at most once per tx per
-   * service-worker lifetime, throttled between passes. Old pre-backfill txs
-   * whose CBOR the backend never returns are thereby retried at most once
-   * per SW lifetime and don't cause repeated traffic.
+   * degrade. Fetch one bounded batch per pass. Try new rows first and back
+   * off on omitted bytes while the observed confirmations remain unchanged.
    */
   async healMissingTxCbor(): Promise<void> {
     if (this.walletBg?.chain !== Blockchain.CARDANO) return;
@@ -1082,48 +1156,94 @@ export class SyncService {
       const db = await this.walletBg.getDb();
       const txsTable = db.table('transactions');
       if (!txsTable) return;
-      const thin = await txsTable
-        .filter((tx) => !tx.cbor && !tx.pending && !!(tx.tx_hash || tx.id))
+      const unresolved = await txsTable
+        .filter((tx) => (!tx.cbor || tx.otherConfirmations?.length) && !tx.pending && !!(tx.tx_hash || tx.id))
         .toArray();
-      const candidates = thin
-        .filter((tx) => !this.cborHealAttempted.has(tx.tx_hash || tx.id))
-        .sort((a, b) => (b.block_height || 0) - (a.block_height || 0))
+      const inclusion = (tx: LegacyTxRecord) =>
+        [tx.block_hash ?? tx.absolute_slot ?? '', ...(tx.otherConfirmations ?? []).map(point => point.block_hash)].join('/');
+      const candidates = unresolved
+        .map(tx => {
+          const hash = tx.tx_hash || tx.id;
+          const block = inclusion(tx);
+          const previous = this.cborHealAttempted.get(hash);
+          return { hash, block, height: tx.block_height || 0, attempt: previous?.block === block ? previous : undefined };
+        })
+        .filter(tx => (tx.attempt?.retryAt ?? 0) <= now)
+        .sort((a, b) => (a.attempt?.retryAt ?? 0) - (b.attempt?.retryAt ?? 0) || b.height - a.height)
         .slice(0, 40);
       if (candidates.length === 0) return;
-      const hashes: string[] = candidates.map((tx) => tx.tx_hash || tx.id);
-      hashes.forEach((hash) => this.cborHealAttempted.add(hash));
+      const requested = new Map<string, string>(candidates.map(tx => [tx.hash, tx.block]));
+      const hashes = [...requested.keys()];
+      for (const { hash, block, attempt } of candidates) {
+        const delay = Math.min(attempt ? 2 * attempt.delay : 120_000, 3_600_000);
+        this.cborHealAttempted.set(hash, { block, retryAt: now + delay, delay });
+      }
       const res = await this.api.getTransactionsCbor(hashes);
       if (res.status !== 200 || !Array.isArray(res.data)) return;
       const healed = res.data
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw cbor row from the API, same shape as syncAccountTransactions consumes
-        .filter((row: any) => !!row?.cbor)
+        .filter((row: any) => !!row?.cbor && requested.has(row.tx_hash))
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw cbor row from the API
         .map((row: any) => {
           try {
-            const txDeserialized = readHistoryTx(row.cbor, row.tx_hash, this.walletBg.network === Network.MUSASHI);
-            // Same record shape syncAccountTransactions builds
-            return {
-              tx_hash: row.tx_hash,
-              utxo: row.utxo,
-              block_hash: row.block_hash,
-              block_height: row.block_height,
-              epoch_no: row.epoch_no,
-              absolute_slot: row.absolute_slot,
-              tx_timestamp: row.tx_timestamp,
-              tx_size: row.tx_size,
-              cbor: row.cbor,
-              pending: false,
-              ...txDeserialized,
-            };
+            const txDeserialized = this.decodeHistory(row.cbor, row.tx_hash);
+            return { row, decoded: txDeserialized };
           } catch {
             return null;
           }
         })
         .filter(Boolean);
-      if (healed.length > 0) {
-        debugLog(`🩹 Healed CBOR for ${healed.length}/${hashes.length} thin tx record(s)`);
-        await this.walletBg.setAccountTransactions(healed);
-      }
+      if (healed.length === 0) return;
+      const { convertTransactionsForStorage } = await import('@/chrome/serialization');
+      // A rollback or a new confirmation can land while the request is in flight.
+      // Read and enrich the surviving rows in one IndexedDB transaction.
+      await db.transaction('rw', txsTable, async () => {
+        const current = await txsTable.bulkGet(healed.map(tx => tx.row.tx_hash));
+        const updates = healed.flatMap(({ row, decoded }, index) => {
+          const stored = current[index];
+          if (!stored || stored.pending || (stored.cbor && !stored.otherConfirmations?.length)) return [];
+          if (inclusion(stored) !== requested.get(row.tx_hash)) return [];
+          if (stored.otherConfirmations?.length) {
+            if (!Number.isSafeInteger(row.block_height) || !Number.isSafeInteger(row.absolute_slot)) return [];
+            const known = [stored, ...stored.otherConfirmations].find(point => point.block_hash === row.block_hash
+              && point.block_height === row.block_height && point.absolute_slot === row.absolute_slot);
+            if (!known) return [];
+            const retainSigned = known === stored && !!stored.cbor;
+            const resolved = { ...stored, ...(retainSigned ? {} : decoded), cbor: retainSigned ? stored.cbor : row.cbor,
+              utxo: row.utxo ?? stored.utxo, block_hash: row.block_hash, block_height: row.block_height,
+              absolute_slot: row.absolute_slot, epoch_no: row.epoch_no ?? known.epoch_no,
+              tx_timestamp: row.tx_timestamp ?? known.tx_timestamp, tx_size: row.tx_size ?? stored.tx_size };
+            delete resolved.otherConfirmations;
+            return [resolved];
+          }
+          const blockChanged = stored.block_hash && row.block_hash && stored.block_hash !== row.block_hash;
+          // A zero slot in a catch-up row is unknown. Only replace it when
+          // the signed response identifies the same block.
+          const repairSlot = stored.absolute_slot === 0 && !!stored.block_hash && stored.block_hash === row.block_hash
+            && Number.isSafeInteger(row.absolute_slot) && row.absolute_slot > 0;
+          const slotChanged = !repairSlot && stored.absolute_slot != null && row.absolute_slot != null
+            && String(stored.absolute_slot) !== String(row.absolute_slot);
+          if (blockChanged || slotChanged) {
+            this.cborHealAttempted.delete(row.tx_hash);
+            return [];
+          }
+          return [{
+            ...stored,
+            ...decoded,
+            cbor: row.cbor,
+            utxo: row.utxo ?? stored.utxo,
+            block_hash: stored.block_hash ?? row.block_hash,
+            block_height: stored.block_height ?? row.block_height,
+            absolute_slot: repairSlot ? row.absolute_slot : stored.absolute_slot ?? row.absolute_slot,
+            epoch_no: repairSlot ? row.epoch_no ?? stored.epoch_no : stored.epoch_no ?? row.epoch_no,
+            tx_timestamp: stored.tx_timestamp ?? row.tx_timestamp,
+            tx_size: stored.tx_size ?? row.tx_size,
+          }];
+        });
+        if (updates.length === 0) return;
+        await txsTable.bulkPut(convertTransactionsForStorage(updates, WalletStore.state.utxos as Cardano.Utxo[]));
+        debugLog(`Reconciled ${updates.length}/${hashes.length} wallet transaction(s)`);
+      });
     } catch (e) {
       debugLog('healMissingTxCbor failed:', e);
     }

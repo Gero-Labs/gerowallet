@@ -6,12 +6,13 @@ import { browserPrivacySignal } from './usageSwitch';
 import type { PageOpenedReport } from './usageWorker';
 
 /**
- * What a page tells the worker about itself: the closed-list context and the browser's Do Not Track /
- * Global Privacy Control, which the worker cannot read itself. No version (the worker reads its own).
+ * What a page tells the worker about itself: the closed-list context, the browser's Do Not Track /
+ * Global Privacy Control, and whether this is a test run (`traffic`). The worker can read none of the
+ * browser's signals itself. No version (the worker reads its own).
  */
 export function pageReport(): PageOpenedReport {
-  const { surface, chain, network, locale } = usagePageContext();
-  return { surface, chain, network, locale, privacySignal: browserPrivacySignal() };
+  const { surface, chain, network, locale, browser, os, traffic } = usagePageContext();
+  return { surface, chain, network, locale, browser, os, privacySignal: browserPrivacySignal(), ...(traffic ? { traffic } : {}) };
 }
 
 /**

@@ -220,6 +220,7 @@
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { ref, computed, onMounted, toRefs } from 'vue';
 import languages from '@/plugins/languages';
+import snackbar from '@/plugins/snackbar';
 import assets from '@/utils/assets';
 import EditableTextField from '@/modules/dashboard/components/EditableTextField.vue';
 import ProfilePictureDialog from '@/modules/dashboard/dialogs/ProfilePictureDialog.vue';
@@ -230,6 +231,7 @@ import { geroStore } from '@/stores/geroStore';
 import geroStoreDefault from '@/stores/geroStore';
 import WalletStore from '@/stores/walletStore';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { DISPLAY_CURRENCIES } from '@/shared/utils/displayCurrency';
 import { useExplorer } from '@/shared/composables/useExplorer';
 import { DEFAULT_CARDANO_EXPLORER } from '@/shared/utils/explorer';
 import { EXPLORER_LOGOS } from '@/shared/utils/explorerLogos';
@@ -266,11 +268,10 @@ const availableLanguages = computed(() => {
 const { loggedWallet } = toRefs(walletStore);
 const { wallets } = toRefs(geroStore);
 
-// Reactive data
-const currencies = ref([
-  { text: 'USD ($)', value: 'usd' },
-  { text: 'EUR (€)', value: 'eur' },
-]);
+// The setting is saved per wallet. Plain ADA is for wallets that hold ADA.
+const currencies = computed(() => DISPLAY_CURRENCIES
+  .filter(({ code }) => code !== 'ada' || loggedWallet.value?.chain === Blockchain.CARDANO)
+  .map(({ code, symbol }) => ({ text: `${code.toUpperCase()} (${symbol})`, value: code })));
 
 const { resetRateLoaded } = useCurrencyConverter();
 
@@ -283,7 +284,6 @@ const selectedCurrency = computed({
     if (walletStore.loggedWallet?.id) {
       try {
         await setWalletConfiguration(walletStore.loggedWallet.id, 'currency', newCurrency);
-        console.log(`Currency changed to: ${newCurrency} and saved to IndexedDB`);
       } catch (error) {
         console.error('Error saving currency to IndexedDB:', error);
       }
@@ -386,7 +386,7 @@ const invalidWalletNames = () => {
 };
 
 const existedWalletName = () => {
-  return (value: string): string | boolean => value !== loggedWallet.value.name || '';
+  return (value: string): string | boolean => value !== loggedRecord.value?.name || '';
 };
 
 // Methods
@@ -395,8 +395,18 @@ const showGuide = () => {
   geroStoreDefault.setConfig({ welcomeDone: false });
 };
 
-const setLoggedWalletName = (newWalletName: string) => {
-  geroStoreDefault.setWalletName(loggedWallet.value.id, newWalletName);
+const setLoggedWalletName = async (newWalletName: string) => {
+  const wallet = loggedWallet.value;
+  try {
+    await geroStoreDefault.setWalletName(wallet.id, newWalletName);
+    // The open wallet is the login-time copy: name it too, as the drawer's rename does.
+    wallet.name = newWalletName;
+    snackbar.fireSuccess(t('settings.walletNameUpdated'));
+  } catch (error) {
+    console.error('Error saving the wallet name:', error);
+    walletName.value = loggedRecord.value?.name ?? wallet.name;
+    snackbar.setError(t('common.somethingWentWrong'));
+  }
 };
 
 const openProfilePicDialog = () => {
@@ -415,7 +425,7 @@ const handleLanguageSelectorFocus = () => {
 
 // Lifecycle - Set initial value from store
 onMounted(() => {
-  walletName.value = loggedWallet.value.name;
+  walletName.value = loggedRecord.value?.name ?? loggedWallet.value.name;
 });
 </script>
 

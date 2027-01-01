@@ -78,11 +78,13 @@ import assets from '@/utils/assets';
 import networks from '@/utils/networks';
 import { openFullDashboard as openFullDashboardTab } from '@/shared/utils/openFullDashboard';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
+import { useEarnActions } from '@/modules/earn/useEarnActions';
 import { announcementsStore } from '@/stores/announcementsStore';
 
-// Unread pushes and unread announcements from Gero for the bell's badge; both stores mirror what
+// Unread pushes, unread announcements from Gero and unread claims on Earn for the bell's badge; both stores mirror what
 // the worker keeps once subscribed.
-const bellUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread());
+const { unreadClaims } = useEarnActions();
+const bellUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread() + unreadClaims.value);
 
 // Connected-site visibility: no session management existed anywhere in the
 // panel before this — once whitelisted, enable() auto-approved silently

@@ -40,6 +40,10 @@
           <dd>{{ result }}</dd>
         </div>
       </dl>
+      <p v-if="broadcast" class="t-caption btc-psbt-review__note" data-testid="bitcoin-psbt-broadcast">
+        <v-icon size="x-small">mdi-information-outline</v-icon>
+        {{ $t('bitcoin.psbtReview.sentOnSign') }}
+      </p>
       <p v-if="feeSats === null" class="t-caption btc-psbt-review__note">
         <v-icon size="x-small">mdi-information-outline</v-icon>
         {{ $t('bitcoin.psbtFeeUnknown') }}
@@ -72,7 +76,9 @@ const props = withDefaults(defineProps<{
   review: PsbtReview | null;
   /** What the signature produces (finalized transaction or signed PSBT), when known. */
   result?: string;
-}>(), { result: '' });
+  /** The transaction goes to the network as soon as it is signed. */
+  broadcast?: boolean;
+}>(), { result: '', broadcast: false });
 
 const { t } = useTranslation();
 const { convertFiat, getCurrencySymbol } = useCurrencyConverter();

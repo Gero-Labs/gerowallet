@@ -8,7 +8,7 @@ vi.mock('@/shared/composables/useTranslation', () => ({
 vi.mock('@/shared/dialogs/BaseDialog.vue', () => ({
   default: {
     name: 'BaseDialog',
-    props: ['isOpen', 'title', 'subtitle', 'minHeight', 'width', 'persistent', 'img', 'imgStyle'],
+    props: ['isOpen', 'title', 'subtitle', 'minHeight', 'width', 'persistent', 'img', 'imgMono'],
     render(this: Vue.ComponentPublicInstance) {
     return Vue.h('div', [
         Vue.h('button', { 'data-test': 'dismiss', onClick: () => this.$emit('close') }),

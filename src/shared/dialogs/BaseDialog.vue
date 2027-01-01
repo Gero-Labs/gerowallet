@@ -1,7 +1,10 @@
 <template>
+  <!-- An alert (see the `alert` prop) is persistent to Vuetify, so a press outside does nothing
+       (and without the bounce); its Escape is answered here instead, as Cancel. -->
   <v-dialog
     v-model="isDialogOpen"
-    :persistent="persistent || loading"
+    :persistent="persistent || loading || alert"
+    :no-click-animation="alert"
     width="90%"
     :max-width="resolvedWidth"
     :scrollable="scrollable"
@@ -9,9 +12,12 @@
     scrim="var(--g-scrim)"
     opacity="0.6"
     :content-class="['base-dialog', { 'base-dialog--with-drawer': drawerBeside, 'base-dialog--drawer-lg': drawerLarge }]"
-    @after-leave="restoreFocus"
+    v-bind="alertAttrs()"
+    @keydown="onKeydown"
+    @after-enter="focusInitial"
+    @after-leave="onAfterLeave"
   >
-    <v-card class="pa-5 liquid-glass-dialog base-dialog__card" :class="{ 'liquid-glass-dialog--solid': solid }" :min-height="minHeight" :max-height="height" :disabled="loading">
+    <v-card class="pa-5 liquid-glass-dialog base-dialog__card" :class="{ 'liquid-glass-dialog--solid': solid }" :min-height="alert ? undefined : minHeight" :max-height="height" :disabled="loading">
       <!-- Decoration, clipped to the card: the rings are a fixed 180px, taller than a
            short dialog, and unclipped they overflowed it and gave it a scrollbar. -->
       <div class="rings-clip" aria-hidden="true">
@@ -28,24 +34,18 @@
              subtitle beside it wrapped and was clamped to "Transaction…". -->
         <v-list-item class="px-0" :lines="subtitle ? 'two' : 'one'" style="z-index: 1; flex: 1 1 auto; min-width: 0;">
           <v-avatar class="ml-5 mr-3 my-4" v-if="img" :size="imgSize" rounded="0">
-            <!-- imgColor paints the icon in an exact token via mask (crisp,
-                 chain-aware); imgStyle is the legacy filter path. -->
-            <span
-              v-if="imgColor"
-              class="base-dialog-img-mask"
-              :style="{ '--bd-img': cssUrl(img), backgroundColor: imgColor }"
-            ></span>
-            <v-img v-else :src="img" :cover="false" :style="headerImgStyle" :class="{ 'base-dialog-img--pale': whitensImg }"></v-img>
+            <span v-if="imgMono" class="base-dialog-img-mask" :style="{ '--bd-img': cssUrl(img) }"></span>
+            <v-img v-else :src="img" :cover="false"></v-img>
           </v-avatar>
           <div class="ml-5 mr-3 my-4 g-list-icon" v-if="icon">
-            <v-icon style="font-size: 56px" :color="iconColor">{{icon}}</v-icon>
+            <v-icon style="font-size: 56px" color="var(--g-text-0)">{{icon}}</v-icon>
           </div>
           <!-- Header illustration (e.g. an IsoScene) in place of img/icon. -->
           <div v-if="$slots['art']" class="base-dialog-art ml-5 mr-3 my-3" aria-hidden="true">
             <slot name="art"></slot>
           </div>
           <div class="g-list-content">
-            <v-list-item-title class="t-heading" style="max-width: 90%; display: -webkit-box; -webkit-box-orient: vertical;overflow: hidden;text-overflow: ellipsis;white-space: normal;" :style="{ WebkitLineClamp: titleLines }">
+            <v-list-item-title :id="alert ? titleId : undefined" class="t-heading" style="max-width: 90%; display: -webkit-box; -webkit-box-orient: vertical;overflow: hidden;text-overflow: ellipsis;white-space: normal;" :style="titleStyle">
               {{ title }}
               <v-tooltip location="bottom" v-if="titleInfo"  max-width="300" content-class="custom-tooltip">
                 <template v-slot:activator="{ props: activatorProps }">
@@ -79,11 +79,22 @@
           </div>
         </v-list-item>
       </v-card-title>
-      <slot></slot>
+      <!-- An alert keeps its title and its answers in view: only the message between them
+           scrolls, so the card itself never has to. -->
+      <template v-if="alert">
+        <div v-if="$slots['default']" :id="bodyId" class="base-dialog__alert-body">
+          <slot></slot>
+        </div>
+        <div ref="actionsEl" class="base-dialog__alert-actions">
+          <slot name="actions"></slot>
+        </div>
+      </template>
+      <slot v-else></slot>
       <!-- z-index 1, not 999: this only has to sit above the card's own content,
            and it shares a stacking context with .close-button, which uses 1. -->
       <v-progress-linear v-show="loading" indeterminate width="3" style="position: absolute; top: 0; left: 0; z-index: 1;"/>
-      <v-btn icon variant="text" @click="$emit('close')" class="close-button" :disabled="loading" :aria-label="$t('common.close')">
+      <!-- An alert has no close button: Cancel is its way out, and an X would be a third, unnamed answer. -->
+      <v-btn v-if="!alert" icon variant="text" @click="$emit('close')" class="close-button" :disabled="loading" :aria-label="$t('common.close')">
         <v-icon color="var(--g-text-2)">mdi-window-close</v-icon>
       </v-btn>
     </v-card>
@@ -93,7 +104,7 @@
   </v-dialog>
 </template>
 <script setup lang="ts">
-import { computed, provide, ref, watch, type PropType } from 'vue';
+import { computed, provide, ref, useId, useSlots, watch, type CSSProperties, type PropType } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { DIALOG_DRAWER_GAP, DIALOG_DRAWER_HOST, DIALOG_DRAWER_WIDTHS, type DialogDrawerSize } from './dialogDrawer';
@@ -108,13 +119,11 @@ const props = defineProps({
   img: {
     type: String,
   },
-  imgStyle: {
-    type: [String, Object],
-  },
-  /** When set, the header icon is mask-painted this exact color (e.g.
-   *  'var(--g-accent)') instead of using the imgStyle filter. */
-  imgColor: {
-    type: String,
+  /** `img` is a one-colour icon or logo, not a picture: draw it as `icon` is drawn,
+   *  white on dark and ink on light, whatever colour the file has. */
+  imgMono: {
+    type: Boolean,
+    default: false,
   },
   /** Solid opaque surface instead of translucent glass. Use for dialogs that
    *  reopen (glass backdrop-filter re-composites lighter on the 2nd open). */
@@ -126,11 +135,8 @@ const props = defineProps({
     type: [Number, String],
     default: 54,
   },
+  /** The header icon. Always white on dark and ink on light, so it takes no colour. */
   icon: {
-    type: String,
-  },
-  /** The colour of `icon`, e.g. 'var(--g-error)'. Absent: the theme's own. */
-  iconColor: {
     type: String,
   },
   title: {
@@ -195,17 +201,69 @@ const props = defineProps({
   scrollable: {
     type: Boolean,
     default: true
+  },
+  /**
+   * A question about an irreversible action, asked before it happens (see useConfirm and
+   * ConfirmDialog for the usual way to ask one). The dialog is an `alertdialog` named by its
+   * title and described by its default slot (the message; leave the slot out when the title
+   * says it all). The answers go in the `actions` slot, Cancel first: focus starts on the
+   * first of them, Escape answers `close` (Cancel), and a press outside does nothing. There is
+   * no close button. Only the default slot scrolls; the title and the answers stay in view.
+   * An alert is one step: it takes its content's height (`minHeight` is not applied), up to
+   * `height`. `persistent` and `loading` also hold Escape.
+   */
+  alert: {
+    type: Boolean,
+    default: false
   }
 });
 
-const emit = defineEmits(['close']);
+/** `close`: the user asked to close (or, in an alert, answered Cancel). `closed`: the dialog
+ *  has left the screen, after its leave transition. */
+const emit = defineEmits(['close', 'closed']);
 
-// The legacy imgStyle filters whiten a header icon for the dark surface
-// (`invert(100%)`); on the light glass that icon vanishes. Such a filter moves to
-// a class instead of an inline style, so the stylesheet can draw it as ink in light
-// (an inline filter would win over any theme rule). Any other style passes through.
-const whitensImg = computed(() => typeof props.imgStyle === 'string' && /invert\(100%\)/.test(props.imgStyle));
-const headerImgStyle = computed(() => (whitensImg.value ? undefined : props.imgStyle));
+// ── Alert (see the `alert` prop) ──
+const slots = useSlots();
+const uid = useId();
+const titleId = `${uid}-title`;
+const bodyId = `${uid}-body`;
+const actionsEl = ref<HTMLElement | null>(null);
+
+/** The role and names, on the overlay that Vuetify already marks `aria-modal`. A function, not
+ *  a computed, so the description follows the slots the parent passes on each render. */
+function alertAttrs(): Record<string, string> {
+  if (!props.alert) return {};
+  return {
+    role: 'alertdialog',
+    'aria-labelledby': titleId,
+    ...(slots['default'] ? { 'aria-describedby': bodyId } : {}),
+  };
+}
+
+const titleStyle = computed<CSSProperties>(() => (props.alert
+  // The question is read in full, never clamped or hyphenated.
+  ? { WebkitLineClamp: 'unset', hyphens: 'manual' }
+  : { WebkitLineClamp: props.titleLines }));
+
+// Vuetify's overlay emits `keydown` for the top overlay only (a menu open above it gets the
+// Escape), whether focus is inside the dialog or not.
+function onKeydown(event: KeyboardEvent) {
+  if (!props.alert || event.key !== 'Escape' || props.persistent || props.loading) return;
+  emit('close');
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/** Initial focus on the first answer, which the writing rules make Cancel: the answer that
+ *  loses nothing. Runs before Vuetify's own after-enter step, which then leaves it there. */
+function focusInitial() {
+  if (!props.alert) return;
+  actionsEl.value?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+}
+
+function onAfterLeave() {
+  restoreFocus();
+  emit('closed');
+}
 
 const { truncate } = filters;
 
@@ -321,23 +379,36 @@ const isDialogOpen = computed({
   width: 96px;
 }
 
+/* Alert: the card is a column (Vuetify's, for a dialog's card). The message takes what the
+   window leaves and scrolls; the answers never shrink. Above the rings, as the title is. */
+.base-dialog__alert-body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.base-dialog__alert-actions {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--g-s-2);
+  padding-top: var(--g-s-4);
+}
+
 .base-dialog__meta {
   margin-top: var(--g-s-1);
 }
 
-/* The whitening filter the dialogs pass as imgStyle (see whitensImg): pale on the
-   dark surface as before, ink on the light glass. */
-.base-dialog-img--pale {
-  filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);
-}
-:root[data-theme='light'] .base-dialog-img--pale {
-  filter: brightness(0);
-  opacity: 0.85;
-}
 .base-dialog-img-mask {
   display: block;
   width: 100%;
   height: 100%;
+  background-color: var(--g-text-0);
   -webkit-mask: var(--bd-img) no-repeat center / contain;
   mask: var(--bd-img) no-repeat center / contain;
 }

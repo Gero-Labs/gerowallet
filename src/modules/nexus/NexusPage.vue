@@ -78,7 +78,7 @@
           </section>
 
           <!-- ═══ Footer CTA ═══ -->
-          <section class="nx-final nx-reveal" style="--nx-d: 450ms">
+          <section class="nx-final glass-panel nx-reveal" style="--nx-d: 450ms">
             <h2 class="nx-final__title">{{ $t('nexus.finalTitle') }}</h2>
             <p class="nx-final__sub">{{ $t('nexus.finalSubtitle') }}</p>
             <v-btn class="geroButton nx-cta" href="https://nexus.gerowallet.io/get-started" target="_blank" rel="noopener">
@@ -354,11 +354,9 @@ const whys = ['failover', 'oneKey', 'flatPricing', 'openapi', 'sdks'];
   margin-top: 64px;
   text-align: center;
   padding: 36px 24px;
-  border: 1px solid var(--g-hairline-2);
+  border-color: var(--g-hairline-2);
   border-radius: var(--g-r-sheet);
-  background:
-    radial-gradient(420px 180px at 50% 0%, color-mix(in srgb, #5F78D0 9%, transparent), transparent 70%),
-    var(--g-surface);
+  background-image: radial-gradient(420px 180px at 50% 0%, color-mix(in srgb, #5F78D0 9%, transparent), transparent 70%);
 }
 
 .nx-final__title {

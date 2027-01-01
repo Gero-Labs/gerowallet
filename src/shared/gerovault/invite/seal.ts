@@ -152,9 +152,15 @@ export function sealForRecipients(kind: WrappedKind, setupId: Uint8Array, plaint
     const ephemeral = x25519PublicKey(ephemeralSecret);
     const ss = attempt(() => sharedSecret(ephemeralSecret, r.key));
     if (ss.ok === false) throw new TypeError(`Recipient key at slot ${r.slot} gives no shared secret`);
-    const key = wrapKey(kind, setupId, r.slot, ss.value, ephemeral, r.key);
-    const wrapped = xchacha20poly1305(key, nonce, wrapAad(kind, setupId, r.slot)).encrypt(rnd.contentKey);
-    return { slot: r.slot, recipientKey: bytesToHex(r.key), ephemeralKey: bytesToHex(ephemeral), nonce: bytesToHex(nonce), wrappedKey: bytesToHex(wrapped) };
+    let key: Uint8Array | undefined;
+    try {
+      key = wrapKey(kind, setupId, r.slot, ss.value, ephemeral, r.key);
+      const wrapped = xchacha20poly1305(key, nonce, wrapAad(kind, setupId, r.slot)).encrypt(rnd.contentKey);
+      return { slot: r.slot, recipientKey: bytesToHex(r.key), ephemeralKey: bytesToHex(ephemeral), nonce: bytesToHex(nonce), wrappedKey: bytesToHex(wrapped) };
+    } finally {
+      key?.fill(0);
+      ss.value.fill(0);
+    }
   });
   const ciphertext = xchacha20poly1305(rnd.contentKey, rnd.nonce, bodyAad(kind, setupId)).encrypt(plaintext);
   return { wraps, nonce: bytesToHex(rnd.nonce), ciphertext: toBase64Url(ciphertext) };
@@ -199,8 +205,17 @@ export function openForRecipient(kind: WrappedKind, setupId: Uint8Array, deliver
     if (!sameBytes(own, recipientKey)) refuse('WRONG_RECIPIENT');
     const { nonce, ciphertext } = readCiphertext(kind, delivery.nonce, delivery.ciphertext);
     const ss = sharedSecret(secret, ephemeralKey);
-    const contentKey = decrypt(wrapKey(kind, setupId, slot, ss, ephemeralKey, own), wrapNonce, wrapAad(kind, setupId, slot), wrapped);
-    return decrypt(contentKey, nonce, bodyAad(kind, setupId), ciphertext);
+    let key: Uint8Array | undefined;
+    let contentKey: Uint8Array | undefined;
+    try {
+      key = wrapKey(kind, setupId, slot, ss, ephemeralKey, own);
+      contentKey = decrypt(key, wrapNonce, wrapAad(kind, setupId, slot), wrapped);
+      return decrypt(contentKey, nonce, bodyAad(kind, setupId), ciphertext);
+    } finally {
+      contentKey?.fill(0);
+      key?.fill(0);
+      ss.fill(0);
+    }
   });
 }
 
@@ -235,5 +250,9 @@ export function decoyInviteKey(serverSecret: Uint8Array, network: InviteNetwork,
   assertBytes(credential, CREDENTIAL_BYTES, 'A stake credential');
   if (!Number.isInteger(slot) || slot < 0 || slot >= DIRECTORY_SLOTS) throw new TypeError('A slot is 0 to 4');
   const scalar = hmac(sha256, serverSecret, concatBytes(ascii(`${DECOY_TAG}${network}|`), credential, Uint8Array.of(slot)));
-  return x25519PublicKey(scalar);
+  try {
+    return x25519PublicKey(scalar);
+  } finally {
+    scalar.fill(0);
+  }
 }

@@ -161,7 +161,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Cardano } from '@cardano-sdk/core';
 import { useNativeSwapSigner } from '../composables/useNativeSwapSigner';
-import { createLedgerSigningClick } from '../composables/ledgerSigningClick';
+import { createLedgerSigningClick, startsWidgetSigning } from '../composables/ledgerSigningClick';
 import { DeviceConnectError } from '@/shared/composables/useHardwareTxSigner';
 import ledgerUtils from '@/shared/utils/ledger';
 import { swapNeedsMerge } from '../composables/swapMergeNeed';
@@ -775,7 +775,18 @@ function registerSwapForAlerts(detail: unknown) {
   }
 }
 
+// Whether the user pressed the widget's Swap button and that swap has not ended yet. The
+// widget asks for a new quote every 10 seconds and reports each one that fails as a
+// swap-error, already shown under its amounts, so only a failure of the user's own swap
+// is worth an alert.
+let swapStarted = false;
+function onWidgetClick(e: Event) {
+  if (startsWidgetSigning(e)) swapStarted = true;
+  ledgerClick.onClick(e);
+}
+
 function onQuote(e: Event) {
+  swapStarted = false;
   quotedRoute = routeFromQuoteEvent(widgetPayload(e));
   void checkMergeNeed();
 }
@@ -783,6 +794,7 @@ function onQuote(e: Event) {
 function onSwapSubmitted(e: Event) {
   // The quote is spent: a later signature (e.g. an order cancel) gets no budget from it.
   quotedRoute = null;
+  swapStarted = false;
   const detail = widgetPayload(e);
   trackUsage({ type: 'feature_done', subject: 'swap' });
   emit('swap-submitted', detail);
@@ -806,6 +818,10 @@ function onSwapError(e: Event) {
 
   const refusal = signRefusal;
   signRefusal = null;
+  const failedSwap = swapStarted || refusal !== null;
+  swapStarted = false;
+  // Unknown decimals stop the quote before it is asked for, and the widget says nothing itself.
+  if (!failedSwap && detail?.code !== 'UNKNOWN_TOKEN_DECIMALS') return;
   // A wound-down token (issue 1780): the server decides and says why, so its message is shown
   // as it is (never mapped to a key here), which also covers a clock or cached price row behind.
   const key = detail?.code && detail.code !== TOKEN_WOUND_DOWN ? SWAP_ERROR_CODE_TO_I18N_KEY[detail.code] : undefined;
@@ -839,7 +855,7 @@ function attach() {
   node.addEventListener('swap-error', onSwapError);
   node.addEventListener('token-change', onTokenChange);
   // Capture: the click reaches the host before the widget's own handler starts the build.
-  node.addEventListener('click', ledgerClick.onClick, true);
+  node.addEventListener('click', onWidgetClick, true);
 }
 
 function detach() {
@@ -855,7 +871,7 @@ function detach() {
   node.removeEventListener('swap-submitted', onSwapSubmitted);
   node.removeEventListener('swap-error', onSwapError);
   node.removeEventListener('token-change', onTokenChange);
-  node.removeEventListener('click', ledgerClick.onClick, true);
+  node.removeEventListener('click', onWidgetClick, true);
 }
 
 onMounted(attach);
@@ -978,15 +994,22 @@ watch(network, async (value) => {
   --gero-secondary: var(--g-text-2);
   --gero-muted: var(--g-text-3);
   --gero-bg: var(--g-surface);
-  --gero-surface: var(--g-glass-overlay-fill);
+  --gero-surface: var(--g-raised);
   --gero-panel: var(--g-glass-popover-fill);
   --gero-logo-plate: var(--g-logo-plate);
   --gero-line: var(--g-hairline-2);
-  --gero-sheen: var(--g-glass-liquid-sheen);
-  --gero-shadow: var(--g-shadow-glass);
+  --gero-sheen: none;
+  --gero-shadow: none;
   --gero-warning: var(--g-warning);
   --gero-error: var(--g-error);
   --gero-success: var(--g-success);
+}
+/* The widget supplies its own card gradient in both themes. Keep the
+   page card and its nested surfaces consistent with wallet tables. */
+.gero-swap-embed > gero-swap :deep(.gero-swap-root) {
+  --gs-card: var(--g-surface);
+  --gs-surface: var(--g-raised);
+  --gs-shadow: none;
 }
 .gero-swap-embed--dialog > gero-swap,
 .gero-swap-embed--sidepanel > gero-swap { height: 100%; min-height: 0; }

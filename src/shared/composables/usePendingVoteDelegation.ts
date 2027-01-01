@@ -1,7 +1,8 @@
 import { computed, type ComputedRef } from 'vue';
-import { Cardano } from '@cardano-sdk/core';
+import type { Cardano } from '@cardano-sdk/core';
 import { walletStore } from '@/stores/walletStore';
 import { isCardanoTx } from '@/models/transaction.types';
+import { VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 
 /**
  * Whether this wallet has a vote delegation submitted but not yet confirmed.
@@ -26,20 +27,13 @@ import { isCardanoTx } from '@/models/transaction.types';
  * blind on precisely the users who most need the feedback. (`resolver.ts` treats
  * the four as one set for the same reason.)
  */
-const VOTE_DELEGATION_CERTS: readonly Cardano.CertificateType[] = [
-  Cardano.CertificateType.VoteDelegation,
-  Cardano.CertificateType.VoteRegistrationDelegation,
-  Cardano.CertificateType.StakeVoteDelegation,
-  Cardano.CertificateType.StakeVoteRegistrationDelegation,
-];
-
 /** True when at least one PENDING transaction carries a vote-delegation certificate. */
 export function hasPendingVoteDelegation(transactions: readonly unknown[] | null | undefined): boolean {
   return (transactions ?? []).some(tx => {
     const candidate = tx as { pending?: boolean; body?: { certificates?: Cardano.Certificate[] } };
     if (!candidate?.pending || !isCardanoTx(candidate as never)) return false;
     return (candidate.body?.certificates ?? []).some(cert =>
-      VOTE_DELEGATION_CERTS.includes(cert.__typename),
+      VOTE_DELEGATION_CERTIFICATES.has(cert.__typename),
     );
   });
 }

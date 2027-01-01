@@ -1,17 +1,16 @@
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as bip39 from 'bip39';
 import { Blockchain } from '@/models/types';
 import { SecretPurpose, decrypt, decryptKeyBlob, decryptPrivateKey, encryptWithPassword } from '@/shared/utils/crypto';
 import { encryptSecret } from '@/shared/utils/passwordSecret';
 import { isGpw2 } from '@/shared/utils/secretEnvelope';
-import { setEnvelopeV2EnabledForTest } from '@/shared/utils/envelopeV2Flag';
+import { sealableSeedText } from '@/shared/utils/seedSecret';
+import { deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
 import { SECRET_FORMAT_FIXTURES as F } from '@/shared/utils/__fixtures__/secretFormats';
 import {
   createDexieSecretStore,
   migrateWalletSecrets,
-  upgradeLegacyTextSecrets,
-  upgradeSecretsAfterPasswordDecrypt,
   type ConfigRow,
   type SecretMigrationStore,
   type WalletSecretRow,
@@ -85,22 +84,27 @@ function legacyCardanoStore(): MemoryStore {
   return store;
 }
 
+/** A Bitcoin wallet with a passphrase, as `createNewWallet` stores it with the flag off. */
+function passphraseStore(passphrase: string) {
+  const sealed = sealableSeedText(F.mnemonic, passphrase);
+  const key = deriveBitcoinRootKey({ mnemonic: F.mnemonic, passphrase }).privateKey;
+  if (!key) throw new Error('No Bitcoin root key');
+  const keyHex = Buffer.from(key).toString('hex');
+  const store = new MemoryStore();
+  store.wallets.set(1, {
+    id: 1,
+    chain: Blockchain.BITCOIN,
+    encryptedPrivateKey: encryptWithPassword(PW, keyHex),
+    encryptedMnemonic: encryptSecret(sealed, PW),
+  });
+  return { store, keyHex, sealed };
+}
+
 function configValue(store: MemoryStore, key: string): unknown {
   return store.config.get(1)!.find(r => r.key === key)!.value;
 }
 
-beforeEach(() => setEnvelopeV2EnabledForTest(true));
-afterEach(() => setEnvelopeV2EnabledForTest(null));
-
 describe('migrateWalletSecrets', () => {
-  it('does nothing while the kill switch is off', async () => {
-    setEnvelopeV2EnabledForTest(false);
-    const store = legacyCardanoStore();
-    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('disabled');
-    expect(store.wallets.get(1)!.encryptedPrivateKey).toBe(F.rootKey.legacyNested);
-    expect(store.casWalletCalls).toBe(0);
-  });
-
   it('upgrades every password secret of a legacy Cardano wallet to gpw2 without changing any key', async () => {
     const store = legacyCardanoStore();
     const result = await migrateWalletSecrets(1, PW, store);
@@ -142,6 +146,24 @@ describe('migrateWalletSecrets', () => {
     expect((await migrateWalletSecrets(3, PW, store)).outcome).toBe('migrated');
     expect(decryptPrivateKey(store.wallets.get(2)!.encryptedPrivateKey!, PW).toString('hex')).toBe(F.btcRootKeyHex);
     expect(decryptPrivateKey(store.wallets.get(3)!.encryptedPrivateKey!, PW).toString('hex')).toBe(seedHex);
+  });
+
+  it('migrates a Bitcoin wallet with a BIP-39 passphrase, and keeps the passphrase', async () => {
+    const { store, keyHex, sealed } = passphraseStore('Example 25th word');
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('migrated');
+    const row = store.wallets.get(1)!;
+    expect(isGpw2(row.encryptedPrivateKey) && isGpw2(row.encryptedMnemonic)).toBe(true);
+    expect(decryptPrivateKey(row.encryptedPrivateKey!, PW).toString('hex')).toBe(keyHex);
+    expect(decrypt(row.encryptedMnemonic!, PW, SecretPurpose.Mnemonic)).toBe(sealed);
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('already-current');
+  });
+
+  it('writes nothing when the stored passphrase does not derive the root key', async () => {
+    const { store } = passphraseStore('Example 25th word');
+    const before = { ...store.wallets.get(1)!, encryptedMnemonic: encryptSecret(sealableSeedText(F.mnemonic, 'another'), PW) };
+    store.wallets.set(1, before);
+    expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('equivalence_fail');
+    expect(store.wallets.get(1)).toEqual(before);
   });
 
   it('writes nothing on a wrong password', async () => {
@@ -209,6 +231,15 @@ describe('migrateWalletSecrets', () => {
     store.failCasConfig = false;
     expect((await migrateWalletSecrets(1, PW, store)).outcome).toBe('migrated');
     expect(isGpw2(configValue(store, 'encryptedTotpSecret'))).toBe(true);
+  });
+
+  it('returns the stored blobs when there is nothing left to do, so a caller holding older ones catches up', async () => {
+    const store = legacyCardanoStore();
+    await migrateWalletSecrets(1, PW, store);
+    const row = store.wallets.get(1)!;
+    expect(await migrateWalletSecrets(1, PW, store)).toEqual({
+      outcome: 'already-current', encryptedPrivateKey: row.encryptedPrivateKey, encryptedMnemonic: row.encryptedMnemonic,
+    });
   });
 
   it('serializes concurrent unlocks into one migration', async () => {
@@ -292,125 +323,5 @@ describe('createDexieSecretStore (IndexedDB compare-and-swap)', () => {
     ])).toBe(true);
     expect((await db.table('config').get('encryptedTotpSecret')).value).toBe('new-a');
     expect((await db.table('config').get('encryptedBackupCodes')).value).toEqual(['new-b']);
-  });
-});
-
-describe('upgradeLegacyTextSecrets (flag off)', () => {
-  beforeEach(() => setEnvelopeV2EnabledForTest(false));
-
-  function legacyTextStore(): MemoryStore {
-    const store = new MemoryStore();
-    store.wallets.set(1, {
-      id: 1,
-      chain: Blockchain.CARDANO,
-      encryptedPrivateKey: F.rootKey.rawHex,
-      encryptedMnemonic: F.mnemonicBlob.legacy,
-    });
-    store.config.set(1, [
-      { key: 'encryptedTotpSecret', value: F.securityData.legacy },
-      { key: 'encryptedPinHash', value: F.securityData.legacy },
-      { key: 'encryptedBackupCodes', value: [F.securityData.legacy, encryptSecret('code-2', PW)] },
-      { key: 'spo_encryptedColdKey', value: F.coldKey.rawHex },
-      { key: 'spo_coldKeyEncryption', value: 'password' },
-    ]);
-    return store;
-  }
-
-  function setConfig(store: MemoryStore, key: string, value: unknown) {
-    store.config.get(1)!.find(r => r.key === key)!.value = value;
-  }
-
-  it('re-seals the old CryptoJS text blobs as gpw1 and leaves every key blob as it is', async () => {
-    const store = legacyTextStore();
-    const result = await upgradeLegacyTextSecrets(1, PW, store);
-    expect(result.outcome).toBe('migrated');
-
-    const row = store.wallets.get(1)!;
-    expect(row.encryptedPrivateKey).toBe(F.rootKey.rawHex);
-    expect(row.encryptedMnemonic!.startsWith('gpw1.')).toBe(true);
-    expect(result.encryptedMnemonic).toBe(row.encryptedMnemonic);
-    expect(result.encryptedPrivateKey).toBeUndefined();
-    expect(decrypt(row.encryptedMnemonic!, PW, SecretPurpose.Mnemonic)).toBe(F.mnemonic);
-
-    const totp = configValue(store, 'encryptedTotpSecret') as string;
-    const pin = configValue(store, 'encryptedPinHash') as string;
-    const codes = configValue(store, 'encryptedBackupCodes') as string[];
-    expect([totp, pin, ...codes].every(v => v.startsWith('gpw1.'))).toBe(true);
-    expect(decrypt(totp, PW, SecretPurpose.SecurityData)).toBe(TOTP);
-    expect(decrypt(pin, PW, SecretPurpose.SecurityData)).toBe(TOTP);
-    expect(codes.map(c => decrypt(c, PW, SecretPurpose.SecurityData))).toEqual([TOTP, 'code-2']);
-    expect(configValue(store, 'spo_encryptedColdKey')).toBe(F.coldKey.rawHex);
-  });
-
-  it('is idempotent, never writes gpw2 and never touches a list holding gpw2', async () => {
-    const store = legacyTextStore();
-    setConfig(store, 'encryptedBackupCodes', [F.securityData.legacy, F.securityData.gpw2]);
-    await upgradeLegacyTextSecrets(1, PW, store);
-    expect(configValue(store, 'encryptedBackupCodes')).toEqual([F.securityData.legacy, F.securityData.gpw2]);
-    expect(isGpw2(store.wallets.get(1)!.encryptedMnemonic)).toBe(false);
-
-    const calls = store.casWalletCalls;
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('already-current');
-    expect(store.casWalletCalls).toBe(calls);
-  });
-
-  it('does nothing while the flag is on (the gpw2 migration covers it)', async () => {
-    setEnvelopeV2EnabledForTest(true);
-    const store = legacyTextStore();
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('disabled');
-    expect(store.wallets.get(1)!.encryptedMnemonic).toBe(F.mnemonicBlob.legacy);
-  });
-
-  it('writes nothing on a wrong password (the AEAD root key is checked first)', async () => {
-    const store = legacyTextStore();
-    expect((await upgradeLegacyTextSecrets(1, 'wrong-password', store)).outcome).toBe('decrypt_fail');
-    expect(store.wallets.get(1)!.encryptedMnemonic).toBe(F.mnemonicBlob.legacy);
-    expect(configValue(store, 'encryptedTotpSecret')).toBe(F.securityData.legacy);
-    expect(store.casWalletCalls).toBe(0);
-  });
-
-  it('writes nothing when the mnemonic does not derive the stored root key', async () => {
-    const store = legacyTextStore();
-    store.wallets.set(1, { ...store.wallets.get(1)!, encryptedPrivateKey: encryptWithPassword(PW, '11'.repeat(96)) });
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('equivalence_fail');
-    expect(store.wallets.get(1)!.encryptedMnemonic).toBe(F.mnemonicBlob.legacy);
-    expect(configValue(store, 'encryptedTotpSecret')).toBe(F.securityData.legacy);
-  });
-
-  it('never overwrites a concurrent password change (compare-and-swap)', async () => {
-    const store = legacyTextStore();
-    const changed = encryptSecret(F.mnemonic, 'new-password');
-    store.beforeCasWallet = () => {
-      store.wallets.set(1, { ...store.wallets.get(1)!, encryptedMnemonic: changed });
-    };
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('cas_conflict');
-    expect(store.wallets.get(1)!.encryptedMnemonic).toBe(changed);
-    expect(configValue(store, 'encryptedTotpSecret')).toBe(F.securityData.legacy);
-  });
-
-  it('a failed write leaves every blob as it was', async () => {
-    const store = legacyTextStore();
-    store.failCasWallet = true;
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('write_error');
-    expect(store.wallets.get(1)!.encryptedMnemonic).toBe(F.mnemonicBlob.legacy);
-  });
-
-  it('skips PassKey and MPC wallets', async () => {
-    const store = legacyTextStore();
-    store.wallets.set(1, { ...store.wallets.get(1)!, encryptionMethod: 'prf' });
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('not-applicable');
-    store.wallets.set(1, { ...store.wallets.get(1)!, encryptionMethod: 'mpc' });
-    expect((await upgradeLegacyTextSecrets(1, PW, store)).outcome).toBe('not-applicable');
-  });
-
-  it('upgradeSecretsAfterPasswordDecrypt picks the pass from the flag', async () => {
-    const off = legacyTextStore();
-    expect((await upgradeSecretsAfterPasswordDecrypt(1, PW, off)).outcome).toBe('migrated');
-    expect(off.wallets.get(1)!.encryptedMnemonic!.startsWith('gpw1.')).toBe(true);
-
-    setEnvelopeV2EnabledForTest(true);
-    const on = legacyTextStore();
-    expect((await upgradeSecretsAfterPasswordDecrypt(1, PW, on)).outcome).toBe('migrated');
-    expect(isGpw2(on.wallets.get(1)!.encryptedMnemonic)).toBe(true);
   });
 });

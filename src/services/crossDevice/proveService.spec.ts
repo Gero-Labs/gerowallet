@@ -225,7 +225,8 @@ describe('createProveService — happy path', () => {
     t.deliver(phone.init);
     phone.onAccept(await t.waitUntilSent('PROVE_ACCEPT'));
     for (const c of phone.chunks()) t.deliver(c);
-    await settle();
+    // Sent only after the prover returned and the payload was wiped.
+    await t.waitUntilSent('PROVE_RESULT');
     expect(captured).not.toBeNull();
     expect(captured!.every((b) => b === 0)).toBe(true);
     svc.dispose();
@@ -393,17 +394,18 @@ describe('gate order', () => {
       rateLimit: { maxJobs: 1, windowMs: 60_000 },
     });
     svc = createProveService(deps);
-    for (let i = 0; i < 2; i++) {
-      const p = await makePhone(`req-${i}`);
-      t.deliver(p.init);
-      await settle();
-      // Free the single-job slot so the rate limit is what bites, not `busy`.
-      const cancel = await signProveMessage<ProveCancel>({
-        type: 'PROVE_CANCEL', reqId: `req-${i}`, nonce: `c${i}`, from: PHONE, to: 'desk-dev',
-      }, phoneKp.privKeyHex);
-      t.deliver(cancel);
-      await settle();
-    }
+    const first = await makePhone('req-0');
+    t.deliver(first.init);
+    await t.waitUntilSent('PROVE_ACCEPT');
+    // Free the single-job slot so the rate limit is what bites, not `busy`.
+    const cancel = await signProveMessage<ProveCancel>({
+      type: 'PROVE_CANCEL', reqId: 'req-0', nonce: 'c0', from: PHONE, to: 'desk-dev',
+    }, phoneKp.privKeyHex);
+    t.deliver(cancel);
+    await waitFor(() => !svc!.isBusy());
+
+    const second = await makePhone('req-1');
+    t.deliver(second.init);
     expect((await t.waitUntilSent('PROVE_REJECT')).reason).toBe('rate_limited');
   });
 });
@@ -414,7 +416,7 @@ describe('single-job queue', () => {
     const svc = createProveService(deps);
     const first = await makePhone('req-1');
     t.deliver(first.init);
-    await settle();
+    await t.waitUntilSent('PROVE_ACCEPT');
     expect(svc.isBusy()).toBe(true);
 
     const second = await makePhone('req-2');
@@ -537,12 +539,12 @@ describe('cancel, timeout, failure, dispose', () => {
     const svc = createProveService(deps);
     const phone = await makePhone();
     t.deliver(phone.init);
-    await settle();
+    await t.waitUntilSent('PROVE_ACCEPT');
     const cancel = await signProveMessage<ProveCancel>({
       type: 'PROVE_CANCEL', reqId: 'req-1', nonce: 'c1', from: PHONE, to: 'desk-dev',
     }, phoneKp.privKeyHex);
     t.deliver(cancel);
-    await settle();
+    await waitFor(() => !svc.isBusy());
     expect(svc.isBusy()).toBe(false);
     svc.dispose();
   });
@@ -552,7 +554,7 @@ describe('cancel, timeout, failure, dispose', () => {
     const svc = createProveService(deps);
     const phone = await makePhone();
     t.deliver(phone.init);
-    await settle();
+    await t.waitUntilSent('PROVE_ACCEPT');
     const cancel = await signProveMessage<ProveCancel>({
       type: 'PROVE_CANCEL', reqId: 'other', nonce: 'c1', from: PHONE, to: 'desk-dev',
     }, phoneKp.privKeyHex);

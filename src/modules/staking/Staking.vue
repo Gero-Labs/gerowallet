@@ -1,6 +1,9 @@
 <template>
   <div class="d-flex flex-wrap flex-grow-1">
     <v-row no-gutters>
+      <v-col cols="12" class="px-2">
+        <EarnBackButton @back="router.push(EARN_HOME)" />
+      </v-col>
       <v-col cols="12" class="pa-2" v-if="account?.controlled_amount && account?.pool_id">
         <StakingCard @unstaked="followStakeChange(null)" />
       </v-col>
@@ -14,7 +17,13 @@
         />
       </v-col>
       <v-col cols="12" class="pa-2">
-        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel staking-pools-card">
+        <!-- For a wallet staking elsewhere. One that is not staking has the start card above,
+             which already offers Gero's pool. -->
+        <template v-if="account?.pool_id">
+          <RecommendedBothNudge class="mb-4" @submitted="followStakeChange" />
+          <RecommendedPoolNudge joint class="mb-4" @submitted="followStakeChange" />
+        </template>
+        <v-card ref="poolsCard" flat variant="outlined" class="glass-panel table-frost staking-pools-card">
           <!-- PRO (the detailed pool table) pinned to the card's top-right corner, level
                with the title, whatever else the title row holds. -->
           <v-switch
@@ -120,10 +129,7 @@
                   <div class="py-1 g-list-content">
                     <v-list-item-title class="pool-name-title"
                       >{{ item.ticker ? `[${item.ticker}] ${item.name ? item.name : ''}` : (item.pool_id_bech32 ? `${item.pool_id_bech32.slice(0, 10)}…${item.pool_id_bech32.slice(-6)}` : 'Unknown Pool') }}
-                      <div class="ml-1"><v-btn v-for="link in poolLinks(item)" :key="link.href" icon variant="text" size="x-small" @click.stop="" :href="link.href" target="_blank">
-  <v-avatar v-if="link.image" rounded="0" size="14"><v-img :src="link.image" alt="" /></v-avatar>
-  <v-icon v-else size="small">{{ link.icon }}</v-icon>
-</v-btn></div>
+                      <div class="ml-1"><PoolLinks :homepage="item.homepage" :social="poolExtendedInfo(item)?.info?.social" /></div>
                     </v-list-item-title>
                     <v-list-item-subtitle class="pool-description" v-if="item.description">{{
                       item.description
@@ -204,7 +210,7 @@
               </template>
               <template v-slot:[`item.fixed_cost`]="{ item }">
                 <span class="pool-fees-text" v-if="loggedWallet"
-                  >{{ item.margin + '%' }} /
+                  >{{ poolMarginLabel(item.margin) }} /
                   {{
                     filters.toCurrency(
                       item.fixed_cost,
@@ -257,10 +263,7 @@
                           {{ pool.ticker ? `[${pool.ticker}] ${pool.name ? pool.name : ''}` : (pool.pool_id_bech32 ? `${pool.pool_id_bech32.slice(0, 10)}…${pool.pool_id_bech32.slice(-6)}` : 'Unknown Pool') }}
                         </v-list-item-title>
                         <v-list-item-subtitle>
-                          <v-btn v-for="link in poolLinks(pool)" :key="link.href" icon variant="text" size="x-small" @click.stop="" :href="link.href" target="_blank">
-  <v-avatar v-if="link.image" rounded="0" size="14"><v-img :src="link.image" alt="" /></v-avatar>
-  <v-icon v-else size="small">{{ link.icon }}</v-icon>
-</v-btn></v-list-item-subtitle>
+                          <PoolLinks :homepage="pool.homepage" :social="poolExtendedInfo(pool)?.info?.social" /></v-list-item-subtitle>
                       </div>
                       <v-avatar
                         class="ma-0"
@@ -318,7 +321,7 @@
                         </v-col>
                         <v-col cols="7">
                           <span class="pool-card-value" v-if="pool && loggedWallet"
-                            >{{ pool.margin + '%' }} /
+                            >{{ poolMarginLabel(pool.margin) }} /
                             {{
                               filters.toCurrency(
                                 pool.fixed_cost,
@@ -362,6 +365,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, toRefs, watch, onBeforeUnmount, getCurrentInstance } from 'vue';
 import type { DataTableHeader, DataTableSortItem } from 'vuetify';
+import { useRouter } from 'vue-router';
+import EarnBackButton from '@/modules/earn/EarnBackButton.vue';
+import { EARN_HOME } from '@/modules/earn/earnNav';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { useStakingRefresh } from './useStakingRefresh';
 import { useDelegation } from '@/shared/composables/useDelegation';
@@ -370,14 +376,20 @@ import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import DelegateDialog from '@/modules/staking/dialogs/DelegateDialog.vue';
 import StakingCard from '@/modules/dashboard/components/StakingCard.vue';
+import RecommendedBothNudge from '@/modules/staking/components/RecommendedBothNudge.vue';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import StakingStartCard from '@/modules/staking/components/StakingStartCard.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
+import PoolLinks, { type PoolSocial } from './components/PoolLinks.vue';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import { walletStore } from '@/stores/walletStore';
 import stakingStore from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
+import { poolMarginLabel } from '@/shared/utils/poolMargin';
 import { setWalletConfiguration } from '@/db/wallet-db';
+
+const router = useRouter();
 
 const { t } = useTranslation();
 const followStakeChange = useStakingRefresh(t);
@@ -535,22 +547,10 @@ watch([sortBy, sortDesc], ([newSortBy, newSortDesc]) => {
 });
 
 type PoolExtendedInfo = {
-  info?: { url_png_icon_64x64?: string; url_png_logo?: string; social?: { facebook_handle?: string; twitter_handle?: string; youtube_handle?: string; discord_handle?: string; telegram_handle?: string }; [key: string]: unknown };
+  info?: { url_png_icon_64x64?: string; url_png_logo?: string; social?: PoolSocial; [key: string]: unknown };
   [key: string]: unknown;
 };
 type PoolRow = { homepage?: string; pool_extended_info?: string; pool_id_bech32?: string; pool_id?: string };
-
-const poolLinks = (pool: PoolRow) => {
-  const social = poolExtendedInfo(pool)?.info?.social;
-  return [
-    { href: pool.homepage, icon: 'mdi-web', image: undefined },
-    { href: social?.facebook_handle && 'https://www.facebook.com/' + social.facebook_handle, icon: 'mdi-facebook', image: undefined },
-    { href: social?.twitter_handle && 'https://x.com/' + social.twitter_handle, image: assets.xSvg, icon: undefined },
-    { href: social?.youtube_handle && 'https://youtube.com/' + social.youtube_handle, icon: 'mdi-youtube', image: undefined },
-    { href: social?.discord_handle && 'https://discord.gg/' + social.discord_handle, image: assets.discordSvg, icon: undefined },
-    { href: social?.telegram_handle && 'https://t.me/' + social.telegram_handle, image: assets.telegramSvg, icon: undefined },
-  ].filter(link => !!link.href);
-};
 
 const poolExtendedInfoCache = new Map<string, PoolExtendedInfo>();
 const poolExtendedInfo = (pool: PoolRow | null | undefined) => {
@@ -771,7 +771,7 @@ onBeforeUnmount(() => {
    the chain accent on hover. The label/value tone gap is the hierarchy. */
 .pool-card {
   @include g-glass-tier(true);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-1) !important;
   transition: border-color var(--g-dur-fast) ease, transform var(--g-dur-fast) ease,
     box-shadow var(--g-dur-fast) ease;

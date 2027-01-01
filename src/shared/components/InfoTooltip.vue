@@ -9,6 +9,7 @@
     :open-on-hover="!touch"
     :open-on-click="touch"
     content-class="custom-tooltip"
+    :max-width="maxWidth"
     :transition="reducedMotion ? false : undefined"
   >
     <template #activator="{ props: activatorProps }">
@@ -19,7 +20,7 @@
         :aria-label="label"
         @pointerenter="touch = openOnTap && $event.pointerType === 'touch'"
       >
-        <v-icon size="16" aria-hidden="true">mdi-information-outline</v-icon>
+        <v-icon size="16" :color="color" aria-hidden="true">{{ icon }}</v-icon>
       </button>
     </template>
     <span class="t-body-sm">{{ text }}</span>
@@ -42,7 +43,11 @@ withDefaults(defineProps<{
   location?: 'top' | 'bottom' | 'start' | 'end';
   /** On touch, handle the tap without also opening on the emulated hover. */
   openOnTap?: boolean;
-}>(), { location: 'bottom', openOnTap: false });
+  icon?: string;
+  /** The icon's color; the quiet text color when absent. */
+  color?: string;
+  maxWidth?: number;
+}>(), { location: 'bottom', openOnTap: false, icon: 'mdi-information-outline', color: undefined, maxWidth: undefined });
 
 const touch = ref(false);
 

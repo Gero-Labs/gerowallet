@@ -63,13 +63,13 @@ describe('Musashi watch-wallet isolation', () => {
     await receive(parent);
     await receive(payment);
     await receive(payment);
-    expect(onSync).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(onSync).toHaveBeenCalledTimes(2));
     await receive({ type: 'ROLLBACK', rollbackToHeight: 99, rollbackToSlot: 101 });
-    expect(onRollback).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(onRollback).toHaveBeenCalledOnce());
     expect(send.mock.calls.filter(([frame]) => JSON.parse(frame).type === 'SUBSCRIBE')).toHaveLength(2);
     expect(JSON.parse(send.mock.calls.at(-1)![0])).toMatchObject({ network: 'MUSASHI', lastSyncedBlock: 99 });
     await receive(parent);
     await receive(payment);
-    expect(onSync).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(onSync).toHaveBeenCalledTimes(4));
   });
 });

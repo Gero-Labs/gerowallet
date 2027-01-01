@@ -378,7 +378,7 @@ const testResultText = computed(() => {
 .gp-tile {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: var(--g-s-4);
   min-width: 0;
 }

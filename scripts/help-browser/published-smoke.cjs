@@ -1,6 +1,6 @@
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict');
-const { fitShot, imageLoaded, scrollsSideways, acceptHelpEvents, anonymousEvents } = require('./helpers.cjs');
+const { fitShot, imageLoaded, scrollsSideways, acceptHelpEvents, anonymousEvents, launchArgs } = require('./helpers.cjs');
 // Each scenario uses a fresh browser profile and intercepted API responses.
 const out = process.env.HELP_SMOKE_OUTPUT || path.resolve(__dirname, '../../output/help-browser');
 fs.mkdirSync(out, { recursive: true });
@@ -17,7 +17,7 @@ const requests=[],eventBodies=[];
 (async()=>{
  const profile=fs.mkdtempSync(path.join(os.tmpdir(),'gero-help-stage3-'));
  const extension=path.join(wallet,'extension');
- const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,viewport:{width:1360,height:1000},args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
+ const context=await chromium.launchPersistentContext(profile,{channel:'chromium',headless:true,viewport:{width:1360,height:1000},args:launchArgs(extension)});
  const errors=[];
  try {
   await context.route(/^https?:/, async route=>{

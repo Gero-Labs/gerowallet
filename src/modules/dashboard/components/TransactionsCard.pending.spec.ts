@@ -170,6 +170,28 @@ describe('pool lookup isolation', () => {
 });
 
 
+it('names the pool of a combined pool and vote delegation, and finds it under the delegation filter', async () => {
+  vi.mocked(blockchainApi.getPoolById).mockResolvedValue({ ticker: 'GERO' } as never);
+  const row = (id: string, certificates: unknown[]) => ({
+    id, pending: true, tx_timestamp: Math.floor(Date.now() / 1000), ada: -200000, sentAmount: 200000, receivedAmount: 0,
+    assets: [], sentAssets: [], receivedAssets: [], utxo: { inputs: [], outputs: [] },
+    body: { inputs: [], outputs: [], certificates },
+  });
+  walletStore.transactions = [
+    row('both', [{ __typename: Cardano.CertificateType.StakeVoteDelegation, poolId: 'pool-gero' }]),
+    row('vote', [{ __typename: Cardano.CertificateType.VoteDelegation }]),
+  ] as never;
+  const wrapper = mountHistory();
+  try {
+    await vi.waitFor(() => expect(wrapper.find('[data-id="both"]').text()).toContain('transactions.delegatingTo:GERO'));
+    (wrapper.vm as unknown as { filterTypes: string[] }).filterTypes = ['delegation'];
+    await nextTick();
+    expect(wrapper.findAll('[data-id]').map(r => r.attributes('data-id'))).toEqual(['both']);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('keeps labels tied to their pool across overlapping history batches', async () => {
   const resolvers = new Map<string, (pool: { ticker: string }) => void>();
   const responses = new Map(['pool-a', 'pool-b'].map(id => [id,
@@ -347,6 +369,52 @@ describe('history refresh', () => {
       vm.currentPage = 2;
       await nextTick();
       expect(view.find('[data-id]').attributes('data-id')).toBe('id-1989');
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+// Block times can run ahead of the clock (Testnet4 by up to two hours), which put a payment just
+// sent below ones that confirmed before it.
+describe('order of pending payments', () => {
+  const ids = (view: ReturnType<typeof mountHistory>) => view.findAll('[data-id]').map(row => row.attributes('data-id'));
+
+  it('puts a pending payment first, or last when the oldest come first', async () => {
+    walletStore.transactions = [historyRow('ahead', -5400), { ...historyRow('sent', 60), pending: true }, historyRow('old', 600)];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      expect(ids(view)).toEqual(['sent', 'ahead', 'old']);
+      (view.vm as unknown as { sortDesc: boolean }).sortDesc = false;
+      await nextTick();
+      expect(ids(view)).toEqual(['old', 'ahead', 'sent']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('leaves a failed Cardano payment in its place', async () => {
+    walletStore.transactions = [historyRow('new'), { ...historyRow('failed', 7200), pending: true }];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      expect(ids(view)).toEqual(['new', 'failed']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('gives a day that shows up twice two separate groups', async () => {
+    const day = 86_400;
+    walletStore.transactions = [historyRow('today'), historyRow('before', 3 * day), { ...historyRow('low-fee', 3 * day), type: 'send', pending: true }];
+    const view = mountHistory(true);
+    try {
+      await nextTick();
+      const groups = (view.vm as unknown as { groupedTransactions: { key: string }[] }).groupedTransactions;
+      expect(groups).toHaveLength(3);
+      expect(new Set(groups.map(group => group.key)).size).toBe(3);
+      expect(ids(view)).toEqual(['low-fee', 'today', 'before']);
     } finally {
       view.unmount();
     }

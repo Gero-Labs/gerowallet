@@ -10,6 +10,7 @@ import { Blockchain, WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { remoteSigningStore } from '@/stores/remoteSigningStore';
+import { signRequestFailureKey } from '@/services/crossDevice/signRequestFailure';
 import ledgerUtils from '@/shared/utils/ledger';
 import { dispatchTrezor } from '@/shared/utils/trezorDispatch';
 import { createKeystoneSignRequest, KeystoneSignRequestResponse, keystoneTxWitnessSet } from '@/shared/utils/keystone';
@@ -81,6 +82,9 @@ export interface TransactionSigningOptions {
    * on. Nothing is signed when it answers a reason or throws.
    */
   beforeSign?: (tx: Cardano.Tx) => Promise<string | null>;
+  /** External transactions keep their original bytes. Return the witness to the
+   * review screen for export. Even with auto-submit enabled this mode never broadcasts. */
+  imported?: { readonly cbor: string; onWitnesses: (hex: string) => void };
 }
 
 export interface SweepProgress {
@@ -167,6 +171,13 @@ export interface TransactionSigningReturn {
 export function useTransactionSigning(options: TransactionSigningOptions): TransactionSigningReturn {
   const { t } = useTranslation();
   const { loggedWallet, utxos, keys, config } = toRefs(walletStore);
+  const imported = options.imported;
+  const original = imported && Serialization.Transaction.fromCbor(Serialization.TxCBOR(imported.cbor));
+  const signingBytes = (tx: Cardano.Tx) => {
+    if (!original) return serializeCardanoJsSdkTx(tx);
+    if (original.getId() !== tx.id || original.isValid() !== tx.isValid) throw new Error(t('txGuard.builtTxMismatch'));
+    return original.toCbor();
+  };
 
   // State
   const loading = ref(false);
@@ -202,13 +213,13 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     const epoch = authorizationEpoch;
     const tx = options.tx.value;
     let cbor: string | undefined;
-    try { cbor = tx ? serializeCardanoJsSdkTx(tx) : undefined; }
+    try { cbor = tx ? signingBytes(tx) : undefined; }
     catch { return () => false; }
     return () => {
       if (disposed || epoch !== authorizationEpoch || !(options.active?.() ?? true) || options.tx.value !== tx) return false;
       // SDK objects can be deliberately marked raw. Verify the body as well
       // as the Vue epoch so mutation outside a reactive proxy cannot reuse it.
-      try { return !tx || serializeCardanoJsSdkTx(tx) === cbor; }
+      try { return !tx || signingBytes(tx) === cbor; }
       catch { return false; }
     };
   };
@@ -247,7 +258,8 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     let cbor: string;
     let prerequisites: SigningAttempt['prerequisites'] = [];
     try {
-      cbor = serializeCardanoJsSdkTx(tx);
+      cbor = signingBytes(tx);
+      if (original && sweep) throw new Error(t('txGuard.builtTxMismatch'));
       if (unconfirmedPayment === cbor) return null;
       if (sweep && sweep.cbors.length > 0) prerequisites = chainedPrerequisites(tx, sweep, decodeMerge, ownAddresses());
     }
@@ -256,7 +268,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
         : error instanceof Error ? friendlyTxError(error) : t('errors.unknownError'));
       return null;
     }
-    const attempt = { tx, cbor, password: spendingPassword.value, current, prerequisites, prerequisiteOutputs: sweep?.outputs ?? [] };
+    const attempt = { tx: original?.toCore() ?? tx, cbor, password: spendingPassword.value, current, prerequisites, prerequisiteOutputs: sweep?.outputs ?? [] };
     authorizedAttempt = attempt;
     loading.value = true;
     return attempt;
@@ -449,7 +461,8 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
         keys.value,
         utxos.value as Cardano.Utxo[],
         !isBT.value, // isUsb flag (inverted from isBT)
-        networks.resolveNetwork(loggedWallet.value.chain, loggedWallet.value.network)
+        networks.resolveNetwork(loggedWallet.value.chain, loggedWallet.value.network),
+        ...(original ? [attempt.cbor] : []),
       );
 
       const transactionWitnessSet: Serialization.TransactionWitnessSet = Serialization.TransactionWitnessSet.fromCore({
@@ -582,6 +595,16 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
     }
   };
 
+  const finishSigning = async (attempt: SigningAttempt) => {
+    if (!attempt.current()) return;
+    if (imported) {
+      const witnesses = txWitnesses.value;
+      resetState();
+      imported.onWitnesses(witnesses ?? '');
+    } else if (config.value?.txAutoSubmit) await submitTx(attempt);
+    else isSubmit.value = true;
+  };
+
   const onKeystoneScan = async (ur: UR) => {
     const qr = keystoneApproval;
     const attempt = qr?.attempt;
@@ -596,6 +619,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       } catch {
         throw new Error(t('wallet.invalidKeystoneSignature'));
       }
+      if (!attempt.current() || authorizedAttempt !== attempt) return;
       txWitnesses.value = witnessSet;
       keystoneApproval = null;
 
@@ -603,12 +627,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       overlay.value = false;
       keystoneScan.value = false;
 
-      // Submit if txAutoSubmit is enabled
-      if (config.value?.txAutoSubmit) {
-        await submitTx(attempt);
-      } else {
-        isSubmit.value = true;
-      }
+      await finishSigning(attempt);
     } catch (error) {
       console.error('[Keystone] Error processing QR code:', error);
       snackbar.setError(error instanceof Error ? error.message : t('wallet.keystoneQRScanError'));
@@ -659,6 +678,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
   };
 
   const submitTx = async (attempt = authorizedAttempt): Promise<void> => {
+    if (imported) return;
     if (!attempt?.current() || submitting || !txWitnesses.value || unconfirmedPayment === attempt.cbor) return;
     submitting = true;
     const total = attempt.prerequisites.length + 1;
@@ -747,6 +767,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
   // witness set is routed into the existing submit path (which re-checks the
   // tx body hash before broadcasting).
   const signOnAnotherDevice = async (): Promise<void> => {
+    if (imported) return;
     const attempt = beginAttempt();
     if (!attempt) return;
     try {
@@ -777,14 +798,13 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       if (result.data.decision === 'approved' && result.data.witnessSetCbor) {
         txWitnesses.value = result.data.witnessSetCbor;
         await submitTx(attempt);
-      } else if (result.data.reason === 'expired') {
-        snackbar.setError(t('crossDevice.requestExpired'));
       } else if (result.data.reason === CIP113_SIGN_REFUSAL_MESSAGE || result.data.reason === MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE) {
         // Refused on THIS device, before the relay — the other device was never asked,
         // so the generic "rejected" would blame a co-signer that never saw the request.
         snackbar.setError(friendlyTxError(new Error(result.data.reason)));
       } else {
-        snackbar.setError(t('crossDevice.requestRejected'));
+        // Expired, not sent because the relay does not count this browser, or rejected.
+        snackbar.setError(t(signRequestFailureKey(result.data.reason)));
       }
     } catch (e) {
       if (!attempt.current()) return;
@@ -838,9 +858,7 @@ export function useTransactionSigning(options: TransactionSigningOptions): Trans
       } else {
         return;
       }
-      if (!attempt.current()) return;
-      if (config.value?.txAutoSubmit) await submitTx(attempt);
-      else isSubmit.value = true;
+      await finishSigning(attempt);
     } catch (error) {
       if (attempt.current()) snackbar.setError(error instanceof Error ? friendlyTxError(error) : t('errors.unknownError'));
     } finally {

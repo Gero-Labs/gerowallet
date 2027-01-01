@@ -132,6 +132,24 @@ async function hostedDocument(wrapper: VueWrapper): Promise<{ body: Record<strin
 }
 
 describe('Become a DRep: profile picture and links', () => {
+  it('keeps the publication warning visible while field guidance uses named tap targets', async () => {
+    const wrapper = await mountPage();
+    expect(wrapper.text()).toContain('governance.drepProfileStepHint');
+    for (const [hook, key] of [
+      ['name', 'drepGivenName'], ['objectives', 'drepObjectives'],
+      ['motivations', 'drepMotivations'], ['qualifications', 'drepQualifications'],
+    ]) {
+      const field = wrapper.get(`[data-test="become-drep-${hook}"]`);
+      const trigger = field.get('button.info-tooltip__trigger');
+      expect(trigger.attributes('aria-label')).toBe(`governance.${key}`);
+      expect(trigger.attributes('type')).toBe('button');
+      expect(field.text()).not.toContain(`governance.${key}Hint`);
+      expect(field.getComponent({ name: 'InfoTooltip' }).props()).toMatchObject({
+        text: `governance.${key}Hint`, openOnTap: true,
+      });
+    }
+  });
+
   it('publishes nothing for either while they are left blank', async () => {
     const wrapper = await mountPage();
     await fillTexts(wrapper);

@@ -37,17 +37,14 @@ export type SearchGate =
   | 'governanceVoting'
   | 'realfi'
   | 'card'
-  | 'goMining'
   | 'ordinals'
-  | 'thorchain'
-  | 'lightning'
-  | 'bitcoinMessage'
   | 'cashback'
   | 'mediaPlayer'
   | 'blog'
   | 'help'
   | 'copilotFeed'
   | 'poolOperator'
+  | 'devTools'
   | 'swap'
   | 'buy'
   | 'perpetuals'
@@ -66,16 +63,15 @@ export type SearchGates = Record<SearchGate, boolean>;
 
 /** The feature flags the gates read. `featureFlagsStore` satisfies it. */
 export interface SearchFlags {
-  isBitcoinEnabled(): boolean;
   isRealFiEnabled(): boolean;
   /** FluidTokens lending on the Earn page (Cardano mainnet only). */
   isFluidLendingEnabled?(): boolean;
   isGeroCardEnabled(): boolean;
-  isGoMiningEnabled(): boolean;
   isBlogEnabled(): boolean;
   isHelpCenterEnabled?(): boolean;
   isCopilotEnabled(): boolean;
   isPoolOperatorEnabled(): boolean;
+  isDeveloperToolsEnabled(): boolean;
   isGovernanceEnabled(): boolean;
   isGovernanceVotingEnabled(): boolean;
   isCrossDeviceSigningEnabled(): boolean;
@@ -103,7 +99,7 @@ export interface GateInputs {
  * Chain isolation is the first rule: every chain-specific entry is gated on
  * the logged-in wallet's own chain (and network), never on what the app has
  * seen before, so a Cardano wallet is never offered Midnight's proof server,
- * Bitcoin's Lightning page or Cardano collateral on Midnight.
+ * Bitcoin's Ordinals page or Cardano collateral on Midnight.
  *
  * Beyond that, a page's gate is its router guard (the `routeNetworkGuards`
  * entry AND the `isRouteUnderMaintenance` flag in
@@ -114,7 +110,6 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
   const chain = wallet?.chain ?? '';
   const network = wallet?.network ?? '';
   const isCardanoFamily = chain === Blockchain.CARDANO;
-  const bitcoin = flags.isBitcoinEnabled();
   const governance = !!networks.resolveGovernanceSupport(chain, network) && flags.isGovernanceEnabled();
   const transactions = !!networks.resolveTransactionsSupport(chain, network);
   return {
@@ -131,16 +126,11 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     governance,
     // Registration rides the voting sub-flag, as the router's `governanceRegister` case does.
     governanceVoting: governance && flags.isGovernanceVotingEnabled(),
-    // The Earn page: RealFi, or FluidTokens lending, on Cardano mainnet only (earnAvailability.ts;
-    // the development build's preprod and sample data are left out of search).
-    realfi: chain === Blockchain.CARDANO && network === Network.MAINNET
-      && ((!!networks.resolveRealFiSupport(chain, network) && flags.isRealFiEnabled()) || flags.isFluidLendingEnabled?.() === true),
+    // The Earn page opens wherever staking or cashback does (earnAvailability.ts): its other
+    // products are only offered on Cardano mainnet, which has both.
+    realfi: !!networks.resolveStakingSupport(chain, network) || !!networks.resolveCashbackSupport(chain, network),
     card: !!networks.resolveGeroCardSupport(chain, network) && flags.isGeroCardEnabled(),
-    goMining: !!networks.resolveGoMiningSupport(chain, network) && bitcoin && flags.isGoMiningEnabled(),
-    ordinals: !!networks.resolveOrdinalsSupport(chain, network) && bitcoin,
-    thorchain: !!networks.resolveThorchainSupport(chain, network) && bitcoin,
-    lightning: !!networks.resolveLightningSupport(chain, network) && bitcoin,
-    bitcoinMessage: chain === Blockchain.BITCOIN && bitcoin,
+    ordinals: !!networks.resolveOrdinalsSupport(chain, network),
     cashback: !!networks.resolveCashbackSupport(chain, network),
     // The drawer only excludes Bitcoin; the playlist is built from Cardano
     // NFTs, so search names the chain it can come from.
@@ -150,6 +140,8 @@ export function searchGates({ wallet, flags, hasBackupState, playlistLength, hol
     help: !!flags.isHelpCenterEnabled?.(),
     copilotFeed: flags.isCopilotEnabled(),
     poolOperator: !!networks.resolveStakingSupport(chain, network) && flags.isPoolOperatorEnabled(),
+    // The router guard and the drawer row: a Cardano wallet and the flag.
+    devTools: isCardanoFamily && flags.isDeveloperToolsEnabled(),
     swap: !!networks.resolveSwapSupport(chain, network),
     // Quick actions: QuickActionsBox's own conditions for the button.
     buy: !!networks.resolveBuySupported(chain, network),
@@ -226,11 +218,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/staking', titleKey: 'navigation.staking', subtitleKey: 'navigation.financialHub', icon: 'mdi-cash-multiple', requires: 'staking', keywords: ['staking', 'stake', 'stake pool', 'delegate stake', 'staking rewards', 'staken', 'delegieren', 'belohnungen', 'delegar', 'recompensas', 'pool de staking', 'ステーキング', 'ステーク', '委任', '報酬', 'ステークプール'] },
   { route: '/realfi', titleKey: 'navigation.realfi', subtitleKey: 'navigation.financialHub', icon: 'mdi-sprout-outline', requires: 'realfi', keywords: ['earn', 'realfi', 'yield', 'usdrf', 'savings', 'interest', 'verdienen', 'rendite', 'zinsen', 'ganar', 'rendimiento', 'ahorros', 'intereses', 'lending', 'borrow', 'loan', 'fluidtokens', 'kredit', 'préstamo'] },
   { route: '/card', titleKey: 'navigation.geroCard', subtitleKey: 'navigation.financialHub', icon: 'mdi-credit-card-outline', requires: 'card', keywords: ['card', 'gero card', 'debit card', 'zione', 'karte', 'debitkarte', 'tarjeta', 'tarjeta de débito', 'カード', 'バーチャルカード', 'チャージ'] },
-  { route: '/gomining', titleKey: 'navigation.goMining', subtitleKey: 'navigation.financialHub', icon: 'mdi-pickaxe', requires: 'goMining', keywords: ['gomining', 'mining', 'bitcoin mining', 'hashrate', 'minería', 'マイニング'] },
   { route: '/ordinals', titleKey: 'navigation.ordinals', subtitleKey: 'navigation.financialHub', icon: 'mdi-image-multiple-outline', requires: 'ordinals', keywords: ['ordinals', 'inscriptions', 'runes', 'brc-20', 'inschriften', 'inscripciones', 'インスクリプション'] },
-  { route: '/thorchain', titleKey: 'navigation.thorchain', subtitleKey: 'navigation.financialHub', icon: 'mdi-swap-horizontal', requires: 'thorchain', keywords: ['thorchain', 'cross-chain swap', 'swap btc', 'kettenübergreifend', 'intercambio entre cadenas', 'クロスチェーンスワップ'] },
-  { route: '/lightning', titleKey: 'navigation.lightning', subtitleKey: 'navigation.financialHub', icon: 'mdi-lightning-bolt', requires: 'lightning', keywords: ['lightning', 'lnurl', 'lightning network', 'invoice', 'rechnung', 'factura', 'ライトニング', 'インボイス'] },
-  { route: '/sign-message', titleKey: 'navigation.bitcoinMessage', subtitleKey: 'navigation.financialHub', icon: 'mdi-draw-pen', requires: 'bitcoinMessage', keywords: ['sign message', 'verify message', 'signature', 'bip322', 'bip-322', 'bip137', 'proof of funds', 'prove address', 'signatur', 'nachricht signieren', 'firmar mensaje', 'firma', 'メッセージ署名', '署名', '検証'] },
   { route: '/swap', titleKey: 'navigation.swap', icon: 'mdi-swap-horizontal', requires: 'swap', keywords: ['swap', 'exchange', 'trade', 'dex', 'convert', 'pending orders', 'tauschen', 'handeln', 'intercambiar', 'convertir', 'órdenes pendientes', 'スワップ', '交換', '注文'] },
   { route: '/cashback', titleKey: 'navigation.cashback', subtitleKey: 'navigation.activitiesRewards', icon: 'mdi-shopping', requires: 'cashback', keywords: ['cashback', 'shop', 'shopping', 'stores', 'bring', 'einkaufen', 'prämien', 'compras', 'tiendas', 'キャッシュバック', 'ショッピング'] },
   { route: '/media-player', titleKey: 'navigation.mediaPlayer', subtitleKey: 'navigation.media', icon: 'mdi-music-box-multiple-outline', requires: 'mediaPlayer', keywords: ['media player', 'music', 'audio', 'songs', 'playlist', 'musik', 'música', 'reproductor', 'canciones', 'メディアプレーヤー', '音楽'] },
@@ -238,6 +226,7 @@ export const PAGE_INDEX: readonly PageEntry[] = [
   { route: '/blog', titleKey: 'navigation.blog', icon: 'mdi-post-outline', requires: 'blog', keywords: ['blog', 'news', 'articles', 'nachrichten', 'artikel', 'noticias', 'artículos', 'ブログ', 'ニュース', '記事'] },
   { route: '/copilot-feed', titleKey: 'navigation.copilotFeed', icon: 'mdi-bell-outline', requires: 'copilotFeed', keywords: ['feed', 'copilot', 'news feed', 'insights', 'フィード'] },
   { route: '/pool-operator', titleKey: 'navigation.poolOperator', subtitleKey: 'navigation.developers', icon: 'mdi-server-network', requires: 'poolOperator', keywords: ['pool operator', 'spo', 'stake pool operator', 'kes', 'block producer', 'node', 'pool-betreiber', 'operador de pool', 'nodo', 'プールオペレーター', 'ステークプールオペレーター'] },
+  { route: '/dev-tools', titleKey: 'dev.title', subtitleKey: 'dev.import', icon: 'mdi-code-braces', requires: 'devTools', keywords: ['developer tools', 'cbor', 'import transaction', 'import cbor', 'sign transaction', 'witness', 'utxo', 'bech32', 'cip-30', 'hex', 'lovelace', 'transaktion importieren', 'importar transacción', 'トランザクションをインポート', '取引をインポート', '開発者'] },
   { route: '/nexus', titleKey: 'navigation.nexus', subtitleKey: 'navigation.developers', icon: 'mdi-hexagon-multiple-outline', keywords: ['nexus', 'api', 'developers', 'infrastructure', 'entwickler', 'desarrolladores', '開発者'] },
 ];
 
@@ -273,8 +262,8 @@ export const SETTINGS_INDEX: readonly SettingEntry[] = [
   { keywords: ['collateral', 'set collateral', '5 ada', 'kollateral', 'sicherheit', 'colateral', 'garantía', '担保'], tab: 'collateral', titleKey: 'settings.collateral', subtitleKey: 'settings.collateral', icon: 'mdi-shield-lock', requires: 'cardanoFamily' },
   // Contacts
   { keywords: ['contacts', 'address book', 'add contact', 'saved addresses', 'kontakte', 'adressbuch', 'contactos', 'libreta de direcciones', 'agregar contacto', '連絡先', 'アドレス帳'], tab: 'contacts', titleKey: 'settings.contacts', subtitleKey: 'settings.contacts', icon: 'mdi-contacts' },
-  // Connected DApps
-  { keywords: ['dapps', 'connected dapps', 'connected sites', 'remove dapp', 'disconnect dapp', 'walletconnect', 'verbundene dapps', 'dapps conectadas', 'sitios conectados', 'desconectar dapp', '接続済みサイト', '接続済みdapp', '切断'], tab: 'connectedDapps', titleKey: 'settings.connectedDApps', subtitleKey: 'settings.connectedDApps', icon: 'mdi-application-brackets' },
+  // Connections
+  { keywords: ['dapps', 'connected dapps', 'connected sites', 'remove dapp', 'disconnect dapp', 'walletconnect', 'verbundene dapps', 'dapps conectadas', 'sitios conectados', 'desconectar dapp', '接続済みサイト', '接続済みdapp', '切断'], tab: 'connectedDapps', titleKey: 'settings.connectedDApps', subtitleKey: 'settings.connections', icon: 'mdi-application-brackets' },
   // Security
   { keywords: ['public key', 'extended public key', 'ed25519', 'xpub', 'öffentlicher schlüssel', 'clave pública', 'clave pública extendida', '公開鍵', '拡張公開鍵'], tab: 'security', titleKey: 'settings.extendedPublicKey', subtitleKey: 'settings.security', icon: 'mdi-key' },
   { keywords: ['recovery phrase', 'seed phrase', 'mnemonic', 'backup', 'back up', 'wiederherstellungsphrase', 'sicherung', 'frase de recuperación', 'frase semilla', 'semilla', 'respaldo', 'respaldar', '復元フレーズ', 'バックアップ', 'シードフレーズ', 'リカバリーフレーズ', 'ニーモニック'], tab: 'security', titleKey: 'settings.recoveryPhrase', subtitleKey: 'settings.security', icon: 'mdi-shield-key', requires: 'backup' },

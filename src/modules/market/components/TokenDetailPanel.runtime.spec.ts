@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { reactive } from 'vue';
 import { VTabs } from 'vuetify/components';
 import { createTestVuetify } from '@test/helpers/vuetify';
 import type { MarketToken } from '../composables/useMarketData';
@@ -12,6 +13,11 @@ const mocks = vi.hoisted(() => ({
     getTokenMetadata: vi.fn(), getTokenPriceRow: vi.fn(),
   },
   news: { getTokenNews: vi.fn() },
+  // The display currency: USD, with EUR as the other fiat, unless a test says otherwise.
+  shown: 'usd',
+  fiat: { code: 'eur', symbol: '€', rate: 1 } as { code: string; symbol: string; rate: number } | null,
+  // The converter's ADA/USD: the live price, or the daily table's.
+  adaUsd: 1,
 }));
 // The terminal routes are not deployed yet: every one answers "unavailable" unless a test says otherwise.
 vi.mock('@/api/market-terminal-api', () => ({ default: mocks.terminal }));
@@ -25,10 +31,12 @@ vi.mock('@/modules/market/composables/useWatchlist', () => ({ useWatchlist: () =
 vi.mock('@/modules/market/composables/useWalletPnl', () => ({ useWalletPnl: () => ({ getTokenPnl: () => null }) }));
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: { loggedWallet: { chain: 'Cardano', network: 'Preprod' }, programmableTokens: {} } }));
-vi.mock('@/stores/priceStore', () => ({ priceStore: { adaUsd: { lastPrice: 1 } } }));
+vi.mock('@/stores/priceStore', () => ({ priceStore: { adaUsd: null } }));
 vi.mock('@/shared/composables/useCurrencyConverter', async () => {
   const { ref } = await import('vue');
-  return { useCurrencyConverter: () => ({ usdToEurRate: ref(1) }) };
+  return { useCurrencyConverter: () => ({
+    secondFiat: ref(mocks.fiat), shownCurrency: ref(mocks.shown), adaUsdPrice: ref(mocks.adaUsd), loadExchangeRate: vi.fn(),
+  }) };
 });
 vi.mock('@/modules/market/composables/useNativeCurrency', async () => {
   const { ref } = await import('vue');
@@ -55,7 +63,7 @@ vi.mock('./TokenDepthPanel.vue', () => ({
   default: { template: '<div><div data-test="depth-chart" /><div data-test="order-book" /></div>' },
 }));
 vi.mock('./CrossDexPrices.vue', () => ({ default: { props: ['assetId'], template: '<div data-test="markets-widget">{{ assetId }}</div>' } }));
-vi.mock('./TechnicalAnalysisChart.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('./TechnicalAnalysisChart.vue', () => ({ default: { name: 'TechnicalAnalysisChart', props: ['candles'], template: '<div />' } }));
 vi.mock('./RecentTrades.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('./BuySellVolume.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/modules/dashboard/components/DustGenerationLine.vue', () => ({ default: { template: '<div />' } }));
@@ -75,6 +83,7 @@ const unavailable = { state: 'unavailable', status: 404 } as const;
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
+  Object.assign(mocks, { shown: 'usd', fiat: { code: 'eur', symbol: '€', rate: 1 }, adaUsd: 1 });
   mocks.candles.mockReset().mockResolvedValue([]);
   mocks.fourHour.mockReset().mockResolvedValue([]);
   Object.values(mocks.terminal).forEach(fn => fn.mockReset().mockResolvedValue(unavailable));
@@ -467,5 +476,106 @@ describe('TokenDetailPanel market insights', () => {
     await flushPromises();
     expect(mocks.fourHour).toHaveBeenCalledWith(asset.unit, 'usd');
     expect(mocks.candles).not.toHaveBeenCalled();
+  });
+});
+
+describe('TokenDetailPanel currency', () => {
+  const CANDLE = { time: 1, open: 1, high: 3, low: 0.5, close: 2, volume: 7 };
+  const pills = (wrapper: ReturnType<typeof render>) => wrapper.findAll('.currency-pill').map(pill => pill.text());
+  const active = (wrapper: ReturnType<typeof render>) => wrapper.get('.currency-pill.active').text();
+  const drawn = (wrapper: ReturnType<typeof render>) => wrapper.getComponent({ name: 'TechnicalAnalysisChart' }).props('candles');
+  beforeEach(() => { mocks.candles.mockResolvedValue([CANDLE]); });
+
+  it('opens on USD, with EUR beside it, by default', async () => {
+    const wrapper = render();
+    await flushPromises();
+
+    expect(pills(wrapper)).toEqual(['ADA', 'USD', 'EUR']);
+    expect(active(wrapper)).toBe('USD');
+    await wrapper.findAll('.currency-pill')[2].trigger('click');
+    await flushPromises();
+    expect(mocks.candles).toHaveBeenLastCalledWith(token().unit, '1h', 'eur');
+    expect(drawn(wrapper)).toEqual([CANDLE]);
+  });
+
+  it('opens on the chosen fiat, its candles being the USD ones at the rate', async () => {
+    Object.assign(mocks, { shown: 'jpy', fiat: { code: 'jpy', symbol: '¥', rate: 160 } });
+    const wrapper = render();
+    await flushPromises();
+
+    expect(pills(wrapper)).toEqual(['ADA', 'USD', 'JPY']);
+    expect(active(wrapper)).toBe('JPY');
+    expect(wrapper.get('.text-h5').text()).toBe('¥160.00');
+    expect(mocks.candles).toHaveBeenLastCalledWith(token().unit, '1h', 'usd');
+    expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 160, high: 480, low: 80, close: 320 }]);
+  });
+
+  it('reprices the open chart with the quote when the same fiat rate changes', async () => {
+    const fiat = reactive({ code: 'jpy', symbol: '¥', rate: 150 });
+    Object.assign(mocks, { shown: 'jpy', fiat });
+    const wrapper = render();
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 150, high: 450, low: 75, close: 300 }]);
+
+    fiat.rate = 160;
+    await flushPromises();
+    expect(wrapper.get('.text-h5').text()).toBe('¥160.00');
+    expect(drawn(wrapper)).toEqual([{ ...CANDLE, open: 160, high: 480, low: 80, close: 320 }]);
+
+    await wrapper.findAll('.currency-pill')[1].trigger('click');
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([CANDLE]);
+    expect(mocks.candles).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads EUR history at the new rate without scaling the EUR candles again', async () => {
+    const fiat = reactive({ code: 'eur', symbol: '€', rate: 0.9 });
+    Object.assign(mocks, { shown: 'eur', fiat });
+    const wrapper = render();
+    await flushPromises();
+    expect(drawn(wrapper)).toEqual([CANDLE]);
+
+    const refreshed = { ...CANDLE, close: 1.7 };
+    mocks.candles.mockResolvedValue([refreshed]);
+    fiat.rate = 0.85;
+    await flushPromises();
+    expect(mocks.candles).toHaveBeenLastCalledWith(token().unit, '1h', 'eur');
+    expect(drawn(wrapper)).toEqual([refreshed]);
+  });
+
+  it('opens a token on ADA in plain ADA, and ADA itself on USD', async () => {
+    Object.assign(mocks, { shown: 'ada' });
+    const asset = render();
+    expect(active(asset)).toBe('ADA');
+
+    const ada = render(token('', { unit: 'lovelace', ticker: 'ADA' }));
+    expect(pills(ada)).toEqual(['USD', 'EUR']);
+    expect(active(ada)).toBe('USD');
+  });
+
+  it('converts to ADA with the converter\'s price while the live ticker is missing', async () => {
+    Object.assign(mocks, { shown: 'ada', adaUsd: 0.5 });
+    const wrapper = render(token('01', { mcap: 9_800_000 }));
+    await flushPromises();
+    expect(wrapper.text()).toContain('19.60M');
+  });
+
+  it('shows no ADA figures while no ADA price is known, instead of zeros', async () => {
+    Object.assign(mocks, { shown: 'ada', adaUsd: 0 });
+    const wrapper = render(token('01', { mcap: 9_800_000, volume24h: 1000 }));
+    await flushPromises();
+
+    const stats = wrapper.get('.token-info-grid').text();
+    expect(stats).toContain('market.marketCapmarket.na');
+    expect(stats).toContain('market.volume24hmarket.na');
+  });
+
+  it('offers no second fiat while its rate is unknown', async () => {
+    Object.assign(mocks, { fiat: null });
+    const wrapper = render();
+    await flushPromises();
+
+    expect(pills(wrapper)).toEqual(['ADA', 'USD']);
+    expect(wrapper.get('.text-h5').text()).toBe('$1.00');
   });
 });

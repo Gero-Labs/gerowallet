@@ -45,7 +45,7 @@ vi.mock('@/db/wallet-db', () => ({
   }),
 }));
 vi.mock('@/shared/utils/crypto', () => ({ decryptPrivateKey: env.decrypt, decrypt: vi.fn(), SecretPurpose: { Mnemonic: 'mnemonic', SecurityData: 'security' } }));
-vi.mock('@/chrome/secretMigration', () => ({ upgradeSecretsAfterPasswordDecrypt: vi.fn(async () => ({ outcome: 'already-current' })) }));
+vi.mock('@/chrome/secretMigration', () => ({ migrateWalletSecrets: vi.fn(async () => ({ outcome: 'already-current' })) }));
 vi.mock('@/chrome/mpcSessionCache', () => ({ mpcSessionCache: { get: vi.fn(), clear: vi.fn(), clearAll: vi.fn() } }));
 vi.mock('@/chrome/mpcLoginShareCache', () => ({ mpcLoginShareCache: { clear: vi.fn(), clearAll: env.clearLoginShares } }));
 vi.mock('@/stores/loading', () => ({ default: { setLoading: vi.fn(), setRestoring: vi.fn(), setText: vi.fn(), setProgress: vi.fn() } }));
@@ -59,7 +59,7 @@ vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
 vi.mock('@cardano-sdk/core', () => ({ Cardano: {} }));
 vi.mock('@/services/crossDevice/crossDeviceBootstrap', () => ({ bootstrapCrossDeviceSigning: vi.fn() }));
 vi.mock('@/services/crossDevice/localProverProfile', () => ({ createLocalProverServingOptions: vi.fn(), localProverProfile: {} }));
-vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
+vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), readRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentityStore', () => ({ loadOrCreateDeviceIdentity: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentity', () => ({ isDeviceIdConsistent: vi.fn() }));
 vi.mock('@/services/crossDevice/registerProof', () => ({ verifyDeviceRegisterProof: vi.fn(), buildDeviceRegisterSubject: vi.fn() }));
@@ -288,6 +288,41 @@ describe('lock', () => {
     const { instance } = await manager();
     await expect(instance.lock()).resolves.toBeUndefined();
     expect(env.state.isLocked).toBe(true);
+  });
+
+  // A paired assistant's lock_wallet is checked for one wallet and arrives later: the person may
+  // have switched wallets by then, and the lock must not land on the wallet that is open now.
+  it('locks for one named wallet only while it is still the logged one', async () => {
+    const { instance } = await manager();
+    const { clearMidnightPrivateSession } = await import('@/chains/midnight/midnightPrivateSyncSession');
+    const clearSession = vi.mocked(clearMidnightPrivateSession);
+
+    env.state.loggedWallet = normal;
+    await expect(instance.lockIfLogged(10)).resolves.toBe(true);
+    expect(env.state.isLocked).toBe(true);
+
+    // Another wallet is open: nothing is locked, and nothing of its session is cleared.
+    Object.assign(env.state, { loggedWallet: other, isLocked: false });
+    clearSession.mockClear();
+    env.clearLoginShares.mockClear();
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
+    expect(clearSession).not.toHaveBeenCalled();
+
+    // The person switches while the lock's first step waits: it is checked again in the step that
+    // sets the lock.
+    env.state.loggedWallet = normal;
+    clearSession.mockImplementationOnce(async () => {
+      env.state.loggedWallet = other;
+    });
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
+    expect(env.clearLoginShares).not.toHaveBeenCalled();
+
+    // Nobody logged in.
+    env.state.loggedWallet = null;
+    await expect(instance.lockIfLogged(10)).resolves.toBe(false);
+    expect(env.state.isLocked).toBe(false);
   });
 });
 

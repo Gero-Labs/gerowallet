@@ -8,6 +8,8 @@
             :class="[dashboardBackground.className, { 'is-light': resolvedTheme === 'light' }]"
             :style="{ backgroundImage: `url(${dashboardBackground.image})` }"
           ></div>
+          <!-- Seasonal: over the art, behind the content. -->
+          <FestiveSnow class="dashboard-snow" />
 
           <v-layout>
             <NavigationDrawer v-model="drawer" />
@@ -32,7 +34,7 @@
                   </v-col>
                 </v-row>
                 <div class="d-flex flex-column justify-start no-gutters px-4 bg-transparent">
-                  <v-toolbar ref="navBarRef" flat color="transparent" style="max-height: 55px">
+                  <v-toolbar ref="navBarRef" flat color="transparent" class="wallet-toolbar" :class="{ 'wallet-toolbar--actions': !emptyStateShowing }">
                     <v-app-bar-nav-icon v-if="$vuetify.display.mobile" @click.stop="drawer = !drawer" />
 
                     <!-- Global Search Field -->
@@ -191,11 +193,16 @@
                         :kes-remaining="kesRemainingGlobal"
                         :legacy-count="legacyCount"
                         :vault-deposit-count="vaultDepositCount"
+                        :agent-requests="agentRequestCount"
                         :vault-backups="vaultBackupRows"
+                        :earn-notices="earnNotices"
                         @kes="navigateToPoolOperator"
                         @legacy="openLegacyListings()"
                         @vault-deposit="openClosedVaultDeposit()"
+                        @agent-requests="openAgentRequests()"
                         @vault-backup="openVaultBackup($event)"
+                        @earn="openEarnClaim($event)"
+                        @earn-read="markEarnRead()"
                         @settings="openNotifySettings"
                         @close="notificationsMenu = false"
                       />
@@ -235,6 +242,7 @@
                   </v-toolbar>
                   <!-- A critical service notice from Gero: one banner at most, under the app bar. -->
                   <AnnouncementBanner />
+                  <BitcoinMaintenanceNotice class="ma-2" />
                   <v-row no-gutters v-if="shouldBackup && !isWalletEmpty">
                     <v-col cols="12">
                       <v-alert
@@ -266,6 +274,7 @@
                   <SettingsDialog :isOpen="currentDialog === dialogs.SETTINGS" :initial-tab="settingsInitialTab" @close="closeDialog(); settingsInitialTab = undefined" />
                   <v-sheet class="transparent pt-2">
                     <slot name="help-content">
+                      <GovernanceNavigation v-if="isGovernanceRoute(currentPage.path)" :path="currentPage.path" />
                       <RouteContent @open-backup-dialog="handleOpenBackupDialog" />
                     </slot>
                   </v-sheet>
@@ -300,16 +309,17 @@
         @open-change="proofServerNoticeOpen = $event"
       />
 
-      <!-- The offer to turn push notifications on for an eligible, unlinked wallet (notifyIntro.ts): waits its turn behind every other dialog. -->
+      <!-- The offer to turn push notifications on for an eligible, unlinked wallet (notifyIntro.ts): waits its turn behind every other dialog,
+           and off a page that holds a transaction review (offerHold.ts). -->
       <NotifyIntroPrompt
-        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen"
+        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || holdsOffers(vmProxy.$route.name) || proofServerNoticeOpen"
         @turn-on="openNotifySettingsFromIntro"
         @open-change="notifyIntroOpen = $event"
       />
 
       <!-- "Enjoying Gero?" once the wallet has worked a few times (services/ratingPrompt): last in line. -->
       <RatingPrompt
-        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen || notifyIntroOpen"
+        :suppressed="!isWelcomeDone || !!currentDialog || backupWalletDialog || announcementOpen || changeLog.enabled || vmProxy.$route.query['changeLog'] === 'true' || proofServerNoticeOpen || notifyIntroOpen || holdsOffers(vmProxy.$route.name)"
       />
 
       <GlobalSearch />
@@ -329,12 +339,15 @@
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
 import RouteContent from '../RouteContent.vue';
+import GovernanceNavigation from '../components/GovernanceNavigation.vue';
+import { isGovernanceRoute } from '../components/governanceNav';
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRefs, watch } from 'vue';
 import NavigationDrawer from '../components/NavigationDrawer.vue';
 import SettingsDialog from '@/modules/dashboard/dialogs/SettingsDialog.vue';
 import ThemeToggleButton from '@/shared/components/ThemeToggleButton.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import { useConfirmingFunds } from '@/shared/composables/useConfirmingFunds';
+import FestiveSnow from '@/shared/festive/FestiveSnow.vue';
 import Player from '@/modules/media-player/Player.vue';
 import QuickActionsBox from '@/modules/navigation/components/QuickActionsBox.vue';
 import WelcomeDialog from '@/shared/dialogs/WelcomeDialog.vue';
@@ -352,11 +365,14 @@ import WalletStore from '@/stores/walletStore';
 import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import NotifyInbox from '@/shared/components/NotifyInbox.vue';
+import { useAgentRequests } from '@/shared/composables/useAgentRequests';
 import NotifyIntroPrompt from '@/shared/components/NotifyIntroPrompt.vue';
+import { holdsOffers } from './offerHold';
 import RatingPrompt from '@/shared/components/RatingPrompt.vue';
 import ProofServerRestartNotice from '@/modules/midnight/ProofServerRestartNotice.vue';
 import { notifyInboxStore } from '@/stores/notifyInboxStore';
 import { announcementsStore } from '@/stores/announcementsStore';
+import BitcoinMaintenanceNotice from '@/shared/components/BitcoinMaintenanceNotice.vue';
 import AnnouncementBanner from '@/shared/components/announcements/AnnouncementBanner.vue';
 import AnnouncementDialog from '@/shared/components/announcements/AnnouncementDialog.vue';
 import { useLegacyListings } from '@/shared/composables/useLegacyListings';
@@ -364,6 +380,7 @@ import { useClosedVaultDeposits } from '@/modules/gerovault/closeout/useClosedVa
 import { useBackupReminders } from '@/modules/gerovault/backup/useBackupReminders';
 import { GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { bellBadge } from './bellBadge';
+import { useEarnNotices, type EarnNotice } from '@/modules/earn/useEarnNotices';
 import { OPEN_SETTINGS_ON_LOAD_KEY } from '@/services/notify/notifyStorage';
 import { notifySettingsStore } from '@/stores/notifySettingsStore';
 import { networkStore, isBitcoinTip } from '@/stores/networkStore';
@@ -387,6 +404,13 @@ const { t } = useTranslation();
 const isBeta = ref<boolean>(import.meta.env['VITE_IS_BETA'] === 'true');
 const vmProxy = getCurrentInstance()!.proxy;
 const currentPage = computed(() => vmProxy.$route);
+// The sheet survives route changes. A link from deep in a list must reveal the
+// governance navigation again, while query-only changes keep the list position.
+const scrollContainer = ref<{ $el: HTMLElement } | null>(null);
+watch(() => currentPage.value.path, path => {
+  if (isGovernanceRoute(path) && scrollContainer.value) scrollContainer.value.$el.scrollTop = 0;
+}, { flush: 'post' });
+
 const { isSyncing, connected, connecting } = toRefs(loadingState);
 const { loggedWallet, account, config, bitcoinBalance } = toRefs(walletStore);
 const { config: geroConfig } = toRefs(geroStore);
@@ -607,7 +631,14 @@ function onSheetScroll() {
 notifyInboxStore.init();
 // Announcements from Gero count with it: the bell is one place, whatever put a row there.
 announcementsStore.init();
-const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread());
+// So do the claims waiting on Earn. Reading one here takes it off the Earn menu item's count.
+const { notices: earnNotices, unread: earnUnread, pathOf: earnPathOf, markRead: markEarnRead } = useEarnNotices();
+const inboxUnread = computed(() => notifyInboxStore.unread() + announcementsStore.unread() + earnUnread.value);
+function openEarnClaim(id: EarnNotice['id']) {
+  notificationsMenu.value = false;
+  markEarnRead(id);
+  vmProxy.$router.push(earnPathOf(id));
+}
 const announcementOpen = computed(() => announcementsStore.state.openId !== null);
 function openNotifySettings() {
   notificationsMenu.value = false;
@@ -637,6 +668,15 @@ watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshLegacyListings();
 const { deposits: vaultDeposits, count: vaultDepositCount, refresh: refreshVaultDeposits } = useClosedVaultDeposits();
 watch(() => walletStore.loggedWallet?.id, () => { void refreshVaultDeposits(); }, { immediate: true });
 watch(notificationsMenu, (isOpen) => { if (isOpen) void refreshVaultDeposits(); });
+// Payment requests of paired AI apps that wait for an answer: the bell says so on every page, and
+// the row leads to the Payments tab of the Agentic Wallet page, where they are answered.
+const { waiting: agentRequestsWaiting } = useAgentRequests();
+const agentRequestCount = computed(() => agentRequestsWaiting.value.length);
+function openAgentRequests() {
+  notificationsMenu.value = false;
+  const first = agentRequestsWaiting.value[0];
+  vmProxy.$router.push({ path: '/agentic-wallet', query: first ? { proposal: first.id } : {} });
+}
 function openClosedVaultDeposit() {
   notificationsMenu.value = false;
   const first = vaultDeposits.value[0];
@@ -655,7 +695,7 @@ function openVaultBackup(vaultId: string) {
   vmProxy.$router.push({ name: GEROVAULT_TAB_ROUTES.policy, params: { vaultId } });
 }
 // Every "Needs you" source lights the bell, the stuck items included (a dot in the accent colour).
-const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value }));
+const bellState = computed(() => bellBadge({ kesVisible: kesWarningVisible.value, unread: inboxUnread.value, legacyCount: legacyCount.value + vaultDepositCount.value + vaultBackupCount.value + agentRequestCount.value }));
 function openLegacyListings() {
   notificationsMenu.value = false;
   vmProxy.$router.push({ path: '/', query: { view: 'collectibles' } });
@@ -969,6 +1009,11 @@ onBeforeUnmount(() => {
   opacity: 0.45;
 }
 
+/* The art's own layer; later in the page, so over it. */
+.dashboard-snow {
+  z-index: -1;
+}
+
 /* Force progress bar colors to use CSS variables with higher specificity */
 .v-progress-linear .v-progress-linear__determinate,
 .v-progress-linear__determinate {
@@ -1003,6 +1048,27 @@ html {
 
 .v-sheet.transparent {
   background-color: transparent !important;
+}
+
+.wallet-toolbar {
+  max-height: 55px;
+}
+
+/* In a narrow wallet window even icon-only actions overlap the status
+   controls. Keep the action dialogs mounted and give the buttons a row. */
+@media (max-width: 720px) {
+  .wallet-toolbar--actions {
+    max-height: none;
+    padding-bottom: 48px;
+  }
+
+  .wallet-toolbar--actions :deep(.v-toolbar__content) {
+    overflow: visible;
+  }
+
+  .wallet-toolbar--actions :deep(.quick-actions-container) {
+    top: calc(100% + 22px);
+  }
 }
 
 div.v-toolbar__content {
@@ -1196,30 +1262,6 @@ div.v-toolbar__content {
   min-height: var(--g-s-5);
 }
 
-.liquid-glass-card,
-.v-card.liquid-glass-card {
-  left: 0;
-  margin-top: 10px;
-  background-color: var(--g-glass-card-fill) !important;
-  background-image: none !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid var(--g-hairline-2) !important;
-  border-radius: 12px !important;
-  transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
-  cursor: pointer !important;
-  overflow: hidden !important;
-}
-
-.liquid-glass-card:hover,
-.v-card.liquid-glass-card:hover {
-  background-color: var(--g-glass-card-fill) !important;
-  backdrop-filter: blur(15px) !important;
-  -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid var(--g-tint-20) !important;
-  transform: translateY(-2px) !important;
-  box-shadow: var(--g-shadow-lift) !important;
-}
 .notifications-card {
   @include g-glass-overlay(true);
   border: 1px solid var(--g-hairline-3) !important;

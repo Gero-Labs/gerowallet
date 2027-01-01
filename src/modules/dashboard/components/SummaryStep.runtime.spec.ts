@@ -96,6 +96,21 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     expect(wrapper.getComponent(TransactionDetailsCard).props('riskBadge')?.label).toBe('high');
   });
 
+  it('lists why Cardano Shield flagged the transaction', async () => {
+    mocks.scan.mockResolvedValueOnce({ score: 'medium', reasons: [{ code: 'sends_large_share', share: 60 }, { code: 'later_code' }] });
+    const wrapper = mountSummary(transaction());
+    await flushPromises();
+    expect(wrapper.getComponent(TransactionDetailsCard).props('riskReasons')).toEqual([{ key: 'signTx.reason.sendsShare', params: { share: 60 } }]);
+    // In the badge's tooltip only, which opens on hover.
+    const reasons = document.querySelector<HTMLElement>('.v-tooltip [data-testid="shield-reasons"]')!;
+    expect(Array.from(reasons.querySelectorAll('li'), (item) => item.textContent)).toEqual(['signTx.reason.sendsShare']);
+    expect(wrapper.find('.tx-details [data-testid="shield-reasons"]').exists()).toBe(false);
+    const tooltip = reasons.closest<HTMLElement>('.v-overlay__content')!;
+    expect(tooltip.style.display).toBe('none');
+    await wrapper.get('.risk-badge').trigger('mouseenter');
+    await vi.waitFor(() => expect(tooltip.style.display).not.toBe('none'));
+  });
+
   it('shows a payment to someone else with its whole address, and change shortened only (GHSA-m39w-wppc-96w9)', async () => {
     const recipient = 'addr1q8l7hny7x96fadvq8cukyqkcfca5xmkrvfrrkt7hp76v3qvssm7fz9ajmtd58ksljgkyvqu6gl23hlcfgv7um5v0rn8qtnzlfk';
     const change = 'addr1qx42424242424242424242424242424242424242424242kvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxqjhw070';
@@ -111,6 +126,7 @@ describe('Quick Send transaction review with native lazy stepper windows', () =>
     const full = wrapper.findAll('[data-testid="tx-output-full-address"]');
     expect(full).toHaveLength(1);
     expect(full[0].text()).toBe(recipient);
+    expect(mocks.scan.mock.calls[0][0].ownOutputs).toEqual([1]);
     // Shortened, the swap the advisory describes changes only these few characters.
     expect(wrapper.findAll('.tx-output-addr')[0].text()).toBe('addr1q8l...tnzlfk');
     expect(wrapper.text()).not.toContain(change);

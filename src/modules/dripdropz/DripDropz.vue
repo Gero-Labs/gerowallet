@@ -284,7 +284,6 @@ async function buildPayment(): Promise<Cardano.Tx> {
   align-items: flex-start;
   gap: var(--g-s-2);
   padding: var(--g-s-3);
-  border-radius: var(--g-r-control);
 }
 .drip__listhead {
   display: flex;
@@ -307,7 +306,6 @@ async function buildPayment(): Promise<Cardano.Tx> {
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-3);
   border: 1px solid transparent;
-  border-radius: var(--g-r-control);
   cursor: pointer;
 }
 .drip__row--on {

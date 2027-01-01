@@ -16,6 +16,7 @@ import type { SolanaTransaction } from '@/chains/solana/solanaWireSync';
 import type { SolanaNft } from '@/chains/solana/solanaNfts';
 import { listedLovelace, reviveOwnListings, type OwnListing } from '@/chrome/nftMarket/ownListings';
 import { VAULT_REMINDER_ALARM } from '@/services/vaultProposals/proposalReminders';
+import { AGENT_LINK_ALARM } from '@/chrome/agentBridge/config';
 import type { UnconfirmedFunds } from '@/chrome/utxoProofGate';
 import type { DappStakedHoldings } from '@/chrome/dappStaked';
 
@@ -70,9 +71,10 @@ export function matchesDappWhitelistEntry(origin: string, entryDomain: string): 
 
 /**
  * Alarms a logout or a wallet switch keeps. The vault reminders (GV-30) belong to the device, not
- * to the open wallet: cleared here, they would not come back until the worker restarts.
+ * to the open wallet: cleared here, they would not come back until the worker restarts. The same
+ * holds for the AI assistant connector's re-dial alarm: a pairing outlives a logout.
  */
-export const SYSTEM_ALARMS: readonly string[] = ['auto-lock-check', 'clearProcessedDomains', VAULT_REMINDER_ALARM];
+export const SYSTEM_ALARMS: readonly string[] = ['auto-lock-check', 'clearProcessedDomains', VAULT_REMINDER_ALARM, AGENT_LINK_ALARM];
 
 /**
  * Clear only wallet-specific Chrome alarms
@@ -894,6 +896,11 @@ export default {
         walletStore.bitcoinBalance = balance;
         broadcastFromBackground({ bitcoinBalance: balance });
       }
+    } else if (walletStore.bitcoinBalance?.total) {
+      // The last Bitcoin coin was spent. Only Bitcoin wallets ever have this balance.
+      const balance: IBalance = { available: 0n, total: 0n, locked: 0n };
+      walletStore.bitcoinBalance = balance;
+      broadcastFromBackground({ bitcoinBalance: balance });
     }
     walletStore.utxos = utxos;
     broadcastFromBackground({ utxos });

@@ -453,7 +453,7 @@ watch(isConnected, (val) => {
   align-items: flex-start;
   padding: var(--g-s-3);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   color: var(--g-text-2);
   font-size: 12px;
   line-height: 1.45;

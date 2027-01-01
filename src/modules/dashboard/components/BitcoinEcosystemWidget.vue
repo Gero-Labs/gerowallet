@@ -25,9 +25,7 @@
 <script setup lang="ts">
 import { computed, toRefs } from 'vue';
 import { walletStore } from '@/stores/walletStore';
-import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
-import { Blockchain } from '@/models/types';
 
 const { loggedWallet } = toRefs(walletStore);
 
@@ -40,31 +38,17 @@ interface EcosystemItem {
   descKey: string;
   /** The same capability gate as the route guard and the navigation drawer. */
   supported: SupportResolver;
-  /** An extra flag a module needs beyond isBitcoinEnabled. */
-  flag?: () => boolean;
 }
 
 const ITEMS: EcosystemItem[] = [
   { route: '/ordinals', icon: 'mdi-image-multiple-outline', titleKey: 'navigation.ordinals', descKey: 'ordinals.subtitle', supported: networks.resolveOrdinalsSupport },
-  { route: '/lightning', icon: 'mdi-lightning-bolt', titleKey: 'navigation.lightning', descKey: 'lightning.subtitle', supported: networks.resolveLightningSupport },
-  { route: '/thorchain', icon: 'mdi-swap-horizontal', titleKey: 'navigation.thorchain', descKey: 'thorchain.subtitle', supported: networks.resolveThorchainSupport },
-  { route: '/sign-message', icon: 'mdi-draw-pen', titleKey: 'navigation.bitcoinMessage', descKey: 'bitcoinMessage.subtitle', supported: chain => chain === Blockchain.BITCOIN },
-  {
-    route: '/gomining',
-    icon: 'mdi-pickaxe',
-    titleKey: 'navigation.goMining',
-    descKey: 'gomining.subtitle',
-    supported: networks.resolveGoMiningSupport,
-    // The drawer shows GoMining as under maintenance while this flag is off; no shortcut to that.
-    flag: () => featureFlagsStore.isGoMiningEnabled(),
-  },
 ];
 
 const items = computed(() => {
   const chain = loggedWallet.value?.chain;
   const network = loggedWallet.value?.network;
-  if (!chain || !network || !featureFlagsStore.isBitcoinEnabled()) return [];
-  return ITEMS.filter((item) => item.supported.call(networks, chain, network) && (item.flag?.() ?? true));
+  if (!chain || !network) return [];
+  return ITEMS.filter((item) => item.supported.call(networks, chain, network));
 });
 </script>
 

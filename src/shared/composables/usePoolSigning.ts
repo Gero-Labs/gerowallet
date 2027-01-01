@@ -13,6 +13,7 @@ import { walletStore } from '@/stores/walletStore';
 import { poolOperatorStore } from '@/stores/poolOperatorStore';
 import { networkStore } from '@/stores/networkStore';
 import { buildCardanoTransaction } from '@/shared/utils/builder';
+import { txExpirySlot } from '@/shared/utils/transaction';
 import { assertOwnerModeShape } from '@/shared/utils/poolOwnerModeGuard';
 import { validateAssembledUpdate } from '@/shared/utils/poolUpdateValidation';
 import { useHotFeeKey } from './useHotFeeKey';
@@ -109,10 +110,11 @@ function buildHotKeyTx(
   certificate: Cardano.PoolRegistrationCertificate | undefined,
   witnessCount: number,
   epochParams: Cardano.ProtocolParameters,
-  tip: { slot: number | Cardano.Slot },
+  tip: { slot: number | Cardano.Slot; time?: number },
 ): Cardano.Tx {
   const protocolParams = protocolParamsFrom(epochParams);
-  const validityInterval = { invalidHereafter: Cardano.Slot(Number(tip.slot) + 3600) };
+  // An hour from the slot NOW, not from the tip's own slot: see txExpirySlot.
+  const validityInterval = { invalidHereafter: Cardano.Slot(txExpirySlot(tip)) };
   const [hotTxIn, hotTxOut] = hotUtxo;
 
   const buildBody = (fee: bigint): Cardano.TxBody => {
@@ -167,7 +169,7 @@ function computeHotKeyFundAmount(
   certificate: Cardano.PoolRegistrationCertificate,
   hotAddress: string,
   epochParams: Cardano.ProtocolParameters,
-  tip: { slot: number | Cardano.Slot },
+  tip: { slot: number | Cardano.Slot; time?: number },
 ): bigint {
   const dummyUtxo: Cardano.Utxo = [
     { txId: Cardano.TransactionId('0'.repeat(64)), index: 0, address: hotAddress as Cardano.PaymentAddress },

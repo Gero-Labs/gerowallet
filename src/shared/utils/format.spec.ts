@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { formatAda, formatLovelaceAsAda, formatPercentOfFraction, formatTokenQuantity } from './format';
+import { formatAda, formatBalance, formatLovelaceAsAda, formatMoney, formatPercentOfFraction, formatTokenQuantity } from './format';
 
 describe('formatAda', () => {
   it('shows lovelace as grouped ADA with the symbol and up to six decimals', () => {
@@ -57,6 +57,29 @@ describe('formatPercentOfFraction', () => {
   it("uses the locale's own decimal separator", () => {
     expect(formatPercentOfFraction(0.128125, 'de-DE')).toBe('12,81');
     expect(formatPercentOfFraction(0.128125, 'en-US')).toBe('12.81');
+  });
+});
+
+describe('formatMoney', () => {
+  it('writes two decimals, and none for yen', () => {
+    expect(formatMoney(1234.5, '$')).toBe('$1,234.50');
+    expect(formatMoney(1234.5, 'C$')).toBe('C$1,234.50');
+    expect(formatMoney(1234.5, '₳')).toBe('₳1,234.50');
+    expect(formatMoney(1234.4, '¥')).toBe('¥1,234');
+  });
+
+  it('says "less than" the smallest unit only when asked to', () => {
+    expect(formatMoney(0.004, '$', { floor: true })).toBe('<$0.01');
+    expect(formatMoney(0.4, '¥', { floor: true })).toBe('<¥1');
+    expect(formatMoney(0.004, '$')).toBe('$0.00');
+  });
+});
+
+describe('formatBalance', () => {
+  it('takes the decimals of a small amount from the caller', () => {
+    expect(formatBalance(12.345)).toBe('12.35');
+    expect(formatBalance(812.4, 0)).toBe('812');
+    expect(formatBalance(12_345, 0)).toBe('12.35K');
   });
 });
 

@@ -1,131 +1,60 @@
 <template>
-  <PopupHeader :title="t('walletConnect.sessionProposal')" ref="popupHeader">
-    <v-card-text class="d-flex flex-column pa-0 fill-height">
-      <!-- DApp info -->
-      <div class="d-flex align-center justify-center flex-column py-3">
-        <v-avatar size="48" v-if="peerIcon">
-          <v-img :src="peerIcon"  />
-        </v-avatar>
-        <v-icon v-else size="48" color="primary">mdi-link-variant</v-icon>
-        <div class="text-h6 white--text mt-2">{{ peerName }}</div>
-        <div class="caption grey--text">{{ peerUrl }}</div>
-      </div>
-
-      <v-divider class="mx-4" />
-
-      <!-- Requested chains -->
-      <div class="px-4 py-2">
-        <div class="caption grey--text mb-1">{{ $t('walletConnect.requestedChains') }}</div>
-        <v-chip
-          v-for="chain in requestedChainNames"
-          :key="chain"
-          size="small"
-          variant="outlined"
-          color="primary"
-          class="mr-1 mb-1"
-        >
-          {{ chain }}
-        </v-chip>
-        <div v-if="hasUnsupportedChains" class="caption error--text mt-1">
-          {{ $t('walletConnect.unsupportedChain') }}
-        </div>
-      </div>
-
-      <!-- Consent -->
-      <div class="px-4 py-2">
-        <v-checkbox
-          class="mt-0"
-          color="var(--g-cyan-bright)"
-          v-model="consent"
-          hide-details
-          :label="$t('navigation.viewAddressAndBalance')"
-        />
-      </div>
-    </v-card-text>
-
-    <v-card-actions class="justify-center py-2 px-4">
-      <v-row>
-        <v-col cols="6">
-          <v-btn block variant="outlined" color="error" style="text-transform: capitalize;" @click="reject">
-            {{ $t('walletConnect.reject') }}
-          </v-btn>
-        </v-col>
-        <v-col cols="6">
-          <v-btn block class="geroButton" :disabled="!consent || hasUnsupportedChains" @click="approve" :loading="loading">
-            {{ $t('walletConnect.approve') }}
-          </v-btn>
-        </v-col>
-      </v-row>
-    </v-card-actions>
+  <PopupHeader
+    :title="t('walletConnect.sessionProposal')"
+    :show-website="false"
+    :show-wallet="false"
+    class="wc-popup pa-6"
+    @keydown.esc.prevent="reject"
+  >
+    <template #identity="{ riskIcon }">
+      <WcProposalIdentity v-if="proposalData" :proposal="proposalData" :risk-icon="riskIcon" class="wc-head" />
+    </template>
+    <div class="wc-body">
+      <WcProposalDetails v-if="proposalData" :assessment="assessment" />
+      <p v-else-if="failed" role="alert">{{ t('walletConnect.pairingFailed') }}</p>
+      <v-progress-circular v-else indeterminate />
+    </div>
+    <WcProposalActions :can-approve="assessment.canApprove" :busy="loading" @reject="reject" @connect="approve" />
   </PopupHeader>
 </template>
 
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, toRefs } from 'vue';
 import PopupHeader from '@/popup/modules/components/PopupHeader.vue';
 import { Messaging } from '@/chrome/messaging';
-import { resolveGeroChain } from '@/services/walletConnect/chainUtils';
+import { assessProposal, type SessionProposal } from '@/services/walletConnect/proposalChains';
+import WcProposalIdentity from '@/modules/walletconnect/components/WcProposalIdentity.vue';
+import WcProposalDetails from '@/modules/walletconnect/components/WcProposalDetails.vue';
+import WcProposalActions from '@/modules/walletconnect/components/WcProposalActions.vue';
+import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t } = useTranslation();
-
-
-const consent = ref(false);
 const loading = ref(false);
+const failed = ref(false);
 const controller = ref<ReturnType<typeof Messaging.createInternalController> | null>(null);
-interface SessionProposal {
-  id: number;
-  proposer?: { metadata?: { name?: string; url?: string; icons?: string[] } };
-  requiredNamespaces?: Record<string, { chains?: string[] }>;
-  optionalNamespaces?: Record<string, { chains?: string[] }>;
-}
 const proposalData = ref<SessionProposal | null>(null);
+const { loggedWallet } = toRefs(walletStore);
+const assessment = computed(() => assessProposal(proposalData.value, loggedWallet.value));
 
-const peerName = computed(() => proposalData.value?.proposer?.metadata?.name || 'Unknown dApp');
-const peerUrl = computed(() => proposalData.value?.proposer?.metadata?.url || '');
-const peerIcon = computed(() => proposalData.value?.proposer?.metadata?.icons?.[0] || '');
-
-const requestedChains = computed(() => {
-  if (!proposalData.value) return [];
-  const chains: string[] = [];
-  const ns = { ...proposalData.value.requiredNamespaces, ...proposalData.value.optionalNamespaces };
-  for (const namespace of Object.values(ns)) {
-    if (namespace.chains) chains.push(...namespace.chains);
-  }
-  return [...new Set(chains)];
-});
-
-const requestedChainNames = computed(() => {
-  return requestedChains.value.map(c => {
-    const info = resolveGeroChain(c);
-    return info ? `${info.chain} ${info.network}` : c;
-  });
-});
-
-const hasUnsupportedChains = computed(() => {
-  return requestedChains.value.some(c => !resolveGeroChain(c));
-});
-
-const reject = async () => {
-  try {
-    await controller.value.returnData({ data: { approved: false }, error: undefined });
-  } catch (e) {
-    console.warn('[WCSessionProposal] returnData failed on reject:', e);
-  }
-  window.close();
-};
-
-const approve = async () => {
+async function answer(approved: boolean) {
+  if (loading.value || (approved && !assessment.value.canApprove)) return;
   loading.value = true;
   try {
-    await controller.value.returnData({ data: { approved: true, proposalId: proposalData.value?.id }, error: undefined });
-    trackUsage({ type: 'feature_done', subject: 'walletconnect_pair' });
-  } catch (e) {
-    console.warn('[WCSessionProposal] returnData failed on approve:', e);
+    await controller.value.returnData({
+      data: approved ? { approved, proposalId: proposalData.value.id } : { approved },
+      error: undefined,
+    });
+    if (approved) trackUsage({ type: 'feature_done', subject: 'walletconnect_pair' });
+  } catch {
+    console.warn('[WCSessionProposal] Unable to return decision');
   }
   window.close();
-};
+}
+
+const reject = () => answer(false);
+const approve = () => answer(true);
 
 onMounted(async () => {
   trackUsage({ type: 'feature_open', subject: 'walletconnect_pair' });
@@ -146,8 +75,26 @@ onMounted(async () => {
       throw new Error('Invalid WalletConnect session proposal');
     }
     proposalData.value = proposal as SessionProposal;
-  } catch (e) {
-    console.error('[WCSessionProposal] Failed to get proposal data:', e);
+  } catch {
+    failed.value = true;
   }
 });
 </script>
+
+<style scoped>
+.wc-popup.v-card {
+  height: 100dvh !important;
+  gap: var(--g-s-5);
+  overflow: hidden;
+}
+.wc-head {
+  flex-shrink: 0;
+  max-height: 52%;
+  overflow: auto;
+}
+.wc-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+</style>

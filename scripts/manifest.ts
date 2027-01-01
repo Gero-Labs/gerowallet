@@ -119,15 +119,19 @@ function buildCSP(dev: boolean): string {
       // Local Midnight proof servers, by the ledger the chain runs: ledger 9
       // (mainnet, preprod, Preview) on 6301, ledger 8 on 6300. Loopback only; the wallet refuses a
       // "local" prover anywhere else (PRIV-01).
+      // ws://127.0.0.1 also carries the AI assistant connector: the worker dials the local Gero
+      // bridge at a pairing's port (src/chrome/agentBridge/link.ts).
       : ['ws://127.0.0.1:*', 'http://localhost:6300', 'http://127.0.0.1:6300', 'http://localhost:6301', 'http://127.0.0.1:6301']),
     // SPO Node Monitor (Cloudflare Tunnel)
     'https://*.trycloudflare.com',
     // Submit API (Settings → Advanced): a user can send Cardano transactions to an
     // arbitrary submit endpoint, including a plain-http node on their LAN. CSP is
     // static (fixed at install) and also governs the MV3 service worker, so only
-    // scheme sources can cover a user-chosen host. src/chrome/submitRouter.ts is
-    // the only code that sends to a user-chosen URL, and only to the saved,
-    // validated endpoint. connect-src is not remote code (remote-code-guard is
+    // scheme sources can cover a user-chosen host. src/chrome/submitRouter.ts
+    // sends only to the saved, validated endpoint. Bitcoin Payjoin (BIP-78/77,
+    // src/chains/bitcoin/payjoin/) reaches the https endpoint a payment link names,
+    // read by parsePayjoinEndpoint (https, public host only), and the OHTTP relays
+    // in payjoinConfig.ts. connect-src is not remote code (remote-code-guard is
     // unaffected).
     'https:',
     'http:',
@@ -268,6 +272,12 @@ function getManifest(pkg: typeof PkgType) {
       // The on-device Midnight prover runs in a Worker inside an offscreen
       // document (src/chains/midnight/midnightDeviceProver.ts).
       'offscreen',
+      // Whether the owner is at the computer (chrome.idle.queryState), for the AI assistant
+      // connector's setting "Ask me on": Auto asks on the phone when the computer is idle or
+      // locked (src/chrome/agentBridge/service.ts). Chrome's permission list gives `idle` no
+      // install warning (checked 2026-12-24), so an update that adds it does not disable the
+      // extension. Check the list again before adding any other permission here.
+      'idle',
     ],
     // Only the separate Midnight proof server can request native messaging.
     optional_permissions: ['nativeMessaging'],

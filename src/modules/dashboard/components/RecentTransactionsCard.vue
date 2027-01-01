@@ -1,7 +1,7 @@
 <template>
   <v-card
     flat
-    class="fill-height d-flex flex-column glass-panel recent-tx-card"
+    class="fill-height d-flex flex-column glass-panel table-frost recent-tx-card"
   >
     <div class="recent-tx-header flex-grow-0">
       <div class="recent-tx-title">
@@ -109,7 +109,7 @@ import filters from '@/shared/utils/filters';
 import networks from '@/utils/networks';
 import time from '@/plugins/time';
 import { buildBasicStatus, getTransactionColor } from '@/modules/dashboard/utils/transactionStatus';
-import { isPendingTooLong } from '@/modules/dashboard/utils/transactionClassifier';
+import { compareNewestFirst, isPendingTooLong } from '@/modules/dashboard/utils/transactionClassifier';
 
 const { t } = useTranslation();
 const { transactions, loggedWallet } = toRefs(walletStore);
@@ -118,7 +118,7 @@ const isBitcoin = computed(() => loggedWallet.value?.chain === Blockchain.BITCOI
 
 const recent = computed<StoredTransaction[]>(() =>
   [...(transactions.value ?? [])]
-    .sort((a, b) => b.tx_timestamp - a.tx_timestamp)
+    .sort(compareNewestFirst)
     .slice(0, 5),
 );
 
@@ -185,17 +185,17 @@ function formatAmount(tx: StoredTransaction): string {
   return filters.toCurrency(
     tx.ada ?? 0,
     true,
-    0,
+    // As in Transactions: Bitcoin records hold sats, and keep all 8 decimals so small payments don't round to zero
+    isBitcoin.value ? 8 : 0,
     networks.resolveCurrencySymbol(loggedWallet.value.chain, loggedWallet.value.network),
     '',
     false,
+    isBitcoin.value ? 8 : 6,
   );
 }
 </script>
 
 <style scoped lang="scss">
-/* Surface comes from the shared .glass-panel material (v-card flags included),
-   so all three hero cards read as one material. */
 .recent-tx-card {
   overflow: hidden;
 }
@@ -310,7 +310,8 @@ function formatAmount(tx: StoredTransaction): string {
   line-height: 1;
   text-align: right;
   white-space: nowrap;
-  max-width: 45%;
+  /* Room for eight Bitcoin decimals in the narrowest card; the label shortens first */
+  max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
 }

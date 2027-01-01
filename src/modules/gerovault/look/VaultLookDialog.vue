@@ -33,7 +33,7 @@
             <LookCropCanvas :image="bannerSource.bitmap" :crop="bannerRect" :width="PREVIEW_BANNER.width" :height="PREVIEW_BANNER.height" />
           </template>
         </VaultLookBanner>
-        <div class="look-dialog__glass glass-liquid">
+        <div class="look-dialog__glass glass-panel">
           <div class="look-dialog__who">
             <VaultLookAvatar class="look-dialog__avatar" :look="previewLook" :name="record.name">
               <template v-if="pictureSource" #media>

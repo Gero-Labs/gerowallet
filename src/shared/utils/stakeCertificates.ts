@@ -1,5 +1,7 @@
 import { Cardano } from '@cardano-sdk/core';
+import { isCardanoTx } from '@/models/transaction.types';
 import { WalletType } from '@/models/types';
+import type { WalletStore } from '@/stores/walletStore';
 
 /**
  * Whether the wallet's signer needs separate Conway stake certificates instead of the
@@ -65,4 +67,32 @@ export function delegationCertificates(request: DelegationCertificateRequest): C
 export function stakeRegistrationDeposit(certificates: readonly Cardano.Certificate[] | undefined): bigint {
   const registration = certificates?.find(cert => Cardano.isCertType(cert, Cardano.StakeRegistrationCertificateTypes));
   return registration && 'deposit' in registration ? BigInt(registration.deposit ?? 0n) : 0n;
+}
+
+/**
+ * Every certificate that delegates stake to a pool, and every one that delegates the vote. The
+ * combined ones are in both lists: code that asks "did this move the pool / the vote?" and names
+ * only the plain ones misses a user who did both in one transaction.
+ */
+export const POOL_DELEGATION_CERTIFICATES: ReadonlySet<string> = new Set([
+  Cardano.CertificateType.StakeDelegation,
+  Cardano.CertificateType.StakeRegistrationDelegation,
+  Cardano.CertificateType.StakeVoteDelegation,
+  Cardano.CertificateType.StakeVoteRegistrationDelegation,
+]);
+export const VOTE_DELEGATION_CERTIFICATES: ReadonlySet<string> = new Set([
+  Cardano.CertificateType.VoteDelegation,
+  Cardano.CertificateType.VoteRegistrationDelegation,
+  Cardano.CertificateType.StakeVoteDelegation,
+  Cardano.CertificateType.StakeVoteRegistrationDelegation,
+]);
+
+/** Whether a stake-pool delegation was sent and is not confirmed yet (a pending transaction carries its certificate). */
+export function hasPendingPoolDelegation(transactions: WalletStore['transactions'] | null | undefined): boolean {
+  return (transactions ?? []).some(
+    (tx) =>
+      tx.pending &&
+      isCardanoTx(tx) &&
+      (tx.body?.certificates ?? []).some((c) => POOL_DELEGATION_CERTIFICATES.has(c.__typename)),
+  );
 }

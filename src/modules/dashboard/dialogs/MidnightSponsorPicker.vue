@@ -186,7 +186,7 @@ watch(() => props.modelValue, () => {
   margin-top: var(--g-s-3);
   padding: var(--g-s-3);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
 }
 
 .sponsor-picker__head {
@@ -218,7 +218,7 @@ watch(() => props.modelValue, () => {
   width: 100%;
   padding: var(--g-s-2);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   color: var(--g-text-1);
   text-align: left;
   transition: border-color var(--g-dur-fast) ease, background-color var(--g-dur-fast) ease;

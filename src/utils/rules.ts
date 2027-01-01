@@ -2,6 +2,7 @@ import { Blockchain, Network } from '@/models/types';
 import { isPaymentAddress } from '@/chrome/serialization';
 import i18n from '@/plugins/i18n';
 import { validateBitcoinAddress } from '@/chains/bitcoin/bitcoinKeyManager';
+import { isValidSilentPaymentAddress } from '@/chains/bitcoin/silentPayments';
 
 export default {
   name: (value: string) => {
@@ -33,9 +34,11 @@ export default {
   },
   recipientRules(chain: string, network: string) {
     // A Bitcoin wallet's contacts and recipients are Bitcoin addresses of its own network
-    // (tb1… on Testnet4); the Cardano check below refused every one of them.
+    // (tb1… on Testnet4); the Cardano check below refused every one of them. A silent payment
+    // address (BIP-352, sp1… / tsp1…) of its network counts too.
     if (chain === Blockchain.BITCOIN) {
-      return (value: string) => (!!value && validateBitcoinAddress(value, network)) || (i18n.t('common.invalidPaymentAddress') as string);
+      return (value: string) => (!!value && (validateBitcoinAddress(value, network) || isValidSilentPaymentAddress(value, network)))
+        || (i18n.t('common.invalidPaymentAddress') as string);
     }
     if (network === Network.MAINNET) {
       if (chain === Blockchain.CARDANO) {

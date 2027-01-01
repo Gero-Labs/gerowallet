@@ -13,7 +13,7 @@ vi.mock('@/services/usageCounters/usageSwitch', () => ({
   usageAllowed: async () => true,
 }));
 vi.mock('@/services/usageCounters/usagePageContext', () => ({
-  usagePageContext: () => ({ surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0' }),
+  usagePageContext: () => ({ surface: 'dashboard', chain: 'cardano', network: 'mainnet', locale: 'en-US', version: '2.9.0', browser: 'chrome', os: 'windows' }),
   setUsageSurface: () => undefined,
 }));
 vi.mock('@/modules/swap/components/GeroSwapEmbed.vue', () => ({

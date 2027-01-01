@@ -19,7 +19,8 @@
               <div class="stk-name-row">
                 <div class="stk-pname">{{ pool ? `[${pool.ticker}] ${pool.name}` : $t('staking.loadingPool') }}</div>
                 <div class="stk-socials g-ink-in-light">
-                  <v-btn v-if="pool?.homepage" icon variant="text" size="x-small" class="stk-soc" :href="pool.homepage" target="_blank" :aria-label="$t('staking.website')">
+                  <!-- OX Agent: [javascript-xss-prevention] the operator writes this link: http(s) only -->
+                  <v-btn v-if="safeExternalHref(pool?.homepage)" icon variant="text" size="x-small" class="stk-soc" :href="safeExternalHref(pool.homepage)" target="_blank" :aria-label="$t('staking.website')">
                     <v-icon size="15">mdi-web</v-icon>
                   </v-btn>
                   <v-btn v-if="poolExtendedInfo?.info?.social?.twitter_handle" icon variant="text" size="x-small" class="stk-soc" :href="'https://x.com/' + poolExtendedInfo.info.social.twitter_handle" target="_blank" aria-label="X">
@@ -29,7 +30,7 @@
                     <v-icon size="15">mdi-youtube</v-icon>
                   </v-btn>
                   <v-btn v-if="poolExtendedInfo?.info?.social?.telegram_handle" icon variant="text" size="x-small" class="stk-soc" :href="'https://t.me/' + poolExtendedInfo.info.social.telegram_handle" target="_blank" aria-label="Telegram">
-                    <v-avatar rounded="0" size="13"><v-img :src="assets.telegramSvg" alt="telegram" /></v-avatar>
+                    <v-avatar rounded="0" size="15"><v-img :src="assets.telegramSvg" alt="telegram" /></v-avatar>
                   </v-btn>
                 </div>
               </div>
@@ -68,7 +69,7 @@
           <div class="stk-strip" v-if="pool">
             <div class="stk-ditem" v-if="loggedWallet">
               <span class="stk-dk">{{ $t('staking.fees') }}</span>
-              <span class="stk-dv tnum">{{ pool.margin }}% · {{ filters.toCurrency(pool.fixed_cost, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)) }}</span>
+              <span class="stk-dv tnum">{{ poolMarginLabel(pool.margin) }} · {{ filters.toCurrency(pool.fixed_cost, false, 0, networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)) }}</span>
             </div>
             <div class="stk-ditem" v-if="loggedWallet">
               <span class="stk-dk">{{ $t('staking.pledge') }}</span>
@@ -91,6 +92,10 @@
             </div>
             <router-link class="stk-vote-link" :to="{ name: 'governanceMe' }">{{ $t(account?.drep_id ? 'staking.voteChange' : 'staking.voteSet') }}</router-link>
           </div>
+          <!-- Gero's own DRep, in one closable line under the vote status it is about
+               (RecommendedDRepNudge.vue). The line above already says whether one is set. When Gero's pool
+               applies too, the combined line above the pool list has both, and this one steps aside. -->
+          <RecommendedDRepNudge joint nested status-shown class="mb-3" />
 
           <!-- Actions -->
           <div class="stk-acts">
@@ -157,14 +162,17 @@ import { useTranslation } from '@/shared/composables/useTranslation';
 import { thirdPartyImageUrl } from '@/shared/utils/iconResolver';
 import RewardsChart from './RewardsChart.vue';
 import filters from '@/shared/utils/filters';
+import { poolMarginLabel } from '@/shared/utils/poolMargin';
 import GButton from '@/shared/components/GButton/GButton.vue';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import ExplorerLink from '@/shared/components/ExplorerLink.vue';
 import UnstakeDialog from '@/modules/staking/dialogs/UnstakeDialog.vue';
 import WithdrawalDialog from '@/modules/staking/dialogs/WithdrawalDialog.vue';
 import WithdrawGateDialog from '@/modules/governance/dialogs/WithdrawGateDialog.vue';
+import RecommendedDRepNudge from '@/modules/governance/components/dreps/RecommendedDRepNudge.vue';
 import networks from '@/utils/networks';
 import assets from '@/utils/assets';
+import { safeExternalHref } from '@/shared/utils/externalLink';
 import { walletStore } from '@/stores/walletStore';
 import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { loadingState } from '@/stores/loading';

@@ -1,0 +1,33 @@
+{
+  "transactionHash": "b026c42a9cf28aff7ce8624487f4d2b8f45df93454ac0ea2842408c1673cce5c",
+  "block": 154341,
+  "slot": 3440147,
+  "blockHash": "686800bc005044b15ce02c740f1a07a5db97596d238052c10ad858411b9be2bb",
+  "parentBlock": 154340,
+  "parentSlot": 3440116,
+  "parentHash": "6c44736d8218e97d6a8f547e2898989da7dff536dcda0daaf8834413e854a6f2",
+  "endorserBlock": "4e4706aa2d7ad04581588af6efc4065f151bbe2e283f7b806c6661121b730dc4",
+  "txIndex": 4825,
+  "stakeAddress": "stake_test1uq0vszfszkqgf66uwd0an0a3a3fm3dgqr39nn5evz945jggmcme72",
+  "address": "addr_test1qz6yg3ljtavm7gegp55lm65h7n35rc9u682q0n5q4rc3ahs7eqynq9vqsn44cu6lmxlmrmznhz6sq8zt88fjcyttfyssvvdmgu",
+  "inputHash": "943a88c97f86522b2cda39d1d6bd076ea51a696e5ad41c41e4c6d38ce8f7dd50",
+  "inputValue": "1115040047",
+  "outputValues": [
+    "1114869252",
+    "986990"
+  ],
+  "backendResponse": {
+    "utxo": {
+      "inputs": null,
+      "outputs": null
+    },
+    "tx_hash": "b026c42a9cf28aff7ce8624487f4d2b8f45df93454ac0ea2842408c1673cce5c",
+    "block_hash": "686800bc005044b15ce02c740f1a07a5db97596d238052c10ad858411b9be2bb",
+    "block_height": 154341,
+    "epoch_no": null,
+    "absolute_slot": 3440147,
+    "tx_timestamp": null,
+    "tx_size": null
+  },
+  "source": "https://github.com/Gero-Labs/gero-sync/issues/136#issuecomment-7259740040"
+}

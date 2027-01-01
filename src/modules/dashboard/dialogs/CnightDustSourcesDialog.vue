@@ -397,7 +397,7 @@ watch(() => props.isOpen, (open) => {
 .dest-card {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 12px 14px;
   margin-bottom: 14px;
 }

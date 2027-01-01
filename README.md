@@ -51,7 +51,7 @@ Mini-Gero is a focused subset of the dashboard. Anything not in the side panel i
 **⛓️ Multi-Chain Support**
 - **Cardano** — staking, CIP-1694 governance, native assets, NFTs, dApp connector
 - **Midnight** — shielded transfers, NIGHT/DUST management, proof server, and a shielded proving consent flow
-- **Bitcoin** — wallet and transaction flows behind the Bitcoin feature flag
+- **Bitcoin** — wallet and transaction flows
 
 **⛓️ Cardano Native Features**
 - **Staking**: delegate to stake pools and earn rewards
@@ -155,6 +155,14 @@ the UI loads. Configure the services needed for your scenario. To list the
 ```bash
 rg -o --no-filename 'VITE_[A-Z0-9_]+' src scripts
 ```
+
+WalletConnect needs a project ID from the Reown dashboard
+(`VITE_WALLETCONNECT_PROJECT_ID`) and the remote flag `isWalletConnectEnabled`.
+Release builds read the project ID from the repository variable of the same name
+(`scripts/write-production-env.mjs`). Without the ID, the wallet shows an
+availability notice before asking for a link or opening the camera. After
+pairing, the wallet waits for a request and reports a connection only after
+the user accepts and WalletKit opens the session.
 
 CIP-113 programmable-token display is behind two build-time gates, both of which must
 pass. Both live in
@@ -380,6 +388,7 @@ For complete architectural details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### For Developers
 
+- [Cardano developer tools](docs/cardano-developer-tools.md) — inspect transaction CBOR, witness sets and UTxOs in the wallet.
 - **Tech Stack**: Vue.js 3.5, TypeScript, Vite, Dexie, Cardano SDK
 - **Key Patterns**: Vue reactive stores, Chrome messaging, two-tier database
 - **Data Layer**: Nexus/Gero backend plus chain-specific providers; see [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -481,6 +490,7 @@ See [SECURITY.md](SECURITY.md) for the full policy, scope, and safe-harbor terms
 - **GitHub Discussions**: Ask questions, share ideas
 - **Discord**: Join our community (coming soon)
 - **Twitter**: [@GeroWallet](https://twitter.com/GeroWallet)
+- **Instagram**: [@gerowallet.io](https://www.instagram.com/gerowallet.io/)
 
 ---
 

@@ -1,7 +1,12 @@
 <template>
   <v-window-item>
-    <v-card flat class="transparent">
-      <v-card-text class="px-0">
+    <!-- Sites connected through the wallet's dApp connector -->
+    <v-card v-if="dappsShown" flat class="transparent">
+      <v-card-title class="px-0 py-2 d-flex align-center">
+        <v-icon size="18" class="mr-2">mdi-application-brackets</v-icon>
+        <h3 class="t-body-lg">{{ $t('settings.connectedDApps') }}</h3>
+      </v-card-title>
+      <v-card-text class="px-0 pt-0">
         <v-data-table
           class="transparent"
           :items="connectedDapps"
@@ -31,7 +36,7 @@
     <v-card v-if="wcEnabled" flat class="transparent mt-4">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <span class="wc-logo mr-2" :style="{ '--wc-img': cssUrl(walletConnectLogo) }"></span>
-        <span style="font-size: 14px;">{{ $t('walletConnect.sessions') }}</span>
+        <h3 class="t-body-lg">{{ $t('walletConnect.sessions') }}</h3>
         <v-spacer />
         <v-btn size="small" variant="text" color="primary" @click="showPairDialog = true">
           <v-icon size="small" start>mdi-plus</v-icon>
@@ -63,10 +68,10 @@
     </v-card>
 
     <!-- CIP-45 Sessions -->
-    <v-card v-if="cip45Enabled" flat class="transparent mt-4">
+    <v-card v-if="cip45Shown" flat class="transparent mt-4">
       <v-card-title class="px-0 py-2 d-flex align-center">
         <v-icon size="18" class="mr-2">mdi-access-point</v-icon>
-        <span style="font-size: 14px;">{{ $t('cip45.sessions') }}</span>
+        <h3 class="t-body-lg">{{ $t('cip45.sessions') }}</h3>
         <v-spacer />
         <v-btn size="small" variant="text" color="primary" @click="showCip45Dialog = true">
           <v-icon size="small" start>mdi-plus</v-icon>
@@ -97,35 +102,13 @@
       </v-card-text>
     </v-card>
 
-    <!-- Remove DApp dialog -->
-    <v-dialog
-      v-model="confirmRemoveDialog"
-      persistent
-      max-width="400"
-    >
-      <v-card>
-        <v-card-title>
-          {{ $t('settings.removeDappAccess') }}
-        </v-card-title>
-        <v-card-text v-if="itemToDelete">{{ $t('settings.removeDappConfirm', { domain: itemToDelete.domain }) }}</v-card-text>
-        <v-card-actions>
-          <v-spacer></v-spacer>
-          <v-btn
-            variant="text"
-            @click="confirmRemoveDialog = false"
-          >
-            {{ $t('common.no') }}
-          </v-btn>
-          <v-btn
-            color="primary"
-            variant="text"
-            @click="remove"
-          >
-            {{ $t('common.yes') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <!-- AI assistant connector (src/chrome/agentBridge/): offered to wallets of a chain the
+         network registry says it serves, never to a chain named here. With another chain's wallet
+         open the row still shows the pairings that exist, so they can be removed from here too. -->
+    <AgentAccessSettingsRow class="mt-4" :offer="agentOffered" @manage="manageAgent()" />
+
+    <!-- Asks before a dApp's access is removed (confirmRemove). -->
+    <ConfirmDialog :confirmer="confirmer" />
 
     <!-- WC Disconnect dialog -->
     <v-dialog
@@ -166,10 +149,10 @@
     </v-dialog>
 
     <!-- WalletConnect Pair Dialog -->
-    <WalletConnectPairDialog v-if="wcEnabled" v-model="showPairDialog" @paired="onPaired" />
+    <WalletConnectPairDialog v-if="wcEnabled" v-model="showPairDialog" />
 
     <!-- CIP-45 Pair Dialog -->
-    <Cip45PairDialog v-if="cip45Enabled" v-model="showCip45Dialog" />
+    <Cip45PairDialog v-if="cip45Shown" v-model="showCip45Dialog" />
   </v-window-item>
 </template>
 <script setup lang="ts">
@@ -177,6 +160,10 @@ import type { DataTableHeader } from 'vuetify';
 import { cssUrl } from '@/shared/utils/cssUrl';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { computed, ref, toRefs } from 'vue';
+import { useRouter } from 'vue-router';
+import networks from '@/utils/networks';
+import { Blockchain } from '@/models/types';
+import AgentAccessSettingsRow from '@/modules/dashboard/agentAccess/AgentAccessSettingsRow.vue';
 import WalletStore, { walletStore } from '@/stores/walletStore';
 import { walletConnectState } from '@/stores/walletConnectStore';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
@@ -184,13 +171,17 @@ import { Messaging } from '@/chrome/messaging';
 import { MessageTypes } from '@/models/MessageTypes';
 import WalletConnectPairDialog from '@/modules/walletconnect/dialogs/WalletConnectPairDialog.vue';
 import Cip45PairDialog from '@/modules/cip45/dialogs/Cip45PairDialog.vue';
+import ConfirmDialog from '@/shared/dialogs/ConfirmDialog.vue';
+import { useConfirm } from '@/shared/dialogs/useConfirm';
 import { cip45State } from '@/stores/cip45Store';
 import { cip45Service } from '@/services/cip45/cip45.service';
 import type { WCSession } from '@/services/walletConnect/types';
 import type { Cip45Session } from '@/services/cip45/types';
 import assets from '@/utils/assets';
 
+const emit = defineEmits<{ close: [] }>();
 const { t } = useTranslation();
+const router = useRouter();
 
 const walletConnectLogo = assets.walletConnectLogo;
 
@@ -211,12 +202,26 @@ interface ConnectedDapp {
 const { loggedWallet, connectedDapps } = toRefs(walletStore);
 const wcSessions = toRefs(walletConnectState).activeSessions;
 const wcEnabled = computed(() => featureFlagsStore.isWalletConnectEnabled());
-const cip45Enabled = computed(() => featureFlagsStore.isCip45Enabled());
 const cip45Session = computed(() => cip45State.session);
+// CIP-45 is a Cardano standard. On another chain only an open session shows, so it can be removed.
+const cip45Shown = computed(() => featureFlagsStore.isCip45Enabled()
+  && (loggedWallet.value?.chain === Blockchain.CARDANO || !!cip45Session.value));
+// No site connects to a Bitcoin wallet through the page connector: dApps reach it over
+// WalletConnect. The list shows there only for an entry to remove, or when WalletConnect is
+// off, so the tab is never blank.
+const dappsShown = computed(() => loggedWallet.value?.chain !== Blockchain.BITCOIN
+  || !!connectedDapps.value?.length || !wcEnabled.value);
+
+// One answer for the row and for its Manage shortcut: the registry's, for the open wallet's chain.
+const agentOffered = computed(() => networks.resolveAgentAccessChain(loggedWallet.value?.chain ?? ''));
+function manageAgent() {
+  if (!agentOffered.value || walletStore.isLocked || featureFlagsStore.isAgentAccessEnabled() !== true) return;
+  emit('close');
+  router.push('/agentic-wallet');
+}
 
 // Reactive data
-const confirmRemoveDialog = ref(false);
-const itemToDelete = ref<ConnectedDapp | undefined>(undefined);
+const confirmer = useConfirm();
 const showPairDialog = ref(false);
 const confirmWcDialog = ref(false);
 const wcSessionToDisconnect = ref<WCSession | null>(null);
@@ -230,16 +235,15 @@ const headers = ref<DataTableHeader[]>([
 ]);
 
 // DApp methods
-const confirmRemove = (item: ConnectedDapp) => {
-  itemToDelete.value = item;
-  confirmRemoveDialog.value = true;
-};
-
-const remove = () => {
-  if (!itemToDelete.value) return;
-  WalletStore.disconnectDapp(loggedWallet.value.id, itemToDelete.value.id);
-  itemToDelete.value = undefined;
-  confirmRemoveDialog.value = false;
+const confirmRemove = async (item: ConnectedDapp) => {
+  const confirmed = await confirmer.confirm({
+    title: t('settings.removeDappAccess'),
+    message: t('settings.removeDappConfirm', { domain: item.domain }),
+    confirmLabel: t('common.remove'),
+    tone: 'destructive',
+  });
+  if (!confirmed) return;
+  WalletStore.disconnectDapp(loggedWallet.value.id, item.id);
 };
 
 // WC methods
@@ -260,10 +264,6 @@ const wcDisconnect = async () => {
   }
   wcSessionToDisconnect.value = null;
   confirmWcDialog.value = false;
-};
-
-const onPaired = () => {
-  // Pairing successful — session proposal will appear as a popup
 };
 
 // CIP-45 methods

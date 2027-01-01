@@ -24,8 +24,9 @@
         <!-- The other side of the bar is everything counted AGAINST: No votes
              and, per CIP-1694, whoever has not voted. Labelled plain "No" it
              told people who never voted that they had. -->
-        <span class="g-num" :title="$t('governance.notVotedCountsAgainst')">
+        <span class="g-num d-inline-flex align-center ga-2">
           {{ $t('governance.noOrNotVotedPctLabel', { pct: fmt(composition.noPct) }) }}
+          <InfoTooltip open-on-tap :label="$t('governance.noOrNotVotedPctLabel', { pct: fmt(composition.noPct) })" :text="$t('governance.notVotedCountsAgainst')" />
         </span>
       </template>
       <!-- An unknown threshold gets said out loud — never a marker drawn at 0. -->
@@ -46,6 +47,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed } from 'vue';
 import type { PropType } from 'vue';
 import type { BodyResult } from '@/shared/utils/govThresholds';

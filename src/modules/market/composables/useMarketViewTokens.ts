@@ -11,6 +11,7 @@ import { getTokenByUnit, type MarketToken } from '@/modules/market/composables/u
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain, Network } from '@/models/types';
 import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
 import { formatCompact } from '@/shared/utils/format';
 import filters from '@/shared/utils/filters';
 
@@ -131,7 +132,7 @@ export function useMarketViewTokens(): {
     tokenLabel: (unit: string) => labelOfUnit(unit, getTokenByUnit),
     adaUsd,
     adaToFiat: (ada) => {
-      if (ada == null || !Number.isFinite(ada) || adaUsd.value <= 0) return null;
+      if (ada == null || !Number.isFinite(ada) || adaUsd.value <= 0 || showsPlainAda()) return null;
       return getCurrencySymbol() + formatCompact(convertFiat(ada * adaUsd.value));
     },
   };

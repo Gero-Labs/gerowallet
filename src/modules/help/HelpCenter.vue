@@ -82,15 +82,12 @@ import { openSupport } from './supportIntent';
 import { useHelpContent } from './useHelpContent';
 import { useHelpTracking } from './useHelpTracking';
 import { renderHelpArticle } from './helpRichText';
-import { trackUsage } from '@/services/usageCounters/trackUsage';
 
 const { t, tc } = useTranslation();
 const route = useRoute();
 const router = useRouter();
 const { chain, destination, answerDestination, selectChain } = useHelpNavigation();
 const { track } = useHelpTracking();
-// Mounted once per visit: entering Help swaps the page's layout, and help pages reuse this instance.
-trackUsage({ type: 'feature_open', subject: 'help_open' });
 const view = computed(() => route.path.startsWith('/help/articles/') ? 'article' : route.path.startsWith('/help/topics/') ? 'topic' : route.path === '/help/search' ? 'search' : route.path === '/help/updates' ? 'updates' : 'home');
 const topic = computed(() => typeof route.params['topic'] === 'string' ? route.params['topic'] : '');
 const slug = computed(() => typeof route.params['slug'] === 'string' ? route.params['slug'] : '');
@@ -114,7 +111,6 @@ const context = computed(() => ({
   features: featureFlagsStore.state.isInitialized ? {
     isGeroCardEnabled: featureFlagsStore.isGeroCardEnabled(),
     isRealFiEnabled: featureFlagsStore.isRealFiEnabled(),
-    isBitcoinEnabled: featureFlagsStore.isBitcoinEnabled(),
   } : {},
   cardSupported: isHelpReady(walletStore) && walletHelpChain(walletStore.loggedWallet?.chain) === chain.value
     ? !!networks.resolveGeroCardSupport(walletStore.loggedWallet.chain, walletStore.loggedWallet.network) : undefined,

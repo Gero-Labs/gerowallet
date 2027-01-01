@@ -3,7 +3,7 @@
        transactions by day. A row says what happened, to or from whom, who signed, and the amount;
        it opens in place into the flow diagram of the transaction and its facts. Everything with an
        amount comes from the ledger this device worked out; a row it could not read says so. -->
-  <section class="vault-history glass-panel" data-test="vault-history" :aria-busy="state === 'loading' ? 'true' : 'false'">
+  <section class="vault-history glass-panel table-frost" data-test="vault-history" :aria-busy="state === 'loading' ? 'true' : 'false'">
     <div class="vault-history__top">
       <div class="vault-history__heading">
         <div class="vault-history__head">

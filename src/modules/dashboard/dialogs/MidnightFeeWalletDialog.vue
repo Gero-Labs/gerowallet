@@ -249,7 +249,7 @@ watch(() => props.isOpen, (open) => { if (open) void refresh(); }, { immediate: 
   width: 100%;
   padding: var(--g-s-2);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   color: var(--g-text-1);
   text-align: left;
   transition: border-color var(--g-dur-fast) ease, background-color var(--g-dur-fast) ease;

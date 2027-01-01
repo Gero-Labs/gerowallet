@@ -8,7 +8,7 @@
     :min-height="0"
     :persistent="false"
     :img="assets.qrCodeSvg"
-    img-color="var(--g-text-1)"
+    img-mono
   >
     <v-card-text class="receive-body pa-0 pt-2">
       <!-- Which address: Cardano payment/stake/DRep, or Midnight public/private/DUST.
@@ -139,12 +139,17 @@
                   compact
                   :aria-label="t('common.previous')"
                   :disabled="bitcoinAddressIndex === 0"
-                  @click="previousBitcoinAddress()"
+                  @click="stepBitcoinAddress(-1)"
                 >
                   <v-icon size="small">mdi-chevron-left</v-icon>
                 </GButton>
                 <span class="receive-mono g-num">{{ bitcoinAddressIndex }}</span>
-                <GButton compact :aria-label="t('common.next')" @click="nextBitcoinAddress()">
+                <GButton
+                  compact
+                  :aria-label="t('common.next')"
+                  :disabled="bitcoinAddressIndex >= lastAddressIndex"
+                  @click="stepBitcoinAddress(1)"
+                >
                   <v-icon size="small">mdi-chevron-right</v-icon>
                 </GButton>
               </div>
@@ -191,6 +196,99 @@
               counter="50"
               maxlength="50"
             ></v-text-field>
+          </div>
+        </v-expand-transition>
+      </section>
+
+      <!-- Bitcoin: the BIP-352 silent payment address, behind isBtcSilentPaymentsEnabled. -->
+      <section v-if="isBitcoinWallet && silentPayments.available.value" class="receive-card" data-test="receive-silent-payment">
+        <button
+          type="button"
+          class="receive-card__toggle"
+          aria-controls="receive-silent-payment"
+          :aria-expanded="silentOpen ? 'true' : 'false'"
+          @click="silentOpen = !silentOpen"
+        >
+          <v-icon size="small" color="var(--g-text-2)">mdi-incognito</v-icon>
+          <span class="receive-card__title receive-card__title--quiet">{{ t('receive.silentPayment.title') }}</span>
+          <v-icon size="small" class="receive-chevron" :class="{ 'receive-chevron--open': silentOpen }">mdi-chevron-down</v-icon>
+        </button>
+        <v-expand-transition>
+          <div v-show="silentOpen" id="receive-silent-payment" class="receive-details receive-silent">
+            <p class="receive-hint">
+              <v-icon size="small" color="var(--g-accent)" class="receive-hint__icon">mdi-information-outline</v-icon>
+              <span>{{ t('receive.silentPayment.body') }}</span>
+            </p>
+            <template v-if="silentPayments.address.value">
+              <div class="receive-details__item">
+                <span class="t-caption">{{ t('receive.yourAddress') }}</span>
+                <span class="receive-mono receive-silent__address" data-test="receive-silent-address">
+                  {{ filters.truncate(silentPayments.address.value) }}
+                  <CopyButton x-small :value="silentPayments.address.value" />
+                </span>
+              </div>
+              <p class="t-caption">{{ t('receive.silentPayment.confirmedOnly') }}</p>
+              <GButton v-if="!silentPayments.confirmingOff.value" tier="tertiary" data-test="receive-silent-off" @click="silentPayments.confirmingOff.value = true">
+                {{ t('receive.silentPayment.turnOff') }}
+              </GButton>
+              <template v-else>
+                <p class="t-caption" role="alert" data-test="receive-silent-off-warning">
+                  {{ t('receive.silentPayment.turnOffWarning', { days: silentPayments.maxLookbackDays }) }}
+                </p>
+                <GButton tier="secondary" :loading="silentPayments.disabling.value" data-test="receive-silent-off-confirm" @click="silentPayments.disable()">
+                  {{ t('receive.silentPayment.turnOff') }}
+                </GButton>
+                <GButton tier="tertiary" :disabled="silentPayments.disabling.value" @click="silentPayments.confirmingOff.value = false">
+                  {{ t('common.cancel') }}
+                </GButton>
+              </template>
+              <p v-if="silentPayments.error.value" class="t-caption receive-silent__error" role="alert">{{ silentPayments.error.value }}</p>
+            </template>
+            <template v-else>
+              <v-text-field
+                v-model="silentPayments.since.value"
+                type="date"
+                :max="silentPayments.sinceMax"
+                :label="t('receive.silentPayment.since')"
+                :hint="t('receive.silentPayment.sinceHint')"
+                persistent-hint
+                variant="outlined"
+                density="compact"
+                data-test="receive-silent-since"
+              />
+              <p v-if="silentPayments.sincePastCap.value" class="t-caption" data-test="receive-silent-since-cap">
+                {{ t('receive.silentPayment.sincePastCap', { days: silentPayments.maxLookbackDays }) }}
+              </p>
+              <PassKeyPasswordField
+                v-if="!silentPayments.isPrfWallet.value"
+                :model-value="silentPayments.password.value"
+                @update:model-value="silentPayments.password.value = $event"
+                density="comfortable"
+                variant="outlined"
+                hide-details="auto"
+                :label="t('wallet.spendingPassword')"
+                :placeholder="t('navigation.typeYourSpendingPassword')"
+                :error-messages="silentPayments.passwordError.value"
+                @enter="silentPayments.enable()"
+              />
+              <PassKeyAuthButton
+                v-if="silentPayments.isPrfWallet.value"
+                @prf-output="silentPayments.onPrfOutput"
+                @success="silentPayments.onPassKeySuccess"
+                @error="silentPayments.onPassKeyError"
+              />
+              <GButton
+                v-else
+                tier="primary"
+                :loading="silentPayments.enabling.value"
+                :disabled="!silentPayments.password.value"
+                data-test="receive-silent-enable"
+                @click="silentPayments.enable()"
+              >
+                {{ t('receive.silentPayment.enable') }}
+              </GButton>
+              <p v-if="silentPayments.error.value" class="t-caption receive-silent__error" role="alert">{{ silentPayments.error.value }}</p>
+            </template>
           </div>
         </v-expand-transition>
       </section>
@@ -260,7 +358,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, toRefs, computed, onBeforeUnmount } from 'vue';
+import { ref, watch, nextTick, toRef, toRefs, computed, onBeforeUnmount } from 'vue';
 import { trackFunnel } from '@/services/usageCounters/trackFunnel';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import QRCodeStyling, { type Options as QrOptions } from 'qr-code-styling';
@@ -277,6 +375,10 @@ import { Blockchain, Network, type Key } from '@/models/types';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { debugLog } from '@/utils/debug';
 import { solanaAccountPath } from '@/chains/solana/solanaPaths';
+import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
+import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
+import { useBitcoinAddressUse } from '@/shared/composables/useBitcoinAddressUse';
+import { useBitcoinSilentPayments } from '@/modules/dashboard/composables/useBitcoinSilentPayments';
 
 interface Segment {
   id: string;
@@ -330,6 +432,8 @@ const usedOpen = ref(false);
 const includeChange = ref(false);
 const showAllUsed = ref(false);
 const copied = ref(false);
+const silentOpen = ref(false);
+const silentPayments = useBitcoinSilentPayments(toRef(props, 'isOpen'));
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
 // Bitcoin state
@@ -337,8 +441,13 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 // alone (m/84' for SegWit): another type's addresses would come from the wrong key,
 // off the path shown, unknown to other wallets and never synced (issue 1338).
 const bitcoinAddressType = computed(() => loggedWallet.value?.addressType || 'segwit');
-const bitcoinAddressIndex = ref(0);
-const bitcoinAddress = ref('');
+const bitcoinAddresses = useBitcoinAddressUse(() => props.isOpen);
+// The arrows' pick; until then the first address after the last used one, which moves on when
+// that one is paid. Never past the watched addresses: money sent there would not show.
+const pickedAddressIndex = ref<number | null>(null);
+const lastAddressIndex = computed(() => Math.max((bitcoinAddresses.value?.receive.length ?? 0) - 1, 0));
+const bitcoinAddressIndex = computed(() => pickedAddressIndex.value ?? bitcoinAddresses.value?.nextReceive ?? 0);
+const bitcoinAddress = computed(() => bitcoinAddresses.value?.receive[bitcoinAddressIndex.value] ?? '');
 const bitcoinAmount = ref('');
 const bitcoinLabel = ref('');
 
@@ -555,28 +664,6 @@ async function copyTarget(): Promise<void> {
 
 // ---- Bitcoin --------------------------------------------------------------------
 
-async function deriveBitcoinAddress(): Promise<void> {
-  if (!loggedWallet.value || !loggedWallet.value.publicKey) {
-    console.error('No logged wallet or public key');
-    return;
-  }
-
-  try {
-    const { deriveBitcoinAddress: deriveAddress } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    bitcoinAddress.value = deriveAddress(
-      loggedWallet.value.publicKey, // xpub
-      loggedWallet.value.network,
-      bitcoinAddressType.value,
-      0, // External chain (receive addresses)
-      bitcoinAddressIndex.value,
-    );
-  } catch (error) {
-    console.error('Failed to derive Bitcoin address:', error);
-    // Empty renders the "not available" state rather than a QR of an error string.
-    bitcoinAddress.value = '';
-  }
-}
-
 function generateBitcoinUri(): string {
   let uri = `bitcoin:${bitcoinAddress.value}`;
   const params: string[] = [];
@@ -597,20 +684,8 @@ function generateBitcoinUri(): string {
   return uri;
 }
 
-async function updateBitcoinAddress(): Promise<void> {
-  await deriveBitcoinAddress();
-}
-
-function previousBitcoinAddress(): void {
-  if (bitcoinAddressIndex.value > 0) {
-    bitcoinAddressIndex.value--;
-    updateBitcoinAddress();
-  }
-}
-
-function nextBitcoinAddress(): void {
-  bitcoinAddressIndex.value++;
-  updateBitcoinAddress();
+function stepBitcoinAddress(by: 1 | -1): void {
+  pickedAddressIndex.value = Math.min(Math.max(bitcoinAddressIndex.value + by, 0), lastAddressIndex.value);
 }
 
 // ---- QR -------------------------------------------------------------------------
@@ -688,13 +763,11 @@ watch(includeChange, () => {
 });
 
 // A wallet switch while open (from the side panel or another tab) changes the
-// path shown, so derive the new wallet's address too, from index 0 as on open.
+// path shown, so show the new wallet's own next address, as on open.
 watch(
   () => [loggedWallet.value?.publicKey, bitcoinAddressType.value],
-  async () => {
-    if (!props.isOpen || !isBitcoinWallet.value) return;
-    bitcoinAddressIndex.value = 0;
-    await deriveBitcoinAddress();
+  () => {
+    pickedAddressIndex.value = null;
   },
 );
 
@@ -708,10 +781,9 @@ watch(
     showFull.value = false;
 
     if (isBitcoinWallet.value) {
-      bitcoinAddressIndex.value = 0;
+      pickedAddressIndex.value = null;
       bitcoinAmount.value = '';
       bitcoinLabel.value = '';
-      await deriveBitcoinAddress();
     } else {
       selected.value = segments.value[0]?.id ?? 'payment';
     }
@@ -1072,6 +1144,18 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
+}
+
+.receive-silent {
+  grid-template-columns: 1fr;
+}
+
+.receive-silent__address {
+  word-break: break-all;
+}
+
+.receive-silent__error {
+  color: var(--g-error);
 }
 
 .receive-mono {

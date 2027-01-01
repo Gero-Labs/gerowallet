@@ -51,6 +51,13 @@ describe('productionEnv', () => {
     expect(lines(text)).toContain('VITE_OWNERSHIP_GUIDE_PUBLISHED=' + expected);
   });
 
+  it('writes the WalletConnect project ID, which WalletConnect cannot start without', () => {
+    expect(VARIABLES).toContain('VITE_WALLETCONNECT_PROJECT_ID');
+    expect(SECRETS).not.toContain('VITE_WALLETCONNECT_PROJECT_ID');
+    const text = lines(productionEnv({ ...BASE, VITE_WALLETCONNECT_PROJECT_ID: 'a1b2c3\n' }));
+    expect(text).toContain('VITE_WALLETCONNECT_PROJECT_ID=a1b2c3');
+  });
+
   it('keeps debug logging off even when a variable asks for it', () => {
     const text = productionEnv({ ...BASE, VITE_DEBUG_STORES: 'true' });
     expect(lines(text).filter(line => line.startsWith('VITE_DEBUG_STORES='))).toEqual(['VITE_DEBUG_STORES=false']);

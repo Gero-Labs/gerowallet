@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const assert = require('node:assert/strict');
-const { fitShot, scrollsSideways, acceptHelpEvents, anonymousEvents } = require('./helpers.cjs');
+const { fitShot, scrollsSideways, acceptHelpEvents, anonymousEvents, launchArgs } = require('./helpers.cjs');
 // Each scenario uses a fresh browser profile and intercepted API responses.
 const out = process.env.HELP_SMOKE_OUTPUT || path.resolve(__dirname, '../../output/help-browser');
 fs.mkdirSync(out, { recursive: true });
@@ -17,7 +17,7 @@ const WELCOME_QUERY = 'unlikely zebra words';
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'gero-help-smoke-'));
   const context = await chromium.launchPersistentContext(profile, {
     channel: 'chromium', headless: true, viewport: { width: 1360, height: 1000 },
-    args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`],
+    args: launchArgs(extension),
   });
   const errors = [];
   const requests = [];

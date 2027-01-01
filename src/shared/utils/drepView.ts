@@ -30,16 +30,12 @@ export interface ActionIdentity {
   type?: string | null;
 }
 
-/** The subset of a `/api/dreps` delegator row this module reads. */
-export interface DelegatorRow {
-  /** Lovelace as a decimal string. */
-  amount?: string | null;
-  epoch_no?: number | null;
-}
-
 /** The subset of a `/api/dreps` row this module reads. Deliberately loose — the endpoint is untyped upstream. */
 export interface DRepViewRecord {
   drep_id?: string | null;
+  /** What its delegators hold now, in lovelace, and the epoch that was read in. */
+  live_power?: string | null;
+  live_power_epoch?: number | null;
   display_name?: string | null;
   url?: string | null;
   hash?: string | null;
@@ -114,35 +110,30 @@ export function drepAnchorState(record: unknown): DRepAnchorState {
   return 'unverified';
 }
 
+/** Below this the line would read as 0, or as noise from rewards and fees. */
+const MIN_POWER_CHANGE = 1_000_000n;
+
 /**
- * Lovelace delegated to this DRep in the CURRENT epoch, or null when that
- * cannot be told apart from a snapshot.
+ * What the next epoch will change in this DRep's voting power, in lovelace: what
+ * its delegators hold now minus the snapshot votes count with. Negative when
+ * power is leaving.
  *
- * `delegators[].epoch_no` is not documented as a delegation date, and on some
- * providers every row simply carries the snapshot epoch. In that case the
- * "inflow" would equal the DRep's entire voting power, and the UI would print a
- * spectacular invented number. So: if every row carries the current epoch, the
- * field is telling us nothing and this returns null. A genuine 0 (the field
- * varies, nothing landed this epoch) is a fact and is returned as 0n.
+ * A net figure on purpose. A delegator who left is no longer listed, so arrivals
+ * and departures cannot be told apart, and it moves with balances too: call it a
+ * change, never "delegated" or "undelegated". Null when there is nothing to say:
+ * no live figure, one from another epoch than the snapshot, or a change under 1 ADA.
  */
-export function epochInflow(delegators: unknown, currentEpoch: number | null | undefined): bigint | null {
-  if (typeof currentEpoch !== 'number' || !Number.isFinite(currentEpoch)) return null;
-  if (!Array.isArray(delegators) || delegators.length === 0) return null;
+export function votingPowerChange(record: unknown, currentEpoch: number | null | undefined): bigint | null {
+  const row = (record ?? {}) as DRepViewRecord;
+  if (typeof currentEpoch !== 'number' || row.live_power_epoch !== currentEpoch) return null;
+  if (!isLovelace(row.live_power) || !isLovelace(row.amount)) return null;
+  const change = toLovelace(row.live_power) - toLovelace(row.amount);
+  const size = change < 0n ? -change : change;
+  return size < MIN_POWER_CHANGE ? null : change;
+}
 
-  const epochs: number[] = [];
-  for (const row of delegators) {
-    const epoch = (row as DelegatorRow)?.epoch_no;
-    if (typeof epoch === 'number' && Number.isFinite(epoch)) epochs.push(epoch);
-  }
-  if (epochs.length === 0) return null;
-  if (epochs.every(epoch => epoch === currentEpoch)) return null;
-
-  let total = 0n;
-  for (const row of delegators) {
-    const entry = row as DelegatorRow;
-    if (entry?.epoch_no === currentEpoch) total += toLovelace(entry.amount);
-  }
-  return total;
+function isLovelace(value: unknown): value is string {
+  return typeof value === 'string' && /^\d+$/.test(value);
 }
 
 /**

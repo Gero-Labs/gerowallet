@@ -7,7 +7,7 @@
     :min-height="300"
     :persistent="false"
     :img="assets.dollarShieldSvg"
-    imgStyle="filter: brightness(0) saturate(100%) invert(100%) sepia(49%) saturate(2%) hue-rotate(47deg) brightness(118%) contrast(101%);"
+    img-mono
   >
     <v-card class="transparent bs-card" flat>
       <v-card-text>
@@ -103,9 +103,9 @@
 </template>
 <script setup lang="ts">
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { ref, watch, toRefs, computed } from 'vue';
+import { ref, watch, toRefs, computed, nextTick } from 'vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
-import moonPayApi from '@/api/moonpay-api';
+import moonPayApi, { REGION_RESTRICTED } from '@/api/moonpay-api';
 import assets from '@/utils/assets';
 import { walletStore } from '@/stores/walletStore';
 import { Blockchain } from '@/models/types';
@@ -184,6 +184,13 @@ const loadMoonPay = async (chosen: string) => {
   try {
     const signed = await moonPayApi.moonPaySign(unsigned);
     if (ticket !== signTicket) return;
+    if (signed === REGION_RESTRICTED) {
+      // A refusal, not a signing fault: never fall back to the unsigned widget.
+      step.value = 1;
+      await nextTick(); // the step watcher clears the message
+      signingError.value = t('wallet.moonpayRegionRestricted');
+      return;
+    }
     if (typeof signed === 'string' && signed.includes('signature=')) {
       url.value = signed;
     } else {

@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   reset: vi.fn(),
   canSweep: true,
   refs: null as null | { sweep: { value: unknown }; payment: { value: unknown }; preparing: { value: unknown } },
-  signSection: null as null | { prepare: () => Promise<unknown>; prerequisites: unknown; disabled: boolean },
+  signSection: null as null | { label: string; slideLabel?: string; prepare: () => Promise<unknown>; prerequisites: unknown; disabled: boolean },
 }));
 
 vi.mock('@/shared/composables/useTranslation', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -69,8 +69,8 @@ vi.mock('@/modules/dashboard/components/sweep/SweepTimeline.vue', () => ({ defau
   },
 } }));
 vi.mock('../ui/CardSignSection.vue', () => ({ default: {
-  props: ['label', 'prepare', 'disabled', 'prerequisites'],
-  setup(props: { prepare: () => Promise<unknown>; prerequisites: unknown; disabled: boolean }, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+  props: ['label', 'slideLabel', 'prepare', 'disabled', 'prerequisites'],
+  setup(props: { label: string; slideLabel?: string; prepare: () => Promise<unknown>; prerequisites: unknown; disabled: boolean }, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
     state.signSection = props;
     expose({ reset: vi.fn(), canSweep: state.canSweep });
     return () => Vue.h('div');
@@ -109,6 +109,16 @@ beforeEach(() => {
 afterEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = '';
+});
+
+describe('TopUpModal sign section', () => {
+  // A password wallet slides to top up; the section decides who gets the slide.
+  it('opts in to slide to confirm with "Slide to top up", the button label kept for the other signers', async () => {
+    walletStore.utxos = utxos(150);
+    await openReview();
+    expect(state.signSection?.label).toBe('card.signAndTopUp');
+    expect(state.signSection?.slideLabel).toBe('slideConfirm.topUp');
+  });
 });
 
 describe('TopUpModal, a top-up sent as a sweep', () => {

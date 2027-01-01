@@ -2,11 +2,14 @@
 // recipient, amount and fee level, and shows the worker's code as text, never raw errors.
 import * as Vue from 'vue';
 import { createTestVuetify } from '@test/helpers/vuetify';
+import { deferred } from '@test/helpers/dialogControls';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const send = vi.hoisted(() => vi.fn());
+const prf = vi.hoisted(() => vi.fn());
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: send } }));
+vi.mock('@/shared/utils/passkeyPrf', () => ({ evaluateWalletPrf: prf }));
 vi.mock('@/stores/walletStore', () => ({
   walletStore: Vue.reactive({ loggedWallet: null as unknown, solana: { lamports: '2000000000' as string | null } }),
 }));
@@ -44,12 +47,18 @@ function render() {
   });
 }
 
+/** A software wallet's final send: the slide control (role slider), confirmed with Enter. */
+const slide = (wrapper: ReturnType<typeof render>) => wrapper.find('[role="slider"][data-test="sol-send"]');
+async function slideToSend(wrapper: ReturnType<typeof render>) {
+  await slide(wrapper).trigger('keydown', { key: 'Enter' });
+}
+
 async function fillAndSend(wrapper: ReturnType<typeof render>, amount: string) {
   await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
   await wrapper.find('[data-test="sol-amount"]').setValue(amount);
   await wrapper.find('[data-test="sol-continue"]').trigger('click');
   await wrapper.find('[data-test="sol-password"]').setValue('pw');
-  await wrapper.find('[data-test="sol-send"]').trigger('click');
+  await slideToSend(wrapper);
   await flushPromises();
 }
 
@@ -110,6 +119,144 @@ describe('SolanaSendDialog', () => {
   });
 });
 
+// The final send of a password or PassKey wallet is a slide to confirm; Enter on it is the
+// keyboard equivalent. It runs confirmSend(), the handler the button ran, and never twice.
+describe('SolanaSendDialog: slide to send', () => {
+  const SENT = { data: { success: true, result: { signature: SIGNATURE } } };
+  const REFUSED = { data: { success: false, error: 'RECIPIENT_BELOW_RENT' } };
+  /** The SOL sends that reached the worker (quotes and other calls left out). */
+  const sends = () => send.mock.calls.filter(([request]) => request.method === MessageTypes.SEND_SOLANA);
+  /** Answers each send in turn with the next of `replies`; quotes as usual. */
+  function reply(...replies: unknown[]) {
+    send.mockImplementation(async ({ method }: { method: string }) =>
+      (method === MessageTypes.SOLANA_SEND_QUOTE ? { data: { success: true, result: QUOTE } } : replies.shift()));
+  }
+  async function review(wrapper: ReturnType<typeof render>) {
+    await flushPromises();
+    await wrapper.find('[data-test="sol-recipient"]').setValue(TO);
+    await wrapper.find('[data-test="sol-amount"]').setValue('0.5');
+    await wrapper.find('[data-test="sol-continue"]').trigger('click');
+    await flushPromises();
+  }
+
+  beforeEach(() => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, encryptionMethod: 'password' } as never;
+    (walletStore as unknown as { solana: unknown }).solana = { lamports: '2000000000' };
+    send.mockReset();
+    prf.mockReset();
+  });
+
+  it('is held until the password is typed, below the whole review; a click never sends', async () => {
+    reply(SENT);
+    const wrapper = render();
+    await review(wrapper);
+    expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.send');
+    expect(slide(wrapper).attributes('aria-disabled')).toBe('true');
+    await slideToSend(wrapper);
+    await flushPromises();
+    expect(sends()).toHaveLength(0);
+
+    // The amount, the recipient and the fee stay above the control.
+    const reviewCard = wrapper.get('.sol-review');
+    expect(reviewCard.text()).toContain('0.5');
+    expect(reviewCard.text()).toContain(TO);
+    expect(reviewCard.text()).toContain('send.fee');
+    expect(reviewCard.element.compareDocumentPosition(slide(wrapper).element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    expect(slide(wrapper).attributes('aria-disabled')).toBeUndefined();
+    await slide(wrapper).trigger('click');
+    await flushPromises();
+    expect(sends()).toHaveLength(0);
+  });
+
+  it('pending while the send is out, then the sent view: never a second send', async () => {
+    const out = deferred<typeof SENT>();
+    reply(out.promise);
+    const wrapper = render();
+    await review(wrapper);
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await slideToSend(wrapper);
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][0].data).toEqual({ recipientAddress: TO, lamports: '500000000', feeLevel: 'standard', password: 'pw' });
+    expect(slide(wrapper).attributes('aria-busy')).toBe('true');
+    expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.sending');
+    await slideToSend(wrapper);
+    expect(sends()).toHaveLength(1);
+
+    out.resolve(SENT);
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-sent"]').exists()).toBe(true);
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    expect(sends()).toHaveLength(1);
+  });
+
+  it('after a refusal it offers to slide again, which sends again once the password is typed', async () => {
+    reply(REFUSED, SENT);
+    const wrapper = render();
+    await review(wrapper);
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await slideToSend(wrapper);
+    await flushPromises();
+    expect(wrapper.find('[data-test="sol-send-error"]').text()).toBe('solana.recipientBelowRent');
+    expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.tryAgain');
+    // The password is cleared after every send, so it is asked for again.
+    expect(slide(wrapper).attributes('aria-disabled')).toBe('true');
+
+    await wrapper.find('[data-test="sol-password"]').setValue('pw');
+    await slideToSend(wrapper);
+    await flushPromises();
+    expect(sends()).toHaveLength(2);
+    expect(wrapper.find('[data-test="sol-sent"]').exists()).toBe(true);
+  });
+
+  it('a PassKey wallet slides after its PassKey tap, which alone sends nothing', async () => {
+    walletStore.loggedWallet = {
+      id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, encryptionMethod: 'prf', webAuthnCredentialId: 'credential',
+    } as never;
+    const passkey = deferred<ArrayBuffer>();
+    prf.mockReturnValue(passkey.promise);
+    reply(SENT);
+    const wrapper = render();
+    await review(wrapper);
+    expect(slide(wrapper).attributes('aria-disabled')).toBe('true');
+    await wrapper.findAll('button').find((b) => b.text().includes('security.authenticateWithPassKey'))!.trigger('click');
+    await flushPromises();
+    expect(prf).toHaveBeenCalledTimes(1);
+    // The PassKey ceremony is not the send: the control is held, not "Sending…".
+    expect(slide(wrapper).attributes('aria-disabled')).toBe('true');
+    expect(slide(wrapper).attributes('aria-busy')).toBeUndefined();
+    passkey.resolve(new Uint8Array([7, 8, 9]).buffer);
+    await flushPromises();
+    expect(sends()).toHaveLength(0);
+    expect(slide(wrapper).attributes('aria-label')).toBe('slideConfirm.send');
+    expect(slide(wrapper).attributes('aria-disabled')).toBeUndefined();
+
+    await slideToSend(wrapper);
+    await flushPromises();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][0].data).toEqual({ recipientAddress: TO, lamports: '500000000', feeLevel: 'standard', privateKeyBytes: [7, 8, 9] });
+  });
+
+  it('a hardware wallet keeps its Send button: the device confirms', async () => {
+    walletStore.loggedWallet = { id: 1, chain: Blockchain.SOLANA, network: Network.DEVNET, publicKey: FROM, type: 'Ledger' } as never;
+    reply({ data: { success: false, error: 'LOOKUP_FAILED' } });
+    const wrapper = render();
+    await review(wrapper);
+    expect(wrapper.find('[data-test="sol-hardware"]').exists()).toBe(true);
+    expect(wrapper.find('[role="slider"]').exists()).toBe(false);
+    const button = wrapper.get('button[data-test="sol-send"]');
+    expect(button.attributes('disabled')).toBeUndefined();
+    await button.trigger('click');
+    await flushPromises();
+    // The same handler: the worker is asked to prepare the message the device would sign.
+    expect(send).toHaveBeenCalledWith({
+      method: MessageTypes.PREPARE_SOLANA_SEND,
+      data: { recipientAddress: TO, lamports: '500000000', feeLevel: 'standard' },
+    });
+  });
+});
+
 describe('SolanaSendDialog: a token', () => {
   const MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const TOKEN_QUOTE = { mint: MINT, decimals: 6, amount: '1250000', received: '1240000', createsAccount: true, rentLamports: '2039280', feeLamports: '7000' };
@@ -162,7 +309,7 @@ describe('SolanaSendDialog: a token', () => {
     expect(wrapper.find('[data-test="sol-new-account-hint"]').exists()).toBe(true);
 
     await wrapper.find('[data-test="sol-password"]').setValue('pw');
-    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await slideToSend(wrapper);
     await flushPromises();
     // The reviewed cost and amount received go along as limits the worker holds the send to.
     expect(send).toHaveBeenLastCalledWith({
@@ -219,7 +366,7 @@ describe('SolanaSendDialog: a compressed NFT', () => {
     const request = { mint: ASSET, recipientAddress: TO, amount: '1', feeLevel: 'standard' };
     expect(send).toHaveBeenCalledWith({ method: MessageTypes.SOLANA_TOKEN_SEND_QUOTE, data: request });
     await wrapper.find('[data-test="sol-password"]').setValue('pw');
-    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await slideToSend(wrapper);
     await flushPromises();
     expect(send).toHaveBeenLastCalledWith({
       method: MessageTypes.SEND_SOLANA_TOKEN,
@@ -270,7 +417,7 @@ describe('SolanaSendDialog: an NFT', () => {
     // A programmable NFT's closed token record returns its rent.
     expect(wrapper.find('[data-test="sol-refund"]').text()).toContain('0.00144768');
     await wrapper.find('[data-test="sol-password"]').setValue('pw');
-    await wrapper.find('[data-test="sol-send"]').trigger('click');
+    await slideToSend(wrapper);
     await flushPromises();
     expect(send).toHaveBeenLastCalledWith({
       method: MessageTypes.SEND_SOLANA_TOKEN,

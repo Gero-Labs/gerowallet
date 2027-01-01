@@ -4,6 +4,8 @@ import { isMidnightSwapNetwork } from '@/chains/midnight/midnightSwapConfig';
 import { lazyPage } from './lazyPage';
 import HelpLayout from '@/modules/help/HelpLayout.vue';
 import { blogHelpRedirect } from './helpAccess';
+import { countHelpVisits } from '@/modules/help/helpVisits';
+import { installUsageSource } from '@/services/usageCounters/usageSource';
 const HelpCenter = lazyPage(() => import('@/modules/help/HelpCenter.vue'));
 
 // Critical layouts loaded immediately
@@ -41,19 +43,16 @@ const Card = lazyPage(() => import('@/modules/wallet/GeroCard.vue'));
 const PassKeyAuth = () => import('@/modules/authentication/views/PassKeyAuth.vue');
 const LedgerBleSign = () => import('@/modules/authentication/views/LedgerBleSign.vue');
 const TxFlowWindow = () => import('@/modules/transactions/views/TxFlowWindow.vue');
-const GoMining = lazyPage(() => import('@/modules/gomining/GoMining.vue'));
 const Ordinals = lazyPage(() => import('@/modules/ordinals/Ordinals.vue'));
-const ThorchainSwap = lazyPage(() => import('@/modules/thorchain/ThorchainSwap.vue'));
-const LightningLnurl = lazyPage(() => import('@/modules/lightning/LightningLnurl.vue'));
-const BitcoinMessage = lazyPage(() => import('@/modules/bitcoin-message/BitcoinMessage.vue'));
 const BitcoinSignPsbt = () => import('@/popup/modules/views/BitcoinSignPsbt.vue');
 const BitcoinSignMessage = () => import('@/popup/modules/views/BitcoinSignMessage.vue');
 const WCSessionProposal = () => import('@/popup/modules/views/WCSessionProposal.vue');
 const PoolOperator = lazyPage(() => import('@/modules/pool-operator/PoolOperator.vue'));
-// The Earn page: RealFi and FluidTokens lending as tabs (`?tab=`). The route keeps its
+// The Earn page: a hub of cards (Staking and Cashback open their own pages, the others a `?tab=`). The route keeps its
 // `/realfi` path and name so existing links and the usage counters stay valid.
 const RealFi = lazyPage(() => import('@/modules/earn/Earn.vue'));
 const NexusPage = lazyPage(() => import('@/modules/nexus/NexusPage.vue'));
+const AgentWalletPage = lazyPage(() => import('@/modules/dashboard/agentAccess/AgentWalletPage.vue'));
 const ProofServerPage = lazyPage(() => import('@/modules/midnight/ProofServerPage.vue'));
 const MidnightSwapDeskPage = lazyPage(() => import('@/modules/midnight/swap/MidnightSwapDeskPage.vue'));
 const GerovaultOverview = lazyPage(() => import('@/modules/gerovault/views/GerovaultOverview.vue'));
@@ -67,7 +66,7 @@ const GerovaultImportSignatures = lazyPage(() => import('@/modules/gerovault/vie
 import WalletStore from '@/stores/walletStore';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import networks from '@/utils/networks';
-import { earnAvailable, earnFlagsAllOff } from '@/modules/earn/earnAvailability';
+import { earnAvailable } from '@/modules/earn/earnAvailability';
 import {
   GEROVAULT_CREATE_ROUTE,
   GEROVAULT_IMPORT_SIGNATURES_ROUTE,
@@ -231,6 +230,12 @@ const routes: RouteRecordRaw[] = [
       layout: ContentLayout,
       requiresAuth: true,
     },
+  },
+  {
+    path: '/agentic-wallet',
+    name: 'agentWallet',
+    component: AgentWalletPage,
+    meta: { layout: ContentLayout, requiresAuth: true },
   },
   {
     path: '/proof-server',
@@ -479,14 +484,10 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The GoMining page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/gomining',
-    name: 'gomining',
-    component: GoMining,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   // Babylon staking was removed (2026-12): a saved link lands on the dashboard.
   {
@@ -502,37 +503,25 @@ const routes: RouteRecordRaw[] = [
       requiresAuth: true,
     },
   },
+  // The Thorchain Swap page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/thorchain',
-    name: 'thorchain',
-    component: ThorchainSwap,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   // The Mempool Explorer page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/mempool',
     redirect: '/',
   },
+  // The Lightning & LNURL page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/lightning',
-    name: 'lightning',
-    component: LightningLnurl,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
+  // The Sign and verify page was removed (2026-12): a saved link lands on the dashboard.
   {
     path: '/sign-message',
-    name: 'bitcoinMessage',
-    component: BitcoinMessage,
-    meta: {
-      layout: ContentLayout,
-      requiresAuth: true,
-    },
+    redirect: '/',
   },
   {
     path: '/:pathMatch(.*)*',
@@ -560,18 +549,9 @@ export function isRouteUnderMaintenance(routeName: string | null | undefined): b
       // Gero Card is under maintenance if feature flag is disabled
       return !featureFlagsStore.isGeroCardEnabled();
 
-    case 'gomining':
-      // GoMining is under maintenance if feature flag is disabled
-      return !featureFlagsStore.isGoMiningEnabled();
-
     case 'poolOperator':
       // Pool Operator dashboard gated by feature flag
       return !featureFlagsStore.isPoolOperatorEnabled();
-
-    case 'realfi':
-      // Earn ships dark — every product on it moves value, so each is enabled
-      // deliberately via gero-sync. Under maintenance only while all are off.
-      return earnFlagsAllOff();
 
     case 'governance':
     case 'governanceMe':
@@ -689,27 +669,14 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       swap: (c, n) => networks.resolveSwapSupport(c, n),
       transactions: (c, n) => networks.resolveTransactionHistorySupport(c, n),
       card: (c, n) => networks.resolveGeroCardSupport(c, n),
-      // Bitcoin-dependent routes — gated by both the chain's own support flag AND the
-      // isBitcoinEnabled feature flag. The flag is the master gate for Bitcoin (it replaced
-      // removing the networks.ts entries): with it OFF these must redirect to '/' even for an
-      // existing BTC wallet created while it was ON, closing the direct-URL gap for
-      // #/thorchain etc. (Same AND-the-flag pattern as poolOperator below.)
-      gomining: (c, n) => networks.resolveGoMiningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      thorchain: (c, n) => networks.resolveThorchainSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      lightning: (c, n) => networks.resolveLightningSupport(c, n) && featureFlagsStore.isBitcoinEnabled(),
-      // Sign and verify a message: any Bitcoin wallet (verifying needs no key; the page says when signing is not offered).
-      bitcoinMessage: (c) => c === Blockchain.BITCOIN && featureFlagsStore.isBitcoinEnabled(),
+      ordinals: (c, n) => networks.resolveOrdinalsSupport(c, n),
       // Pool Operator — gated by staking support + the isPoolOperatorEnabled flag,
       // matching the NavigationDrawer item's own `enabled` condition. Returns the
       // live values (not a hard false) so gero-sync can turn it on without a release;
       // falsy => redirect to '/'. (Same pattern as copilotFeed below.)
       poolOperator: (c, n) => networks.resolveStakingSupport(c, n) && featureFlagsStore.isPoolOperatorEnabled(),
-      // RealFi Earn — network support (Cardano preprod only today) AND the master
-      // flag, same AND-the-flag shape as poolOperator above. Both are live reads so
-      // gero-sync can turn it on without a release; falsy => redirect to '/', which
-      // also closes the direct-URL gap for a mainnet wallet visiting #/realfi.
-      // FluidTokens lending joins it (earnAvailability.ts): either product opens the page.
+      // Earn: open wherever one of its products is (earnAvailability.ts), staking and cashback by
+      // network, the others by their live flags too. Matches the drawer item.
       realfi: (c, n) => earnAvailable(c, n),
       // Copilot feed — closes the cold-refresh window before flags init. Returns
       // the live flag (not a hard false) so the maintenance case can turn it ON
@@ -718,6 +685,12 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
       // Proof server settings only apply to Midnight wallets (shielded-proving
       // config). Direct-URL visits from a non-Midnight wallet redirect home.
       proofServer: (c) => c === Blockchain.MIDNIGHT,
+      // Developer tools: a Cardano wallet AND the live flag (off until gero-sync says true), read
+      // here too so a direct URL or a cold refresh before the flags load cannot open the page.
+      devTools: (c) => c === Blockchain.CARDANO && featureFlagsStore.isDeveloperToolsEnabled() === true,
+      // Management stays available on a chain the connector serves (the network registry says
+      // which). Only the worker can offer a new pairing.
+      agentWallet: (c) => networks.resolveAgentAccessChain(c) && featureFlagsStore.isAgentAccessEnabled() === true,
       // Midnight P2P swap: a Midnight wallet on a network of MIDNIGHT_SWAP_NETWORKS (build time).
       midnightSwap: (c, n) => c === Blockchain.MIDNIGHT && isMidnightSwapNetwork(n),
       // GeroVault: a Cardano wallet AND the live flag, read here too so a cold refresh
@@ -739,6 +712,12 @@ router.beforeEach(async (to: RouteLocationNormalized, from: RouteLocationNormali
 
   next();
 });
+
+// Anonymous usage counters: how each screen was reached, then the Help Center's open, which carries it.
+// Being sent to the unlock screen and back is not how a screen was reached, and not a new visit to Help.
+const UNLOCK_SCREEN = ['/welcome'];
+installUsageSource(router, { passThrough: UNLOCK_SCREEN });
+countHelpVisits(router, { passThrough: UNLOCK_SCREEN });
 
 // Handle navigation errors globally (suppresses redirect errors in console)
 router.onError((error) => {

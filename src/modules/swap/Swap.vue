@@ -1,25 +1,17 @@
 <template>
-  <div class="d-flex flex-wrap flex-grow-1">
-    <v-row no-gutters>
-      <v-col cols="12" class="pa-2">
-        <v-card class="transparent" flat>
-    <div class="d-flex flex-wrap flex-grow-1">
-      <v-row>
-        <v-col cols="12" xl="8" lg="8">
-          <v-card flat variant="outlined" class="liquid-glass">
-            <v-card-title>{{ $t('swap.swap') }}</v-card-title>
-            <v-card-text class="text-center justify-center">
-              <GeroSwapEmbed context="page" />
-            </v-card-text>
-          </v-card>
-        </v-col>
-        <v-col cols="12" xl="4" lg="4">
-          <v-card flat variant="outlined" class="fill-height liquid-glass">
-            <v-card-title>{{ $t('swap.pendingOrders') }}</v-card-title>
-          </v-card>
-        </v-col>
-      </v-row>
-    </div>
+  <div class="d-flex flex-wrap flex-grow-1 pa-2">
+    <v-row>
+      <v-col cols="12" xl="8" lg="8">
+        <v-card flat variant="outlined" class="glass-panel">
+          <v-card-title>{{ $t('swap.swap') }}</v-card-title>
+          <v-card-text class="text-center justify-center">
+            <GeroSwapEmbed context="page" />
+          </v-card-text>
+        </v-card>
+      </v-col>
+      <v-col cols="12" xl="4" lg="4">
+        <v-card flat variant="outlined" class="fill-height glass-panel">
+          <v-card-title>{{ $t('swap.pendingOrders') }}</v-card-title>
         </v-card>
       </v-col>
     </v-row>

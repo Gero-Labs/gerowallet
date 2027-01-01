@@ -1,6 +1,6 @@
 import { mockGlobalProperties } from '@test/helpers/globalProperties';
 import { createTestVuetify } from '@test/helpers/vuetify';
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import { mount, flushPromises } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,19 +10,25 @@ import { Blockchain, Network } from '@/models/types';
 const h = vi.hoisted(() => ({ send: vi.fn(), eternl: false }));
 vi.mock('@/stores/featureFlagsStore', () => {
   const flags = {
-    isBitcoinEnabled: () => false, isBitcoinMainnetEnabled: () => false, isSolanaEnabled: () => false,
+    isBitcoinUnderMaintenance: () => false, isSolanaEnabled: () => false,
     isGoogleWalletEnabled: () => false,
     isEternlImportEnabled: () => h.eternl,
   };
   return { default: flags, featureFlagsStore: flags };
 });
 vi.mock('@/stores/geroStore', () => ({ default: {}, geroStore: { wallets: {} } }));
+const theme = ref<'light' | 'dark'>('dark');
+vi.mock('@/shared/appearance/useAppearance', () => ({ get resolvedTheme() { return theme; } }));
 vi.mock('@/stores/walletStore', () => ({ walletStore: reactive({ loggedWallet: null, isLocked: false }) }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: h.send } }));
 
 vi.mock('@/modules/welcome/backup/WalletRestoreDialog.vue', () => ({
   __esModule: true,
-  default: { props: ['eternl'], template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />' },
+  default: {
+    props: ['eternl'],
+    emits: ['pair', 'close', 'done'],
+    template: '<div class="archive-open" :data-source="eternl ? 1 : 0" />',
+  },
 }));
 vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
   __esModule: true,
@@ -33,6 +39,7 @@ vi.mock('@/modules/welcome/backup/ImportSourceDialog.vue', () => ({
 }));
 import StepStart from './StepStart.vue';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
+import WalletRestoreDialog from '@/modules/welcome/backup/WalletRestoreDialog.vue';
 
 const mountStep = () => mount(StepStart, {
   props: { network: networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)! },
@@ -76,6 +83,28 @@ describe('StepStart funnel', () => {
   });
 });
 
+describe('method icons', () => {
+  const backgrounds = async (chain: string, on: 'light' | 'dark') => {
+    theme.value = on;
+    const wrapper = mountStep();
+    await wrapper.setProps({ network: networks.networks.find((n) => n.blockchain === chain)! });
+    const seen = wrapper.findAll('.method-card__glyph').map((g) => /; background: (.+);$/.exec(g.attributes('style') ?? '')?.[1]);
+    theme.value = 'dark';
+    return [...new Set(seen)];
+  };
+
+  it.each([Blockchain.CARDANO, Blockchain.BITCOIN, Blockchain.MIDNIGHT, Blockchain.SOLANA])(
+    'on light, %s draws them in its accent, never in the pale stops made for dark', async (chain) => {
+      expect(await backgrounds(chain, 'light')).toEqual(['var(--g-accent)']);
+    });
+
+  it('on dark, Cardano keeps its gradient', async () => {
+    const [background, ...others] = await backgrounds(Blockchain.CARDANO, 'dark');
+    expect(background).toContain('linear-gradient(160deg');
+    expect(others).toEqual([]);
+  });
+});
+
 describe('Import wallets row', () => {
   it('offers a Gero backup always, and other wallets only once the flag service says so', async () => {
     const ui = mountStep();
@@ -116,6 +145,26 @@ describe('Import wallets row', () => {
     ui.unmount();
     walletStore.isLocked = false;
     sessionStorage.removeItem('gero.archiveInterrupted');
+  });
+
+  it('leaves the import for device pairing on the network of a hardware wallet the file could not add', async () => {
+    const ui = mountStep();
+    await ui.get('.gero-archive').trigger('click');
+    await flushPromises();
+    // A network that cannot pair a device only closes the import.
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', networks.resolveNetwork(Blockchain.CARDANO, Network.PREPROD)!);
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    expect(ui.emitted('select')).toBeUndefined();
+    await ui.get('.gero-archive').trigger('click');
+    await flushPromises();
+    const mainnet = networks.resolveNetwork(Blockchain.CARDANO, Network.MAINNET)!;
+    ui.getComponent(WalletRestoreDialog).vm.$emit('pair', mainnet);
+    await flushPromises();
+    expect(ui.find('.archive-open').exists()).toBe(false);
+    expect(ui.emitted('change')).toEqual([[mainnet]]);
+    expect(ui.emitted('select')).toEqual([['pair']]);
+    ui.unmount();
   });
 
   it('shows the interruption after a lock and clears it on the next import', async () => {

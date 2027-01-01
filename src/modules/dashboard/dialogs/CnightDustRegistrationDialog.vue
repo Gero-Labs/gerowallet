@@ -820,7 +820,7 @@ watch(() => props.isOpen, (open) => {
 .holdings-card {
   @include g-glass-tier(false);
   border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   padding: 14px 16px;
   margin-bottom: 16px;
 }
@@ -982,7 +982,7 @@ watch(() => props.isOpen, (open) => {
   color: var(--g-text-2);
   line-height: 1.5;
   padding: 10px 12px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-2);
 }
 
@@ -1025,7 +1025,7 @@ watch(() => props.isOpen, (open) => {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   border: 1px solid var(--g-hairline-2);
 }
 

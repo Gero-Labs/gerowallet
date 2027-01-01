@@ -6,6 +6,7 @@ import { en, de, es, ja } from 'vuetify/locale';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 import { localeLanguage } from '@/plugins/i18n.config';
 import { accentFor } from '@/config/themes';
+import { DRAWER_MOBILE_BREAKPOINT } from '@/modules/navigation/drawerSize';
 import { currentTheme, type ResolvedTheme } from '@/shared/appearance/appearance';
 
 // Existing Gero neutral tokens, shared by legacy and native Vuetify slots.
@@ -34,7 +35,7 @@ const pageTheme = (): ResolvedTheme => (typeof document === 'undefined' ? 'dark'
 const vuetify = createVuetify({
   directives,
   // Preserve the wallet's existing responsive layout at the Router/Vuetify cutover.
-  display: { mobileBreakpoint: 1264, thresholds: { xs: 0, sm: 600, md: 960, lg: 1280, xl: 1920, xxl: 2560 } },
+  display: { mobileBreakpoint: DRAWER_MOBILE_BREAKPOINT, thresholds: { xs: 0, sm: 600, md: 960, lg: 1280, xl: 1920, xxl: 2560 } },
   // Keyed by `localeLanguage()`. A language missing here shows Vuetify's own text in English.
   locale: { locale: 'en', fallback: 'en', messages: { en, de, es, ja } },
   icons: { defaultSet: 'mdi', aliases, sets: { mdi } },

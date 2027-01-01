@@ -29,7 +29,7 @@ function mountGuide(props: Partial<typeof BASE> = {}) {
 
 type Guide = ReturnType<typeof mountGuide>;
 
-/** Step 2's buttons, in order, as "label (tier)". */
+/** The swap steps' buttons, in order, as "label (tier)". */
 function acquireButtons(guide: Guide): string[] {
   return guide.findAll('.realfi-getting-started__actions button').map((b) => {
     const tier = ['primary', 'secondary', 'tertiary'].find((t) => b.classes(`g-btn--${t}`));
@@ -64,6 +64,8 @@ describe('RealFiGettingStarted: getting USDrf', () => {
     const guide = mountGuide({ hasUsdcx: true, usdcxLabel: '12.50 USDCx', canSwapUsdrf: false });
     expect(acquireButtons(guide)).toEqual(['realfi.start.cta (secondary)']);
     expect(guide.text()).toContain('realfi.gettingStarted.usdrfSwapPending');
+    // Not "swap it right here", which is only true with the swap on.
+    expect(guide.text()).not.toContain('realfi.gettingStarted.acquireBody');
     await guide.findAll('.realfi-getting-started__actions button').at(0).trigger('click');
     expect(guide.emitted('open-realfi')).toHaveLength(1);
   });
@@ -79,7 +81,7 @@ describe('RealFiGettingStarted: getting USDrf', () => {
 
   it('gives each step of the full guide its scene, and keeps the compact guide text-only', () => {
     const scenes = (guide: Guide) => guide.findAllComponents(IsoSceneSfc).map((s) => s.props('name'));
-    expect(scenes(mountGuide())).toEqual(['earnRegion', 'earnUsdcx', 'earnSwap', 'earnStake']);
+    expect(scenes(mountGuide())).toEqual(['earnUsdcx', 'earnSwap', 'earnStake']);
     expect(scenes(mount(GuideSfc as unknown as Parameters<typeof mount>[0], { props: { ...BASE, compact: true }, global: { config: { globalProperties: mockGlobalProperties({ $t: (key: string) => key }) }, stubs: { 'v-btn': { template: '<button><slot /></button>' } } } }))).toEqual([]);
   });
 
@@ -87,7 +89,8 @@ describe('RealFiGettingStarted: getting USDrf', () => {
     const guide = mountGuide({ canAcquire: false, canSwapUsdrf: false, hasUsdcx: true, swapStatus: 'unavailable' });
     expect(guide.text()).not.toContain('realfi.gettingStarted.haveUsdcx');
     expect(guide.text()).not.toContain('realfi.gettingStarted.needUsdcx');
-    expect(acquireButtons(guide)).toEqual([]);
+    // RealFi's own app is then the only way to USDrf.
+    expect(acquireButtons(guide)).toEqual(['realfi.start.cta (secondary)']);
     expect(guide.text()).toContain('realfi.gettingStarted.swapStatus.unavailable');
   });
 });
@@ -97,28 +100,27 @@ describe('RealFiGettingStarted: steps you tick off', () => {
 
   function steps(guide: Guide): Step[] {
     return guide.findAll('.realfi-getting-started__step').map((li) => ({
-      title: li.find('.t-label').text(),
+      title: li.find('.realfi-getting-started__title').text(),
       number: li.find('.realfi-getting-started__number').text(),
       done: li.classes('realfi-getting-started__step--done'),
     }));
   }
 
   function step(guide: Guide, title: string) {
-    return guide.findAll('.realfi-getting-started__step').find((li) => li.find('.t-label').text() === title)!;
+    return guide.findAll('.realfi-getting-started__step').find((li) => li.find('.realfi-getting-started__title').text() === title)!;
   }
 
   it('on mainnet, gets USDCx and USDrf in two steps, neither ticked yet', () => {
     expect(steps(mountGuide())).toEqual([
-      { title: 'realfi.gettingStarted.eligibilityTitle', number: '1', done: false },
-      { title: 'realfi.gettingStarted.usdcxTitle', number: '2', done: false },
-      { title: 'realfi.gettingStarted.acquireTitle', number: '3', done: false },
-      { title: 'realfi.gettingStarted.stakeTitle', number: '4', done: false },
+      { title: 'realfi.gettingStarted.usdcxTitle', number: '1', done: false },
+      { title: 'realfi.gettingStarted.acquireTitle', number: '2', done: false },
+      { title: 'realfi.gettingStarted.stakeTitle', number: '3', done: false },
     ]);
   });
 
   it('ticks the USDCx step once the wallet holds USDCx, and tells screen readers', () => {
     const guide = mountGuide({ hasUsdcx: true, usdcxLabel: '12.50 USDCx' });
-    expect(steps(guide).map((s) => s.done)).toEqual([false, true, false, false]);
+    expect(steps(guide).map((s) => s.done)).toEqual([true, false, false]);
     const usdcx = step(guide, 'realfi.gettingStarted.usdcxTitle');
     expect(usdcx.find('.realfi-getting-started__number .realfi-getting-started__tick').exists()).toBe(true);
     expect(usdcx.find('.realfi-getting-started__number').text()).toBe('');
@@ -128,10 +130,12 @@ describe('RealFiGettingStarted: steps you tick off', () => {
 
   it('with USDrf, ticks both swap steps, drops their buttons and offers the stake', async () => {
     const guide = mountGuide({ hasUsdr: true });
-    expect(steps(guide).map((s) => s.done)).toEqual([false, true, true, false]);
+    expect(steps(guide).map((s) => s.done)).toEqual([true, true, false]);
     expect(acquireButtons(guide)).toEqual([]);
     expect(guide.text()).not.toContain('realfi.gettingStarted.getUsdcxNote');
     expect(guide.text()).not.toContain('realfi.gettingStarted.routeNote');
+    // A ticked USDCx step never says the wallet still needs USDCx.
+    expect(guide.text()).not.toContain('realfi.gettingStarted.needUsdcx');
     const stake = step(guide, 'realfi.gettingStarted.stakeTitle').find('button');
     expect(stake.text()).toBe('realfi.start.stakeCta');
     await stake.trigger('click');
@@ -140,18 +144,17 @@ describe('RealFiGettingStarted: steps you tick off', () => {
 
   it('makes every action on mainnet an outlined button, none a bare text button', () => {
     const tiers = (guide: Guide) => guide.findAll('button').map((b) => b.classes().find((c) => c.startsWith('g-btn--') && c !== 'g-btn--compact'));
-    expect(tiers(mountGuide())).toEqual(['g-btn--secondary', 'g-btn--secondary', 'g-btn--secondary']);
-    expect(tiers(mountGuide({ canSwapUsdrf: false }))).toEqual(['g-btn--secondary', 'g-btn--secondary', 'g-btn--secondary']);
+    expect(tiers(mountGuide())).toEqual(['g-btn--secondary', 'g-btn--secondary']);
+    expect(tiers(mountGuide({ canSwapUsdrf: false }))).toEqual(['g-btn--secondary', 'g-btn--secondary']);
     expect(tiers(mountGuide({ canAcquire: false, canSwapUsdrf: false, swapStatus: 'unavailable', canRetryAvailability: true })))
       .toEqual(['g-btn--secondary', 'g-btn--secondary']);
   });
 
-  it('on preprod, has no USDCx step and numbers the rest 1 to 3', () => {
+  it('on preprod, has no USDCx step and numbers the rest 1 and 2', () => {
     const guide = mountGuide({ mainnet: false, canAcquire: false, canSwapUsdrf: false });
     expect(steps(guide).map((s) => [s.title, s.number])).toEqual([
-      ['realfi.gettingStarted.eligibilityTitle', '1'],
-      ['realfi.gettingStarted.acquireTitle', '2'],
-      ['realfi.gettingStarted.stakeTitle', '3'],
+      ['realfi.gettingStarted.acquireTitle', '1'],
+      ['realfi.gettingStarted.stakeTitle', '2'],
     ]);
   });
 

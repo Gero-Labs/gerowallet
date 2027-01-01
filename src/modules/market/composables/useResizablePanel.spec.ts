@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  NAV_DRAWER_WIDTH,
   PANEL_KEY_STEP,
   PANEL_MIN_WIDTH,
   clampPanelWidth,
@@ -10,7 +9,7 @@ import {
 
 const STORAGE_KEY = 'gero.tokenDetailPanel.width';
 const VIEWPORT = 1440;
-const MAX = VIEWPORT - NAV_DRAWER_WIDTH;
+const MAX = VIEWPORT - 270;
 
 /** A handle inside a panel of the given rendered width. */
 function handleIn(panelWidth: number): HTMLElement {
@@ -49,13 +48,16 @@ describe('clampPanelWidth', () => {
     expect(clampPanelWidth(5000, VIEWPORT)).toBe(MAX);
   });
 
-  it('never goes below the minimum on a narrow window', () => {
-    expect(clampPanelWidth(900, 600)).toBe(PANEL_MIN_WIDTH);
+  it('reserves only the width of the persistent drawer and respects the minimum', () => {
+    expect(clampPanelWidth(1400, 1366)).toBe(1366 - 240);
+    expect(maxPanelWidth(1264)).toBe(1264 - 240);
+    expect(maxPanelWidth(1263)).toBe(1263);
+    expect(clampPanelWidth(900, 480)).toBe(PANEL_MIN_WIDTH);
   });
 
   it('reports the maximum the handle can reach', () => {
     expect(maxPanelWidth(VIEWPORT)).toBe(MAX);
-    expect(maxPanelWidth(600)).toBe(PANEL_MIN_WIDTH);
+    expect(maxPanelWidth(600)).toBe(600);
   });
 });
 
@@ -76,7 +78,7 @@ describe('useResizablePanel', () => {
     panel.endResize();
     expect(panel.resizing.value).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBe('1000');
-    expect(panel.panelStyle.value).toEqual({ width: `min(1000px, calc(100vw - ${NAV_DRAWER_WIDTH}px))` });
+    expect(panel.panelStyle.value).toEqual({ width: 'min(1000px, calc(100vw - var(--v-layout-left, 0px)))' });
     expect(useResizablePanel().width.value).toBe(1000);
   });
 

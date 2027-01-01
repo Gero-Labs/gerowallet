@@ -65,12 +65,13 @@ vi.mock('@/shared/components/TxApprovalIntents.vue', () => ({ default: {
 } }));
 vi.mock('./KeystoneSignSheet.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/modules/dashboard/dialogs/ShieldedProvingConsentDialog.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('./BottomSheet.vue', () => ({ default: { template: '<section><slot /><slot name="footer" /></section>' } }));
+vi.mock('./BottomSheet.vue', () => ({ default: { template: '<section><slot name="header" /><slot /><slot name="footer" /></section>' } }));
 
 import * as bitcoin from 'bitcoinjs-lib';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import DAppOverlay from './DAppOverlay.vue';
 import WalletStore from '@/stores/walletStore';
 import { deriveBitcoinAccountXpub, deriveBitcoinRootKey } from '@/chains/bitcoin/bitcoinKeyManager';
@@ -655,6 +656,59 @@ describe('dApp Bitcoin PSBT: signing waits on the review', () => {
     expect(mocks.approve).toHaveBeenCalledExactlyOnceWith('signed');
   });
 
+  it('cannot sign a WalletConnect payment the website stopped waiting for', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const wcExpiresAt = Date.now() + 5_000;
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, broadcast: true, payment: true, wcExpiresAt } } as never;
+    const wrapper = render();
+    expect(button(wrapper, 'sign')).toBeDefined();
+
+    vi.advanceTimersByTime(6_000);
+    await nextTick();
+    expect(button(wrapper, 'sign')).toBeUndefined();
+    expect(wrapper.find('[data-label="miniGero.spendingPassword"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain('walletConnect.requestExpired');
+
+    await wrapper.get('[data-test="request-notice-action"]').trigger('click');
+    expect(mocks.reject).toHaveBeenCalledOnce();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+
+  it('drops a signature still being made when the website stops waiting', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const pending = deferred<unknown>();
+    mocks.send.mockReturnValue(pending.promise);
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, wcExpiresAt: Date.now() + 5_000 } } as never;
+    const wrapper = render();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="bitcoin-psbt-output"]').exists()).toBe(true));
+    await signPassword(wrapper);
+    await flushPromises();
+    expect(mocks.send).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(6_000);
+    pending.resolve({ data: { success: true, signedHex: 'signed' } });
+    await flushPromises();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+
+  it('says that a payment a dApp asks for is sent once signed', async () => {
+    overlay.currentRequest.value = { ...signPsbt(), payload: { ...signPsbt().payload, broadcast: true, payment: true } } as never;
+    const wrapper = render();
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="bitcoin-psbt-broadcast"]').exists()).toBe(true));
+    expect(wrapper.text()).toContain('bitcoin.sendTransferRequest');
+  });
+
+  it('shows and sends the address a message is signed with', async () => {
+    overlay.currentRequest.value = { requestId: 'm', method: 'btcSignMessage', payload: { message: 'hello', type: 'ecdsa', address: attacker } } as never;
+    mocks.send.mockResolvedValue({ data: { success: true, signature: 'sig' } });
+    const wrapper = render();
+    expect(wrapper.get('[data-testid="bitcoin-message-address"]').text()).toContain(attacker);
+    await signPassword(wrapper);
+    await flushPromises();
+    expect(mocks.send).toHaveBeenCalledExactlyOnceWith({
+      method: MessageTypes.BITCOIN_DAPP_SIGN_MESSAGE, data: { message: 'hello', type: 'ecdsa', address: attacker, password: 'password' },
+    });
+  });
+
   it('refuses to sign another party’s input, however the site asks', async () => {
     overlay.currentRequest.value = signPsbt({ toSignInputs: [{ index: 1 }] }) as never;
     const wrapper = render();
@@ -787,6 +841,19 @@ describe('dApp signTx: a Gero listing the transaction creates', () => {
     expect(sign(wrapper).attributes('disabled')).toBeDefined();
   });
 
+  it('on mainnet, tells Cardano Shield which outputs are its own and gives the reasons of a high score', async () => {
+    const { default: shield } = await import('@/api/cardano-shield-api');
+    vi.mocked(shield.scanTx).mockClear().mockResolvedValueOnce({ score: 'high', reasons: [{ code: 'drains_wallet', share: 95 }] } as never);
+    WalletStore.state.loggedWallet = { ...WalletStore.state.loggedWallet, network: Network.MAINNET } as never;
+    overlay.currentRequest.value = signTxRequest(datum(OWN_PAYMENT, OWN_PAYMENT)) as never;
+    const wrapper = render();
+    await flushPromises();
+    // Output 0 is the listing contract's, output 1 the wallet's change.
+    expect(vi.mocked(shield.scanTx).mock.calls[0][0].ownOutputs).toEqual([1]);
+    expect(wrapper.text()).toContain('signTx.risk.highReasonsBody');
+    expect(wrapper.text()).not.toContain('signTx.risk.highTooltip');
+  });
+
   it('does not hold Sign for the wallet\'s own plain listing', async () => {
     overlay.currentRequest.value = signTxRequest(datum(OWN_PAYMENT, OWN_PAYMENT)) as never;
     const wrapper = render();
@@ -847,5 +914,76 @@ describe('dApp signTx: a Gero listing the transaction creates', () => {
     overlay.currentRequest.value = { ...signTxRequest(datum(STRANGER, OWN_PAYMENT)), requestId: 'tx-market-2' } as never;
     await flushPromises();
     expect(sign(wrapper).attributes('disabled')).toBeDefined();
+  });
+});
+
+describe('DAppOverlay WalletConnect session proposal', () => {
+  const MAINNET = 'cip34:1-764824073';
+  const PREPROD = 'cip34:0-1';
+  const proposal = (namespaces: Record<string, unknown>) => ({
+    requestId: 'wc-1', method: 'wcSessionProposal',
+    payload: { id: 42, proposer: { metadata: { name: 'Test dApp', url: 'https://dapp.example' } }, website: 'https://dapp.example', ...namespaces },
+  });
+  it.each(['Reject', 'Escape'])('%s declines an actionable proposal once', async how => {
+    overlay.currentRequest.value = proposal({ requiredNamespaces: { cip34: { chains: [MAINNET] } } }) as never;
+    const wrapper = render();
+    await flushPromises();
+    if (how === 'Reject') await wrapper.get('[data-test="wc-reject"]').trigger('click');
+    else wrapper.findComponent(BottomSheetStub).vm.$emit('escape');
+    await flushPromises();
+    expect(mocks.reject).toHaveBeenCalledOnce();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+
+  it('offers only the active network and puts excluded networks in details', async () => {
+    overlay.currentRequest.value = proposal({ optionalNamespaces: { eip155: { chains: ['eip155:1'] }, cip34: { chains: [MAINNET, PREPROD] } } }) as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-test="wc-chain-cip34:1-764824073"]').text()).toBe('Cardano Mainnet');
+    expect(wrapper.get('details [data-test="wc-chain-eip155:1"]').text()).toContain('Ethereum');
+    expect(wrapper.get('details').attributes('open')).toBeUndefined();
+    expect(wrapper.find('[data-test="wc-block-reason"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="wc-verify-notice"]').text()).toContain('walletConnect.verify.unverified');
+    await wrapper.get('[data-test="wc-connect"]').trigger('click');
+    expect(mocks.approve).toHaveBeenCalledWith({ approved: true, proposalId: 42 });
+  });
+
+  it.each([
+    ['requiredUnsupported', { requiredNamespaces: { eip155: { chains: ['eip155:1'] } }, optionalNamespaces: { cip34: { chains: [MAINNET] } } }],
+    ['noMatchingChain', { optionalNamespaces: { cip34: { chains: [PREPROD] } } }],
+    ['unsupportedCapability', { requiredNamespaces: { cip34: { chains: [MAINNET], methods: ['cardano_getExtensions'] } } }],
+  ] as const)('shows just the refusal action when blocked by %s', async (reason, namespaces) => {
+    overlay.currentRequest.value = proposal(namespaces) as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-test="wc-connect"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="wc-block-reason"]').text()).toBe('walletConnect.block.' + reason);
+    await wrapper.get('[data-test="wc-reject"]').trigger('click');
+    expect(mocks.reject).toHaveBeenCalledOnce();
+    expect(mocks.approve).not.toHaveBeenCalled();
+  });
+});
+
+describe('DAppOverlay website named by the peer', () => {
+  const named = (method: 'signTx' | 'signData', peerNamedSite?: boolean) => ({
+    requestId: 'peer-1', method,
+    payload: { website: 'https://dapp.example', payload: '6869', address: 'stake1signer', ...(peerNamedSite && { peerNamedSite }) },
+  });
+
+  it.each(['signTx', 'signData'] as const)('%s says the site is unverified and shows no site icon', async method => {
+    overlay.currentRequest.value = named(method, true) as never;
+    const wrapper = render();
+    await flushPromises();
+    const mark = wrapper.get('.dapp-domain-info').getComponent(InfoTooltip);
+    expect(mark.props('text')).toBe('cip45.siteUnverified');
+    expect(wrapper.find('.favicon-img').exists()).toBe(false);
+  });
+
+  it('says nothing about a site the browser named', async () => {
+    overlay.currentRequest.value = named('signData') as never;
+    const wrapper = render();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="peer-named-site"]').exists()).toBe(false);
+    expect(wrapper.find('.favicon-img').exists()).toBe(true);
   });
 });

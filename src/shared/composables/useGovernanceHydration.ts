@@ -1,11 +1,12 @@
 import { effectScope, watch } from 'vue';
-import { Cardano } from '@cardano-sdk/core';
+import type { Cardano } from '@cardano-sdk/core';
 import { walletStore } from '@/stores/walletStore';
 import governanceStoreActions from '@/stores/governanceStore';
 import blockchainApi from '@/api/blockchain-api';
-import { isCardanoTx } from '@/models/transaction.types';
+import { isCardanoTx, type StoredTransaction } from '@/models/transaction.types';
 import { extractCip149Compensation } from '@/shared/utils/builder';
-import { KEYWORD_DREPS } from '@/shared/utils/drepId';
+import { KEYWORD_DREPS, parseDRepId } from '@/shared/utils/drepId';
+import { VOTE_DELEGATION_CERTIFICATES } from '@/shared/utils/stakeCertificates';
 import { createTtlCache } from '@/shared/utils/ttlCache';
 import type { DelegatedDRepRecord } from '@/shared/composables/useDelegationHealth';
 import { debugLog } from '@/utils/debug';
@@ -24,11 +25,24 @@ import { debugLog } from '@/utils/debug';
  * fetch, so the page and the bootstrap can never disagree about the store.
  */
 
+/** False only when the certificate names a DRep credential other than the account's DRep. */
+function namesCurrentDRep(tx: StoredTransaction): boolean {
+  const certificates: Cardano.Certificate[] = isCardanoTx(tx) ? tx.body?.certificates ?? [] : [];
+  const cert = certificates.find(c => VOTE_DELEGATION_CERTIFICATES.has(c.__typename));
+  const dRep = cert && 'dRep' in cert ? cert.dRep : undefined;
+  if (!dRep || !('hash' in dRep)) return true;
+  return parseDRepId(walletStore.account?.drep_id)?.credentialHex === dRep.hash;
+}
+
 /**
  * The donation rate the user last committed to, read off the newest CONFIRMED
  * vote-delegation transaction's CIP-149 metadata. A pending one is excluded:
  * it can still fail, and acting on it would attach a donation the chain never
  * agreed to.
+ *
+ * A commitment is to one DRep. While the account already names a new DRep and the newest confirmed
+ * certificate still names the old one (or the other way round), there is no rate: the old DRep's
+ * share must never be paid to the new one.
  */
 export function activeCompensationBps(): number | null {
   const txs = walletStore.transactions ?? [];
@@ -38,14 +52,13 @@ export function activeCompensationBps(): number | null {
         !tx.pending &&
         isCardanoTx(tx) &&
         (tx.body?.certificates ?? []).some(
-          (cert: Cardano.Certificate) =>
-            cert.__typename === Cardano.CertificateType.VoteDelegation ||
-            cert.__typename === Cardano.CertificateType.VoteRegistrationDelegation,
+          (cert: Cardano.Certificate) => VOTE_DELEGATION_CERTIFICATES.has(cert.__typename),
         ),
     )
     .sort((a, b) => (b.block_height || 0) - (a.block_height || 0))[0];
 
-  return latestDelegation ? extractCip149Compensation(latestDelegation.auxiliaryData) : null;
+  if (!latestDelegation || !namesCurrentDRep(latestDelegation)) return null;
+  return extractCip149Compensation(latestDelegation.auxiliaryData);
 }
 
 /**

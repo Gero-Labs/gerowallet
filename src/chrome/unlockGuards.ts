@@ -14,6 +14,8 @@
  * an options-channel caller could unlock the UI and its settings without one.
  */
 
+import { Mutex } from 'async-mutex';
+
 // ---------------------------------------------------------------------------
 // Unlock attempt throttle
 // ---------------------------------------------------------------------------
@@ -91,6 +93,7 @@ export function createUnlockThrottle(storage: ThrottleStorage = sessionThrottleS
   // worker restart; this copy keeps a storage error (a full session quota, an
   // unreadable record) from ever loosening the back-off within one worker.
   const kept = new Map<number, ThrottleRecord>();
+  const locks = new Map<string, Mutex>();
   /** The stricter of the stored record and the worker's copy. Never throws. */
   async function current(walletId: number): Promise<ThrottleRecord> {
     const own = kept.get(walletId) ?? { failures: 0, until: 0 };
@@ -103,6 +106,19 @@ export function createUnlockThrottle(storage: ThrottleStorage = sessionThrottleS
     return { failures: Math.max(own.failures, stored.failures), until: Math.max(own.until, stored.until) };
   }
   return {
+    /**
+     * Runs one attempt at a time per wallet, so an attempt is only let through once the
+     * one before it is counted. Never nest two attempts on the same wallet.
+     */
+    exclusive<T>(walletId: number, attempt: () => Promise<T>): Promise<T> {
+      const key = keyFor(walletId);
+      let lock = locks.get(key);
+      if (!lock) {
+        lock = new Mutex();
+        locks.set(key, lock);
+      }
+      return lock.runExclusive(attempt);
+    },
     /** Throws `UnlockThrottledError` while `walletId` is in a back-off, and nothing else. */
     async assertAllowed(walletId: number): Promise<void> {
       const { until } = await current(walletId);
@@ -149,6 +165,9 @@ async function bestEffort(count: () => Promise<unknown>): Promise<void> {
  *
  * `rejected` says whether a result is a wrong secret; a throw counts as one unless
  * `rejection` says it is something else (a network error, a missing record).
+ *
+ * Attempts on one wallet run one after the other: requests sent together would
+ * otherwise all pass the check before the first failure is counted.
  */
 export async function withUnlockThrottle<T>(
   walletId: number,
@@ -156,16 +175,30 @@ export async function withUnlockThrottle<T>(
   outcome: { rejected: (result: T) => boolean; rejection?: (error: unknown) => boolean },
   throttle: UnlockThrottle = unlockThrottle,
 ): Promise<T> {
-  await throttle.assertAllowed(walletId);
-  let result: T;
-  try {
-    result = await attempt();
-  } catch (error) {
-    if (outcome.rejection ? outcome.rejection(error) : true) await bestEffort(() => throttle.recordFailure(walletId));
-    throw error;
-  }
-  await bestEffort(() => (outcome.rejected(result) ? throttle.recordFailure(walletId) : throttle.recordSuccess(walletId)));
-  return result;
+  return throttle.exclusive(walletId, async () => {
+    await throttle.assertAllowed(walletId);
+    let result: T;
+    try {
+      result = await attempt();
+    } catch (error) {
+      if (outcome.rejection ? outcome.rejection(error) : true) await bestEffort(() => throttle.recordFailure(walletId));
+      throw error;
+    }
+    await bestEffort(() => (outcome.rejected(result) ? throttle.recordFailure(walletId) : throttle.recordSuccess(walletId)));
+    return result;
+  });
+}
+
+/**
+ * `open` (a sealed secret and its key: throws on a wrong one) under `walletId`'s
+ * back-off, for a flow that takes its reader as a dependency.
+ */
+export function throttledOpen<A extends unknown[], T>(
+  walletId: number,
+  open: (...args: A) => Promise<T>,
+  throttle: UnlockThrottle = unlockThrottle,
+): (...args: A) => Promise<T> {
+  return (...args) => withUnlockThrottle(walletId, () => open(...args), { rejected: () => false }, throttle);
 }
 
 // ---------------------------------------------------------------------------
@@ -218,6 +251,24 @@ export interface LoginLockInput {
 export function mustLockAfterLogin(input: LoginLockInput): boolean {
   if (input.targetIsMpc || !input.hasUnlockMethod || input.preLoginVerified) return false;
   return !input.priorLoggedIn || input.priorLocked;
+}
+
+export interface RestoredLockInput {
+  /** The wallet's secrets record has an unlock method configured. */
+  hasUnlockMethod: boolean;
+  /** An AI assistant asked for this lock (`lock_wallet`, agentBridge/assistantLock.ts). */
+  keptForAssistant: boolean;
+}
+
+/**
+ * Whether a lock a worker start finds in storage is a stray one to clear. Gero offers no lock for a
+ * wallet with no unlock method, so one found there came from a bug or from an unlock method removed
+ * since, and is cleared. A lock an AI assistant asked for is the exception: it holds until the
+ * person unlocks or logs out. The lock screens always offer "Log out instead", so a kept lock traps
+ * nobody.
+ */
+export function isStrayLock(input: RestoredLockInput): boolean {
+  return !input.hasUnlockMethod && !input.keptForAssistant;
 }
 
 // ---------------------------------------------------------------------------

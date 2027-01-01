@@ -13,7 +13,7 @@ import { Api } from '@/api/api';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
 import {
-  MAX_MESSAGE_BYTES, addressOutputScript, outputScriptFor, signBip137, signBip322Simple, signBitcoinMessage, signingFormatFor,
+  signBip137, signBip322Simple,
 } from '@/chains/bitcoin/bitcoinMessage';
 import { BITCOIN_MESSAGE_ADDRESS_NOT_OWNED, CIP113_SIGN_REFUSAL_MESSAGE, MARKED_TO_FAIL_SIGN_REFUSAL_MESSAGE, NFT_MARKET_SIGN_REFUSAL_MESSAGE } from '@/chrome/config';
 import {
@@ -71,6 +71,8 @@ import {
   keyHashFromAddress,
   submitTx as submitTxFn,
   toStakeAddress,
+  type LegacyTxRecord,
+  type TransactionConfirmation,
 } from '@/chrome/serialization';
 import { readCachedUtxoRows, serializeUtxoRows, type CachedUtxoPartition, type CachedUtxoRow } from '@/chrome/utxoCache';
 import {
@@ -82,22 +84,24 @@ import {
 } from '@/chrome/nftMarket/ownListings';
 import { findMarketTouch } from '@/chrome/nftMarket/marketGuard';
 import { consumeMarketAuthorization, hasMarketAuthorization } from '@/chrome/nftMarket/marketAllowance';
-import { SecretPurpose, decrypt, decryptPrivateKey, encryptWithPassword, isLegacyNestedKey } from '@/shared/utils/crypto';
-import { refreshEnvelopeV2Flag } from '@/shared/utils/envelopeV2Flag';
-import { migrateWalletSecrets, upgradeLegacyTextSecrets } from '@/chrome/secretMigration';
+import { SecretPurpose, decrypt, decryptPrivateKey } from '@/shared/utils/crypto';
+import { migrateWalletSecrets } from '@/chrome/secretMigration';
 import type { IUnifiedUtxo } from '@/chains/common/interfaces';
 import type { BitcoinUtxo } from '@/api/bitcoin-api';
 import {
+  DEFAULT_BITCOIN_GAP_LIMIT,
   deriveBitcoinAddress,
   deriveBitcoinAddressSetFromXpubs,
   type BitcoinAddressSet,
   type BitcoinAddressTypeName,
+  type BitcoinDerivationInfo,
 } from '@/chains/bitcoin/bitcoinKeyManager';
 import {
   BITCOIN_WATCHED_TYPE_COUNT,
   DEFAULT_BITCOIN_WATCH_DEPTH,
   bitcoinWatchDepthGrew,
   parseBitcoinWatchDepth,
+  usedBitcoinDerivations,
   type BitcoinWatchDepth,
 } from '@/chains/bitcoin/bitcoinWatchDepth';
 import WalletStore, { spendableControlledAmount, totalAfterRewardsOnlyUpdate, type Account } from '@/stores/walletStore';
@@ -130,7 +134,7 @@ import {
 import { DEBUG_ENABLED, debugLog } from '@/utils/debug';
 import type { GroupedAddress } from '@/chrome/serialization';
 import { signDataCip8 } from '@/chrome/serialization';
-import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, withGroupSecrets } from '@/shared/utils/walletAccount';
+import { InvalidAccountIndexError, cardanoAccountPath, deriveSigningAccountKey, resolveAccountIndex, secretsWalletId, withGroupSecrets } from '@/shared/utils/walletAccount';
 import { isSameWalletKey } from '@/db/walletIdentity';
 // Static (see gero-db.ts): no inlined dynamic-import namespace in the background bundle.
 import { deriveSolanaKeypairFromMnemonic } from '@/chains/solana/solanaKeyManager';
@@ -159,6 +163,25 @@ import { localProvingOffersFor } from '@/chains/midnight/midnightProvingFlags';
 import { helperProofProcessor } from '@/chains/midnight/midnightHelperProver';
 // Static, not `await import()`: see scripts/check-bundle-tdz.mjs (the background is one iife).
 import { assertPsbtSignable, bitcoinOwnAddresses, parsePsbt, reviewBitcoinPsbt } from '@/chains/bitcoin/psbtReview';
+import { deriveSilentPaymentKeys, publicKeyOf, type SilentPaymentRecipient } from '@/chains/bitcoin/silentPayments';
+import {
+  disableSilentPayments,
+  enableSilentPayments,
+  foundSilentPaymentAddresses,
+  foundSilentPaymentTweaks,
+  readFoundSilentPayments,
+  readSilentPaymentState,
+  silentPaymentAddressOfState,
+  subscribeFieldOf,
+} from '@/chains/bitcoin/silentPaymentStore';
+import { forgetConfirmedSends, readSendRecords } from '@/chains/bitcoin/sendRecords';
+import { SILENT_PAYMENTS_UNAVAILABLE, silentPaymentBirthday, silentPaymentsReceiveOffered } from '@/chains/bitcoin/silentPaymentFlag';
+import type { BitcoinSubscribeExtras } from '@/services/websocket.service';
+import { getBitcoinNetwork, type ChangeAddress } from '@/chains/bitcoin/bitcoinPsbtBuilder';
+import { bitcoinAddressUse, nextUnusedBitcoinIndex, type BitcoinAccountKey } from '@/chains/bitcoin/bitcoinAddressUse';
+import { bitcoinAddressPath } from '@/chains/bitcoin/bitcoinPaths';
+import type { WcBitcoinAddress } from './wcBitcoin';
+import * as bitcoin from 'bitcoinjs-lib';
 import {
   assertMidnightDustRegistrationMatches, assertMidnightTransferMatches, assertSpendsNoReservedCoins, MIDNIGHT_SEND_SPENDS_PRIVATE_OFFER_COINS,
 } from '@/chains/midnight/midnightBuiltTxGuard';
@@ -210,6 +233,18 @@ type AccountInfoUpdater = (stored: Readonly<AccountInfoRow> | undefined) => Acco
  */
 export const PROGRAMMABLE_SUBSCRIPTION_ADDRESS_CAP = 100;
 
+/** Keys a Cardano HD wallet derives per chain (external and internal) before it has grown. */
+export const INITIAL_CREDENTIAL_RANGE = 20;
+/** Keys per chain the range never grows past. */
+export const MAX_CREDENTIAL_RANGE = 500;
+/** Wait before the second try of an owed history back-fill; each later try waits twice as long. */
+export const HISTORY_BACKFILL_RETRY_MS = 15 * 60_000;
+/** Longest wait between tries of an owed history back-fill. */
+export const HISTORY_BACKFILL_MAX_RETRY_MS = 24 * 3_600_000;
+
+/** An owed history back-fill: how often it was asked for, and when last. */
+type HistoryBackfill = { attempts: number; lastAttemptAt: number };
+
 /** The credential in a CIP-113 address's stake (owner) slot, or null for any other shape. */
 function programmableOwner(address: string): string | null {
   try {
@@ -217,6 +252,26 @@ function programmableOwner(address: string): string | null {
   } catch {
     return null;
   }
+}
+
+function confirmationOf(tx: LegacyTxRecord): TransactionConfirmation {
+  const { block_hash, block_height, absolute_slot, epoch_no, tx_timestamp } = tx;
+  return { block_hash, block_height, absolute_slot, epoch_no, tx_timestamp };
+}
+
+function repeatedConfirmation(stored: LegacyTxRecord, incoming: LegacyTxRecord): LegacyTxRecord | undefined {
+  const oldSlot = Number(stored.absolute_slot);
+  const newSlot = Number(incoming.absolute_slot);
+  if (stored.pending || incoming.pending || !stored.block_hash || !incoming.block_hash
+    || stored.block_hash === incoming.block_hash || !Number.isSafeInteger(oldSlot) || oldSlot <= 0
+    || !Number.isSafeInteger(newSlot) || newSlot <= 0) return undefined;
+  const [first, later] = oldSlot <= newSlot ? [stored, incoming] : [incoming, stored];
+  // Keep the earliest observed inclusion until the backend resolves a possible missed rollback.
+  // The transaction ID covers the body only. Each inclusion may carry different witnesses.
+  const alternatives = new Map((stored.otherConfirmations ?? []).map(point => [point.block_hash, point]));
+  alternatives.set(later.block_hash, confirmationOf(later));
+  alternatives.delete(first.block_hash);
+  return { ...first, otherConfirmations: [...alternatives.values()] };
 }
 
 export class WalletBg {
@@ -456,11 +511,11 @@ export class WalletBg {
    *   for a cache written before the programmable half was persisted: aggregating from it would
    *   report zero locked lovelace and wipe the refusal index loadProgrammableRefs() just restored.
    */
-  async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true) {
+  async applyUtxos(utxos: Cardano.Utxo[], persist = false, partitionKnown = true, options?: { replaceEmpty: boolean }) {
     // A complete Musashi watch snapshot after rollback can remove the last output.
     // Publish and persist that empty set through the same path as a funded snapshot.
     const musashiSnapshot = persist && partitionKnown && this.network === Network.MUSASHI && this.type === WalletType.Watch;
-    if (!utxos || (utxos.length === 0 && !musashiSnapshot)) {
+    if (!utxos || (utxos.length === 0 && !musashiSnapshot && !options?.replaceEmpty)) {
       // An empty set still says the programmable half is empty, and that has to land
       // before the early return: otherwise a phantom locked balance — and the refusal
       // index derived from it — outlives the holdings it came from and keeps being
@@ -1734,7 +1789,8 @@ export class WalletBg {
     await db.table('rewards').bulkPut(res);
   }
 
-  async setAccountTransactions(txs): Promise<unknown> {
+  /** A failed write leaves a history back-fill due for the next retry. */
+  async setAccountTransactions(txs): Promise<boolean> {
     return this.getDb()
       .then(async db => {
         const txsTable = db.table('transactions');
@@ -1742,56 +1798,38 @@ export class WalletBg {
           // Use centralized conversion logic from converter.ts
           const convertedTxs = convertTransactionsForStorage(txs, WalletStore.state.utxos as Cardano.Utxo[], this.network === Network.MUSASHI);
 
-          // Get existing transactions by their IDs
+          // Merge both persisted rows and earlier entries from the same response.
           const txIds = convertedTxs.map(tx => tx.id);
-          const existingTxs = await txsTable.where('id').anyOf(txIds).toArray();
-
-          // Create a map of existing transactions for quick lookup
-          const existingTxMap = new Map(existingTxs.map(tx => [tx.id, tx]));
-
-          // Separate new transactions from those with pending status changes
-          const txsToUpdate = [];
-
-          convertedTxs.forEach(newTx => {
-            const existingTx = existingTxMap.get(newTx.id);
-
-            if (!existingTx) {
-              // Transaction doesn't exist - it's new, add it
-              txsToUpdate.push(newTx);
-            } else if (existingTx.pending !== newTx.pending || existingTx.tx_timestamp !== newTx.tx_timestamp) {
-              // Transaction exists but pending status or timestamp changed - update it,
-              // keeping the body a thin confirmation would drop (mergeTxRecord)
-              txsToUpdate.push(mergeTxRecord(existingTx, newTx));
-            } else if (!existingTx.cbor && newTx.cbor) {
-              // Record was stored "thin" (synced while the backend's async
-              // transaction_cbor writer still lagged the tip, so cbor/body were
-              // missing) - upgrade it in place now that the CBOR is available
-              txsToUpdate.push(newTx);
+          await db.transaction('rw', txsTable, async () => {
+            const existingTxs = await txsTable.where('id').anyOf(txIds).toArray();
+            const existing = new Map<string, LegacyTxRecord>(existingTxs.map(tx => [tx.id, tx]));
+            const updates = new Map<string, LegacyTxRecord>();
+            for (const incoming of convertedTxs) {
+              if (!incoming.id) continue;
+              const stored = updates.get(incoming.id) ?? existing.get(incoming.id);
+              const repeated = stored && this.chain === Blockchain.CARDANO ? repeatedConfirmation(stored, incoming) : undefined;
+              if (repeated) {
+                updates.set(incoming.id, repeated);
+              } else if (stored?.otherConfirmations?.length && stored.cbor && !incoming.cbor && stored.block_hash && stored.block_hash === incoming.block_hash
+                && !stored.pending && !incoming.pending) {
+                // A later thin response for the same confirmed block cannot improve its signed row.
+                continue;
+              } else if (!stored || stored.pending !== incoming.pending || stored.tx_timestamp !== incoming.tx_timestamp
+                || (!stored.cbor && incoming.cbor)) {
+                const merged = mergeTxRecord(stored, incoming);
+                updates.set(incoming.id, stored?.otherConfirmations && stored.block_hash === incoming.block_hash
+                  ? { ...merged, otherConfirmations: stored.otherConfirmations } : merged);
+              }
             }
+            // The Dexie live query publishes committed rows to the wallet.
+            if (updates.size) await txsTable.bulkPut([...updates.values()]);
           });
-
-          // Only update if there are changes
-          if (txsToUpdate.length > 0) {
-            debugLog(`Saving ${txsToUpdate.length} transactions to database (${convertedTxs.length} total processed)`);
-            await txsTable.bulkPut(txsToUpdate);
-
-            // IMPORTANT ARCHITECTURAL PATTERN:
-            // Don't manually call WalletStore.setTransactions() here. Instead, rely on the
-            // Dexie subscription pattern used throughout the codebase:
-            //   1. Database write (bulkPut) triggers Dexie subscription
-            //   2. TransactionsLoader in walletLoader.ts processes ALL transactions
-            //   3. Loader calculates derived fields (ada, assets, sentAssets, receivedAssets)
-            //   4. Loader updates WalletStore with fully processed transactions
-            //
-            // This ensures consistent processing for both pending and confirmed transactions
-            // and prevents duplicate processing or stale data issues.
-          } else {
-            debugLog(`No transaction updates needed - all ${convertedTxs.length} transactions unchanged`);
-          }
         }
+        return !!txsTable;
       })
       .catch(err => {
-        console.error(`Failed to open database: ${err.stack || err}`);
+        console.error(`Failed to store wallet transactions: ${err.stack || err}`);
+        return false;
       });
   }
 
@@ -1951,8 +1989,109 @@ export class WalletBg {
     return getPaymentKeyInternal(this.publicKey, index);
   }
 
-  /** Current credential derivation range (indices 0..N-1 per chain) */
-  private credentialRange = 20;
+  /**
+   * Current credential derivation range (indices 0..N-1 per chain). Grown by
+   * expandCredentialsIfNeeded and stored per wallet (saveCredentialRange), so a restarted
+   * worker subscribes with it at once instead of growing, and re-subscribing, all over again.
+   */
+  private credentialRange = INITIAL_CREDENTIAL_RANGE;
+
+  /** History the addresses added by a grown range still owe, or null (see saveCredentialRange). */
+  private historyBackfill: HistoryBackfill | null = null;
+
+  private static readonly CREDENTIAL_RANGE_CONFIG_KEY = 'cardanoCredentialRange';
+  private static readonly HISTORY_BACKFILL_CONFIG_KEY = 'cardanoHistoryBackfill';
+
+  /**
+   * Restore the range a previous worker grew this wallet's keys to, and any history back-fill
+   * it still owed. Call before subscriptionCredentials() and the UTxO partition. Never shrinks
+   * the range, and ignores a stored value it cannot read.
+   */
+  async loadCredentialRange(): Promise<void> {
+    try {
+      const config = (await this.getDb()).table('config');
+      const [range, backfill] = await Promise.all([
+        config.where({ key: WalletBg.CREDENTIAL_RANGE_CONFIG_KEY }).first(),
+        config.where({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY }).first(),
+      ]);
+      const stored = Number(range?.value);
+      if (Number.isSafeInteger(stored) && stored > this.credentialRange) {
+        this.credentialRange = Math.min(stored, MAX_CREDENTIAL_RANGE);
+      }
+      const owed = backfill?.value ? JSON.parse(backfill.value) : null;
+      if (owed && Number.isSafeInteger(owed.attempts) && Number.isSafeInteger(owed.lastAttemptAt)) {
+        this.historyBackfill = { attempts: owed.attempts, lastAttemptAt: owed.lastAttemptAt };
+      }
+    } catch (e) {
+      debugLog('Could not restore the credential range', e);
+    }
+  }
+
+  /**
+   * Store the range expandCredentialsIfNeeded grew to. With `historyOwed` (the SUBSCRIBE set
+   * changed), also record that the addresses it added still owe their history: gero-sync sends
+   * an address's earlier transactions only in a replay from block 0. A back-fill already owed
+   * stays as it is, back-off included: whenever it runs, it replays with the whole current set.
+   * Never fails the sync: what cannot be stored still holds for this worker.
+   */
+  async saveCredentialRange(historyOwed: boolean): Promise<void> {
+    if (historyOwed && !this.historyBackfill) {
+      this.historyBackfill = { attempts: 0, lastAttemptAt: 0 };
+    }
+    try {
+      // A restart with just the larger range would never rediscover the missing history.
+      const db = await this.getDb();
+      const config = db.table('config');
+      await db.transaction('rw', config, async () => {
+        await config.put({ key: WalletBg.CREDENTIAL_RANGE_CONFIG_KEY, value: String(this.credentialRange) });
+        if (this.historyBackfill) {
+          await config.put({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY, value: JSON.stringify(this.historyBackfill) });
+        }
+      });
+    } catch (e) {
+      debugLog('Could not store the credential range', e);
+    }
+  }
+
+  /**
+   * Whether an owed back-fill may be asked for now. The first try is at once; each later one
+   * waits HISTORY_BACKFILL_RETRY_MS, doubling up to HISTORY_BACKFILL_MAX_RETRY_MS. A replay
+   * that never finishes inside one worker lifetime is so retried a few times a day at most,
+   * never on every worker start.
+   */
+  historyBackfillDue(now = Date.now()): boolean {
+    const owed = this.historyBackfill;
+    if (!owed) return false;
+    if (owed.attempts === 0) return true;
+    const wait = Math.min(HISTORY_BACKFILL_RETRY_MS * 2 ** (owed.attempts - 1), HISTORY_BACKFILL_MAX_RETRY_MS);
+    return now >= owed.lastAttemptAt + wait;
+  }
+
+  /** Counts a back-fill try as its SUBSCRIBE goes out, so a worker killed mid-replay has used it. */
+  async noteHistoryBackfillStarted(now = Date.now()): Promise<void> {
+    const attempts = (this.historyBackfill?.attempts ?? 0) + 1;
+    await this.storeHistoryBackfill({ attempts, lastAttemptAt: now });
+  }
+
+  /** The back-fill's replay was stored: nothing is owed any more. */
+  async completeHistoryBackfill(): Promise<void> {
+    if (!this.historyBackfill) return;
+    this.historyBackfill = null;
+    try {
+      await (await this.getDb()).table('config').where({ key: WalletBg.HISTORY_BACKFILL_CONFIG_KEY }).delete();
+    } catch (e) {
+      debugLog('Could not clear the owed history back-fill', e); // a later start replays once more
+    }
+  }
+
+  private async storeHistoryBackfill(owed: HistoryBackfill): Promise<void> {
+    this.historyBackfill = owed;
+    try {
+      await setWalletConfiguration(this.id, WalletBg.HISTORY_BACKFILL_CONFIG_KEY, JSON.stringify(owed));
+    } catch (e) {
+      debugLog('Could not store the owed history back-fill', e);
+    }
+  }
 
   /**
    * Derive payment credential hashes (blake2b-224) for external and internal chains.
@@ -2015,7 +2154,7 @@ export class WalletBg {
     }
 
     const currentCreds = new Set(this.derivePaymentCredentials());
-    let needsExpansion = false;
+    const uncovered = new Set<string>();
 
     for (const addr of serverAddresses) {
       try {
@@ -2027,24 +2166,32 @@ export class WalletBg {
         // wallet's stake credential can never be covered, and treating one as
         // "not yet derived" spins the range to its cap and resyncs forever.
         if (paymentCred.type === Cardano.CredentialType.ScriptHash) continue;
-        if (!currentCreds.has(paymentCred.hash)) {
-          needsExpansion = true;
-          break;
-        }
+        if (!currentCreds.has(paymentCred.hash)) uncovered.add(paymentCred.hash);
       } catch {
         continue;
       }
     }
 
-    if (!needsExpansion) return null;
+    if (uncovered.size === 0) return null;
 
     // At the cap, returning a set makes the caller resubscribe from block 0 forever.
-    const grown = Math.min(this.credentialRange * 2, 500);
-    if (grown === this.credentialRange) {
+    if (this.credentialRange >= MAX_CREDENTIAL_RANGE) {
       debugLog(`🔑 Credential range already at cap (${this.credentialRange}); not resubscribing`);
       return null;
     }
-    this.credentialRange = grown;
+    // One step to a range covering the highest key reported, so the SUBSCRIBE set changes once:
+    // each growth used to re-subscribe, and doubling took up to five rounds to reach a key.
+    // Still in doublings of the current range, which leaves room for the keys used next. A key
+    // not found below the cap (an address built with another wallet's payment key) takes it there.
+    let next = this.credentialRange;
+    while (uncovered.size > 0 && next < MAX_CREDENTIAL_RANGE) {
+      for (let i = next; i < next * 2 && i < MAX_CREDENTIAL_RANGE; i++) {
+        uncovered.delete(getPaymentKeyExternal(this.publicKey, i).hash().hex());
+        uncovered.delete(getPaymentKeyInternal(this.publicKey, i).hash().hex());
+      }
+      next = Math.min(next * 2, MAX_CREDENTIAL_RANGE);
+    }
+    this.credentialRange = next;
     debugLog(`🔑 Expanding credential range to ${this.credentialRange} per chain`);
     this.reaccountProgrammableHistory();
     return this.subscriptionCredentials();
@@ -2178,66 +2325,45 @@ export class WalletBg {
       }, { rejected: () => false });
       // Silent upgrade of stored secrets. Non-blocking: a failed rewrite must
       // never break signing; it retries on the next password decrypt.
-      void this.upgradeStoredSecrets(buffer, password);
+      void this.upgradeStoredSecrets(password);
       return Bip32PrivateKey.fromBytes(buffer);
     }
   }
 
-  /**
-   * Which upgrade this session already found complete, so later signs skip the
-   * check: 'gpw2' (everything migrated, flag on) or 'gpw1' (no CryptoJS text blob
-   * left, flag off). A flag flip to on still runs the gpw2 migration once.
-   */
-  private storedSecretsCurrent: 'gpw1' | 'gpw2' | null = null;
+  /** True once this session found every password secret in `gpw2`, so later signs skip the check. */
+  private storedSecretsCurrent = false;
 
   /**
-   * Upgrade stored secrets after a successful password decrypt. With
-   * `isKeyEnvelopeV2Enabled` on, every password secret of the wallet moves to
-   * `gpw2` (see `secretMigration.ts`). With it off, the legacy nested root-key
-   * blob is rewritten to raw PBKDF2 hex and the old CryptoJS text blobs
-   * (mnemonic, 2FA data, legacy PIN hash) are re-sealed as `gpw1`.
+   * Upgrade stored secrets after a successful password decrypt: every password
+   * secret of the wallet moves to `gpw2` (see `secretMigration.ts`). The copies in
+   * memory (this wallet, and the store's logged wallet, which is persisted) follow,
+   * each only if it still holds the blob it held before: a password change that
+   * finished meanwhile has already put newer ones there.
    */
-  private async upgradeStoredSecrets(rootKeyBuffer: Buffer, password: string): Promise<void> {
-    if (this.storedSecretsCurrent === 'gpw2') return;
+  private async upgradeStoredSecrets(password: string): Promise<void> {
+    if (this.storedSecretsCurrent) return;
     try {
-      const done = (outcome: string) => outcome === 'migrated' || outcome === 'already-current' || outcome === 'not-applicable';
-      if (!(await refreshEnvelopeV2Flag())) {
-        if (this.storedSecretsCurrent === 'gpw1') return;
-        if (isLegacyNestedKey(this.encryptedPrivateKey)) {
-          await this.migrateEncryptedPrivateKeyFormat(rootKeyBuffer, password);
-        }
-        const legacy = await upgradeLegacyTextSecrets(this.secretsWalletId, password);
-        if (legacy.encryptedMnemonic) this.encryptedMnemonic = legacy.encryptedMnemonic;
-        if (done(legacy.outcome)) this.storedSecretsCurrent = 'gpw1';
-        return;
-      }
+      const fields = ['encryptedPrivateKey', 'encryptedMnemonic'] as const;
+      type Blobs = Partial<Record<(typeof fields)[number], string>>;
+      const blobsOf = (holder: Blobs | null): Blobs => ({ encryptedPrivateKey: holder?.encryptedPrivateKey, encryptedMnemonic: holder?.encryptedMnemonic });
+      const loggedWallet = () => WalletStore.state.loggedWallet;
+      const ownBefore = blobsOf(this);
+      const loggedBefore = blobsOf(loggedWallet());
+
       const result = await migrateWalletSecrets(this.secretsWalletId, password);
-      if (result.encryptedPrivateKey) this.encryptedPrivateKey = result.encryptedPrivateKey;
-      if (result.encryptedMnemonic) this.encryptedMnemonic = result.encryptedMnemonic;
-      if (done(result.outcome)) this.storedSecretsCurrent = 'gpw2';
+      this.storedSecretsCurrent = ['migrated', 'already-current', 'not-applicable'].includes(result.outcome);
+
+      /** The upgraded blobs that replace what `holder` still holds from before. */
+      const replacements = (holder: Blobs, before: Blobs): Blobs => Object.fromEntries(fields
+        .filter((field) => result[field] && holder[field] && holder[field] === before[field] && holder[field] !== result[field])
+        .map((field) => [field, result[field]]));
+      Object.assign(this, replacements(this, ownBefore));
+      const logged = loggedWallet();
+      if (!logged || secretsWalletId(logged) !== this.secretsWalletId) return;
+      const updates = replacements(logged, loggedBefore);
+      if (Object.keys(updates).length > 0) WalletStore.setLoggedWallet({ ...logged, ...updates });
     } catch (e) {
       debugLog('🔐 Stored-secret upgrade deferred (will retry on next unlock):', e);
-    }
-  }
-
-  /**
-   * Silently re-encrypt a legacy root-key blob into the current strong format.
-   *
-   * Legacy blobs wrapped the strong ChaCha20/PBKDF2 ciphertext in a weak crypto-ts
-   * (MD5, 1-iter) outer layer under the same password, negating the KDF cost. This
-   * rewrites the stored blob to the single strong layer on first password unlock,
-   * once per wallet (subsequent unlocks see raw-hex and skip). Best-effort: any
-   * failure is swallowed so it can never interfere with signing.
-   */
-  private async migrateEncryptedPrivateKeyFormat(rootKeyBuffer: Buffer, password: string): Promise<void> {
-    try {
-      const upgraded = encryptWithPassword(password, rootKeyBuffer.toString('hex'));
-      const { migrateEncryptedPrivateKey } = await import('@/db/gero-db');
-      await migrateEncryptedPrivateKey(this.secretsWalletId, upgraded);
-      this.encryptedPrivateKey = upgraded;
-      debugLog(`🔐 Migrated wallet ${this.id} private key to hardened KDF format`);
-    } catch (e) {
-      debugLog('🔐 Private-key KDF migration deferred (will retry on next unlock):', e);
     }
   }
 
@@ -2392,8 +2518,133 @@ export class WalletBg {
     if (!bitcoinWatchDepthGrew(this.bitcoinWatchDepth, grown)) return false;
     this.bitcoinWatchDepth = grown;
     this.bitcoinAddressSet = undefined;
-    await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    try {
+      await setWalletConfiguration(this.id, WalletBg.BITCOIN_WATCH_DEPTH_CONFIG_KEY, JSON.stringify(grown));
+    } catch (e) {
+      // Still grown: the caller must watch the added addresses now, since sends may use them
+      debugLog('BTC: could not save the watched address depth', e);
+    }
     return true;
+  }
+
+  /** The account whose addresses `bitcoinAddressUse.ts` reads. */
+  private bitcoinAccountKey(): BitcoinAccountKey {
+    return { xpub: this.publicKey, network: this.network, addressType: (this.addressType || 'segwit') as BitcoinAddressTypeName };
+  }
+
+  /** The least index a send's change may go to, saved so a restarted worker does not use one twice. */
+  private bitcoinNextChange = 0;
+
+  private static readonly BITCOIN_NEXT_CHANGE_CONFIG_KEY = 'bitcoinNextChange';
+
+  private async loadBitcoinNextChange(): Promise<number> {
+    try {
+      const db = await this.getDb();
+      const row = await db.table('config').where({ key: WalletBg.BITCOIN_NEXT_CHANGE_CONFIG_KEY }).first();
+      const saved = Number(row?.value);
+      if (Number.isSafeInteger(saved) && saved > this.bitcoinNextChange) this.bitcoinNextChange = saved;
+    } catch (e) {
+      debugLog('BTC: could not read the next change address', e);
+    }
+    return this.bitcoinNextChange;
+  }
+
+  /**
+   * Where the next send's change goes: a watched address of the change chain that no transaction,
+   * coin or recorded send has used. Asking uses nothing up; `noteBitcoinChange` does, once a send is out.
+   */
+  async nextBitcoinChange(): Promise<ChangeAddress> {
+    const index = nextUnusedBitcoinIndex(1, await this.usedBitcoinAddresses(), this.getBitcoinWatchDepth()[1], await this.loadBitcoinNextChange());
+    return { address: deriveBitcoinAddress(this.publicKey, this.network, this.addressType || 'segwit', 1, index), chain: 1, index };
+  }
+
+  /** The watched addresses that a transaction, coin or recorded send has used. */
+  private async usedBitcoinAddresses(): Promise<BitcoinDerivationInfo[]> {
+    const { derivationMap } = this.deriveBitcoinAddressSet();
+    const records = await readSendRecords(this.id).catch(() => []);
+    return usedBitcoinDerivations(
+      derivationMap,
+      (WalletStore.state.transactions ?? []) as unknown as Parameters<typeof usedBitcoinDerivations>[1],
+      [
+        ...((WalletStore.state.utxos ?? []) as Array<{ address?: string }>).map((utxo) => utxo?.address),
+        ...records.filter((record) => record.network === this.network).flatMap((record) => this.paidBitcoinAddresses(record.txHex)),
+      ],
+    );
+  }
+
+  /** Whether `address` is one of the wallet's own watched addresses. */
+  isOwnBitcoinAddress(address: string): boolean {
+    return Object.hasOwn(this.deriveBitcoinAddressSet().derivationMap, address);
+  }
+
+  /**
+   * The addresses a connected dApp is told (WalletConnect): the first one, every one that holds
+   * coins, and the next two unused ones of each chain, all of them watched. Coins of silent
+   * payments are left out: their addresses have no path of the account.
+   */
+  async bitcoinAccountAddresses(): Promise<WcBitcoinAddress[]> {
+    const { derivationMap } = this.deriveBitcoinAddressSet();
+    const used = await this.usedBitcoinAddresses();
+    const depth = this.getBitcoinWatchDepth();
+    const floor = { 0: 0, 1: await this.loadBitcoinNextChange() };
+    const isUsed = new Set(used.map(({ chain, index }) => `${chain}/${index}`));
+    const wanted = new Set(['0/0']);
+    for (const { address } of (WalletStore.state.utxos ?? []) as Array<{ address?: string }>) {
+      const at = address && Object.hasOwn(derivationMap, address) ? derivationMap[address] : null;
+      if (at) wanted.add(`${at.chain}/${at.index}`);
+    }
+    for (const chain of [0, 1] as const) {
+      const next = nextUnusedBitcoinIndex(chain, used, depth[chain], floor[chain]);
+      for (let index = next; index < Math.min(next + 2, depth[chain]); index++) {
+        if (!isUsed.has(`${chain}/${index}`)) wanted.add(`${chain}/${index}`);
+      }
+    }
+    const type = (this.addressType || 'segwit') as BitcoinAddressTypeName;
+    const { HDKey } = await import('@scure/bip32');
+    const account = HDKey.fromExtendedKey(this.publicKey);
+    return [...wanted].map((place) => {
+      const [chain, index] = place.split('/').map(Number) as [0 | 1, number];
+      // Only this path's public key leaves, never the account key, which derives every address
+      const { publicKey } = account.deriveChild(chain).deriveChild(index);
+      if (!publicKey) throw new Error('Failed to derive Bitcoin public key');
+      return {
+        address: deriveBitcoinAddress(this.publicKey, this.network, type, chain, index),
+        publicKey: Buffer.from(publicKey).toString('hex'),
+        path: bitcoinAddressPath(this.network, type, this.accountIndex, chain === 1, index),
+        intention: 'payment',
+      };
+    });
+  }
+
+  /** A transaction of this wallet went out: its change address is used. Never fails the send. */
+  async noteBitcoinChange(txHex: string): Promise<void> {
+    try {
+      const { derivationMap } = this.deriveBitcoinAddressSet();
+      const last = Math.max(-1, ...this.paidBitcoinAddresses(txHex)
+        .map((address) => (Object.hasOwn(derivationMap, address) ? derivationMap[address] : null))
+        .map((at) => (at?.chain === 1 ? at.index : -1)));
+      if (last < (await this.loadBitcoinNextChange())) return;
+      this.bitcoinNextChange = last + 1;
+      await setWalletConfiguration(this.id, WalletBg.BITCOIN_NEXT_CHANGE_CONFIG_KEY, String(this.bitcoinNextChange));
+    } catch (e) {
+      debugLog('BTC: could not save the next change address', e);
+    }
+  }
+
+  /** The addresses a transaction pays; none when it cannot be read. */
+  private paidBitcoinAddresses(txHex: string): string[] {
+    try {
+      const network = getBitcoinNetwork(this.network);
+      return bitcoin.Transaction.fromHex(txHex).outs.flatMap(({ script }) => {
+        try {
+          return [bitcoin.address.fromOutputScript(script, network)];
+        } catch {
+          return []; // no address, such as a note
+        }
+      });
+    } catch {
+      return [];
+    }
   }
 
   async fetchBitcoinUtxos(): Promise<IUnifiedUtxo[]> {
@@ -2405,7 +2656,9 @@ export class WalletBg {
 
     try {
       // Build a reverse lookup: address -> { chain, index } from discovered addresses.
-      // Scan external (chain=0) and change (chain=1) using BIP44 gap limit (20).
+      // Scan external (chain=0) and change (chain=1) over the watched depth, then on until the
+      // BIP44 gap limit (20). An address emptied by a send is no gap: history decides how deep
+      // the used ones reach (`growBitcoinWatchDepthFromHistory`), coins alone cannot.
       const GAP_LIMIT = 20;
       const addressToDerivation = new Map<string, { chain: number; index: number }>();
 
@@ -2413,18 +2666,15 @@ export class WalletBg {
       const allUtxos: IUnifiedUtxo[] = [];
       const utxoSeen = new Set<string>();
 
-      for (const chain of [0, 1]) {
+      const depth = this.getBitcoinWatchDepth();
+      for (const chain of [0, 1] as const) {
         let consecutiveUnused = 0;
         let idx = 0;
-        while (consecutiveUnused < GAP_LIMIT) {
+        while (idx < depth[chain] || consecutiveUnused < GAP_LIMIT) {
           const addr = deriveBtcAddr(this.publicKey, this.network, this.addressType || 'segwit', chain, idx);
-          let rawUtxos: BitcoinUtxo[] = [];
-          try {
-            rawUtxos = await bitcoinApi.getUtxos(addr);
-          } catch (err) {
-            // Skip addresses that fail; don't break the whole fetch
-            console.warn(`Failed to fetch UTXOs for ${addr}:`, err);
-          }
+          // Throws when the address could not be read: skipping it would leave its coins out of
+          // the balance, so the wallet keeps the set it has instead
+          const rawUtxos: BitcoinUtxo[] = await bitcoinApi.getUtxos(addr);
 
           if (rawUtxos.length > 0) {
             consecutiveUnused = 0; // Reset gap counter on used address
@@ -2505,6 +2755,7 @@ export class WalletBg {
 
       // Update wallet store with transactions
       WalletStore.setTransactions(transactions);
+      forgetConfirmedSends(this.id, transactions);
 
       debugLog(`✅ Bitcoin transaction sync complete: ${transactions.length} transactions`);
     } catch (error) {
@@ -2521,17 +2772,34 @@ export class WalletBg {
     try {
       debugLog('🔄 Starting complete Bitcoin wallet sync...');
 
-      // Sync UTXOs first (updates balance)
-      await this.syncBitcoinWallet();
+      // History first: it says how deep the used addresses reach, so how far to look for coins
+      try {
+        await this.syncBitcoinTransactions();
+        await this.growBitcoinWatchDepthFromHistory();
+      } catch (error) {
+        // The coins are still read as deep as the last history reached
+        console.error('Failed to sync Bitcoin history:', error);
+      }
 
-      // Then sync transaction history
-      await this.syncBitcoinTransactions();
+      // Then the UTXOs (updates balance)
+      await this.syncBitcoinWallet();
 
       debugLog('✅ Complete Bitcoin wallet sync finished');
     } catch (error) {
       console.error('Failed to sync Bitcoin wallet:', error);
       // Don't throw - allow partial sync to succeed
     }
+  }
+
+  /** Without Gero Sync nothing else deepens the watched set (sync.service does it on a push). */
+  private async growBitcoinWatchDepthFromHistory(): Promise<void> {
+    const { depth } = bitcoinAddressUse(
+      this.bitcoinAccountKey(),
+      (WalletStore.state.transactions ?? []) as unknown as Parameters<typeof usedBitcoinDerivations>[1],
+      [],
+      { from: this.getBitcoinWatchDepth(), lookahead: DEFAULT_BITCOIN_GAP_LIMIT },
+    );
+    await this.growBitcoinWatchDepth(depth);
   }
 
   // Bitcoin sync interval tracking
@@ -2619,14 +2887,21 @@ export class WalletBg {
    * @param psbtHex PSBT in hexadecimal format
    * @param password Wallet password (for password wallets)
    * @param prfSecret PRF secret from WebAuthn (for PRF wallets)
+   * @param silentPaymentRecipients BIP-352 recipients the PSBT pays through placeholder outputs
    * @returns Signed transaction with hex and txid
    */
   async signBitcoinTransaction(
     psbtHex: string,
     password?: string,
-    prfSecret?: Uint8Array
+    prfSecret?: Uint8Array,
+    silentPaymentRecipients?: readonly SilentPaymentRecipient[],
   ): Promise<{ txHex: string; txId: string }> {
     const { signAndFinalizePsbt } = await import('@/chains/bitcoin/bitcoinSigner');
+    // Found silent payment outputs this wallet may spend, verified when they were stored
+    const silentPayments = {
+      recipients: silentPaymentRecipients,
+      found: await foundSilentPaymentTweaks(this.id),
+    };
 
     try {
       debugLog('🔐 Signing Bitcoin transaction...');
@@ -2638,7 +2913,9 @@ export class WalletBg {
 
       // Sign and finalize PSBT, with this account's keys
       await this.assertBitcoinAccount(seed);
-      const signedTx = await signAndFinalizePsbt(psbtHex, seed, this.network, this.addressType, this.accountIndex);
+      const signedTx = await signAndFinalizePsbt(
+        psbtHex, seed, this.network, this.addressType, this.accountIndex, silentPayments,
+      );
 
       debugLog('✅ Bitcoin transaction signed');
       return { txHex: signedTx.hex, txId: signedTx.id };
@@ -2646,6 +2923,42 @@ export class WalletBg {
       console.error('Failed to sign Bitcoin transaction:', error);
       const errorMessage = error instanceof Error ? error.message : String(error);
       throw new Error(`Transaction signing failed: ${errorMessage}`);
+    }
+  }
+
+  /**
+   * Payjoin (chains/bitcoin/payjoin/payjoinSend.ts): signs and finalizes only `inputIndices` of a
+   * proposal the worker already checked (`checkProposal`), with this account's keys, and answers
+   * the whole transaction. The receiver's inputs are already final and are never signed here.
+   */
+  async signBitcoinPayjoinInputs(
+    psbt: bitcoin.Psbt,
+    inputIndices: readonly number[],
+    password?: string,
+    prfSecret?: Uint8Array,
+  ): Promise<bitcoin.Transaction> {
+    const { signPsbtWithMnemonic } = await import('@/chains/bitcoin/bitcoinSigner');
+    const seed = await this.openBitcoinSeed(password, prfSecret);
+    await this.assertBitcoinAccount(seed);
+    // A coin found by silent payment scanning is spent with its own tweak, here too
+    const found = await foundSilentPaymentTweaks(this.id);
+    const signed = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, inputIndices, { found });
+    for (const i of inputIndices) signed.finalizeInput(i);
+    // The fee is held by the Payjoin checks and the send guards, not by bitcoinjs' own rule
+    return signed.extractTransaction(true);
+  }
+
+  /**
+   * True for an output script that pays one of this wallet's watched Bitcoin addresses (the derived
+   * set, which grows with use, `bitcoinWatchDepth.ts`). An address past that set reads as foreign;
+   * for Payjoin that only matters to `receiverInputIsOurs`, and the receiver cannot sign for it.
+   */
+  isOwnBitcoinScript(script: Uint8Array): boolean {
+    try {
+      const address = bitcoin.address.fromOutputScript(Buffer.from(script), getBitcoinNetwork(this.network));
+      return Object.hasOwn(this.deriveBitcoinAddressSet().derivationMap, address);
+    } catch {
+      return false;
     }
   }
 
@@ -2793,7 +3106,7 @@ export class WalletBg {
     const psbt = parsePsbt(psbtHex, this.network);
     const review = reviewBitcoinPsbt(psbt, {
       network: this.network,
-      ownAddresses: bitcoinOwnAddresses(this.publicKey, this.addressType, this.network, ownUtxos),
+      ownAddresses: bitcoinOwnAddresses(this.publicKey, this.addressType, this.network, ownUtxos, this.getBitcoinWatchDepth()),
       ownUtxos,
       signOptions: options,
     });
@@ -2803,7 +3116,9 @@ export class WalletBg {
     const seed = await this.openBitcoinSeed(password, prfSecret);
 
     await this.assertBitcoinAccount(seed);
-    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices);
+    const signedPsbt = signPsbtWithMnemonic(psbt, seed, this.network, this.addressType, this.accountIndex, review.signIndices,
+      // Found silent payment outputs are coins of the wallet too (sendTransfer over WalletConnect may pick one)
+      { found: await foundSilentPaymentTweaks(this.id) });
 
     const autoFinalized = Array.isArray(options) ? undefined : options?.autoFinalized;
     if (autoFinalized !== false) {
@@ -2842,22 +3157,26 @@ export class WalletBg {
    * @param type      - 'ecdsa' (default) or 'bip322-simple'
    * @param password  - Spending password (password wallets)
    * @param prfSecret - Raw PRF output bytes (PRF wallets)
+   * @param address   - Own address to sign with (WalletConnect); the first one when absent
    * @returns         - Base64-encoded signature
    */
   async signBitcoinDappMessage(
     message: string,
     type: 'ecdsa' | 'bip322-simple' = 'ecdsa',
     password?: string,
-    prfSecret?: Uint8Array
+    prfSecret?: Uint8Array,
+    address?: string,
   ): Promise<string> {
-    const { deriveBitcoinRootKey, bitcoinAccountPath } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
+    // The path comes from the wallet's own addresses, never from the request
+    if (address !== undefined && !this.isOwnBitcoinAddress(address)) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    const at = address === undefined ? { chain: 0, index: 0 } : this.deriveBitcoinAddressSet().derivationMap[address];
 
     const seed = await this.openBitcoinSeed(password, prfSecret);
 
-    // Derive signing key (this account's first receiving address: m/purpose'/coinType'/account'/0/0)
     await this.assertBitcoinAccount(seed);
     const rootKey = deriveBitcoinRootKey(seed);
-    const signingKey = rootKey.derive(`${bitcoinAccountPath(this.network, this.addressType || 'segwit', this.accountIndex)}/0/0`);
+    const signingKey = rootKey.derive(bitcoinAddressPath(this.network, this.addressType || 'segwit', this.accountIndex, at.chain === 1, at.index));
     if (!signingKey.privateKey || !signingKey.publicKey) throw new Error('Failed to derive signing key');
     const key = { privateKey: signingKey.privateKey, publicKey: signingKey.publicKey };
 
@@ -2870,36 +3189,64 @@ export class WalletBg {
   }
 
   /**
-   * Sign a message with one of this wallet's own watched addresses (the Sign and verify
-   * screen): BIP-322 simple for SegWit and Taproot, BIP-137 for legacy P2PKH. The address
-   * must be in the set the worker derives from the wallet's own account key; its path comes
-   * from there, never from the request.
+   * Turns on BIP-352 silent payment receiving for this account (software wallets: password or
+   * PassKey). The scan and spend keys come from the recovery phrase at m/352'/coin'/account'/1'/0
+   * and /0'/0; the worker keeps the scan key and the spend PUBLIC key, never the spend key.
+   * Payments are scanned from a few blocks below the current tip, or from a "received since"
+   * time (`sinceMs`, user decision 2b), at most 30 days back.
+   *
+   * OX Agent: held by the release flag, read from the private-store mirror: the address must not
+   * be offered before gero-sync scans for it.
    */
-  async signBitcoinMessageWithAddress(
-    address: string,
-    message: string,
-    password?: string,
-    prfSecret?: Uint8Array,
-  ): Promise<{ signature: string; format: 'bip322-simple' | 'bip137' }> {
-    const { derivationMap } = this.deriveBitcoinAddressSet();
-    const info = Object.prototype.hasOwnProperty.call(derivationMap, address) ? derivationMap[address] : undefined;
-    if (!info) throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+  async enableBitcoinSilentPayments(password?: string, prfSecret?: Uint8Array, sinceMs: number | null = null): Promise<{ address: string }> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    if (!(await silentPaymentsReceiveOffered())) throw new Error(SILENT_PAYMENTS_UNAVAILABLE);
+    const tip = NetworkStore.state.tip;
+    if (!isBitcoinTip(tip) || tip.height <= 0) throw new Error('The Bitcoin tip is not known yet');
     const { deriveBitcoinRootKey } = await import('@/chains/bitcoin/bitcoinKeyManager');
-    const { bitcoinAddressPath } = await import('@/chains/bitcoin/bitcoinPaths');
-    if (new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES) throw new Error('Message is too long');
-
+    // The phrase and passphrase, so a wallet with a passphrase derives its own scan and spend keys
     const seed = await this.openBitcoinSeed(password, prfSecret);
     await this.assertBitcoinAccount(seed);
-    const node = deriveBitcoinRootKey(seed).derive(
-      bitcoinAddressPath(this.network, info.addressType, this.accountIndex, info.chain === 1, info.index),
-    );
-    if (!node.privateKey || !node.publicKey) throw new Error('Failed to derive signing key');
-    const key = { privateKey: node.privateKey, publicKey: node.publicKey };
-    // The key must pay the address asked for, or the signature would prove another one
-    if (!outputScriptFor(key, info.addressType).equals(addressOutputScript(address) ?? Buffer.alloc(0))) {
-      throw new Error(BITCOIN_MESSAGE_ADDRESS_NOT_OWNED);
+    const keys = deriveSilentPaymentKeys(deriveBitcoinRootKey(seed), this.network, this.accountIndex);
+    try {
+      const state = await enableSilentPayments(
+        this.id,
+        this.network,
+        { scan: keys.scan, spendPublicKey: publicKeyOf(keys.spend) },
+        silentPaymentBirthday(tip.height, Date.now(), sinceMs),
+      );
+      return { address: silentPaymentAddressOfState(state) };
+    } finally {
+      keys.scan.fill(0);
+      keys.spend.fill(0);
     }
-    return { signature: signBitcoinMessage(message, key, info.addressType), format: signingFormatFor(info.addressType) };
+  }
+
+  /** Turns receiving off: the scan key is deleted, the coins already found stay spendable. */
+  async disableBitcoinSilentPayments(): Promise<void> {
+    if (this.chain !== Blockchain.BITCOIN) throw new Error('Not a Bitcoin wallet');
+    await disableSilentPayments(this.id);
+  }
+
+  /** The silent payment receiving state a page may see: never a key. */
+  async bitcoinSilentPaymentStatus(): Promise<{ offered: boolean; enabled: boolean; address?: string; found: number }> {
+    const offered = this.chain === Blockchain.BITCOIN && await silentPaymentsReceiveOffered();
+    const state = this.chain === Blockchain.BITCOIN ? await readSilentPaymentState(this.id) : null;
+    const found = this.chain === Blockchain.BITCOIN ? (await readFoundSilentPayments(this.id)).length : 0;
+    if (!offered || !state || state.network !== this.network) return { offered, enabled: false, found };
+    return { offered, enabled: true, address: silentPaymentAddressOfState(state), found };
+  }
+
+  /**
+   * The Bitcoin SUBSCRIBE's silent payment extras: found addresses are always watched (their coins
+   * stay visible and spendable with the flag off); the scan is asked for only while the flag is on.
+   */
+  async silentPaymentSubscribeExtras(): Promise<BitcoinSubscribeExtras> {
+    if (this.chain !== Blockchain.BITCOIN) return {};
+    const extraAddresses = await foundSilentPaymentAddresses(this.id);
+    const state = await readSilentPaymentState(this.id);
+    const scan = !!state && state.network === this.network && await silentPaymentsReceiveOffered();
+    return { extraAddresses, silentPayments: scan && state ? subscribeFieldOf(state) : null };
   }
 
   /**
@@ -2928,15 +3275,14 @@ export class WalletBg {
     }
 
     // Password wallet: verify by decryption.
-    let rootKey: Buffer;
     try {
-      rootKey = decryptPrivateKey(this.encryptedPrivateKey, password);
-    } catch (e) {
+      decryptPrivateKey(this.encryptedPrivateKey, password);
+    } catch {
       return false;
     }
     // A verified password is the moment to upgrade stored secrets (unlock
     // verifies here). Non-blocking, never affects the answer.
-    void this.upgradeStoredSecrets(rootKey, password);
+    void this.upgradeStoredSecrets(password);
     return true;
   }
 

@@ -16,6 +16,7 @@
  *
  * Dependencies are injected so the whole flow runs in a test with a fake transport.
  */
+import { sealWithFreshKeys } from './sealWithFreshKeys';
 import {
   MAX_INVITE_LIFETIME_S,
   MAX_SETUP_PROPOSERS,
@@ -59,7 +60,6 @@ import {
   openWithLinkKey,
   parseInviteLink,
   revokeHashOf,
-  sealForRecipients,
   sealWithLinkKey,
   toBase64Url,
   vaultNetworkOf,
@@ -1036,14 +1036,6 @@ export function createInviteService(deps: InviteServiceDeps) {
     return Math.min(Math.floor(s.expiresAt / 1000), nowS() + MAX_INVITE_LIFETIME_S);
   }
 
-  function sealRandomness(count: number) {
-    return {
-      contentKey: deps.random(32),
-      nonce: deps.random(24),
-      wraps: Array.from({ length: count }, () => ({ ephemeralSecret: deps.random(32), nonce: deps.random(24) })),
-    };
-  }
-
   async function startSetup(input: { walletId?: unknown; auth?: VaultKeyAuth; name?: unknown; owners?: unknown; threshold?: unknown; replacing?: unknown }) {
     const registered = await (async () => {
       const wallet = await walletOf(input.walletId);
@@ -1162,7 +1154,7 @@ export function createInviteService(deps: InviteServiceDeps) {
     try {
       const body = inviteBody(s, n, inviteExpiry(s), revokeSecret, replyKey, credential);
       const sig = await material.attest(inviteSubject(body));
-      const sealed = sealForRecipients('INVITE', body.setupId, encodeSignedInvite(body, sig), recipients, sealRandomness(5));
+      const sealed = sealWithFreshKeys('INVITE', body.setupId, encodeSignedInvite(body, sig), recipients, deps.random);
       let posted: { inviteId: string; expiresAt: number };
       try {
         posted = await api.postInvite(s.setupId, { stakeCredential: credential, ...sealed });
@@ -1508,7 +1500,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       if (!key || !isUsableX25519Key(key)) continue;
       try {
         // Above any state this setup will send: a refused joiner gets nothing else.
-        const sealed = sealForRecipients('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq: MAX_REFUSED_SEQ, secret: bytes(x.revokeSecret as string) }), [{ slot: 0, key }], sealRandomness(1));
+        const sealed = sealWithFreshKeys('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq: MAX_REFUSED_SEQ, secret: bytes(x.revokeSecret as string) }), [{ slot: 0, key }], deps.random);
         await api.putState(s.setupId, x.responseId, { seq: MAX_REFUSED_SEQ, ...sealed });
         told.push(x.responseId);
       } catch (error) {
@@ -2039,7 +2031,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         const sig = await material.attest(acceptSubject(body));
         const mac = r.source === 'link' ? acceptMac(bytes(r.macKey!), acceptDigest(body)) : undefined;
         const plaintext = encodeSignedAccept(body, sig, mac, binding);
-        const sealed = sealForRecipients('ACCEPT', body.setupId, plaintext, [{ slot: 0, key: replyKey }], sealRandomness(1));
+        const sealed = sealWithFreshKeys('ACCEPT', body.setupId, plaintext, [{ slot: 0, key: replyKey }], deps.random);
         let responseId: string;
         try {
           responseId = (await api.respond(r.setupId, { kind: 'accept', ...channel(r), ...sealed })).responseId;
@@ -2104,7 +2096,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       const digest = keylessAcceptDigest(body);
       const deviceSig = bytes(signWithDeviceKey(ownDeviceKey, digest));
       const plaintext = encodeSignedKeylessAccept(body, deviceSig, acceptMac(bytes(r.macKey), digest));
-      const sealed = sealForRecipients('ACCEPT', body.setupId, plaintext, [{ slot: 0, key: replyKey }], sealRandomness(1));
+      const sealed = sealWithFreshKeys('ACCEPT', body.setupId, plaintext, [{ slot: 0, key: replyKey }], deps.random);
       let responseId: string;
       try {
         responseId = (await api.respond(r.setupId, { kind: 'accept', joinToken: r.joinToken, ...sealed })).responseId;
@@ -2128,7 +2120,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       if (!isUsableX25519Key(replyKey)) return fail('REFUSED');
       const setupId = bytes(r.setupId);
       const plaintext = encodeDecline({ setupId, invite: bytes(r.digest) });
-      const sealed = sealForRecipients('DECLINE', setupId, plaintext, [{ slot: 0, key: replyKey }], sealRandomness(1));
+      const sealed = sealWithFreshKeys('DECLINE', setupId, plaintext, [{ slot: 0, key: replyKey }], deps.random);
       try {
         await api.respond(r.setupId, { kind: 'decline', ...channel(r), ...sealed });
       } catch (error) {
@@ -2480,7 +2472,7 @@ export function createInviteService(deps: InviteServiceDeps) {
           setupId, seq: relay.seq, status: relay.status, manifest: decoded.manifest,
           ...(relay.status === 'bindings' && target.owner && proposers.length ? { proposers } : {}),
         });
-        const sealed = sealForRecipients('SETUP-STATE', setupId, plaintext, [{ slot: 0, key }], sealRandomness(1));
+        const sealed = sealWithFreshKeys('SETUP-STATE', setupId, plaintext, [{ slot: 0, key }], deps.random);
         await api.putState(s.setupId, target.responseId, { seq: relay.seq, ...sealed });
         sent = { ...sent, [target.responseId]: relay.seq };
       } catch (error) {
@@ -2755,7 +2747,7 @@ export function createInviteService(deps: InviteServiceDeps) {
         const setupId = bytes(r.setupId);
         const deviceSig = signWithDeviceKey(ownDeviceKey, bytesToHex(keylessBindingSubject(state.vaultId, joiner)));
         const message = encodeKeylessBindingMessage({ setupId, seq: state.seq, deviceId: deviceIdOf(k.device.ed25519Pub), deviceSig });
-        const sealed = sealForRecipients('BINDING', setupId, message, [{ slot: 0, key: replyKey }], sealRandomness(1));
+        const sealed = sealWithFreshKeys('BINDING', setupId, message, [{ slot: 0, key: replyKey }], deps.random);
         await api.respond(r.setupId, { kind: 'binding', ...sealed });
         const next: StoredReceived = { ...r, keylessJoin: { ...k, bindingSentSeq: state.seq } };
         await records.putReceived(next);
@@ -2939,7 +2931,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       if (!isUsableX25519Key(replyKey)) return r;
       const setupId = bytes(r.setupId);
       const admissions = await ownAdmissions(state, j.admitted?.seq === state.seq ? j.admitted.proposers : []);
-      const sealed = sealForRecipients('BINDING', setupId, encodeBindingMessage({ setupId, seq: state.seq, binding, ...(admissions.length ? { admissions } : {}) }), [{ slot: 0, key: replyKey }], sealRandomness(1));
+      const sealed = sealWithFreshKeys('BINDING', setupId, encodeBindingMessage({ setupId, seq: state.seq, binding, ...(admissions.length ? { admissions } : {}) }), [{ slot: 0, key: replyKey }], deps.random);
       await api.respond(r.setupId, { kind: 'binding', ...sealed });
       const next: StoredReceived = { ...r, join: { ...j, bindingSentSeq: state.seq } };
       await records.putReceived(next);
@@ -3023,7 +3015,7 @@ export function createInviteService(deps: InviteServiceDeps) {
       const key = hexToBytes(target.x25519Pub);
       if (!key || !isUsableX25519Key(key)) continue;
       try {
-        const sealed = sealForRecipients('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq, secret: bytes(target.secret) }), [{ slot: 0, key }], sealRandomness(1));
+        const sealed = sealWithFreshKeys('SETUP-STATE', setupId, encodeSetupCancel({ setupId, seq, secret: bytes(target.secret) }), [{ slot: 0, key }], deps.random);
         await api.putState(s.setupId, target.responseId, { seq, ...sealed });
         sent = { ...sent, [target.responseId]: true };
       } catch (error) {

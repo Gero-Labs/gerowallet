@@ -110,6 +110,8 @@ export interface BitcoinHardwareAccount {
   network: string;
   addressType?: string;
   accountIndex: number;
+  /** How many addresses per chain to know at least, for a PSBT that names no key paths (a dApp's) */
+  depth?: number;
 }
 
 /** The extended public key versions a device may export an account in: xpub/tpub, ypub/upub, zpub/vpub. */

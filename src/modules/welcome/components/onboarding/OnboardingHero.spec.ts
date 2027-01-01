@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import i18n, { i18nPlugin, loadLanguage } from '@/plugins/i18n';
 import OnboardingHero from './OnboardingHero.vue';
 
-vi.mock('@/utils/assets', () => ({ geroDashboard: 'logo.svg' }));
+vi.mock('@/utils/assets', () => ({ geroNoText: 'logo.svg' }));
 
 it('introduces GERO with its Japanese reading and a single spoken name only in Japanese', async () => {
   const previous = i18n.locale;

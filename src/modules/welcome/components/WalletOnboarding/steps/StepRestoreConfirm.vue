@@ -3,7 +3,7 @@
     <div class="step-scroll">
 
     <!-- A Bitcoin wallet restored with a passphrase: the fingerprint it gives, to catch a typo before restoring -->
-    <div v-if="passphraseFingerprint" class="restore-fingerprint mb-3" data-test="restore-fingerprint">
+    <div v-if="passphraseFingerprint" class="restore-fingerprint glass-tier mb-3" data-test="restore-fingerprint">
       <div class="t-label">{{ $t('welcome.reviewFingerprint') }}</div>
       <div class="g-mono restore-fingerprint__value">{{ passphraseFingerprint }}</div>
       <p class="t-body-sm restore-fingerprint__note">{{ $t('welcome.passphraseFingerprintCheck') }}</p>
@@ -538,12 +538,8 @@ const handleCancelLogin = (): void => {
 .summary-label { line-height: 1.2; }
 .summary-value { color: var(--g-text-1); line-height: 1.3; }
 
-// The fingerprint to check, framed like the backup dialog's passphrase block.
-.restore-fingerprint {
-  padding: var(--g-s-3);
-  border: 1px solid var(--g-hairline-2);
-  border-radius: var(--g-r-control);
-}
+// The fingerprint to check, a tier card like the summary.
+.restore-fingerprint { padding: var(--g-s-3); }
 .restore-fingerprint__value { margin-top: var(--g-s-1); color: var(--g-text-1); }
 .restore-fingerprint__note { margin: var(--g-s-2) 0 0; color: var(--g-text-2); }
 

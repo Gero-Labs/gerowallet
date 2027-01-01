@@ -50,6 +50,18 @@ export function heldPricesWhileLoading(
   return rows ? new Map(rows.map(row => [row.unit, row])) : null;
 }
 
+/**
+ * ADA/USD as the holdings are valued with: the market list's, or while it loads the last-known one;
+ * 0 when neither is there. The holdings and the ADA display currency (adaPriceUsd) both read it here,
+ * so a balance valued in USD and shown in ADA gives the balance back.
+ */
+export function valuationAdaPrice(
+  marketRow: MarketToken | undefined,
+  heldRows: Map<string, MarketToken> | null,
+): number {
+  return marketRow?.price || heldRows?.get('lovelace')?.price || 0;
+}
+
 /** Test hook: forget when the rows were last written. */
 export function resetHeldPrices(): void {
   writtenAt.clear();

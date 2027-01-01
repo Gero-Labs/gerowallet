@@ -22,7 +22,7 @@
       <template v-if="view.name === 'home'">
         <div class="mswap__choices">
           <p class="t-caption mswap__intro">{{ t('midnight.swap.hint.how') }}</p>
-          <button type="button" class="glass-tier mswap__choice" data-test="swap-choice-make" @click="go({ name: 'make' })">
+          <button type="button" class="glass-panel mswap__choice" data-test="swap-choice-make" @click="go({ name: 'make' })">
             <span class="mswap__choice-icon" aria-hidden="true"><v-icon size="20">mdi-plus</v-icon></span>
             <span class="mswap__choice-text">
               <span class="t-body mswap__choice-title">{{ t('midnight.swap.make.title') }}</span>
@@ -30,7 +30,7 @@
             </span>
             <v-icon size="16" color="var(--g-text-3)" aria-hidden="true">mdi-chevron-right</v-icon>
           </button>
-          <button type="button" class="glass-tier mswap__choice" data-test="swap-choice-take" @click="go({ name: 'open' })">
+          <button type="button" class="glass-panel mswap__choice" data-test="swap-choice-take" @click="go({ name: 'open' })">
             <span class="mswap__choice-icon" aria-hidden="true"><v-icon size="20">mdi-qrcode-scan</v-icon></span>
             <span class="mswap__choice-text">
               <span class="t-body mswap__choice-title">{{ t('midnight.swap.take.title') }}</span>

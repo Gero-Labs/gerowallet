@@ -150,6 +150,13 @@ describe('wallet values in the wallet list', () => {
     expect(daily.text()).toContain('€153.85');
   });
 
+  it('shows only the ADA total in plain ADA', async () => {
+    walletStore.config = { currency: 'ada' };
+    const daily = row(await render(), 4).find('.wallet-value');
+
+    expect(daily.text()).toBe('615.40 ADA');
+  });
+
   it.each([
     ['the setting is off', () => { geroStore.config = { walletListBalances: false }; }],
     ['the logged wallet hides its balances', () => { walletStore.config = { hideBalances: true }; }],

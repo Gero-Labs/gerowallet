@@ -1,5 +1,7 @@
 import { plainStoreSnapshot } from '@/stores/serialization';
 import { writeFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
+import type { AgentBridgeMessage } from '@/chrome/agentBridgeMessages';
+import { SENDER, TARGET } from '@/chrome/config';
 import { reactive } from 'vue';
 import featureFlagService from '@/services/featureFlag.service';
 
@@ -21,15 +23,10 @@ export interface FeatureFlags {
   isBlogEnabled: boolean;
   isHelpCenterEnabled: boolean;
   isPhysicalCardOrderingEnabled: boolean;
-  isGoMiningEnabled: boolean;
-  // Master visibility gate for the Bitcoin chain in onboarding. Default OFF: Bitcoin
-  // is hidden (shown as a "Soon" teaser) until flipped ON via gero-sync — this
-  // replaces the hardcoded BITCOIN_REMOVED_2_7 comment-out in networks.ts.
-  isBitcoinEnabled: boolean;
-  // Bitcoin Mainnet in onboarding. Default OFF: Mainnet ships `comingSoon` in networks.ts and
-  // only Testnet can be picked. ON lifts that without a release; Bitcoin still needs
-  // isBitcoinEnabled. UI-only: read by the welcome screen's NetworkSelector and nothing else.
-  isBitcoinMainnetEnabled: boolean;
+  // Bitcoin itself has no flag since 2.8.5. This one says its sync or another Bitcoin feature is
+  // under maintenance. Default OFF, only an exact true turns it on: a notice on Bitcoin wallets,
+  // and Send, Speed up and WalletConnect payments pause (useBitcoinMaintenance.ts, wcBitcoin.ts).
+  isBitcoinUnderMaintenance: boolean;
   // Master gate for the Solana chain (src/chains/solana, Nexus /api/sol, Gero Sync SOLANA).
   // Default OFF: nothing Solana is reachable until it is flipped ON via gero-sync.
   isSolanaEnabled: boolean;
@@ -132,6 +129,20 @@ export interface FeatureFlags {
   // check: the helper is used only when the user also chose it and allowed the browser to
   // talk to it (midnightProvingFlags.ts).
   isGeroProverEnabled: boolean;
+  // The AI assistant connector (chrome/agentBridge/): a paired MCP client reads what the person
+  // allowed through the local Gero bridge (ws://127.0.0.1). Default OFF, ships dark. The worker reads it from the
+  // private-store mirror and answers NOT_ENABLED while it is off; it never loosens a check.
+  isAgentAccessEnabled: boolean;
+  // Proposals, phase 2 of the AI assistant connector: a paired assistant that the owner allowed may
+  // ask the wallet to prepare one payment, which the owner approves or not (agentBridge/proposals.ts).
+  // Its own flag beside isAgentAccessEnabled, and both must be on. Default OFF. The worker reads it
+  // from the private-store mirror: off, it builds nothing and approves nothing.
+  isAgentProposalsEnabled: boolean;
+  // The approval route of the AI assistant connector (agentBridge/config.ts AGENT_ROUTE_FLAG): where
+  // an assistant's payment request asks for the owner's approval. Default OFF, and off the connector
+  // behaves exactly as without it. Only the worker reads it, from the private-store mirror; pages are
+  // told what follows from it in AGENT_STATUS (`naming`, `phoneShowsRequests`).
+  isAgentApprovalRouteEnabled: boolean;
   // Midnight proofs in the browser on several processor threads: a multi-threaded build of the
   // same zkir prover (midnightZkirThreads.ts), used when the browser can run it and its files
   // match their pins, else the standard build. Also offers "In this browser" under Proof server →
@@ -176,6 +187,30 @@ export interface FeatureFlags {
   // backup). Default OFF, only an exact true shows it. Gates the UI only; nothing in the worker
   // reads it. Added in 2.8.4 after 2.8.3 shipped the hardware part with no switch.
   isEternlImportEnabled: boolean;
+  // Cardano developer tools: the Tools & Support row, the /dev-tools page (decode and convert,
+  // import a transaction as CBOR, sign it, submit it), its search entry and Quick Send's Import CBOR.
+  // Default OFF, only an exact true shows them. Gates the UI only; nothing in the worker reads it:
+  // an imported transaction is signed by the ordinary SIGN_TX, under every guard of WalletBg.signTx.
+  isDeveloperToolsEnabled: boolean;
+  // "Prove for your phone" (Cross-Device Proving): this computer's proof server proves a paired
+  // phone's Midnight transactions. Default OFF, only an exact true opens it, and it stays off
+  // until the relay forwards the proving frames and the phone apps ask for a proof: until then the
+  // switch would promise what nothing does. Off, the card on a Midnight wallet's Proof server page
+  // is hidden, and the worker, which reads it from the private-store mirror
+  // (midnightProvingFlags.ts), advertises no prover and serves no proof whatever is stored.
+  isPhoneProvingEnabled: boolean;
+  // BIP-352 silent payment RECEIVING on a Bitcoin software wallet (the sp1… address on Receive, the
+  // scan key in the SUBSCRIBE). Default OFF, only an exact true opens it, and it stays off until
+  // gero-sync's scanner is deployed. The worker reads it from the mirror (enable, SUBSCRIBE).
+  // Sending to a silent payment address and spending found outputs never read it.
+  isBtcSilentPaymentsEnabled: boolean;
+  // Payjoin (BIP-78 v1, BIP-77 v2) on Bitcoin Send when a payment link names a `pj=` endpoint.
+  // Default OFF, only an exact true offers it. Gates the UI only: the worker uses an endpoint the
+  // Send page passes, for software wallets only, and broadcasts the Original on any failure.
+  isBitcoinPayjoinEnabled: boolean;
+  // The holiday look (src/shared/festive): the hat on the Gero mark and the snowfall, 1 December to
+  // 6 January. Default OFF, only an exact true shows it. UI-only.
+  isFestiveLookEnabled: boolean;
   // GeroVault with a hardware wallet's key, one flag per device type (vaultHardware.ts). Default
   // OFF, only an exact true opens it, each turned on after that device's preprod run. They gate a
   // NEW key going into a vault (Create, Join, Link this device), never signing with a key a vault
@@ -196,12 +231,12 @@ export interface FeatureFlags {
   // counter. The user's own switch (gero-db `usageCounters`) is separate and always wins.
   isUsageCountersEnabled: boolean;
   isRatingPromptEnabled: boolean;
-  // Default OFF and ships dark. Kill switch for WRITING the gpw2 secret envelope
-  // and for the on-unlock migration to it. Every release since the reader-only one
-  // opens gpw2, so turning this off only stops new gpw2 writes. Read by the
-  // background and the UI through the chrome.storage mirror; see
-  // src/shared/utils/envelopeV2Flag.ts.
-  isKeyEnvelopeV2Enabled: boolean;
+  // The "Recommended" suggestion of Gero's own DRep where the user chooses a DRep. Default ON
+  // and a remote KILL-SWITCH: only an explicit false hides it. UI-only; nothing is delegated by it.
+  isRecommendedDRepEnabled: boolean;
+  // The suggestion of Gero's own stake pool (useRecommendedPool.ts). Default ON and a remote
+  // KILL-SWITCH, like the DRep's: only an explicit false hides it.
+  isRecommendedPoolEnabled: boolean;
   /**
    * Origins allowed to draw from the Nexus shared-pool collateral. A dApp must be
    * on this Gero-curated list AND already connected by the user before the wallet
@@ -229,9 +264,7 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isBlogEnabled: false,
     isHelpCenterEnabled: false,
     isPhysicalCardOrderingEnabled: false,
-    isGoMiningEnabled: false,
-    isBitcoinEnabled: false,
-    isBitcoinMainnetEnabled: false,
+    isBitcoinUnderMaintenance: false,
     isSolanaEnabled: false,
     isSolanaMainnetEnabled: false,
     isTrezorWebUsbEnabled: false,
@@ -259,6 +292,9 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isSubmitApiEnabled: false,
     isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
+    isAgentAccessEnabled: false,
+    isAgentProposalsEnabled: false,
+    isAgentApprovalRouteEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
     isCip113Enabled: false,
@@ -271,6 +307,11 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isVaultsMainnetEnabled: false,
     isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isDeveloperToolsEnabled: false,
+    isPhoneProvingEnabled: false,
+    isBtcSilentPaymentsEnabled: false,
+    isBitcoinPayjoinEnabled: false,
+    isFestiveLookEnabled: false,
     isVaultsLedgerEnabled: false,
     isVaultsTrezorEnabled: false,
     isVaultsKeystoneEnabled: false,
@@ -278,7 +319,8 @@ const featureFlagsState = reactive<FeatureFlagsState>({
     isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
       isRatingPromptEnabled: true,
-    isKeyEnvelopeV2Enabled: false,
+      isRecommendedDRepEnabled: true,
+      isRecommendedPoolEnabled: true,
     collateralTrustedDapps: [],
   },
   isInitialized: false,
@@ -294,7 +336,34 @@ const featureFlagsState = reactive<FeatureFlagsState>({
  */
 function persistFlagsForBackground(): void {
   if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
-    void writeFeatureFlagMirror(plainStoreSnapshot({ ...featureFlagsState.flags })).catch(() => {});
+    const agentAccess = featureFlagsState.flags.isAgentAccessEnabled === true;
+    void writeFeatureFlagMirror(plainStoreSnapshot({ ...featureFlagsState.flags }))
+      .then(() => tellWorkerAgentAccess(agentAccess))
+      .catch(() => {});
+  }
+}
+
+/**
+ * The worker keeps connections and an alarm for the AI assistant connector while its flag is on
+ * (agentBridge/service.ts), and learns the flag only from the mirror. So once a write has put a
+ * new value there, the worker is told to read its gates again: turned off, it closes the
+ * connections and drops the alarm now; turned on, it dials. Sent for this page's first write too,
+ * since the flag may have changed while no page was open. The message carries nothing.
+ */
+let mirroredAgentAccess: boolean | undefined;
+
+function tellWorkerAgentAccess(value: boolean): void {
+  if (mirroredAgentAccess === value) return;
+  mirroredAgentAccess = value;
+  const method: AgentBridgeMessage = 'AGENT_REFRESH';
+  try {
+    chrome.runtime.sendMessage({ method, data: {}, target: TARGET, sender: SENDER.options }, () => {
+      // Nobody answering (the worker is this context, or it is restarting) is fine: a worker
+      // start reads the mirror anyway.
+      void chrome.runtime.lastError;
+    });
+  } catch {
+    // No messaging here: the next worker start reads the mirror.
   }
 }
 
@@ -336,9 +405,7 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isBlogEnabled = featureFlagService.getFlag('isBlogEnabled', false);
     featureFlagsState.flags.isHelpCenterEnabled = featureFlagService.getFlag('isHelpCenterEnabled', false);
     featureFlagsState.flags.isPhysicalCardOrderingEnabled = featureFlagService.getFlag('isPhysicalCardOrderingEnabled', false);
-    featureFlagsState.flags.isGoMiningEnabled = featureFlagService.getFlag('isGoMiningEnabled', false);
-    featureFlagsState.flags.isBitcoinEnabled = featureFlagService.getFlag('isBitcoinEnabled', false);
-    featureFlagsState.flags.isBitcoinMainnetEnabled = featureFlagService.getFlag('isBitcoinMainnetEnabled', false);
+    featureFlagsState.flags.isBitcoinUnderMaintenance = (featureFlagService.getFlag('isBitcoinUnderMaintenance', false) as unknown) === true;
     featureFlagsState.flags.isSolanaEnabled = featureFlagService.getFlag('isSolanaEnabled', false);
     featureFlagsState.flags.isSolanaMainnetEnabled = featureFlagService.getFlag('isSolanaMainnetEnabled', false);
     featureFlagsState.flags.isTrezorWebUsbEnabled = featureFlagService.getFlag('isTrezorWebUsbEnabled', false);
@@ -375,6 +442,12 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isMidnightShieldedDeviceProvingEnabled = featureFlagService.getFlag('isMidnightShieldedDeviceProvingEnabled', false);
     // Gero Prover ships DARK (default false).
     featureFlagsState.flags.isGeroProverEnabled = featureFlagService.getFlag('isGeroProverEnabled', false);
+    // The AI assistant connector ships DARK (default false).
+    featureFlagsState.flags.isAgentAccessEnabled = featureFlagService.getFlag('isAgentAccessEnabled', false);
+    // Proposals ship DARK (default false): only an exact true turns them on.
+    featureFlagsState.flags.isAgentProposalsEnabled = (featureFlagService.getFlag('isAgentProposalsEnabled', false) as unknown) === true;
+    // The approval route ships DARK (default false): only an exact true turns it on.
+    featureFlagsState.flags.isAgentApprovalRouteEnabled = (featureFlagService.getFlag('isAgentApprovalRouteEnabled', false) as unknown) === true;
     // Threaded browser proving ships DARK (default false).
     featureFlagsState.flags.isMidnightThreadedProvingEnabled = featureFlagService.getFlag('isMidnightThreadedProvingEnabled', false);
     featureFlagsState.flags.isMidnightDappBrowserProvingEnabled = featureFlagService.getFlag('isMidnightDappBrowserProvingEnabled', false);
@@ -395,6 +468,16 @@ export const featureFlagsStore = {
     featureFlagsState.flags.isTaxViewEnabled = (featureFlagService.getFlag('isTaxViewEnabled', false) as unknown) === true;
     // Import from Eternl stays HIDDEN until the service says true, exactly.
     featureFlagsState.flags.isEternlImportEnabled = (featureFlagService.getFlag('isEternlImportEnabled', false) as unknown) === true;
+    // The developer tools stay HIDDEN until the service says true, exactly.
+    featureFlagsState.flags.isDeveloperToolsEnabled = (featureFlagService.getFlag('isDeveloperToolsEnabled', false) as unknown) === true;
+    // Proving for the phone stays HIDDEN and unserved until the service says true, exactly.
+    featureFlagsState.flags.isPhoneProvingEnabled = (featureFlagService.getFlag('isPhoneProvingEnabled', false) as unknown) === true;
+    // Silent payment receiving stays CLOSED until the service says true, exactly.
+    featureFlagsState.flags.isBtcSilentPaymentsEnabled = (featureFlagService.getFlag('isBtcSilentPaymentsEnabled', false) as unknown) === true;
+    // Payjoin on Bitcoin Send stays OFF until the service says true, exactly.
+    featureFlagsState.flags.isBitcoinPayjoinEnabled = (featureFlagService.getFlag('isBitcoinPayjoinEnabled', false) as unknown) === true;
+    // The holiday look stays OFF until the service says true, exactly.
+    featureFlagsState.flags.isFestiveLookEnabled = (featureFlagService.getFlag('isFestiveLookEnabled', false) as unknown) === true;
     // Vault keys on each hardware type stay CLOSED until the service says true, exactly.
     featureFlagsState.flags.isVaultsLedgerEnabled = (featureFlagService.getFlag('isVaultsLedgerEnabled', false) as unknown) === true;
     featureFlagsState.flags.isVaultsTrezorEnabled = (featureFlagService.getFlag('isVaultsTrezorEnabled', false) as unknown) === true;
@@ -410,8 +493,11 @@ export const featureFlagsStore = {
       featureFlagService.getFlag<boolean>('isUsageCountersEnabled', true) !== false;
     featureFlagsState.flags.isRatingPromptEnabled =
       featureFlagService.getFlag<boolean>('isRatingPromptEnabled', true) !== false;
-    // gpw2 writer + migration ships DARK; writers read this mirror before each write.
-    featureFlagsState.flags.isKeyEnvelopeV2Enabled = featureFlagService.getFlag('isKeyEnvelopeV2Enabled', false);
+    // The recommended DRep ships ON; only an explicit false from the service hides it.
+    featureFlagsState.flags.isRecommendedDRepEnabled =
+      featureFlagService.getFlag<boolean>('isRecommendedDRepEnabled', true) !== false;
+    featureFlagsState.flags.isRecommendedPoolEnabled =
+      featureFlagService.getFlag<boolean>('isRecommendedPoolEnabled', true) !== false;
     featureFlagsState.flags.collateralTrustedDapps = featureFlagService.getFlag<string[]>('collateralTrustedDapps', []);
     // Fallbacks (the service has no flags yet) would overwrite the background's
     // last known values with all-off; mirror only flags the server sent.
@@ -437,14 +523,8 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isPhysicalCardOrderingEnabled', (newValue) => {
       featureFlagsState.flags['isPhysicalCardOrderingEnabled'] = newValue === true;
     });
-    featureFlagService.onFlagChange('isGoMiningEnabled', (newValue) => {
-      featureFlagsState.flags['isGoMiningEnabled'] = newValue === true;
-    });
-    featureFlagService.onFlagChange('isBitcoinEnabled', (newValue) => {
-      featureFlagsState.flags['isBitcoinEnabled'] = newValue === true;
-    });
-    featureFlagService.onFlagChange('isBitcoinMainnetEnabled', (newValue) => {
-      featureFlagsState.flags['isBitcoinMainnetEnabled'] = newValue === true;
+    featureFlagService.onFlagChange('isBitcoinUnderMaintenance', (newValue) => {
+      featureFlagsState.flags['isBitcoinUnderMaintenance'] = newValue === true;
     });
     featureFlagService.onFlagChange('isSolanaEnabled', (newValue) => {
       featureFlagsState.flags['isSolanaEnabled'] = newValue === true;
@@ -532,6 +612,22 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isGeroProverEnabled', (newValue) => {
       featureFlagsState.flags['isGeroProverEnabled'] = newValue === true;
     });
+    featureFlagService.onFlagChange('isAgentAccessEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentAccessEnabled'] = newValue === true;
+      // The worker gates the connector on the mirror: without this write a live "off" stopped
+      // the Settings row while the worker went on answering paired assistants.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isAgentProposalsEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentProposalsEnabled'] = newValue === true;
+      // The worker reads this flag from the mirror: a live "off" must reach it at once.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isAgentApprovalRouteEnabled', (newValue) => {
+      featureFlagsState.flags['isAgentApprovalRouteEnabled'] = newValue === true;
+      // Only the worker reads this flag, and only from the mirror: a live "off" must reach it at once.
+      persistFlagsForBackground();
+    });
     featureFlagService.onFlagChange('isMidnightThreadedProvingEnabled', (newValue) => {
       featureFlagsState.flags['isMidnightThreadedProvingEnabled'] = newValue === true;
     });
@@ -562,6 +658,25 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isEternlImportEnabled', (newValue) => {
       featureFlagsState.flags['isEternlImportEnabled'] = newValue === true;
     });
+    featureFlagService.onFlagChange('isDeveloperToolsEnabled', (newValue) => {
+      featureFlagsState.flags['isDeveloperToolsEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isPhoneProvingEnabled', (newValue) => {
+      featureFlagsState.flags['isPhoneProvingEnabled'] = newValue === true;
+      // The worker reads it from the mirror (midnightProvingFlags.ts): keep it in step.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isBtcSilentPaymentsEnabled', (newValue) => {
+      featureFlagsState.flags['isBtcSilentPaymentsEnabled'] = newValue === true;
+      // The worker reads it from the mirror (silentPaymentFlag.ts): keep it in step.
+      persistFlagsForBackground();
+    });
+    featureFlagService.onFlagChange('isBitcoinPayjoinEnabled', (newValue) => {
+      featureFlagsState.flags['isBitcoinPayjoinEnabled'] = newValue === true;
+    });
+    featureFlagService.onFlagChange('isFestiveLookEnabled', (newValue) => {
+      featureFlagsState.flags['isFestiveLookEnabled'] = newValue === true;
+    });
     for (const flag of ['isVaultsLedgerEnabled', 'isVaultsTrezorEnabled', 'isVaultsKeystoneEnabled'] as const) {
       featureFlagService.onFlagChange(flag, (newValue) => {
         featureFlagsState.flags[flag] = newValue === true;
@@ -578,13 +693,14 @@ export const featureFlagsStore = {
     featureFlagService.onFlagChange('isRatingPromptEnabled', (newValue) => {
       featureFlagsState.flags['isRatingPromptEnabled'] = newValue !== false;
     });
+    featureFlagService.onFlagChange('isRecommendedDRepEnabled', (newValue) => {
+      featureFlagsState.flags['isRecommendedDRepEnabled'] = newValue !== false;
+    });
+    featureFlagService.onFlagChange('isRecommendedPoolEnabled', (newValue) => {
+      featureFlagsState.flags['isRecommendedPoolEnabled'] = newValue !== false;
+    });
     featureFlagService.onFlagChange('isUsageCountersEnabled', (newValue) => {
       featureFlagsState.flags['isUsageCountersEnabled'] = newValue !== false;
-      persistFlagsForBackground();
-    });
-    featureFlagService.onFlagChange('isKeyEnvelopeV2Enabled', (newValue) => {
-      featureFlagsState.flags['isKeyEnvelopeV2Enabled'] = newValue === true;
-      // Mirror the live flip (on or off) so writers and the migration see it immediately.
       persistFlagsForBackground();
     });
     featureFlagService.onFlagChange('collateralTrustedDapps', (newValue) => {
@@ -625,30 +741,11 @@ export const featureFlagsStore = {
   },
 
   /**
-   * Check if GoMining integration is enabled. Driven by the gero-sync
-   * `isGoMiningEnabled` flag (default off); the Bitcoin pages also need
-   * `isBitcoinEnabled`.
+   * Whether Bitcoin sync or another Bitcoin feature is under maintenance (default false, and false
+   * until the flags load; only an exact true turns it on). Pauses what spends, never hides a wallet.
    */
-  isGoMiningEnabled(): boolean {
-    return featureFlagsState.flags.isGoMiningEnabled;
-  },
-
-  /**
-   * Whether the Bitcoin chain is visible/selectable in onboarding. Driven by the
-   * gero-sync `isBitcoinEnabled` flag (default off). Replaces the hardcoded
-   * BITCOIN_REMOVED_2_7 hide so BTC can be turned on without a client release.
-   */
-  isBitcoinEnabled(): boolean {
-    return featureFlagsState.flags.isBitcoinEnabled;
-  },
-
-  /**
-   * Whether Bitcoin Mainnet can be picked in onboarding. Driven by the gero-sync
-   * `isBitcoinMainnetEnabled` flag (default off); without it Mainnet stays the
-   * `comingSoon` entry networks.ts ships. Bitcoin as a whole still needs `isBitcoinEnabled`.
-   */
-  isBitcoinMainnetEnabled(): boolean {
-    return featureFlagsState.flags.isBitcoinMainnetEnabled;
+  isBitcoinUnderMaintenance(): boolean {
+    return featureFlagsState.flags.isBitcoinUnderMaintenance === true;
   },
 
   /**
@@ -884,6 +981,24 @@ export const featureFlagsStore = {
     return featureFlagsState.flags.isGeroProverEnabled;
   },
 
+  /** Offer the AI assistant connector in Settings. Ships DARK (default false). */
+  isAgentAccessEnabled(): boolean {
+    return featureFlagsState.flags.isAgentAccessEnabled;
+  },
+
+  /** Offer payment proposals by a paired assistant. Ships DARK (default false), and needs the connector's own flag too. */
+  isAgentProposalsEnabled(): boolean {
+    return featureFlagsState.flags.isAgentProposalsEnabled === true;
+  },
+
+  /**
+   * The approval route of the AI assistant connector. Ships DARK (default false). The worker
+   * decides by its own copy (the private-store mirror) and tells pages what follows in AGENT_STATUS.
+   */
+  isAgentApprovalRouteEnabled(): boolean {
+    return featureFlagsState.flags.isAgentApprovalRouteEnabled === true;
+  },
+
   /**
    * Prove in the browser on several processor threads, and offer "In this
    * browser" as a way to prove on this computer. Ships DARK (default false);
@@ -940,6 +1055,17 @@ export const featureFlagsStore = {
   /** The rating prompt (services/ratingPrompt). Default ON: only an explicit `false` hides it. */
   isRatingPromptEnabled(): boolean {
     return featureFlagsState.flags.isRatingPromptEnabled;
+  },
+  /**
+   * The "Recommended" suggestion of Gero's own DRep (utils/recommendedDRep.ts). Default ON:
+   * only an explicit `false` hides it. UI-only: it never delegates anything by itself.
+   */
+  isRecommendedDRepEnabled(): boolean {
+    return featureFlagsState.flags.isRecommendedDRepEnabled;
+  },
+  /** The suggestion of Gero's own stake pool. Default ON: only an explicit `false` hides it. */
+  isRecommendedPoolEnabled(): boolean {
+    return featureFlagsState.flags.isRecommendedPoolEnabled;
   },
   isUsageCountersEnabled(): boolean {
     return featureFlagsState.flags.isUsageCountersEnabled;
@@ -998,6 +1124,47 @@ export const featureFlagsStore = {
   },
 
   /**
+   * The Cardano developer tools and Quick Send's Import CBOR (default false, and false until the
+   * flags load; only an exact true shows them). Gates the UI only.
+   */
+  isDeveloperToolsEnabled(): boolean {
+    return featureFlagsState.flags.isDeveloperToolsEnabled === true;
+  },
+
+  /**
+   * "Prove for your phone" (default false, and false until the flags load; only an exact true
+   * shows it). Held back until the relay and the phone apps can use it. The worker reads the same
+   * flag from the mirror and serves nothing while it is off.
+   */
+  isPhoneProvingEnabled(): boolean {
+    return featureFlagsState.flags.isPhoneProvingEnabled === true;
+  },
+
+  /**
+   * BIP-352 silent payment receiving on a Bitcoin software wallet (default false, and false until
+   * the flags load; only an exact true opens it).
+   */
+  isBtcSilentPaymentsEnabled(): boolean {
+    return featureFlagsState.flags.isBtcSilentPaymentsEnabled === true;
+  },
+
+  /**
+   * Payjoin on Bitcoin Send (default false, and false until the flags load; only an exact true
+   * offers it). Gates the UI only.
+   */
+  isBitcoinPayjoinEnabled(): boolean {
+    return featureFlagsState.flags.isBitcoinPayjoinEnabled === true;
+  },
+
+  /**
+   * The holiday look (default false, and false until the flags load; only an exact true shows it).
+   * In season only: read it through `showFestiveLook()` (festiveSeason.ts).
+   */
+  isFestiveLookEnabled(): boolean {
+    return featureFlagsState.flags.isFestiveLookEnabled === true;
+  },
+
+  /**
    * The vault hardware flags (`vaultHardware.ts`): a hardware wallet's NEW vault key, per device
    * type. False until the flags have loaded. Never read by signing or recovery.
    */
@@ -1020,9 +1187,7 @@ export const featureFlagsStore = {
       isBlogEnabled: false,
       isHelpCenterEnabled: false,
       isPhysicalCardOrderingEnabled: false,
-      isGoMiningEnabled: false,
-      isBitcoinEnabled: false,
-      isBitcoinMainnetEnabled: false,
+      isBitcoinUnderMaintenance: false,
       isSolanaEnabled: false,
       isSolanaMainnetEnabled: false,
       isPoolOperatorEnabled: false,
@@ -1049,6 +1214,9 @@ export const featureFlagsStore = {
       isSubmitApiEnabled: false,
       isMidnightShieldedDeviceProvingEnabled: false,
     isGeroProverEnabled: false,
+    isAgentAccessEnabled: false,
+    isAgentProposalsEnabled: false,
+    isAgentApprovalRouteEnabled: false,
     isMidnightThreadedProvingEnabled: false,
     isMidnightDappBrowserProvingEnabled: false,
       isCip113Enabled: false,
@@ -1059,6 +1227,11 @@ export const featureFlagsStore = {
       isVaultsMainnetEnabled: false,
       isTaxViewEnabled: false,
     isEternlImportEnabled: false,
+    isDeveloperToolsEnabled: false,
+    isPhoneProvingEnabled: false,
+    isBtcSilentPaymentsEnabled: false,
+      isBitcoinPayjoinEnabled: false,
+      isFestiveLookEnabled: false,
       isVaultsLedgerEnabled: false,
       isVaultsTrezorEnabled: false,
       isVaultsKeystoneEnabled: false,
@@ -1066,7 +1239,8 @@ export const featureFlagsStore = {
       isAnnouncementsEnabled: true,
       isUsageCountersEnabled: true,
       isRatingPromptEnabled: true,
-      isKeyEnvelopeV2Enabled: false,
+      isRecommendedDRepEnabled: true,
+      isRecommendedPoolEnabled: true,
       collateralTrustedDapps: [],
     };
     featureFlagsState.isInitialized = false;

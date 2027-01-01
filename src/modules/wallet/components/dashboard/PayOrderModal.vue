@@ -39,6 +39,7 @@
         <CardSignSection
           ref="signSection"
           :label="t('card.confirmPayment')"
+          :slide-label="t('slideConfirm.pay')"
           :prepare="prepareFeeTx"
           :disabled="expired"
           @busy="busy = $event"

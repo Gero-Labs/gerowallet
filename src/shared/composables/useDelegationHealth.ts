@@ -76,6 +76,8 @@ export interface DelegatedDRepRecord {
   expires_epoch_no?: number | null;
   votes?: DRepVoteRecord[] | null;
   delegators?: unknown[] | null;
+  /** Voting power in lovelace, as a decimal string. */
+  amount?: string | null;
   metadata?: unknown;
   /**
    * The DRep's 56-char credential hex, and whether that credential is a script.

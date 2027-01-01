@@ -199,6 +199,19 @@ afterEach(() => {
 });
 
 describe('ActionDetail references', () => {
+  it('keeps reference links visible and puts the external link explanation in a tooltip', async () => {
+    wrapper = mountPage();
+    await settle();
+
+    const section = wrapper.findAll('.action-detail__section').find(node => node.find('.action-detail__reference').exists())!;
+    expect(section.getComponent({ name: 'InfoTooltip' }).props()).toMatchObject({
+      label: 'governance.references',
+      text: 'governance.externalLinksNote',
+      openOnTap: true,
+    });
+    expect(section.find('.action-detail__reference a').exists()).toBe(true);
+  });
+
   it('renders the original reference number, not a renumbered 1', async () => {
     wrapper = mountPage();
     await settle();

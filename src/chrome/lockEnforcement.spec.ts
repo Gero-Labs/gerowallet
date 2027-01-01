@@ -29,8 +29,7 @@ describe('security settings refuse while locked', () => {
   it.each([
     'SET_REMOTE_SIGNING_ENABLED',
     'SET_CROSS_DEVICE_POLICY',
-    'SET_SERVE_PROOFS_ENABLED',
-    'SET_DEVICE_SERVE_PROOFS',
+    'SET_PHONE_PROVING',
     'TRUST_CROSS_DEVICE',
     'UNTRUST_CROSS_DEVICE',
     // Notification settings: which wallets and events alert the user.
@@ -121,5 +120,23 @@ describe('no unlock is granted on the page\'s word', () => {
   it('UNLOCK and the pre-login unlock hand the PassKey PRF output to the worker\'s check', () => {
     expect(optionsHandler('UNLOCK')).toContain('passKeyPrfOf(request.data)');
     expect(optionsHandler('VERIFY_PRE_LOGIN_UNLOCK')).toContain('passKeyPrfOf(request.data)');
+  });
+});
+
+describe('every handler that opens a secret with a password shares the back-off', () => {
+  const source = readFileSync(join(__dirname, 'background.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const handler = (name: string) => {
+    const start = source.indexOf(`app.addToOptions(MessageTypes.${name}, `);
+    expect(start, name).toBeGreaterThan(-1);
+    return source.slice(start, source.indexOf('\napp.addToOptions(', start + 10));
+  };
+
+  it.each(['REVEAL_MPC_SRP', 'SET_RECOVERY_PASSWORD'])('%s opens the device share under it', (name) => {
+    expect(handler(name)).toContain('decryptDeviceShare: throttledOpen(walletId, decryptDeviceShare),');
+  });
+
+  it('DERIVE_ACCOUNT_XPUB opens the root key and the phrase under it, and reports the wait', () => {
+    expect(handler('DERIVE_ACCOUNT_XPUB')).toContain('throttled: (walletId, open) => throttledOpen(walletId, open)(),');
+    expect(handler('DERIVE_ACCOUNT_XPUB')).toContain("error: 'throttled', retryAfterMs: error.retryAfterMs");
   });
 });

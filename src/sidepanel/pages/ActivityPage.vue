@@ -8,7 +8,7 @@
         <div class="text-body-1 white--text mt-3">{{ $t('miniGero.noTransactions') }}</div>
       </div>
       <!-- Focus lands on the list after a pending row is dismissed (MidnightPendingRowStatus.vue). -->
-      <div v-else class="tx-list" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
+      <div v-else class="tx-list table-frost" :class="{ 'g-stale': midnightRefreshing }" tabindex="-1" data-pending-list data-pending-list-heading>
         <div
           v-for="tx in midnightTxs"
           :key="tx.hash"
@@ -44,7 +44,7 @@
         <v-icon size="56" color="var(--g-text-3)">mdi-history</v-icon>
         <div class="text-body-1 white--text mt-3">{{ $t('solana.noActivity') }}</div>
       </div>
-      <div v-else class="tx-list" data-test="sol-activity">
+      <div v-else class="tx-list table-frost" data-test="sol-activity">
         <a
           v-for="tx in solanaTxs"
           :key="tx.signature"
@@ -94,7 +94,7 @@
     </div>
 
     <!-- Transaction list grouped by date -->
-    <div v-else class="tx-list">
+    <div v-else class="tx-list table-frost">
       <!-- Gero Sync held back older Bitcoin history (`history_truncated`). -->
       <GNote
         v-if="bitcoinHistoryTruncated"
@@ -123,9 +123,9 @@
           <div class="tx-amount-col text-right">
             <div
               class="text-body-2 font-weight-medium"
-              :class="Number(tx.ada) >= 0 ? 'accent-text' : 'error-text'"
+              :class="isSelfTransfer(tx) ? 'grey--text' : Number(tx.ada) >= 0 ? 'accent-text' : 'error-text'"
             >
-              {{ Number(tx.ada) >= 0 ? '+' : '' }}{{ formatAda(tx.ada) }}
+              {{ formatTxAmount(tx.ada) }}
             </div>
             <div v-if="tx.pending" class="text-caption warning--text">Pending</div>
           </div>
@@ -144,6 +144,7 @@ import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
 import MidnightPendingRowStatus from '@/modules/dashboard/components/MidnightPendingRowStatus.vue';
+import { compareNewestFirst } from '@/modules/dashboard/utils/transactionClassifier';
 import { hasPendingOutcome } from '@/shared/composables/useMidnightPendingActions';
 import { Blockchain, Network } from '@/models/types';
 import { MIDNIGHT_DECIMALS } from '@/chains/midnight/midnightTypes';
@@ -153,13 +154,14 @@ import type { MidnightTransaction } from '@/chains/midnight/midnightTypes';
 import { solscanUrl } from '@/chains/solana/solanaExplorer';
 import type { StoredTransaction, TxAsset } from '@/models/transaction.types';
 import { isCardanoTx } from '@/models/transaction.types';
-import filters from '@/shared/utils/filters';
 import TxDetailSheet from '../components/flows/TxDetailSheet.vue';
 import GNote from '@/shared/components/GNote.vue';
+import { useTxAmount } from '../composables/useTxAmount';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import i18n, { getLocaleCode } from '@/plugins/i18n';
 
 const { t } = useTranslation();
+const { formatTxAmount, isSelfTransfer } = useTxAmount();
 
 const showTxDetail = ref(false);
 const selectedTx = shallowRef<StoredTransaction | null>(null);
@@ -234,8 +236,7 @@ const groupedTransactions = computed<TxGroup[]>(() => {
   const txs = walletStore.transactions;
   if (!txs || txs.length === 0) return [];
 
-  // Sort by timestamp descending
-  const sorted = [...txs].sort((a, b) => b.tx_timestamp - a.tx_timestamp);
+  const sorted = [...txs].sort(compareNewestFirst);
 
   const groups: Map<string, StoredTransaction[]> = new Map();
   const now = new Date();
@@ -285,6 +286,7 @@ function sentTokens(assets?: TxAsset[]): boolean {
 function getTxIcon(tx: StoredTransaction): string {
   const adaAmount = Number(tx.ada);
   if (hasCertificates(tx)) return 'mdi-vote';
+  if (isSelfTransfer(tx)) return 'mdi-swap-horizontal';
   if (adaAmount > 0) return 'mdi-arrow-bottom-left';
   if (adaAmount < 0) return 'mdi-arrow-top-right';
   // Token-only
@@ -295,6 +297,7 @@ function getTxIcon(tx: StoredTransaction): string {
 function getTxIconClass(tx: StoredTransaction): string {
   const adaAmount = Number(tx.ada);
   if (hasCertificates(tx)) return 'icon-stake';
+  if (isSelfTransfer(tx)) return 'icon-neutral';
   if (adaAmount > 0) return 'icon-receive';
   if (adaAmount < 0) return 'icon-send';
   if (receivedTokens(tx.assets)) return 'icon-receive';
@@ -305,6 +308,7 @@ function getTxLabel(tx: StoredTransaction): string {
   if (hasCertificates(tx)) {
     return 'Staking Operation';
   }
+  if (isSelfTransfer(tx)) return t('transactions.selfTransfer');
   const adaAmount = Number(tx.ada);
   const hasSentTokens = sentTokens(tx.assets);
   const hasReceivedTokens = receivedTokens(tx.assets);
@@ -316,10 +320,6 @@ function getTxLabel(tx: StoredTransaction): string {
   if (hasReceivedTokens) return t('transactions.receivedTokens');
   if (hasSentTokens) return t('transactions.sentTokens');
   return 'Transaction';
-}
-
-function formatAda(lovelace: number | string): string {
-  return filters.toCurrency(Number(lovelace));
 }
 
 function formatTimestamp(timestamp: number): string {

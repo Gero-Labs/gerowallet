@@ -1,16 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRequire } from 'node:module';
 // The test config resolves node:crypto to a browser polyfill. The workflow runs this
 // script on Node itself, so test it against Node's own crypto.
 vi.mock('node:crypto', async () => (await import('node:module')).createRequire(import.meta.url)('node:crypto'));
-const { createVerify, generateKeyPairSync } = createRequire(import.meta.url)('node:crypto');
 import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { extensionIdForKey, inspectReleaseArtifact } from './check-release-artifact.mjs';
 import { browserFiles, ownershipFixture } from './ownership-package.fixture.mjs';
 import {
-  API_ROOT, SCOPE, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
+  API_ROOT, TOKEN_URI, accessToken, checkBeforeUpload, checkE2eQualification, checkOldPackage, checkUpgradeRehearsal, compareVersions, recoveryVersion, upgradeRehearsalTests,
   extensionIdForPublicKey, preflightStore, releaseToStore, storeClient, verifyStoreCandidate,
 } from './chrome-web-store.mjs';
 
@@ -65,11 +63,10 @@ describe('accessToken', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('prefers that token over a service account key and a refresh token', async () => {
+  it('prefers that token over a refresh token', async () => {
     const fetch = vi.fn(async () => reply(200, { access_token: 'ya29.other-token' }));
     const credentials = {
       accessToken: TOKEN,
-      serviceAccountJson: JSON.stringify({ client_email: 'release@gero.iam.gserviceaccount.com', private_key: 'not-used' }),
       clientId: 'id', clientSecret: 'secret', refreshToken: 'refresh',
     };
     expect(await accessToken(credentials, { fetch })).toBe(TOKEN);
@@ -91,19 +88,12 @@ describe('accessToken', () => {
     expect(Object.fromEntries(init.body)).toEqual({ grant_type: 'refresh_token', client_id: 'id', client_secret: 'secret', refresh_token: 'refresh' });
   });
 
-  it('signs a service account assertion for the store scope', async () => {
-    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-    const account = { client_email: 'release@gero.iam.gserviceaccount.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
-    const fetch = vi.fn(async () => reply(200, { access_token: TOKEN }));
-    await accessToken({ serviceAccountJson: JSON.stringify(account) }, { fetch, now: () => 1_700_000_000_000 });
-
-    const form = Object.fromEntries(fetch.mock.calls[0][1].body);
-    expect(form.grant_type).toBe('urn:ietf:params:oauth:grant-type:jwt-bearer');
-    const [header, claims, signature] = form.assertion.split('.');
-    expect(JSON.parse(Buffer.from(claims.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString())).toEqual({
-      iss: account.client_email, scope: SCOPE, aud: TOKEN_URI, iat: 1_700_000_000, exp: 1_700_003_600,
-    });
-    expect(createVerify('RSA-SHA256').update(`${header}.${claims}`).verify(publicKey, signature, 'base64url')).toBe(true);
+  it('refuses legacy JSON credentials without parsing them or contacting Google', async () => {
+    const fetch = vi.fn();
+    const failure = accessToken({ serviceAccountJson: 'legacy-key-placeholder' }, { fetch });
+    await expect(failure).rejects.toThrow(/^No store credentials/);
+    await expect(failure).rejects.not.toThrow('legacy-key-placeholder');
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('names the failure without echoing the credentials', async () => {

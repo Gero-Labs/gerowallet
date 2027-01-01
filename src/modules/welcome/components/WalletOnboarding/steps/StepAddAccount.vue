@@ -60,6 +60,7 @@ import snackbar from '@/plugins/snackbar';
 import { discoverAccounts, discoverBitcoinAccounts, discoverMidnightAccounts, discoverSolanaAccounts, discoveredBalance, type DiscoveredAccount } from '@/shared/utils/accountDiscovery';
 import { isSameWalletKey } from '@/db/walletIdentity';
 import { formatBalance } from '@/shared/utils/format';
+import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import { nextAccountIndex, type AccountXpub } from '@/shared/utils/walletAccount';
 import type { NetworkInfo } from '@/utils/networks';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
@@ -97,14 +98,18 @@ const ERRORS: Record<string, string> = {
   locked: 'accounts.unlockToAdd',
 };
 
+/** Too many wrong passwords: the message is the wait, ready to show. */
+class AttemptsPaused extends Error {}
+
 /** The account's xpub, found with the wallet's credential; only the public key reaches this page from the background. */
 async function deriveXpub(): Promise<string> {
   if (kind.value === 'passkey') return derivePassKeyXpub();
   const response = await Messaging.sendToBackgroundFromOptions({
     method: MessageTypes.DERIVE_ACCOUNT_XPUB,
     data: { walletId: props.wallet.id, accountIndex: accountIndex.value, ...(kind.value === 'password' ? { password: password.value } : {}) },
-  }) as { data?: { success?: boolean; publicKey?: string; error?: string } };
+  }) as { data?: { success?: boolean; publicKey?: string; error?: string; retryAfterMs?: number } };
   if (!response?.data?.success || !response.data.publicKey) {
+    if (response?.data?.error === 'throttled') throw new AttemptsPaused(passwordCheckFailure(response, t('errors.wrongPassword')));
     throw new Error(response?.data?.error ?? 'not-supported');
   }
   return response.data.publicKey;
@@ -183,7 +188,7 @@ async function unlock(): Promise<void> {
     preview.value = await probe(account.value);
   } catch (e) {
     const code = e instanceof Error ? e.message : '';
-    error.value = t(ERRORS[code] ?? 'errors.unknownError', { name: props.wallet.name });
+    error.value = e instanceof AttemptsPaused ? e.message : t(ERRORS[code] ?? 'errors.unknownError', { name: props.wallet.name });
   } finally {
     password.value = '';
     busy.value = false;

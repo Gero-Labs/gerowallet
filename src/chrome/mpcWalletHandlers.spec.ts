@@ -686,8 +686,8 @@ describe('setRecoveryPasswordFlow', () => {
     expect(deps.createMpcShareSet).toHaveBeenCalledWith(new Uint8Array(32));
     // Corrupt-split guard: the fresh S' is validated against the wallet xpub before rotate.
     expect(deps.reconstructAndValidateEntropy).toHaveBeenCalledWith(freshSplit.deviceShare, freshSplit.loginShare, wallet.publicKey);
-    // Device factor = S'.device (staged as next), sealed no weaker than the share it replaces.
-    expect(deps.encryptDeviceShare).toHaveBeenCalledWith(freshSplit.deviceShare, secret, wallet.mpcDeviceShare);
+    // Device factor = S'.device (staged as next).
+    expect(deps.encryptDeviceShare).toHaveBeenCalledWith(freshSplit.deviceShare, secret);
     expect(deps.setMpcDeviceShareNext).toHaveBeenCalledWith(baseInput.walletId, `encDev(${freshSplit.deviceShare})`);
     // Login factor = S'.login (rotated on the backend).
     expect(deps.rotate).toHaveBeenCalledWith(baseInput.idToken, wallet.chain, wallet.network, freshSplit.loginShare);

@@ -7,9 +7,8 @@
         <EmbeddedSiteWarning class="mb-2" :embedded-in="request?.embeddedIn" />
         <DappAddress class="mb-2" :address="recipient" :risk="typeof risks?.addressRisk === 'number' ? DappRisk[risks.addressRisk] : risks?.addressRisk" />
         <!-- Every output, not just the first recipient (same card as the side panel). Its header
-             carries Cardano Shield's verdict, where the side panel shows it too: the gauge further
-             down starts out of view at the popup's size. Here Sign does not wait for the score (the
-             side panel holds it behind an acknowledgement on a high one). -->
+             carries Cardano Shield's verdict, where the side panel shows it too. Here Sign
+             does not wait for the score (the side panel holds it behind an acknowledgement on a high one). -->
         <TransactionDetailsCard
           v-if="approvalCard"
           :outputs="approvalCard.outputs"
@@ -17,12 +16,15 @@
           :totals="approvalCard.totals"
           :risk-badge="txRiskBadge"
           :risk-loading="shieldScanRuns && loading"
+          :risk-reasons="riskReasons"
+          :site-unverified="siteUnverified"
+          :cbor-hex="request?.data?.tx"
           class="mb-2"
         />
         <!-- Same effects list and network guard as the side panel, in the same place, straight after
              the details: certificates, withdrawals, votes, proposals, mint/burn, collateral, reference
-             inputs, required signers, validity, and the blocking banners. The cards and the gauge below
-             no longer shrink, so anything after them starts out of view at the popup's size. -->
+             inputs, required signers, validity, and the blocking banners. The cards below no longer
+             shrink, so anything after them starts out of view at the popup's size. -->
         <TxApprovalIntents
           v-if="approvalSummary"
           :summary="approvalSummary"
@@ -52,6 +54,11 @@
             class="mt-2"
             :label="$t('signTx.decodeFailedAck')"
           />
+          <!-- There is no details card to carry the verdict and the copy button here. -->
+          <div class="d-flex align-center mt-2">
+            <RiskBadge :badge="txRiskBadge" :loading="shieldScanRuns && loading" :reasons="riskReasons" :site-unverified="siteUnverified" />
+            <CopyButton x-small class="ml-2" :value="request?.data?.tx" title="CBOR" />
+          </div>
         </v-alert>
         <TransactionCard v-if="swapDetails" :transaction="swapDetails.give" :risk="true">
           {{ $t('navigation.youreGiving') }}
@@ -79,14 +86,6 @@
             </div>
           </v-tooltip>
         </TransactionCard>
-        <v-row no-gutters style="flex: none; position: relative;">
-          <v-col cols="12" class="justify-center text-center">
-            <TransactionRisk :risk="typeof risks?.score === 'number' ? DappScore[risks.score] : risks?.score" :loading="loading" />
-          </v-col>
-          <div style="position: absolute; bottom: 0; right: 0;">
-            <CopyButton x-small :value="request?.data ? request?.data.tx : ''" :title="'CBOR'"></CopyButton>
-          </div>
-        </v-row>
         <!-- Display only, after every warning above: inputs to outputs, an input the wallet can't
              resolve shown as unknown. Drawn only beside a summary: when the summary could not be built,
              the decode-failed warning stands alone rather than next to a simpler, confident picture. -->
@@ -96,7 +95,7 @@
           :own-addresses="flowOwnAddresses"
           :own-utxos="provenOwnUtxos"
           :deposits="approvalDeposits"
-          :token-info="flowTokenInfo"
+          :token-info="resolveAssetInfo"
           :currency-symbol="networks.resolveCurrencySymbol(loggedWallet?.chain, loggedWallet?.network)"
         />
         <!-- Pinned to the bottom edge of the scroll area, right above the controls, and drawn inside
@@ -292,10 +291,11 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef, toRefs, watch } from 'vue';
 import { PENDING_ACKNOWLEDGEMENT_SELECTOR, shieldRiskBadge, warningsBelow } from '@/shared/utils/approvalCues';
+import { ownOutputPositions, shieldReasons } from '@/shared/utils/shieldScan';
 import { passwordCheckFailure } from '@/shared/utils/passwordCheck';
 import { useApprovalFreshness, awaitFreshApproval, StaleApprovalError } from "@/shared/composables/useApprovalFreshness";
 import type { Cip45Authorization } from '@/services/cip45/types';
-import { DappRisk, DappScore, type TxScanResponse } from '@/models/cardano-shield-types';
+import { DappRisk, type TxScanResponse } from '@/models/cardano-shield-types';
 import { getErrorMessage } from '@/shared/utils/errorHandler';
 import { signRefusalText } from '@/shared/utils/txErrors';
 import { validateCip45Signing } from '@/services/cip45/signingAuthorization';
@@ -312,7 +312,7 @@ import { TxSignError } from '@/chrome/config';
 import rules from '@/utils/rules';
 import DappAddress from '@/popup/modules/components/DappAddress.vue';
 import TransactionCard from '@/popup/modules/components/TransactionCard.vue';
-import TransactionRisk from '@/popup/modules/components/TransactionRisk.vue';
+import RiskBadge from '@/shared/components/RiskBadge.vue';
 import PassKeyPasswordField from '@/shared/components/PassKeyPasswordField.vue';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
 import {
@@ -328,6 +328,8 @@ import TxApprovalIntents from '@/shared/components/TxApprovalIntents.vue';
 import TransactionDetailsCard from '@/shared/components/TransactionDetailsCard.vue';
 import TxApprovalFlow from '@/shared/components/TxApprovalFlow.vue';
 import { approvalContextFromKeys, approvalDepositsFrom, approvalMarketContext, buildTxApprovalSummary, toTransactionDetailsCardProps, type TxApprovalSummary } from '@/shared/utils/txApprovalSummary';
+import { useApprovalAssetInfo } from '@/shared/composables/useApprovalAssetInfo';
+import { approvalRisk, approvalRiskBadge } from '@/shared/utils/approvalRisk';
 import { useProvenApprovalUtxos } from '@/shared/composables/useProvenApprovalUtxos';
 import filters from '@/shared/utils/filters';
 import ToggleSwitch from '@/shared/components/ToggleSwitch.vue';
@@ -335,6 +337,7 @@ import { walletStore } from '@/stores/walletStore';
 import { trackUsage } from '@/services/usageCounters/trackUsage';
 import { signsOnDevice } from '@/shared/composables/useHardwareTxSigner';
 import { networkStore } from '@/stores/networkStore';
+import { tokenMetadataStore } from '@/stores/tokenMetadataStore';
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { deserializeCardanoJsSdkTx } from '@/chrome/cardanoJsSdkCbor';
 import { coalesceValueQuantities } from '@cardano-sdk/core';
@@ -402,7 +405,8 @@ const addresses = computed(() => {
 })
 
 // Every effect of the tx, from the same CBOR the signer hashes (shared with the
-// side panel). Asset names aren't resolved here, so units show truncated.
+// side panel), assets named as they are there.
+const resolveAssetInfo = useApprovalAssetInfo(() => walletStore);
 // The wallet UTxOs "You pay" counts are checked against the transactions that
 // created them (useProvenApprovalUtxos); a misstated one blocks Sign until acknowledged.
 const claimedOwnUtxos = computed<readonly Cardano.Utxo[]>(() => {
@@ -427,7 +431,7 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
       : null;
     return buildTxApprovalSummary(
       tx.value,
-      approvalContextFromKeys(keys.value, walletNetworkId, (unit) => ({ name: filters.truncate(unit), decimals: 0 }), {
+      approvalContextFromKeys(keys.value, walletNetworkId, resolveAssetInfo, {
         ownUtxos: provenOwnUtxos.value,
         deposits: approvalDepositsFrom(networkStore.epochParams),
         // The bytes `tx` was decoded from: a public message is shown only when they hash to
@@ -449,7 +453,6 @@ const approvalSummary = computed<TxApprovalSummary | null>(() => {
 const flowOwnAddresses = computed(() => new Set(
   [...(keys.value?.payment ?? []), ...(keys.value?.change ?? [])].map((key) => key.address).filter((address): address is string => !!address),
 ));
-const flowTokenInfo = (unit: string) => ({ name: filters.truncate(unit), decimals: 0 });
 const approvalCard = computed(() =>
   approvalSummary.value ? toTransactionDetailsCardProps(approvalSummary.value, filters.truncate) : null,
 );
@@ -544,13 +547,20 @@ onBeforeUnmount(() => {
   if (measureFrame) cancelAnimationFrame(measureFrame);
 });
 
-// Cardano Shield's verdict for the details card's header. Only where a scan runs (Cardano mainnet):
+// Cardano Shield's verdict for the risk badge. Only where a scan runs (Cardano mainnet):
 // elsewhere none does, and "Unverified" would read as a scan that failed. A scan that answers with
 // nothing reads as unverified, never as no verdict.
 const shieldScanRuns = ref(false);
-const txRiskBadge = computed(() =>
+const shieldBadge = computed(() =>
   shieldScanRuns.value && !loading.value ? shieldRiskBadge(risks.value?.score) : null,
 );
+const riskReasons = computed(() => (shieldBadge.value ? shieldReasons(risks.value) : []));
+// What the badge shows: Shield's verdict, raised by what the wallet reads in the transaction.
+const txRiskBadge = computed(() => approvalRiskBadge(shieldBadge.value, approvalRisk(approvalSummary.value, {
+  inputsMisreported: inputsMisreported.value,
+  ownUtxos: provenOwnUtxos.value,
+  registry: tokenMetadataStore.tokens,
+})));
 
 const txAutoSubmit = computed(() => {
   return config.value?.txAutoSubmit;
@@ -1099,6 +1109,8 @@ const confirm = async () => {
 
 const vmProxy = getCurrentInstance()!.proxy
 const route = vmProxy.$route;
+// A CIP-45 peer named the requesting website itself.
+const siteUnverified = computed(() => route.query['peerNamed'] === '1');
 
 const init = async () => {
   let txCbor;
@@ -1132,6 +1144,7 @@ const init = async () => {
         toAddress: recipient.value,
         fromAddress: changeAddress.value,
         url: queryParams['website'] as string,
+        ownOutputs: ownOutputPositions(approvalSummary.value?.outputs),
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('Cardano Shield scan timeout')), 10000)

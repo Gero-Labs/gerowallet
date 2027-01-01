@@ -109,7 +109,7 @@ async function createWallet(name, awaitInitialSync = false) {
   const cardano = page.getByRole('button', { name: 'Cardano', exact: true });
   await cardano.click();
   const preprod = page.getByRole('button', { name: 'Preprod', exact: true });
-  if (!await preprod.isVisible()) await page.getByText('Testnet Networks', { exact: true }).click();
+  await page.locator('[data-test="network-testnet"]').click();
   await preprod.click();
   await page.getByRole('button', { name: /^Create Wallet/ }).click();
   await page.getByRole('button', { name: 'Continue', exact: true }).last().click();

@@ -1,4 +1,4 @@
-import { approvalNamesActiveAccount } from '@/chrome/connectApproval';
+import { approvalNamesActiveAccount, isConnectMethod } from '@/chrome/connectApproval';
 import { isOwnExtensionPageSender, panelMaySettleRequest, type OwnExtension } from '@/chrome/senderTrust';
 
 /** A dApp request waiting in the worker for the side panel's answer. */
@@ -129,6 +129,33 @@ export interface PanelChannel {
   activeWalletId: () => unknown;
   /** Called after an answer settled a request (the badge count changed). */
   onSettled: () => void;
+}
+
+/**
+ * After a wallet switch: every signing request made for another wallet than the
+ * one open now is answered `wallet_changed_during_request`, and the panels drop
+ * its prompt. Done here, not in the panel: a panel closes its prompts during a
+ * switch, and knows the open wallet later than the worker. Connect prompts stay,
+ * they connect the wallet that is open now, and so does everything while no
+ * wallet is open.
+ */
+export function rejectOtherWalletRequests({ ports, pending, activeWalletId, onSettled }: PanelChannel): void {
+  const active = activeWalletId();
+  if (active === undefined || active === null) return;
+  const left = [...pending].filter(([, entry]) => entry.walletId && entry.walletId !== active && !isConnectMethod(entry.method));
+  if (left.length === 0) return;
+  for (const [requestId, entry] of left) {
+    pending.delete(requestId);
+    entry.resolve({ error: 'wallet_changed_during_request' });
+  }
+  onSettled();
+  for (const [tabId, port] of ports) {
+    try {
+      port.postMessage({ type: 'dapp-live', requestIds: panelLiveRequestIds(pending, tabId) });
+    } catch {
+      // Port gone: a reconnecting panel gets the live list then.
+    }
+  }
 }
 
 /**

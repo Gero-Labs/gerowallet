@@ -11,7 +11,8 @@ export { setUsageSurface } from './usagePageContext';
 /**
  * Anonymous app-wide usage counters from a page (gero-backend `POST /api/usage/events`). Each event is
  * a catalogue type and one allow-listed subject plus coarse context: surface, chain, mainnet or
- * testnet, language and version. No identifier of any kind. Fire and forget: never throws, never waits.
+ * testnet, language, version, browser and system family, and for a feature how its screen was reached.
+ * A test run's events also say that they are a test's. No identifier of any kind. Fire and forget: never throws, never waits.
  */
 
 const queue = createBeaconQueue<UsageWireEvent>({ path: '/api/usage/events', allowed: usageAllowed });

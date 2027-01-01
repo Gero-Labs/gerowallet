@@ -29,6 +29,8 @@
            (MidnightNoticeSlot.vue). Renders nothing otherwise. -->
       <MidnightNoticeSlot v-if="isMidnight" layout="panel" class="home-upgrade-banner" @send-again="showMidnightSend = true" />
 
+      <BitcoinMaintenanceNotice class="ma-3" />
+
       <!-- Funds still being confirmed are in the balance (issue 1515). A dot in a corner of the
            balance says so, with the words in its tooltip; it moves nothing. -->
       <div class="home-balance">
@@ -52,7 +54,8 @@
       <!-- Midnight: compact DUST battery replaces the (Cardano-centric) carousel -->
       <MiniDustGauge v-if="isMidnight" :class="{ 'g-stale': midnightRefreshing }" />
       <MiniProofServerWidget v-if="isMidnight" />
-      <FeaturedCarousel v-else />
+      <!-- Cashback: only where the dashboard opens its page, so not on Bitcoin -->
+      <FeaturedCarousel v-if="showCashback" />
 
       <div class="section-header">
         <span class="text-subtitle-2 white--text font-weight-bold">
@@ -69,6 +72,7 @@
     <!-- Flow sheets -->
     <SendSheet v-model="showSend" />
     <MidnightSendSheet v-model="showMidnightSend" />
+    <BitcoinSendSheet v-if="isBitcoin" v-model="showBitcoinSend" />
     <SolanaSendSheet v-if="isSolana" v-model="showSolanaSend" />
     <ReceiveSheet v-model="showReceive" />
     <SwapSheet v-model="showSwap" />
@@ -115,7 +119,7 @@
           <span class="text-caption grey--text">{{ $t('miniGero.balance') }}</span>
           <span class="text-body-2 white--text">{{ formatDetailAmount(selectedToken) }}</span>
         </div>
-        <div class="detail-row" v-if="selectedToken.price">
+        <div class="detail-row" v-if="selectedToken.price && !(showsPlainAda() && selectedToken.unit === 'lovelace')">
           <span class="text-caption grey--text">{{ $t('miniGero.value') }}</span>
           <span class="text-body-2 white--text">{{ formatDetailValue(selectedToken) }}</span>
         </div>
@@ -158,7 +162,7 @@
             <span class="text-caption grey--text">{{ $t('miniGero.holders') }}</span>
             <span class="text-body-2 white--text">{{ marketDetail.holders.toLocaleString('en-US') }}</span>
           </div>
-          <div class="detail-row" v-if="!marketDetail.isNative && marketDetail.priceAda">
+          <div class="detail-row" v-if="!marketDetail.isNative && marketDetail.priceAda && !showsPlainAda()">
             <span class="text-caption grey--text">{{ $t('miniGero.priceInAda') }}</span>
             <span class="text-body-2 white--text">{{ formatAdaPrice(marketDetail.priceAda) }}</span>
           </div>
@@ -177,7 +181,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
@@ -185,6 +189,7 @@ import { midnightTokenBalances } from '@/chains/midnight/midnightTokenBalances';
 import { Blockchain, Network } from '@/models/types';
 import { useMarketData } from '@/modules/market/composables/useMarketData';
 import { useAdaLovelace } from '../composables/useAdaLovelace';
+import { BITCOIN_UNIT, useBitcoinHolding } from '../composables/useBitcoinHolding';
 import { listedTokens, rowTotalQuantity, tokenRowDecimals, wholeUnits, type ListableToken } from '../composables/listedTokens';
 import { stakedLovelaceParts, stakedPartsByUnit } from '@/shared/utils/dappStakedUnits';
 import type { StakedPart } from '@/shared/utils/holdingRow';
@@ -197,6 +202,11 @@ import QuickActions from '../components/QuickActions.vue';
 import MidnightNoticeSlot from '@/modules/dashboard/components/MidnightNoticeSlot.vue';
 import { useMidnightSendHold } from '@/shared/composables/useMidnightSendHold';
 import { useMidnightRefresh } from '@/shared/composables/useMidnightRefresh';
+import { useCurrencyConverter } from '@/shared/composables/useCurrencyConverter';
+import { showsPlainAda } from '@/shared/utils/adaDisplay';
+import { amountDecimals } from '@/shared/utils/displayCurrency';
+import { formatBalance, formatBtc, formatMoney } from '@/shared/utils/format';
+import { cashbackAvailable } from '@/modules/earn/earnAvailability';
 import FeaturedCarousel from '../components/FeaturedCarousel.vue';
 import MiniDustGauge from '../components/MiniDustGauge.vue';
 import MiniProofServerWidget from '../components/MiniProofServerWidget.vue';
@@ -206,6 +216,7 @@ import BottomSheet from '../components/BottomSheet.vue';
 import SendSheet from '../components/flows/SendSheet.vue';
 import MidnightSendSheet from '../components/flows/MidnightSendSheet.vue';
 import SolanaHome from '../components/SolanaHome.vue';
+import BitcoinSendSheet from '../components/flows/BitcoinSendSheet.vue';
 import SolanaSendSheet from '../components/flows/SolanaSendSheet.vue';
 import ReceiveSheet from '../components/flows/ReceiveSheet.vue';
 import SwapSheet from '../components/flows/SwapSheet.vue';
@@ -213,15 +224,22 @@ import BuySellSheet from '../components/flows/BuySellSheet.vue';
 import ProgrammableSendSheet from '../components/flows/ProgrammableSendSheet.vue';
 import { canSendProgrammable } from '@/shared/utils/programmableTokenDisplay';
 import TokenSunsetNotice from '@/shared/components/TokenSunsetNotice.vue';
+import BitcoinMaintenanceNotice from '@/shared/components/BitcoinMaintenanceNotice.vue';
 import ConfirmingFundsDot from '@/shared/components/ConfirmingFundsDot.vue';
 import RefusedFundsNote from '@/shared/components/RefusedFundsNote.vue';
+
+const { convertFiat, getCurrencySymbol } = useCurrencyConverter();
 const router = useRouter();
 const { getTokenByUnit } = useMarketData();
 const { adaLovelace } = useAdaLovelace();
+const { isBitcoin, sats: bitcoinSats } = useBitcoinHolding();
 
 const showSend = ref(false);
 const showMidnightSend = ref(false);
 const showSolanaSend = ref(false);
+const showBitcoinSend = ref(false);
+// A send typed on one wallet never carries over to another
+watch(() => walletStore.loggedWallet?.id, () => { showBitcoinSend.value = false; });
 const showReceive = ref(false);
 const showSwap = ref(false);
 const showBuySell = ref(false);
@@ -259,6 +277,7 @@ function openProgrammableSend() {
   showProgrammableSend.value = true;
 }
 
+const showCashback = computed(() => cashbackAvailable(walletStore.loggedWallet?.chain, walletStore.loggedWallet?.network));
 const isMidnight = computed(() => walletStore.loggedWallet?.chain === Blockchain.MIDNIGHT);
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
 // One reason Midnight Send is held, if it is: update required, the network
@@ -292,6 +311,7 @@ const tokenCount = computed(() => {
   // NIGHT is pinned; every other unshielded colour the wallet holds is a row
   // (TokenList's midnightTokenRows). DUST lives in its own gauge, not the list.
   if (isMidnight.value) return 1 + Object.keys(midnightTokenBalances(midnightStore.utxos)).length;
+  if (isBitcoin.value) return bitcoinSats.value > 0n ? 1 : 0;
   // ADA staked in a dApp keeps the pinned row (TokenList's isEmpty counts it too).
   const stakedLovelace = stakedLovelaceParts(walletStore.dappStaked).reduce((sum, part) => sum + part.quantity, 0);
   if (adaLovelace.value + stakedLovelace === 0 && ftCount.value === 0) return 0;
@@ -313,6 +333,8 @@ function handleAction(id: string) {
         showMidnightSend.value = true;
       } else if (isSolana.value) {
         showSolanaSend.value = true;
+      } else if (isBitcoin.value) {
+        showBitcoinSend.value = true;
       } else {
         showSend.value = true;
       }
@@ -348,10 +370,12 @@ const marketDetail = computed(() => {
   return getTokenByUnit(unit) || null;
 });
 
-function formatPrice(price: number): string {
-  if (!price) return '';
-  if (price < 0.001) return '<$0.001';
-  return '$' + price.toLocaleString('en-US', {
+function formatPrice(usd: number): string {
+  if (!usd) return '';
+  const symbol = getCurrencySymbol();
+  const price = convertFiat(usd);
+  if (price < 0.001) return `<${symbol}0.001`;
+  return symbol + price.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: price < 1 ? 6 : 2,
   });
@@ -367,6 +391,7 @@ function rowDecimals(token: HomeTokenRow): number {
 
 // The balance and value count what is staked in dApps too, as the list row does.
 function formatDetailAmount(token: HomeTokenRow): string {
+  if (token.unit === BITCOIN_UNIT) return `${formatBtc(Number(token.quantity ?? 0))} ${token.ticker}`;
   const amount = wholeUnits(token, rowTotalQuantity(token));
   return amount.toLocaleString('en-US', {
     minimumFractionDigits: 0,
@@ -377,19 +402,13 @@ function formatDetailAmount(token: HomeTokenRow): string {
 function formatDetailValue(token: HomeTokenRow): string {
   if (!token.price) return '--';
   const amount = wholeUnits(token, rowTotalQuantity(token));
-  const value = amount * token.price;
-  return '$' + value.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return formatMoney(convertFiat(amount * token.price), getCurrencySymbol());
 }
 
-function formatCompact(value: number): string {
-  if (!value) return '--';
-  if (value >= 1_000_000_000) return '$' + (value / 1_000_000_000).toFixed(2) + 'B';
-  if (value >= 1_000_000) return '$' + (value / 1_000_000).toFixed(2) + 'M';
-  if (value >= 1_000) return '$' + (value / 1_000).toFixed(2) + 'K';
-  return '$' + value.toFixed(2);
+function formatCompact(usd: number): string {
+  if (!usd) return '--';
+  const symbol = getCurrencySymbol();
+  return symbol + formatBalance(convertFiat(usd), amountDecimals(symbol));
 }
 
 function formatAdaPrice(price: number): string {

@@ -71,6 +71,57 @@ describe('stake transaction registration preflight', () => {
     vi.mocked(buildCardanoTransaction).mockImplementation(async ({ certificates }) => transaction(certificates));
   });
 
+  it('keeps the dialog choice and the certificate together when a recommendation completes after Abstain', async () => {
+    vi.mocked(featureFlagsStore.isNexusVoteDelegationEnabled).mockReturnValue(false);
+    const { RECOMMENDED_DREP_MAINNET: id } = await import('@/utils/recommendedDRep');
+    const dRep = Cardano.DRepID.toCredential(Cardano.DRepID(id));
+    const flow = useDRepDelegation();
+    let release: (() => void) | undefined;
+    vi.mocked(buildCardanoTransaction).mockImplementationOnce(({ certificates }) =>
+      new Promise<Cardano.Tx>(resolve => { release = () => resolve(transaction(certificates)); })
+    );
+
+    const first = flow.delegateToDRep({ id, name: 'Gero', hex: dRep.hash, has_script: false });
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await flow.delegateToPredefined('abstain');
+    release!();
+    await first;
+
+    expect(flow.isDialogOpen.value).toBe(true);
+    const selected = flow.selectedDRep.value!;
+    const expected = selected.id === id ? dRep : { __typename: 'AlwaysAbstain' };
+    expect(flow.tx.value?.body.certificates?.[0]).toMatchObject({ dRep: expected });
+  });
+
+  it('keeps the pool, the vote and the transaction of the last choice when an earlier build finishes later', async () => {
+    const vote = { id: 'drep1gero', name: 'Gero', hex: 'ab'.repeat(28), has_script: false };
+    const other = 'pool1pu5jlj4q9w9jlxeu370a3c9myx47md5j5m2str0naunn2q3lkdy';
+    let fail: ((reason: Error) => void) | undefined;
+    let release: (() => void) | undefined;
+    vi.mocked(nexusTxApi.buildVoteDelegationTx)
+      .mockImplementationOnce(() => new Promise(resolve => {
+        release = () => resolve({ tx_cbor: Serialization.Transaction.fromCore(transaction([])).toCbor(), tx_hash: '0'.repeat(64) });
+      }))
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const flow = useDelegation();
+    const first = flow.delegate({ pool_id_bech32: other }, vote);
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const second = flow.delegate({ pool_id_bech32: other }, vote);
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    await flow.delegate({ pool_id_bech32: poolId });
+    const chosen = flow.txData.value;
+    release!();
+    fail!(new Error('late'));
+    await Promise.all([first, second]);
+
+    expect(flow.selectedPool.value).toEqual({ pool_id_bech32: poolId });
+    expect(flow.selectedVote.value).toBeNull();
+    expect(flow.txData.value).toBe(chosen);
+    expect(flow.txData.value?.body.certificates).toEqual([expect.objectContaining({ poolId })]);
+    // The failure of a build nobody waits for any more is not the user's news.
+    expect(snackbar.setError).not.toHaveBeenCalled();
+  });
+
   it('builds pool-only redelegation from a balance-only cache, without a second registration', async () => {
     const delegation = useDelegation();
     await delegation.delegate({ pool_id_bech32: poolId });
@@ -136,6 +187,58 @@ describe('stake transaction registration preflight', () => {
     await useDelegation().delegate({ pool_id_bech32: poolId });
     expect(nexusTxApi.buildDelegationTx).toHaveBeenCalledWith(expect.objectContaining({ poolId, includeStakeRegistration: false }), Network.PREPROD);
     expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
+  });
+
+  describe('pool and vote together, when the user chose both', () => {
+    const vote = { id: 'drep1gero', name: 'Gero', hex: 'ab'.repeat(28), has_script: false };
+    const dRep = { type: Cardano.CredentialType.KeyHash, hash: vote.hex };
+
+    it.each([
+      [WalletType.Normal, true, false],
+      [WalletType.Normal, false, true],
+      [WalletType.Ledger, false, true],
+    ])('asks Nexus for one transaction (%s, registered: %s)', async (type, active, register) => {
+      walletStore.loggedWallet.type = type;
+      fresh({ active, pool_id: null, drep_id: null });
+      const delegation = useDelegation();
+      await delegation.delegate({ pool_id_bech32: poolId }, vote);
+      expect(nexusTxApi.buildDelegationTx).not.toHaveBeenCalled();
+      expect(nexusTxApi.buildVoteDelegationTx).toHaveBeenCalledTimes(1);
+      const request = vi.mocked(nexusTxApi.buildVoteDelegationTx).mock.calls[0][0];
+      expect(request).toMatchObject({ poolId, drepId: vote.id, includeStakeRegistration: register });
+      expect(request.certificateEncoding).toBe(type === WalletType.Ledger ? 'separate' : undefined);
+      expect(delegation.selectedVote.value).toEqual(vote);
+      expect(delegation.isDelegateDialogOpen.value).toBe(true);
+    });
+
+    it('builds both certificates locally for a Trezor, separately', async () => {
+      walletStore.loggedWallet.type = WalletType.Trezor;
+      await useDelegation().delegate({ pool_id_bech32: poolId }, vote);
+      expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
+      expect(buildCardanoTransaction).toHaveBeenCalledWith(expect.objectContaining({ certificates: [
+        { __typename: Cardano.CertificateType.StakeDelegation, stakeCredential: credential, poolId },
+        { __typename: Cardano.CertificateType.VoteDelegation, stakeCredential: credential, dRep },
+      ] }));
+    });
+
+    it('never falls back to the pool alone when Nexus builds only pool delegations', async () => {
+      vi.mocked(featureFlagsStore.isNexusVoteDelegationEnabled).mockReturnValue(false);
+      await useDelegation().delegate({ pool_id_bech32: poolId }, vote);
+      expect(nexusTxApi.buildDelegationTx).not.toHaveBeenCalled();
+      expect(buildCardanoTransaction).toHaveBeenCalledWith(expect.objectContaining({ certificates: [
+        { __typename: Cardano.CertificateType.StakeVoteDelegation, stakeCredential: credential, poolId, dRep },
+      ] }));
+    });
+
+    it('builds nothing for a DRep without a credential, and forgets the vote on the next pool', async () => {
+      const delegation = useDelegation();
+      await delegation.delegate({ pool_id_bech32: poolId }, { ...vote, hex: undefined });
+      expect(delegation.isDelegateDialogOpen.value).toBe(false);
+      expect(snackbar.setError).toHaveBeenCalled();
+      await delegation.delegate({ pool_id_bech32: poolId });
+      expect(delegation.selectedVote.value).toBeNull();
+      expect(nexusTxApi.buildVoteDelegationTx).not.toHaveBeenCalled();
+    });
   });
 
   it.each([{ data: { controlled_amount: '20000000' } }, { error: 'offline' }, undefined])('does not build or open signing when stake state is unavailable: %j', async response => {

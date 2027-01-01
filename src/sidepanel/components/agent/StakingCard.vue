@@ -91,6 +91,7 @@ import { buildCardanoTransaction } from '@/shared/utils/builder';
 import { isStakeKeyRegistered, StakeAccountError } from '@/shared/utils/stakeRegistration';
 import { refreshStakeAccount, assertStakeWalletUnchanged } from '@/shared/composables/refreshStakeAccount';
 import { useTranslation } from '@/shared/composables/useTranslation';
+import { friendlyTxError } from '@/shared/utils/txErrors';
 import { submittedTxId, UnconfirmedTxSubmission } from '@/shared/utils/submitTxReceipt';
 import { Blockchain } from '@/models/types';
 import type { Keys } from '@/models/types';
@@ -383,7 +384,7 @@ export default defineComponent({
       } catch (e) {
         submitResult.value = 'failed';
         submitError.value = e instanceof UnconfirmedTxSubmission ? t('errors.submitUnconfirmed')
-          : e instanceof Error ? e.message : t('errors.unknownError');
+          : e instanceof Error ? friendlyTxError(e) : t('errors.unknownError');
       } finally {
         signing.value = false;
       }

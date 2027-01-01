@@ -23,7 +23,7 @@ export interface UnifiedTransaction {
   inputs?: TransactionInput[];   // Transaction inputs
   outputs?: TransactionOutput[]; // Transaction outputs
   type?: TransactionType;        // Transaction type (send/receive)
-  confirmations?: number;        // Number of confirmations
+  confirmations?: number;        // As of the sync that carried it: show confirmationsAt() instead
 
   // Bitcoin-specific fields
   size?: number;                 // Transaction size in bytes
@@ -308,4 +308,19 @@ export function getTransactionStatusText(tx: UnifiedTransaction): string {
   }
 
   return 'Confirmed';
+}
+
+/**
+ * How deep a transaction is at `tipHeight`, or undefined when nothing says. The stored count is
+ * the one of the sync that carried the transaction, and a confirmed one is not sent again, so it
+ * is used only while the tip is unknown. A confirmed transaction is never 0 deep.
+ */
+export function confirmationsAt(
+  tx: Pick<UnifiedTransaction, 'pending' | 'block_height' | 'confirmations'>,
+  tipHeight: number | null,
+): number | undefined {
+  if (tx.pending) return 0;
+  // The tip can be behind the block a push just named
+  if (tipHeight && tx.block_height) return Math.max(1, tipHeight - tx.block_height + 1);
+  return tx.confirmations || undefined;
 }

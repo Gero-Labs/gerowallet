@@ -89,16 +89,6 @@
               </v-btn>
             </v-card-actions>
           </BaseDialog>
-          <BaseDialog :isOpen="dialogDelete" @close="closeDelete" :title="t('wallet.deleteContact')" icon="mdi-account-remove" :width="500" :min-height="150" :persistent="false">
-            <div class="text-center py-3" style="z-index: 9999">
-              <h2>{{ $t('common.areYouSureDelete') }}</h2>
-            </div>
-            <v-card-actions class="px-3">
-              <v-spacer></v-spacer>
-              <v-btn color="primary" variant="text" @click="closeDelete">{{ $t('common.cancel') }}</v-btn>
-              <v-btn color="primary" @click="deleteItemConfirm">{{ $t('common.yes') }}</v-btn>
-            </v-card-actions>
-          </BaseDialog>
         </v-toolbar>
       </template>
       <template v-slot:[`item.address`]="{ item }">
@@ -120,6 +110,8 @@
         </v-icon>
       </template>
     </v-data-table>
+    <!-- Asks before a contact is deleted (deleteItem). -->
+    <ConfirmDialog :confirmer="confirmer" />
   </v-window-item>
 </template>
 <script setup lang="ts">
@@ -130,6 +122,8 @@ import rules from '@/utils/rules';
 import filters from '@/shared/utils/filters';
 import CopyButton from '@/shared/components/CopyButton.vue';
 import BaseDialog from '@/shared/dialogs/BaseDialog.vue';
+import ConfirmDialog from '@/shared/dialogs/ConfirmDialog.vue';
+import { useConfirm } from '@/shared/dialogs/useConfirm';
 import { walletStore } from '@/stores/walletStore';
 import { addOrUpdateContact, removeContact } from '@/db/wallet-db';
 import adaHandleApi from '@/api/ada-handle.api';
@@ -145,7 +139,7 @@ const { t } = useTranslation();
 const form = ref(null);
 const valid = ref<boolean>(false);
 const dialog = ref<boolean>(false);
-const dialogDelete = ref<boolean>(false);
+const confirmer = useConfirm();
 const editedAddress = ref<string | null>(null);
 
 const headers = ref<DataTableHeader[]>([
@@ -187,10 +181,6 @@ watch(dialog, (val) => {
   }
 });
 
-watch(dialogDelete, (val) => {
-  val || closeDelete();
-});
-
 // Methods
 const editItem = async (item: Contact) => {
   editedAddress.value = item.address;
@@ -223,19 +213,17 @@ const applyFreshAddress = () => {
   handleWarning.value.show = false;
 };
 
-const deleteItem = (item: Contact) => {
-  editedAddress.value = item.address;
-  editedItem.value = { ...contacts.value[item.address] };
-  dialogDelete.value = true;
-};
-
-const deleteItemConfirm = async () => {
-  if (editedAddress.value) {
-    // Remove contact directly from store and database
-    delete contacts.value[editedAddress.value];
-    await removeContact(loggedWallet.value.id, editedAddress.value);
-  }
-  closeDelete();
+const deleteItem = async (item: Contact) => {
+  const confirmed = await confirmer.confirm({
+    title: t('wallet.deleteContact'),
+    message: t('common.areYouSureDelete'),
+    confirmLabel: t('common.delete'),
+    tone: 'destructive',
+  });
+  if (!confirmed) return;
+  // Remove contact directly from store and database
+  delete contacts.value[item.address];
+  await removeContact(loggedWallet.value.id, item.address);
 };
 
 const close = () => {
@@ -243,14 +231,6 @@ const close = () => {
   handleWarning.value = { show: false, handle: '', oldAddress: '', newAddress: '' };
   handleImg.value = undefined;
   handleAddressApplied.value = false;
-  nextTick(() => {
-    editedItem.value = { ...defaultItem };
-    editedAddress.value = null;
-  });
-};
-
-const closeDelete = () => {
-  dialogDelete.value = false;
   nextTick(() => {
     editedItem.value = { ...defaultItem };
     editedAddress.value = null;

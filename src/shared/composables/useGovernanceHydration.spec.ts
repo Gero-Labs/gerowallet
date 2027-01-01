@@ -8,6 +8,7 @@
 // survive (the tx history landing after the account).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as Vue from 'vue';
+import { toCip129 } from '@/shared/utils/drepId';
 import { Cardano } from '@cardano-sdk/core';
 
 const getDRepById = vi.fn();
@@ -81,6 +82,35 @@ describe('useGovernanceHydration', () => {
 
     expect(getDRepById).toHaveBeenCalledWith('drep1yfrexample', 'Cardano', 'Mainnet');
     expect(governanceStore.currentDRep).toEqual(drepRecord);
+    expect(governanceStore.currentCompensationBps).toBe(50);
+  });
+
+  it.each([
+    Cardano.CertificateType.StakeVoteDelegation,
+    Cardano.CertificateType.StakeVoteRegistrationDelegation,
+  ])('clears an old donation after a confirmed %s without compensation metadata', async type => {
+    getDRepById.mockResolvedValue({ registered: true, votes: [] });
+    const newer = { pending: false, block_height: 200, body: { certificates: [{ __typename: type }] } };
+    walletStore.transactions = [delegationTxWithDonation(50), newer];
+    loginDelegated('drep1ygnp6kkhcydfm46jphar96pf2tzaghvlfw7f8f025995l7gsnndg3');
+    await settle();
+    expect(governanceStore.currentCompensationBps).toBeNull();
+  });
+
+  it('never applies the rate promised to one DRep while the account already names another', async () => {
+    getDRepById.mockResolvedValue({ registered: true, votes: [] });
+    const promised = delegationTxWithDonation(50);
+    promised.body.certificates = [{
+      __typename: Cardano.CertificateType.VoteDelegation,
+      dRep: { type: Cardano.CredentialType.KeyHash, hash: 'ab'.repeat(28) },
+    }] as never;
+    walletStore.transactions = [promised];
+    loginDelegated('drep1ygnp6kkhcydfm46jphar96pf2tzaghvlfw7f8f025995l7gsnndg3');
+    await settle();
+    expect(governanceStore.currentCompensationBps).toBeNull();
+
+    loginDelegated(toCip129('ab'.repeat(28))!);
+    await settle();
     expect(governanceStore.currentCompensationBps).toBe(50);
   });
 

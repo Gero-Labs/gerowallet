@@ -3,7 +3,7 @@
 Use a new browser profile with no wallet keys. This path reads public test addresses. The wallet cannot submit, stake or borrow collateral on Musashi. The setting is excluded from production builds.
 
 1. Start the isolated backend on `http://127.0.0.1:18081` and the matching sync gateway at `ws://127.0.0.1:18082/ws/sync`. Use the same Musashi reset for both. There is no public endpoint configured.
-2. Set `VITE_MUSASHI_ENABLED=true` for the development build before running `npm run dev`. Load the unpacked extension. Choose **Create your first wallet**, enable **Testnet Networks**, select **Cardano** and **Musashi**, then use **Watch** with a public base address beginning with `addr_test1`.
+2. Set `VITE_MUSASHI_ENABLED=true` for the development build before running `npm run dev`. Load the unpacked extension. Choose **Create your first wallet**, select **Cardano**, **Testnet** and **Musashi**, then use **Watch** with a public base address beginning with `addr_test1`.
 3. Confirm the network label is **Musashi**. The extension subscribes with `CARDANO` and `MUSASHI`. A complete snapshot after a rollback can legitimately be empty. The wallet must remove the previous output and balance, and must accept a re-adopted hash exactly once.
 
 Use **View all** to inspect the transaction history and UTxOs. This watch wallet cannot send funds. Use only test ADA on Musashi. The shared tax view and portfolio analytics are disabled for this network.

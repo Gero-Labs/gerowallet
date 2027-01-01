@@ -3,7 +3,7 @@
        same DOM hierarchy and class names. A Solana record carries no amounts, so a row names
        the transaction, when it landed and whether it failed; a click opens its details (the
        History page's panel, with the Solscan link) in a dialog, as Cardano's rows do. -->
-  <v-card variant="outlined" class="fill-height d-flex flex-column glass-panel recent-tx-card" data-test="sol-activity">
+  <v-card variant="outlined" class="fill-height d-flex flex-column glass-panel table-frost recent-tx-card" data-test="sol-activity">
     <div class="recent-tx-header flex-grow-0">
       <span class="recent-tx-heading">{{ $t('dashboard.recentTransactions') }}</span>
       <router-link to="/transactions" class="recent-tx-view-all">{{ $t('dashboard.viewAll') }}</router-link>

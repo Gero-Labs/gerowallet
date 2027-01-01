@@ -33,7 +33,7 @@ vi.mock('@/stores/walletStore', () => ({
   walletStore: Vue.reactive({ config: {}, loggedWallet: null as unknown }),
   default: { hasBackup: () => true, setWebsiteProtection: vi.fn() },
 }));
-vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSolanaEnabled:()=>false, isBitcoinEnabled:()=>false, isBitcoinMainnetEnabled:()=>false, isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
+vi.mock('@/stores/featureFlagsStore', () => ({ featureFlagsStore: { isSolanaEnabled:()=>false, isCrossDeviceSigningEnabled: () => env.remoteSigning } }));
 vi.mock('@/stores/remoteSigningStore', () => ({ remoteSigningStore: { state: { settings: { enabled: false } }, needsProof: () => false, ensureLoaded: async () => {} } }));
 vi.mock('@/chrome/messaging', () => ({ Messaging: { sendToBackgroundFromOptions: env.send } }));
 vi.mock('@/db/gero-db', () => ({ getAllWallets: env.profile }));
@@ -243,5 +243,27 @@ describe('the public key row', () => {
     expect(wrapper.text()).not.toContain('accounts.accountPublicKey');
     expect(wrapper.text()).not.toContain('settings.extendedPublicKey');
     expect(wrapper.text()).not.toContain('settings.ed25519ExtendedKey');
+  });
+});
+
+describe('Website Protection', () => {
+  const settings = async (chain: string) => {
+    const wrapper = render({ ...daily, chain, addressType: 'segwit' });
+    await flushPromises();
+    return wrapper;
+  };
+
+  it('sits under the Cardano Shield title on a Cardano wallet', async () => {
+    const text = (await settings('Cardano')).text();
+    expect(text).toContain('Cardano Shield');
+    expect(text).toContain('settings.websiteProtection');
+  });
+
+  // It guards every chain's wallets (scam sites, WalletConnect pairings), so its switch must stay.
+  it.each(['Bitcoin', 'Midnight', 'Solana'])('keeps its switch but not the Cardano Shield title on a %s wallet', async (chain) => {
+    const wrapper = await settings(chain);
+    expect(wrapper.text()).not.toContain('Cardano Shield');
+    const row = wrapper.findAll('.v-list-item').find(item => item.text().includes('settings.websiteProtection'))!;
+    expect(row.find('input').exists()).toBe(true);
   });
 });

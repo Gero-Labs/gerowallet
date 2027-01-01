@@ -12,8 +12,12 @@ import {
   trustDevice,
   untrustDevice,
   pairingFingerprint,
+  noteDeviceCapabilities,
+  signersNotShowingAgentRequests,
+  signersShowAgentRequests,
   type RemoteSigningSettings,
 } from './crossDeviceTrust';
+import { AGENT_REQUEST_CAP } from './protocol';
 
 const DEV = { deviceId: 'aa11', pubKey: 'beef', label: 'iPhone', platform: 'ios' };
 
@@ -155,5 +159,85 @@ describe('pairingFingerprint', () => {
 
   it('differs for different public keys', () => {
     expect(pairingFingerprint('beef')).not.toBe(pairingFingerprint('dead'));
+  });
+});
+
+describe('what a pinned device says it can show (the marked request)', () => {
+  const live = (over: Record<string, unknown> = {}) => ({ deviceId: DEV.deviceId, pubKey: DEV.pubKey, ...over });
+
+  it('a pin starts without it, and no signer means no', () => {
+    expect(signersShowAgentRequests(defaultRemoteSigningSettings())).toBe(false);
+    expect(withDevice().trustedDevices[DEV.deviceId].showsAgentRequests).toBeUndefined();
+    expect(signersShowAgentRequests(withDevice())).toBe(false);
+  });
+
+  it('a snapshot naming the capability sets it on the pinned device, without mutating the input', () => {
+    const before = withDevice();
+    const after = noteDeviceCapabilities(before, [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(after.trustedDevices[DEV.deviceId].showsAgentRequests).toBe(true);
+    expect(before.trustedDevices[DEV.deviceId].showsAgentRequests).toBeUndefined();
+    expect(signersShowAgentRequests(after)).toBe(true);
+  });
+
+  it('a later snapshot without it takes it back', () => {
+    const on = noteDeviceCapabilities(withDevice(), [live({ caps: [AGENT_REQUEST_CAP] })]);
+    for (const caps of [undefined, [], ['other'], 'agent-request', null]) {
+      const off = noteDeviceCapabilities(on, [live({ caps })]);
+      expect(off.trustedDevices[DEV.deviceId].showsAgentRequests).toBe(false);
+      expect(signersShowAgentRequests(off)).toBe(false);
+    }
+  });
+
+  it('names the paired signers that have not said so, so the owner can be told which device it is', () => {
+    const OLD = { deviceId: 'bb22', pubKey: 'cafe', label: 'Old Pixel', platform: 'android' };
+    const two = trustDevice(withDevice(), OLD, 1001);
+    expect(signersNotShowingAgentRequests(two).map(d => d.label)).toEqual(['iPhone', 'Old Pixel']);
+    // One of the two says so: the other is the one that holds it back.
+    const one = noteDeviceCapabilities(two, [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(signersNotShowingAgentRequests(one).map(d => d.label)).toEqual(['Old Pixel']);
+    expect(signersShowAgentRequests(one)).toBe(false);
+    const both = noteDeviceCapabilities(one, [{ ...OLD, caps: [AGENT_REQUEST_CAP] }]);
+    expect(signersNotShowingAgentRequests(both)).toEqual([]);
+    expect(signersShowAgentRequests(both)).toBe(true);
+    // A device that holds no signing key is asked for nothing, so it holds nothing back.
+    const prover = { ...both, trustedDevices: { ...both.trustedDevices, cc33: { deviceId: 'cc33', pubKey: 'f00d', label: 'Desktop', platform: 'web', trustedAt: 1002, hasSigningKey: false } } };
+    expect(signersNotShowingAgentRequests(prover)).toEqual([]);
+    expect(signersNotShowingAgentRequests(defaultRemoteSigningSettings())).toEqual([]);
+  });
+
+  it('a device absent from the snapshot (a locked phone) keeps what it last said', () => {
+    const on = noteDeviceCapabilities(withDevice(), [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(noteDeviceCapabilities(on, [])).toBe(on);
+    expect(noteDeviceCapabilities(on, [{ deviceId: 'other', pubKey: 'cafe', caps: [] }])).toBe(on);
+  });
+
+  it('a device under the pinned id with another key says nothing about the pin', () => {
+    const pinned = withDevice();
+    expect(noteDeviceCapabilities(pinned, [live({ pubKey: 'f00d', caps: [AGENT_REQUEST_CAP] })])).toBe(pinned);
+    const on = noteDeviceCapabilities(pinned, [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(noteDeviceCapabilities(on, [live({ pubKey: 'f00d' })])).toBe(on);
+  });
+
+  it('answers the same object when nothing changed, so the caller stores nothing', () => {
+    const on = noteDeviceCapabilities(withDevice(), [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(noteDeviceCapabilities(on, [live({ caps: [AGENT_REQUEST_CAP] })])).toBe(on);
+    const off = withDevice();
+    expect(noteDeviceCapabilities(off, [live()])).toBe(off);
+  });
+
+  it('every paired signer must say so; a device that cannot sign does not count', () => {
+    const phone2 = { deviceId: 'bb22', pubKey: 'cafe', label: 'Pixel', platform: 'android' };
+    const viewer = { deviceId: 'cc33', pubKey: 'd00d', label: 'Tablet', platform: 'android', hasSigningKey: false };
+    let s = trustDevice(trustDevice(trustDevice(defaultRemoteSigningSettings(), DEV, 1), phone2, 2), viewer, 3);
+    s = noteDeviceCapabilities(s, [live({ caps: [AGENT_REQUEST_CAP] })]);
+    expect(signersShowAgentRequests(s)).toBe(false);
+    s = noteDeviceCapabilities(s, [{ deviceId: 'bb22', pubKey: 'cafe', caps: [AGENT_REQUEST_CAP] }]);
+    expect(signersShowAgentRequests(s)).toBe(true);
+  });
+
+  it('pinning a device again forgets what the old pin said', () => {
+    const on = noteDeviceCapabilities(withDevice(), [live({ caps: [AGENT_REQUEST_CAP] })]);
+    const repinned = trustDevice(on, { ...DEV, pubKey: 'f00d' }, 2000);
+    expect(repinned.trustedDevices[DEV.deviceId].showsAgentRequests).toBeUndefined();
   });
 });

@@ -20,7 +20,7 @@ import { filterOutCollateralFromUTxOs } from '@/chrome/serialization';
 import { Keys } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { debugLog } from '@/utils/debug';
-import { DEFAULT_TX_TTL_SLOTS } from './transaction';
+import { txExpirySlot } from './transaction';
 
 /** CIP-0149 metadata label for voluntary DRep compensation */
 export const CIP149_METADATA_LABEL = BigInt(3692);
@@ -104,8 +104,10 @@ export async function buildCardanoTransaction({
   epochParams: ProtocolParametersForInputSelection;
   changeAddress: string;
   /**
-   * Only `slot` is read. Optional so the store's Cardano/Bitcoin tip union stays
-   * assignable; `time` exists on both tip shapes and keeps this from being an
+   * `slot` and `time` are read: the validity bound is counted from the slot NOW, which is the
+   * tip's slot plus the time since its block (`txExpirySlot`), because the store's tip can be a
+   * week-old sync checkpoint for minutes after a login. Optional so the store's Cardano/Bitcoin
+   * tip union stays assignable; `time` exists on both tip shapes and keeps this from being an
    * all-optional "weak" type the union could not satisfy.
    */
   tip: { slot?: number | string; time?: number };
@@ -128,7 +130,7 @@ export async function buildCardanoTransaction({
   // Fee estimation and the body handed to the signer must commit to the same
   // metadata, witness requirements and validity interval.
   const bodyFields = {
-    validityInterval: { invalidHereafter: Cardano.Slot(Math.min(Number(tip.slot) + DEFAULT_TX_TTL_SLOTS, invalidHereafter ?? Infinity)) },
+    validityInterval: { invalidHereafter: Cardano.Slot(txExpirySlot(tip, invalidHereafter)) },
     ...(auxiliaryData && { auxiliaryDataHash: Cardano.computeAuxiliaryDataHash(auxiliaryData) }),
     ...(requiredExtraSignatures?.length && { requiredExtraSignatures }),
   };

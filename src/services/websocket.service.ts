@@ -6,6 +6,7 @@ import { midnightStore } from '@/stores/midnightStore';
 import { PROVE_MESSAGE_TYPES } from '@/services/crossDevice/proveProtocol';
 import { isBitcoinCursorFrame } from '@/chains/bitcoin/bitcoinWire';
 import { usageWorker } from '@/services/usageCounters/usageWorker';
+import { historyCheckpoint } from '@/services/historyCheckpoint';
 
 interface WsSyncBlock {
   hash: string;
@@ -54,6 +55,29 @@ interface WsHandlers {
   onIncomplete?: (data: WsSyncMessage) => void;
   /** `ERROR`: the server refused the SUBSCRIBE. `code` is a stable token, `message` is for logs only. */
   onError?: (code: string) => void;
+  /**
+   * Bitcoin `SP_OUTPUTS` (gero-sync docs/bitcoin-wire.md, "Silent Payments"): outputs found with the
+   * wallet's scan key and the scan cursor. Untrusted: the handler checks every output.
+   */
+  onSilentPaymentOutputs?: (data: Record<string, unknown>) => void | Promise<void>;
+  /** Bitcoin `SP_STATUS`: why the silent payment scan is not (or no longer fully) running. */
+  onSilentPaymentStatus?: (status: string) => void;
+}
+
+/** The SUBSCRIBE's `silent_payments` field (gero-sync docs/bitcoin-wire.md). Holds the scan key. */
+export interface SilentPaymentSubscription {
+  scan_key: string;
+  spend_pub_key: string;
+  birthday: number;
+  scanned_to: number;
+}
+
+/** Bitcoin-only extras of a SUBSCRIBE. */
+export interface BitcoinSubscribeExtras {
+  /** Found silent payment addresses, watched with the derived set */
+  extraAddresses?: string[];
+  /** Silent payment scanning, when receiving is on */
+  silentPayments?: SilentPaymentSubscription | null;
 }
 
 /**
@@ -67,6 +91,19 @@ export function catchUpProgressText(rawSent: unknown, rawTotal: unknown): string
   const total = typeof rawTotal === 'number' ? rawTotal : NaN;
   if (!Number.isSafeInteger(sent) || !Number.isSafeInteger(total) || sent <= 0 || total <= 0) return null;
   return `Syncing wallet data...\n${Math.min(sent, total)}/${total} transactions`;
+}
+
+// Run immediately while idle. A failed delivery must release the following one.
+function createSerialQueue() {
+  let pending: Promise<void> | undefined;
+  return (task: () => void | Promise<void>): Promise<void> | undefined => {
+    const result = pending ? pending.then(task) : task();
+    if (!result) return undefined;
+    const done = result.catch(error => debugLog('Wallet frame failed', error));
+    pending = done;
+    void done.then(() => { if (pending === done) pending = undefined; });
+    return done;
+  };
 }
 
 // Relay message types routed to the cross-device signing bridge. The first six are
@@ -92,6 +129,10 @@ const CROSS_DEVICE_MESSAGE_TYPES: readonly string[] = [
   'SIGN_RESPONSE',
   'PAIR_CONFIRM',
   'WAKE_PENDING',
+  // Its counterpart: the request reached nobody and the relay could send no wake. Unsigned too,
+  // and missing here it would fall into the unknown-type default, so the requester would wait
+  // out its whole time (websocket.service.wakeFrames.spec.ts).
+  'WAKE_UNAVAILABLE',
   ...PROVE_MESSAGE_TYPES,
 ];
 
@@ -118,6 +159,12 @@ class WebSocketService {
   // other reward addresses than the anchor (WalletBg.programmableSubscriptionAddresses).
   // Sent only when non-empty, so every other SUBSCRIBE payload is unchanged.
   private programmableAddresses: string[] | null = null;
+  // BTC-only: found silent payment addresses, watched beside the derived set
+  private bitcoinExtraAddresses: string[] = [];
+  // BTC-only: the silent payment scan request. OX Agent: holds the scan key, a secret. It
+  // lives in this socket's memory only, goes nowhere but the SUBSCRIBE, is never logged,
+  // and is dropped by close()
+  private silentPayments: SilentPaymentSubscription | null = null;
   private chain: string | null = null;
   private network: string | null = null;
   private lastSyncedBlock: number = 0;
@@ -126,10 +173,18 @@ class WebSocketService {
   private syncCheckTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempt: number = 0;
   private tipCache = new FIFOCache(10);
+  private readonly cardanoWrites = createSerialQueue();
   private intentionallyClosed = false;
   private syncResolve: (() => void) | null = null;
   private catchingUp = false;
   private pendingTxBatches: WsSyncMessage[] = [];
+  /**
+   * A history back-fill is running (see {@link backfillHistory}): its replay is held in
+   * `pendingTxBatches` until its answer, and the cursor stays at the tip meanwhile.
+   */
+  private backfilling = false;
+  /** Gives up on a back-fill whose answer never comes (see backfillHistory). */
+  private backfillTimer: ReturnType<typeof setTimeout> | null = null;
   /** The arm the current SUBSCRIBE made (see LoadingState.setSyncPending). */
   private syncPendingToken = 0;
   private rebuild: {
@@ -181,6 +236,8 @@ class WebSocketService {
     midnightLastTxId?: number | null,
     // Cardano-only, see the `programmableAddresses` field.
     programmableAddresses?: string[],
+    // Bitcoin-only: found silent payment addresses and the scan request
+    bitcoinExtras?: BitcoinSubscribeExtras,
   ): void {
     this.close();
     this.chain = chain;
@@ -191,6 +248,10 @@ class WebSocketService {
     this.credentials = credentials || null;
     this.addresses = addresses || null;
     this.programmableAddresses = cardanoAddressList(chain, programmableAddresses);
+    if (chain === 'BITCOIN') {
+      this.bitcoinExtraAddresses = [...(bitcoinExtras?.extraAddresses ?? [])];
+      this.silentPayments = bitcoinExtras?.silentPayments ?? null;
+    }
     this.midnightLastTxId = midnightLastTxId ?? null;
     this.intentionallyClosed = false;
     this.reconnectAttempt = 0;
@@ -252,9 +313,10 @@ class WebSocketService {
           chain: this.chain,
           network: this.network,
           address: this.stakeAddress, // anchor = segwit external idx 0
-          addresses: this.addresses,
+          addresses: this.bitcoinSubscribeAddresses(),
           lastSyncedBlock: this.lastSyncedBlock,
           platform: 'extension',
+          ...(this.silentPayments && { silent_payments: this.silentPayments }),
         });
       } else if (this.chain === 'SOLANA') {
         // Solana (gero-sync docs/solana-wire.md): one base58 address, and the cursor is a
@@ -296,33 +358,29 @@ class WebSocketService {
       this.startSyncCheck();
     };
 
-    this.ws.binaryType = 'arraybuffer';
-    this.ws.onmessage = async (event: MessageEvent) => {
+    const socket = this.ws;
+    const cardanoFrames = createSerialQueue();
+    const deliver = (raw: string) => { if (this.ws === socket) this.handleMessage(raw); };
+    const receive = (event: MessageEvent) => {
       if (event.data instanceof ArrayBuffer) {
-        // Gzip-compressed binary frame — decompress
-        const ds = new DecompressionStream('gzip');
-        const writer = ds.writable.getWriter();
-        writer.write(new Uint8Array(event.data));
-        writer.close();
-        const reader = ds.readable.getReader();
-        const chunks: Uint8Array[] = [];
-        let done = false;
-        while (!done) {
-          const result = await reader.read();
-          if (result.value) chunks.push(result.value);
-          done = result.done;
-        }
-        const decoded = new TextDecoder().decode(
-          chunks.length === 1 ? chunks[0] : await new Blob(chunks as unknown as BlobPart[]).arrayBuffer().then(b => new Uint8Array(b))
-        );
-        this.handleMessage(decoded);
-      } else {
-        this.handleMessage(event.data);
+        const compressed = new Response(event.data).body!;
+        return new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).text().then(deliver);
       }
+      return deliver(event.data);
+    };
+    socket.binaryType = 'arraybuffer';
+    socket.onmessage = (event: MessageEvent) => {
+      // A short rollback frame can arrive while a compressed certification is still decoding.
+      if (this.chain === 'CARDANO') return cardanoFrames(() => receive(event));
+      return receive(event);
     };
 
     this.ws.onclose = (event: CloseEvent) => {
       this.abortRebuild('Socket closed');
+      // A replay cut short is dropped whole: nothing of it was stored and the cursor never
+      // left the tip, so the reconnect's SUBSCRIBE asks for the gap only. The back-fill stays
+      // owed in the wallet's config (WalletBg.historyBackfillDue decides when to ask again).
+      this.endBackfill();
       debugLog('WebSocket closed:', event.code, event.reason);
       LoadingState.setConnected(false);
       LoadingState.setConnecting(false);
@@ -340,6 +398,15 @@ class WebSocketService {
     this.ws.onerror = (event: Event) => {
       debugLog('WebSocket error:', event);
     };
+  }
+
+  private applyWalletFrame(handler: WsHandlers['onSync'], frame: WsSyncMessage): Promise<void> | undefined {
+    if (!handler) return undefined;
+    if (this.chain !== 'CARDANO') return handler(frame);
+    // Which SUBSCRIBE was out when the frame came in: it may be applied after the next one.
+    historyCheckpoint.received(frame);
+    const session = this.handlers;
+    return this.cardanoWrites(() => this.handlers === session ? handler(frame) : undefined);
   }
 
   private handleMessage(raw: string): void {
@@ -362,7 +429,12 @@ class WebSocketService {
         return;
       }
 
-      switch (type) {
+      // A back-fill whose replay found nothing is answered with SYNC_CHECK_OK: it ends the
+      // back-fill as a CATCH_UP_COMPLETE would, applying whatever was held meanwhile. Only
+      // with a block, which becomes the cursor (one without leaves it to the timeout).
+      const backfillAnswer = this.backfilling && type === 'SYNC_CHECK_OK' && this.answersSubscribe(data) &&
+        !!data.block?.hash;
+      switch (backfillAnswer ? 'CATCH_UP_COMPLETE' : type) {
         case 'SYNC': {
           // Midnight streams carry independent transaction cursors. Deduplicating
           // by block hash drops every transaction after the first in a block;
@@ -422,7 +494,7 @@ class WebSocketService {
             if (data.block?.height) {
               this.lastSyncedBlock = data.block.height;
             }
-            const applied = this.handlers.onSync?.(data);
+            const applied = this.applyWalletFrame(this.handlers.onSync, data);
             // A realtime block, or one batch of a reconnect gap, is not the
             // answer: gero-sync sends the rest of the gap after it.
             if (this.answersSubscribe(data)) this.clearSyncPendingWhenApplied(applied, token);
@@ -469,7 +541,10 @@ class WebSocketService {
             // Solana's snapshot (balance, tokens, tip slot, truncation) is on CATCH_UP_COMPLETE
             // itself; a wallet with no history has no SYNC batch to carry it.
             ...Object.fromEntries(Object.entries(data).filter(([key]) => key.startsWith('solana_'))),
+            // Tells SyncService that the history a grown range owed is in once this is stored.
+            ...(this.backfilling ? { historyBackfill: true } : {}),
           };
+          this.stopBackfill();
           debugLog(`📤 Processing ${allTransactions.length} transactions + ${(data['utxos'] as unknown[])?.length || 0} UTxOs`);
           if (this.rebuild) {
             if (data['totalTransactions'] !== allTransactions.length || data['history_truncated']) {
@@ -487,7 +562,7 @@ class WebSocketService {
           } else {
             this.lastSyncedBlock = block?.height || (data['blockHeight'] as number) || 0;
           }
-          this.clearSyncPendingWhenApplied(this.handlers.onSync?.(combinedPayload), token);
+          this.clearSyncPendingWhenApplied(this.applyWalletFrame(this.handlers.onSync, combinedPayload), token);
           this.pendingTxBatches = [];
 
           this.catchingUp = false;
@@ -496,30 +571,28 @@ class WebSocketService {
           break;
         }
 
-        case 'ROLLBACK':
+        case 'ROLLBACK': {
           debugLog(`⚠️ ROLLBACK to slot ${data['rollbackToSlot']}`);
-          if (this.chain === 'CARDANO' && this.network === 'MUSASHI') {
-            const slot = data['rollbackToSlot'];
-            if (typeof slot !== 'number' || !Number.isSafeInteger(slot) || slot < 0) break;
-            // Both the parent snapshot and a re-adopted block can have a hash
-            // we have seen. Drop the orphaned batch before asking for the parent.
+          const slot = data['rollbackToSlot'];
+          if (this.chain === 'CARDANO' && typeof slot === 'number' && Number.isSafeInteger(slot) && slot >= 0) {
             this.tipCache.flush();
             this.pendingTxBatches = [];
+            this.catchingUp = false;
+            this.applyWalletFrame(this.handlers.onRollback, data);
+            // ROLLBACK carries a chain point. SUBSCRIBE also refreshes the wallet's UTxOs and balance.
             const height = data['rollbackToHeight'];
-            const cursor = typeof height === 'number' && Number.isSafeInteger(height) && height >= 0 ? height : 0;
-            this.lastSyncedBlock = cursor;
-            const socket = this.ws;
-            void Promise.resolve(this.handlers.onRollback?.(data)).then(() => {
-              if (this.ws === socket && this.isConnected() && this.syncPendingToken === token
-                  && this.lastSyncedBlock === cursor) this.resubscribe(cursor);
-            }).catch(error => debugLog('Musashi rollback failed', error));
-            break;
+            this.resubscribe(typeof height === 'number' && Number.isSafeInteger(height) && height >= 0 ? height : 0);
+          } else {
+            this.handlers.onRollback?.(data);
           }
-          this.handlers.onRollback?.(data);
           break;
+        }
 
         case 'SYNC_CHECK_OK':
           debugLog('✅ SYNC_CHECK: caught up');
+          // A keep-alive during a back-fill: its tip must not become the stored cursor while
+          // the replay (and any realtime block held with it) is not stored yet.
+          if (this.backfilling) break;
           if (this.rebuild) {
             // Only a SUBSCRIBE answer can confirm an empty, from-zero history.
             // A periodic keep-alive can still arrive after pausing the timer.
@@ -540,7 +613,7 @@ class WebSocketService {
           // overwrites it and setSync's `type === 'SYNC'` guard rejects the message.
           // Midnight must also validate/record a blockless successful check.
           if (this.chain === 'MIDNIGHT' || data['utxos'] || data['addresses'] || data['account'] || data['block']) {
-            const applied = this.handlers.onSync?.({ ...data, type: 'SYNC' } as WsSyncMessage);
+            const applied = this.applyWalletFrame(this.handlers.onSync, { ...data, type: 'SYNC' } as WsSyncMessage);
             // "Caught up" answers the SUBSCRIBE: the local list IS the chain's.
             // A keep-alive reply does not, even one to a SYNC_CHECK sent after it.
             if (this.answersSubscribe(data)) this.clearSyncPendingWhenApplied(applied, token);
@@ -552,6 +625,14 @@ class WebSocketService {
           debugLog('🔄 Force resync requested by admin');
           this.lastSyncedBlock = 0;
           this.handlers.onForceResync?.();
+          break;
+
+        case 'SP_OUTPUTS':
+          if (this.chain === 'BITCOIN') void Promise.resolve(this.handlers.onSilentPaymentOutputs?.(data as unknown as Record<string, unknown>)).catch(() => undefined);
+          break;
+
+        case 'SP_STATUS':
+          if (this.chain === 'BITCOIN' && typeof data['status'] === 'string') this.handlers.onSilentPaymentStatus?.(data['status']);
           break;
 
         case 'BTC_INCOMPLETE':
@@ -604,6 +685,8 @@ class WebSocketService {
    */
   private armSyncPending(): void {
     this.abortRebuild('Subscription replaced');
+    // Until this SUBSCRIBE is answered, how far the stored history is complete is not known.
+    if (this.chain === 'CARDANO') historyCheckpoint.subscribed();
     const token = LoadingState.setSyncPending(true);
     this.syncPendingToken = token;
     this.clearSyncPendingTimer();
@@ -664,23 +747,22 @@ class WebSocketService {
 
   private startSyncCheck(): void {
     this.stopSyncCheck();
-    this.syncCheckTimer = setInterval(() => {
-      if (this.chain === 'BITCOIN') {
-        // BTC keep-alive (gero-sync docs/bitcoin-wire.md v1).
-        this.send({
-          type: 'SYNC_CHECK',
-          chain: this.chain,
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      } else {
-        this.send({
-          type: 'SYNC_CHECK',
-          address: this.stakeAddress,
-          lastSyncedBlock: this.lastSyncedBlock,
-        });
-      }
-    }, this.SYNC_CHECK_INTERVAL);
+    this.syncCheckTimer = setInterval(() => this.sendSyncCheck(), this.SYNC_CHECK_INTERVAL);
+  }
+
+  private sendSyncCheck(): void {
+    this.send({
+      type: 'SYNC_CHECK',
+      // BTC keep-alive names its chain (gero-sync docs/bitcoin-wire.md v1)
+      ...(this.chain === 'BITCOIN' && { chain: this.chain }),
+      address: this.stakeAddress,
+      lastSyncedBlock: this.lastSyncedBlock,
+    });
+  }
+
+  /** Asks for news now instead of at the next check. Not while a catch-up has the checks paused. */
+  checkNow(): void {
+    if (this.syncCheckTimer) this.sendSyncCheck();
   }
 
   pauseSyncCheck(): void {
@@ -720,6 +802,8 @@ class WebSocketService {
    * Used for force resync (lastSyncedBlock=0) to trigger full catch-up via gero-sync.
    */
   resubscribe(lastSyncedBlock: number, expandedCredentials?: string[], programmableAddresses?: string[]): void {
+    // A new SUBSCRIBE replaces a back-fill's: its replay will not come.
+    this.endBackfill();
     if (expandedCredentials) {
       this.credentials = expandedCredentials;
     }
@@ -754,9 +838,10 @@ class WebSocketService {
         chain: this.chain,
         network: this.network,
         address: this.stakeAddress, // anchor = segwit external idx 0
-        addresses: this.addresses,
+        addresses: this.bitcoinSubscribeAddresses(),
         lastSyncedBlock,
         platform: 'extension',
+        ...(this.silentPayments && { silent_payments: this.silentPayments }),
       });
       return;
     }
@@ -792,11 +877,76 @@ class WebSocketService {
     });
   }
 
+  /**
+   * Whether these credentials and programmable addresses differ from the set the socket
+   * subscribed with. A grown credential range past the programmable-address cap, with no
+   * credential filter (CIP-113 networks), changes nothing gero-sync is asked for.
+   */
+  subscriptionDiffers(credentials: string[], programmableAddresses: string[]): boolean {
+    const same = (sent: readonly string[] | null, next: readonly string[]) =>
+      (sent ?? []).length === next.length && next.every((entry, i) => sent?.[i] === entry);
+    return !same(this.credentials, credentials)
+      || !same(this.programmableAddresses, cardanoAddressList(this.chain, programmableAddresses) ?? []);
+  }
+
+  /**
+   * Ask gero-sync for the wallet's whole history again (a SUBSCRIBE from block 0 with the
+   * current set), for the addresses a grown credential range added: gero-sync sends an
+   * address's earlier transactions only in such a replay. Nothing is replaced and nothing
+   * waits for it, unlike a rebuild. The replay is held and applied once, on its answer, marked
+   * `historyBackfill` (SyncService.setSync then clears what the wallet owes).
+   *
+   * The cursor stays at the tip meanwhile. The keep-alive SYNC_CHECK asks from there (from 0,
+   * gero-sync would read the whole history again for each one), and a socket that closes
+   * mid-replay leaves the stored cursor where it was: applying catch-up batches as they came
+   * stored each one's block, deep in history, as the cursor.
+   *
+   * Realtime blocks are held with the replay. One whose answer has not come in `timeoutMs`
+   * (a failed read on gero-sync sends none) is dropped, and the gap is asked for again from the
+   * cursor, so nothing held is lost. False when one cannot start now.
+   */
+  backfillHistory(timeoutMs = this.SYNC_PENDING_MAX_MS): boolean {
+    if (this.chain !== 'CARDANO' || !this.isConnected() || this.rebuild || this.syncResolve || this.catchingUp) {
+      return false;
+    }
+    const cursor = this.lastSyncedBlock;
+    this.resubscribe(0);
+    this.lastSyncedBlock = cursor;
+    this.catchingUp = true;
+    this.pendingTxBatches = [];
+    this.backfilling = true;
+    this.backfillTimer = setTimeout(() => {
+      this.backfillTimer = null;
+      debugLog('⏰ History back-fill unanswered; asking for the gap only');
+      if (this.backfilling) this.resubscribe(this.lastSyncedBlock);
+    }, timeoutMs);
+    return true;
+  }
+
+  /** The back-fill is over; what it held is the caller's (see {@link backfillHistory}). */
+  private stopBackfill(): void {
+    this.backfilling = false;
+    if (this.backfillTimer) {
+      clearTimeout(this.backfillTimer);
+      this.backfillTimer = null;
+    }
+  }
+
+  /** Drops a running back-fill and what it held (see {@link backfillHistory}). */
+  private endBackfill(): void {
+    if (!this.backfilling) return;
+    this.stopBackfill();
+    this.catchingUp = false;
+    this.pendingTxBatches = [];
+  }
+
   /** A manual rebuild cannot use waitForSync's partial-batch timeout fallback. */
   rebuildCardanoHistory(timeoutMs = 300000): Promise<void> {
     if (this.chain !== 'CARDANO' || !this.isConnected() || this.syncResolve || this.rebuild) {
       return Promise.reject(new Error('History subscription unavailable'));
     }
+    // A rebuild replays everything a back-fill would: it takes the back-fill's place.
+    this.endBackfill();
     const previousBlock = this.lastSyncedBlock;
     this.catchingUp = true;
     this.pendingTxBatches = [];
@@ -846,6 +996,7 @@ class WebSocketService {
    */
   waitForSync(timeoutMs = 300000): Promise<void> {
     debugLog(`⏳ Waiting for sync...`);
+    this.endBackfill();
     this.catchingUp = true;
     this.pendingTxBatches = [];
     return new Promise<void>((resolve) => {
@@ -867,7 +1018,7 @@ class WebSocketService {
               block: lastBatch.block,
             };
             debugLog(`📤 Timeout flush: processing ${allTransactions.length} transactions`);
-            this.clearSyncPendingWhenApplied(this.handlers.onSync?.(combinedPayload), this.syncPendingToken);
+            this.clearSyncPendingWhenApplied(this.applyWalletFrame(this.handlers.onSync, combinedPayload), this.syncPendingToken);
             this.pendingTxBatches = [];
           } else {
             LoadingState.setSyncPending(false, this.syncPendingToken);
@@ -881,6 +1032,8 @@ class WebSocketService {
   }
 
   close(): void {
+    this.silentPayments = null;
+    this.bitcoinExtraAddresses = [];
     this.abortRebuild('Wallet disconnected');
     this.intentionallyClosed = true;
     this.stopSyncCheck();
@@ -901,6 +1054,7 @@ class WebSocketService {
     this.programmableAddresses = null;
     this.chain = null;
     this.network = null;
+    this.stopBackfill();
     this.catchingUp = false;
     this.pendingTxBatches = [];
     // Flush the block-hash dedup cache on teardown. Without this, block hashes
@@ -928,6 +1082,22 @@ class WebSocketService {
    */
   setBitcoinAddresses(addresses: string[]): void {
     if (this.chain === 'BITCOIN') this.addresses = [...addresses];
+  }
+
+  /** Replace the found silent payment addresses watched beside the derived set (next SUBSCRIBE). */
+  setBitcoinExtraAddresses(addresses: string[]): void {
+    if (this.chain === 'BITCOIN') this.bitcoinExtraAddresses = [...addresses];
+  }
+
+  /** Replace the silent payment scan request (next SUBSCRIBE); null stops asking for a scan. */
+  setSilentPayments(request: SilentPaymentSubscription | null): void {
+    if (this.chain === 'BITCOIN') this.silentPayments = request;
+  }
+
+  /** The derived set plus the found silent payment addresses, without repeats. */
+  private bitcoinSubscribeAddresses(): string[] | null {
+    if (!this.bitcoinExtraAddresses.length) return this.addresses;
+    return [...new Set([...(this.addresses ?? []), ...this.bitcoinExtraAddresses])];
   }
 
   /** Moves the cursor back to `block` (a ROLLBACK's height), never forward. */

@@ -8,7 +8,7 @@
         <v-card
           v-for="collection in paginatedCollectibles"
           :key="collection.id || collection.name"
-          class="nft-collection-card liquid-glass-card"
+          class="nft-collection-card glass-panel"
           @click="handleOnRowClick(collection)"
         >
           <!-- Image Container -->
@@ -293,32 +293,16 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-.liquid-glass-card,
-.v-card.liquid-glass-card {
-  background-color: var(--g-tint-05) !important;
-  background-image: none !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid var(--g-tint-10) !important;
-  border-radius: 12px !important;
-  transition: background-color var(--g-dur-slow) ease, border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease, box-shadow var(--g-dur-slow) ease !important;
-  cursor: pointer !important;
-  overflow: hidden !important;
-}
-
-.liquid-glass-card:hover,
-.v-card.liquid-glass-card:hover {
-  background-color: var(--g-tint-08) !important;
-  backdrop-filter: blur(15px) !important;
-  -webkit-backdrop-filter: blur(15px) !important;
-  border: 1px solid var(--g-tint-20) !important;
-  transform: translateY(-2px) !important;
-  box-shadow: var(--g-shadow-lift) !important;
+.v-card.nft-collection-card:hover {
+  border-color: var(--g-hairline-3) !important;
+  transform: translateY(-2px);
 }
 
 .nft-collection-card {
   /* Shade over the collection artwork, under the name and badges, dark in
      both themes, so that text stays --g-on-media. */
+  cursor: pointer;
+  transition: border-color var(--g-dur-slow) ease, transform var(--g-dur-slow) ease;
   --nft-shade: rgba(0, 0, 0, 0.8); /* theme-invariant: shade over artwork */
   position: relative;
   height: 100%;
@@ -333,7 +317,7 @@ onUnmounted(() => {
   transition: transform var(--g-dur-slow) ease;
 }
 
-.liquid-glass-card:hover .card-content-overlay {
+.nft-collection-card:hover .card-content-overlay {
   height: 55px;
 }
 
@@ -398,7 +382,7 @@ onUnmounted(() => {
   transition: white-space var(--g-dur-slow) ease;
 }
 
-.liquid-glass-card:hover .collection-name-glass {
+.nft-collection-card:hover .collection-name-glass {
   white-space: normal;
   word-wrap: break-word;
   overflow-wrap: break-word;

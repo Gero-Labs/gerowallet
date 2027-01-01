@@ -36,6 +36,8 @@ interface PreparedSend {
   walletId: string;
   psbtHex: string;
   expiresAt: number;
+  /** The pending send this one replaces (chrome/bitcoinSpeedUp.ts), if it is a speed up */
+  replaces?: string;
   /** A submit of this send is broadcasting now. */
   inFlight?: boolean;
 }
@@ -61,11 +63,11 @@ const unsignedTxOf = (psbt: string): string | null => {
 };
 
 /** Remember the PSBT the worker built for this wallet; replaces any earlier one. */
-export function rememberPreparedSend(walletId: string, psbtHex: string, now = Date.now()): void {
+export function rememberPreparedSend(walletId: string, psbtHex: string, now = Date.now(), replaces?: string): void {
   const earlier = prepared && prepared.expiresAt > now ? prepared : null;
   const earlierTx = earlier ? unsignedTxOf(earlier.psbtHex) : null;
   replaced = earlier && earlierTx ? { walletId: earlier.walletId, unsignedTx: earlierTx } : null;
-  prepared = { walletId, psbtHex, expiresAt: now + PREPARED_SEND_TTL_MS };
+  prepared = { walletId, psbtHex, expiresAt: now + PREPARED_SEND_TTL_MS, ...(replaces && { replaces }) };
 }
 
 /**
@@ -81,7 +83,7 @@ export function takePreparedSend(
   signedPsbt: string,
   network: string,
   now = Date.now(),
-): { txHex: string; txId: string; psbtHex: string } {
+): { txHex: string; txId: string; psbtHex: string; replaces?: string } {
   if (typeof signedPsbt !== 'string' || !signedPsbt) throw new Error('No signed transaction');
   const slot = prepared;
   if (!slot || slot.walletId !== walletId || slot.expiresAt <= now) {
@@ -99,7 +101,7 @@ export function takePreparedSend(
   if (slot.inFlight) throw new Error(PREPARED_SEND_IN_FLIGHT_ERROR);
   const result = finalizePsbt(parsePsbt(signedPsbt, getBitcoinNetwork(network)));
   slot.inFlight = true;
-  return { ...result, psbtHex: slot.psbtHex };
+  return { ...result, psbtHex: slot.psbtHex, ...(slot.replaces && { replaces: slot.replaces }) };
 }
 
 /** The broadcast failed: the same signature may be sent again. */

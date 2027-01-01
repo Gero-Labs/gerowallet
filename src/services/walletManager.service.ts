@@ -6,6 +6,7 @@ import { Blockchain, Network, WalletType, Wallet } from '@/models/types';
 import TokenMetadataStore from '@/stores/tokenMetadataStore';
 import TapToolsStore from '@/stores/tapToolsStore';
 import webSocketService, { type WsSyncMessage } from '@/services/websocket.service';
+import { applySilentPaymentOutputs, lowerSilentPaymentCursor } from '@/chains/bitcoin/silentPaymentStore';
 import { Mutex, withTimeout } from 'async-mutex';
 import { clearDbCache } from '@/db/wallet-db';
 import MusicStore from '@/stores/musicStore';
@@ -21,9 +22,11 @@ import { bootstrapCrossDeviceSigning } from '@/services/crossDevice/crossDeviceB
 // inside it; nothing it reaches imports this service.
 import { DEFAULT_LOCAL_PROOF_SERVER_URL_LEDGER9 } from '@/chains/midnight/midnightConfig';
 import { createLocalProverServingOptions, localProverProfile } from '@/services/crossDevice/localProverProfile';
+import { provingGates } from '@/services/crossDevice/phoneProving';
+import { phoneProvingOffered } from '@/chains/midnight/midnightProvingFlags';
 import type { CrossDeviceSigning } from '@/services/crossDevice/crossDeviceSigning.service';
 import {
-  loadRemoteSigningSettings,
+  readRemoteSigningSettings,
   saveRemoteSigningSettings,
 } from '@/services/crossDevice/crossDeviceSettings';
 import {
@@ -42,6 +45,7 @@ import { mintPairingNonce, consumePairingNonce, peekPairingNonce } from '@/servi
 import { buildPairingQrPayload, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
 import { isDeviceChallenge, type DeviceRegisterProof, type PairConfirm } from '@/services/crossDevice/protocol';
 import { createRegistrationSession, type RegistrationSession } from '@/services/crossDevice/registrationSession';
+import { relayRefusalAfterWait, REGISTRATION_WAIT_MS, type RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import { computeNeedsProof, isProofEligibleStakeAddress, wireNetworkOf, type XdevWallet } from '@/services/crossDevice/sessionBinding';
 import {
   defaultRemoteSigningSettings,
@@ -51,11 +55,11 @@ import {
   trustDevice as trustAddDevice,
   untrustDevice as trustRemoveDevice,
   soleSignerDeviceId,
-  hasProofServingDevice,
-  isServingProofsTo,
-  setServeProofs as trustSetServeProofs,
-  setDeviceServeProofs as trustSetDeviceServeProofs,
+  noteDeviceCapabilities as trustNoteCapabilities,
+  signersNotShowingAgentRequests,
+  signersShowAgentRequests,
   REQUIRE_PROOF_TO_PAIR,
+  requiresRemoteForSend,
   type RemoteSigningSettings,
   type SigningPolicy,
 } from '@/services/crossDevice/crossDeviceTrust';
@@ -63,7 +67,7 @@ import type { DeviceInfo } from '@/services/crossDevice/protocol';
 import { mpcSessionCache } from '@/chrome/mpcSessionCache';
 import { mpcLoginShareCache } from '@/chrome/mpcLoginShareCache';
 import { UnlockTargetChangedError } from '@/chrome/unlockStartup';
-import { UnlockThrottledError, unlockThrottle, verifySecondFactor } from '@/chrome/unlockGuards';
+import { UnlockThrottledError, verifySecondFactor, withUnlockThrottle } from '@/chrome/unlockGuards';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
 import { PassKeyUnlockSetupRequiredError, verifyPassKeyUnlockProof } from '@/shared/utils/passKeyUnlockProof';
 import { GROUP_SECRET_FIELDS, resolveAccountIndex, secretsWallet, secretsWalletId, withGroupSecrets } from '@/shared/utils/walletAccount';
@@ -141,6 +145,12 @@ export class WalletManager {
   // The bootstrap's trust predicates read this live, so trust/untrust/policy
   // changes take effect without a re-bootstrap.
   private remoteSigning: RemoteSigningSettings = defaultRemoteSigningSettings();
+  // The wallet whose settings `remoteSigning` was READ from, or null: nothing read yet, or the
+  // read failed and `remoteSigning` holds the disabled defaults, which say nothing about the rule.
+  private remoteSigningReadFor: number | null = null;
+  // "Prove for your phone" is released (`isPhoneProvingEnabled`), as the flag mirror said when the
+  // cross-device bridge was last built: at login and whenever the bridge is rebuilt.
+  private phoneProvingReleased = false;
   // Stable relay-auth identity for this browser install (persisted), so pins made
   // by a sibling device survive a re-login instead of churning every session.
   private crossDeviceIdentity: StoredDeviceIdentity | null = null;
@@ -231,6 +241,7 @@ export class WalletManager {
           order: walletBg.order,
           chain: walletBg.chain,
           network: walletBg.network,
+          addressType: walletBg.addressType,
           publicKey: walletBg.publicKey,
           accountIndex: walletBg.accountIndex,
           parentWalletId: walletBg.parentWalletId,
@@ -430,6 +441,7 @@ export class WalletManager {
           order: walletBg.order,
           chain: walletBg.chain,
           network: walletBg.network,
+          addressType: walletBg.addressType,
           publicKey: walletBg.publicKey,
           accountIndex: walletBg.accountIndex,
           parentWalletId: walletBg.parentWalletId,
@@ -591,9 +603,9 @@ export class WalletManager {
       if (!btcWsEnabled) {
         // Fallback only: seed the store from the Esplora poller. When WS is enabled
         // (default) the gero-sync catch-up loads UTxOs/txs after connect() below.
-        await walletBg.syncBitcoinWallet();
-        LoadingState.setText('Loading Bitcoin transactions...');
-        await walletBg.syncBitcoinTransactions();
+        // A failed read does not stop the login: the periodic poll reads again.
+        await walletBg.loadBitcoinWatchDepth();
+        await walletBg.syncBitcoinWalletComplete();
       }
 
       // Load wallet-specific data
@@ -672,7 +684,10 @@ export class WalletManager {
       const promises2 = [];
       promises2.push(
         walletBg.loadAssets(),
-        walletBg.loadEpochParams()
+        walletBg.loadEpochParams(),
+        // The key range an earlier worker grew to: the UTxO partition below and the SUBSCRIBE
+        // read it. Without it every worker start grew it again and re-read the whole history.
+        walletBg.loadCredentialRange()
       );
       if (networks.resolveStakingSupport(walletBg.chain, walletBg.network)) {
         promises2.push(
@@ -769,7 +784,7 @@ export class WalletManager {
       // this background service worker.
       // Per-wallet remote-signing settings (opt-in + trusted devices + policy).
       if (this.currentWalletId != null) {
-        this.remoteSigning = await loadRemoteSigningSettings(this.currentWalletId);
+        await this.loadRemoteSigning(this.currentWalletId);
       }
       if (!this.crossDeviceIdentity) {
         this.crossDeviceIdentity = await loadOrCreateDeviceIdentity();
@@ -816,7 +831,12 @@ export class WalletManager {
         // gone. Sends nothing itself. The relay's DEVICE_CHALLENGE triggers the one
         // signed registration; only if none arrives within 5 s does the legacy
         // unsigned frame go out (relay in mode `off`, or older than contract §5).
-        onSocketOpen: () => this.xdevSession.onSocketOpen(),
+        // The bridge outlives the socket: what the relay said about the previous
+        // socket's registration (accepted, refused) is gone with that socket.
+        onSocketOpen: () => {
+          this.crossDevice?.onSocketOpen();
+          this.xdevSession.onSocketOpen();
+        },
         onSync: async (data: WsSyncMessage, rebuildCurrent) => {
           await this.tipMutex.runExclusive(async () => {
             if (rebuildCurrent) await walletBg.syncService.applyHistory(data, rebuildCurrent);
@@ -826,12 +846,10 @@ export class WalletManager {
         onRollback: async (data: WsSyncMessage) => {
           debugLog('Rollback received:', data);
           const rollbackToSlot = data['rollbackToSlot'];
+          const rollbackToHeight = data['rollbackToHeight'];
           if (typeof rollbackToSlot === 'number') {
-            if (walletBg.network === Network.MUSASHI) {
-              await this.tipMutex.runExclusive(() => walletBg.syncService.handleRollback(rollbackToSlot));
-              return;
-            }
-            await walletBg.syncService.handleRollback(rollbackToSlot);
+            await walletBg.syncService.handleRollback(rollbackToSlot,
+              typeof rollbackToHeight === 'number' ? rollbackToHeight : undefined);
           }
         },
         onForceResync: async () => {
@@ -854,6 +872,9 @@ export class WalletManager {
       } catch {
         btcLastSyncedHeight = 0;
       }
+      // Found silent payment addresses, and the scan request while receiving is on. The
+      // scan key reaches the socket here and nowhere else (silentPaymentStore.ts)
+      const btcSilentPayments = await walletBg.silentPaymentSubscribeExtras().catch(() => ({}));
       debugLog(
         `🔶 [BTC gero-sync] connecting dual-run: anchor=${btcAddressSet.anchor} ` +
         `addresses=${btcAddressSet.addresses.length} lastSyncedHeight=${btcLastSyncedHeight}`
@@ -889,9 +910,22 @@ export class WalletManager {
               // a SYNC_CHECK must not keep claiming the dropped blocks.
               if (typeof rollbackTo === 'number' && rollbackTo >= 0) {
                 webSocketService.lowerLastSyncedBlock(rollbackTo);
+                // The silent payment cursor too: the blocks above are scanned again
+                await lowerSilentPaymentCursor(walletBg.id, rollbackTo).catch(() => undefined);
+                await this.refreshSilentPayments(walletBg, false);
               }
             }
           },
+          // Silent payment outputs found with the scan key: each is checked against the
+          // wallet's spend key before it is kept (silentPaymentStore.ts); a new address is
+          // watched from the next SUBSCRIBE, sent now so its coins and history arrive
+          onSilentPaymentOutputs: async (data: Record<string, unknown>) => {
+            const applied = await applySilentPaymentOutputs(walletBg.id, data);
+            if (applied.refused) debugLog(`🔶 [BTC gero-sync] SP_OUTPUTS: ${applied.refused} output(s) refused`);
+            if (applied.full) debugLog('🔶 [BTC gero-sync] SP_OUTPUTS: found-output store full, cursor held');
+            await this.refreshSilentPayments(walletBg, applied.added.length > 0);
+          },
+          onSilentPaymentStatus: (status: string) => debugLog(`🔶 [BTC gero-sync] SP_STATUS ${status}`),
           // A failed server read: keep the last complete data, the server retries.
           onIncomplete: () => debugLog('🔶 [BTC gero-sync] BTC_INCOMPLETE: keeping last complete data'),
           onError: (code: string) => debugLog(`🔶 [BTC gero-sync] SUBSCRIBE refused: ${code}`),
@@ -912,7 +946,10 @@ export class WalletManager {
           },
         },
         undefined, // no Cardano credentials for BTC
-        btcAddressSet.addresses
+        btcAddressSet.addresses,
+        undefined,
+        undefined,
+        btcSilentPayments,
       );
     } else if (walletBg.chain === Blockchain.SOLANA) {
       // ── Solana via gero-sync (docs/solana-wire.md) ──────────────────────────
@@ -1004,6 +1041,22 @@ export class WalletManager {
   }
 
   /**
+   * Puts the logged Bitcoin wallet's silent payment state into the socket (found addresses and the
+   * scan request), and SUBSCRIBEs again when `resubscribe` (receiving just turned on, or a new
+   * found address to watch). Only for the wallet the socket serves.
+   */
+  async refreshSilentPayments(walletBg: WalletBg, resubscribe: boolean): Promise<void> {
+    if (walletBg.chain !== Blockchain.BITCOIN || this.getWallet() !== walletBg) return;
+    const extras = await walletBg.silentPaymentSubscribeExtras().catch(() => null);
+    if (!extras) return;
+    webSocketService.setBitcoinExtraAddresses(extras.extraAddresses ?? []);
+    webSocketService.setSilentPayments(extras.silentPayments ?? null);
+    if (resubscribe && webSocketService.isConnected()) {
+      webSocketService.resubscribe(webSocketService.getLastSyncedBlock());
+    }
+  }
+
+  /**
    * Every wallet's MPC session (an explicit logout), or the outgoing wallet's (a
    * switch). Sessions are keyed by the record holding the secrets, which the
    * accounts of one wallet share, so a switch between them keeps it.
@@ -1078,6 +1131,7 @@ export class WalletManager {
         // authorize the wrong phone). Re-loaded per-wallet on the next login. The
         // relay-auth identity is per-install and intentionally NOT reset here.
         this.remoteSigning = defaultRemoteSigningSettings();
+        this.remoteSigningReadFor = null;
         this.crossDeviceProof = null;
         this.xdevProofRejected = false;
         this.xdevWallet = null;
@@ -1184,10 +1238,27 @@ export class WalletManager {
    * User must unlock with PIN/Pattern/Spending Password + 2FA (not supported for now) to access UI
    */
   async lock(): Promise<void> {
+    await this.applyLock();
+  }
+
+  /**
+   * Locks only while `walletId` is the logged wallet, and says whether it did. For a lock that was
+   * checked for one wallet and arrives later (a paired assistant's `lock_wallet`): the person may
+   * have switched wallets meanwhile, and the lock must not land on the wallet that is open now.
+   */
+  async lockIfLogged(walletId: number): Promise<boolean> {
+    return this.applyLock(walletId);
+  }
+
+  private async applyLock(onlyWalletId?: number): Promise<boolean> {
+    const anotherWalletOpen = () => onlyWalletId !== undefined && walletStore.loggedWallet?.id !== onlyWalletId;
+    if (anotherWalletOpen()) return false;
     // A verified Gero Drops claim is not signable across a lock: the user builds it again.
     clearDropClaimSigning();
     await clearMidnightPrivateSession();
     try {
+      // Asked again in the step that sets the lock: the wait above lets a wallet switch in.
+      if (anotherWalletOpen()) return false;
       // Clear cached MPC root-key bytes — signing an MPC wallet after a lock
       // requires re-unlock, same as PRF wallets require a fresh WebAuthn prompt.
       mpcSessionCache.clearAll();
@@ -1205,6 +1276,7 @@ export class WalletManager {
       }
       // Note: Don't clear auto-lock-check alarm - it continues running to check when wallet is unlocked again
       debugLog('WalletManager: Wallet locked successfully');
+      return true;
     } catch (error) {
       console.error('Error locking wallet:', error);
       throw error;
@@ -1240,19 +1312,11 @@ export class WalletManager {
 
     // Back-off after repeated wrong credentials, enforced here rather than in the
     // UI. A storage error reading the counter neither locks the user out nor lifts
-    // a back-off the worker has already counted.
-    await unlockThrottle.assertAllowed(settingsWalletId);
-
-    const valid = await this.checkUnlockCredentials(
+    // a back-off the worker has already counted. A throw is a missing configuration,
+    // not a wrong credential.
+    return withUnlockThrottle(settingsWalletId, () => this.checkUnlockCredentials(
       walletId, settingsWalletId, walletsMap, unlockCredential, totpCode, password, providedUnlockMethod, useWalletBg, passKeyPrf,
-    );
-    try {
-      if (valid) await unlockThrottle.recordSuccess(settingsWalletId);
-      else await unlockThrottle.recordFailure(settingsWalletId);
-    } catch {
-      // Counting is best-effort; the answer stands.
-    }
-    return valid;
+    ), { rejected: (valid) => !valid, rejection: () => false });
   }
 
   /** The credential check itself. Throws on a missing configuration (not counted as a wrong attempt). */
@@ -1366,7 +1430,7 @@ export class WalletManager {
         if (unlockValid) {
           // A verified password: move old stored secret formats forward. Never blocks or fails unlock.
           void import('@/chrome/secretMigration')
-            .then(m => m.upgradeSecretsAfterPasswordDecrypt(settingsWalletId, unlockCredential as string))
+            .then(m => m.migrateWalletSecrets(settingsWalletId, unlockCredential as string))
             .catch(() => {});
         }
       }
@@ -1653,6 +1717,55 @@ export class WalletManager {
     return soleSignerDeviceId(this.remoteSigning);
   }
 
+  /**
+   * Whether a SIGN_REQUEST that says who asked (an AI app's payment request) may be sent
+   * for this wallet: every paired signing phone said it verifies and shows one. From the
+   * pinned list, so it holds for a locked phone too. A hint about what to SEND: a phone
+   * that cannot read such a request drops it, and the request then goes unanswered.
+   */
+  phoneShowsAgentRequests(): boolean {
+    return signersShowAgentRequests(this.remoteSigning);
+  }
+
+  /**
+   * The paired signing devices that have not said so, by the label each was pinned with:
+   * what keeps `phoneShowsAgentRequests` false. Only for telling the owner which device it is.
+   */
+  phonesLackingAgentRequests(): string[] {
+    return signersNotShowingAgentRequests(this.remoteSigning).map((device) => device.label);
+  }
+
+  /**
+   * Keeps what the relay's snapshot says the pinned devices can do, and stores it when
+   * it changed. Nothing is stored for a wallet whose settings were not read (their
+   * place is then held by the defaults, which pin no device).
+   */
+  private async noteCrossDeviceCapabilities(devices: readonly DeviceInfo[]): Promise<void> {
+    const next = trustNoteCapabilities(this.remoteSigning, devices);
+    if (next === this.remoteSigning) return;
+    this.remoteSigning = next;
+    try {
+      await this.persistRemoteSigning();
+    } catch (e) {
+      // Kept in memory; the next snapshot that differs from what is stored writes again.
+      debugLog('cross-device: storing device capabilities failed', e);
+    }
+  }
+
+  /**
+   * Why the relay would not carry this browser's cross-device frames right now, or
+   * null. A relay that enforces registrations drops frames from and to a session it
+   * did not register and answers nothing (relayRegistration.ts), so pairing is not
+   * offered into that silence. Waits briefly for a registration ack that is in
+   * flight. Null with the bridge off, and against a relay that does not report it.
+   */
+  async getRelayRefusal(): Promise<RelayRefusal | null> {
+    const registration = this.crossDevice?.registration;
+    if (!registration) return null;
+    // An ack that never came: register again on this socket, as the signing service does.
+    return relayRefusalAfterWait(registration, REGISTRATION_WAIT_MS, () => this.xdevSession.register({ force: true }));
+  }
+
   // ---- QR pairing (scan-to-pair) -------------------------------------------
 
   /**
@@ -1748,6 +1861,8 @@ export class WalletManager {
         },
         now,
       );
+      // What the phone said about itself when it registered, a moment before this frame.
+      this.remoteSigning = trustNoteCapabilities(this.remoteSigning, this.crossDevice?.getDevices() ?? []);
       await this.persistRemoteSigning();
       this.lastPairedDevice = { deviceId: frame.from, label, at: Date.now() };
       debugLog('QR pair: pinned', frame.from, `(${label})`);
@@ -1777,6 +1892,25 @@ export class WalletManager {
   /** Current per-wallet remote-signing settings (enable, policy, trusted devices). */
   getRemoteSigningSettings(): RemoteSigningSettings {
     return this.remoteSigning;
+  }
+
+  /** Reads a wallet's remote-signing settings and notes whether, and for whom, the read succeeded. */
+  private async loadRemoteSigning(walletId: number): Promise<void> {
+    const read = await readRemoteSigningSettings(walletId);
+    this.remoteSigning = read || defaultRemoteSigningSettings();
+    this.remoteSigningReadFor = read ? walletId : null;
+  }
+
+  /**
+   * The open wallet's rule for a send ("Require a trusted device"), as far as it is reliably
+   * known. 'unknown' until this wallet's own settings were read successfully: with no wallet
+   * open, in the moment before they load at login, after a read that failed (the settings in
+   * memory are then the disabled defaults), and after a switch until the new wallet's are read.
+   * Whatever would sign on this computer must hold for 'unknown' as it does for 'required'.
+   */
+  trustedDeviceRuleForSend(): 'required' | 'not_required' | 'unknown' {
+    if (this.currentWalletId == null || this.remoteSigningReadFor !== this.currentWalletId) return 'unknown';
+    return requiresRemoteForSend(this.remoteSigning) ? 'required' : 'not_required';
   }
 
   /**
@@ -1833,34 +1967,9 @@ export class WalletManager {
     return this.remoteSigning;
   }
 
-  /**
-   * XDP master switch. No re-bootstrap: the prove service reads the gate live,
-   * exactly like the signing trust predicates. Re-registers so siblings learn
-   * about the capability change without waiting for a reconnect.
-   */
-  async setServeProofsEnabled(serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetServeProofs(this.remoteSigning, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /** XDP per-device switch. */
-  async setDeviceServeProofs(deviceId: string, serveProofs: boolean): Promise<RemoteSigningSettings> {
-    this.remoteSigning = trustSetDeviceServeProofs(this.remoteSigning, deviceId, serveProofs);
-    await this.persistRemoteSigning();
-    this.reAdvertiseProver();
-    return this.remoteSigning;
-  }
-
-  /**
-   * Re-publish DEVICE_REGISTER so `hasProver` reflects the toggles now. The
-   * relay upserts by deviceId, so a repeat register is idempotent.
-   */
-  private reAdvertiseProver(): void {
-    // Through the session so the frame carries the socket's current challenge (§5.3).
-    this.xdevSession.register({ force: true });
-  }
+  // The XDP serving switches ("Prove for your phone") are not changed here: they are shown only
+  // in a Midnight wallet, where this Cardano wallet is not the open one, and written straight to
+  // its stored settings (`phoneProving.ts`). They are read with the rest at this wallet's login.
 
   /**
    * XDP: is the local proof server reachable? Always the LOCAL url, never the
@@ -1949,6 +2058,7 @@ export class WalletManager {
       },
       Math.floor(Date.now() / 1000),
     );
+    this.remoteSigning = trustNoteCapabilities(this.remoteSigning, [found]);
     await this.persistRemoteSigning();
     return this.remoteSigning;
   }
@@ -1968,6 +2078,7 @@ export class WalletManager {
    */
   private async createCrossDeviceBridge(serverFlagOn: boolean) {
     if (!this.crossDeviceIdentity) return null;
+    this.phoneProvingReleased = await phoneProvingOffered();
     const { midnightStore } = await import('@/stores/midnightStore');
     // Capture one server profile and URL for the bridge lifetime. A settings
     // change disposes this bridge before advertising the replacement.
@@ -1990,10 +2101,13 @@ export class WalletManager {
       // stale_challenge -> re-register through the per-challenge dedupe.
       onRegisterRejected: () => { this.xdevProofRejected = true; },
       onStaleChallenge: () => this.xdevSession.onStaleChallenge(),
+      // The registration or its ack was lost: the same challenge signs it again.
+      onRegistrationStalled: () => this.xdevSession.register({ force: true }),
       onPairConfirm: (frame) => void this.handlePairConfirm(frame),
+      onDevices: (devices) => void this.noteCrossDeviceCapabilities(devices),
       ...createLocalProverServingOptions(profile, {
-        isAdvertised: () => this.remoteSigning.serveProofs && hasProofServingDevice(this.remoteSigning),
-        isServingEnabled: (id) => isServingProofsTo(this.remoteSigning, id),
+        // The owner's switches, and only while "Prove for your phone" is released.
+        ...provingGates(() => this.phoneProvingReleased, () => this.remoteSigning),
         checkProverHealth: () => this.checkLocalProverHealth(localUrl),
         prove: (payload) => this.proveForPeer(payload, localUrl),
       }),
@@ -2107,7 +2221,7 @@ export class WalletManager {
    * (the remote kill-switch that falls back to the Esplora poller). Also returns
    * true when storage is empty/unreadable, so a fresh wallet uses WS immediately.
    */
-  private async isBitcoinGeroSyncEnabled(): Promise<boolean> {
+  async isBitcoinGeroSyncEnabled(): Promise<boolean> {
     try {
       if (typeof chrome === 'undefined' || !chrome.runtime?.id) {
         return true;

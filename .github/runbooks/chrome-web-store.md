@@ -60,7 +60,7 @@ The run's summary lists the SHA-256 and the attestation's link.
 
 1. The store listings must already exist. The API cannot create items, so the first package of a listing is uploaded by hand. Note each listing's **item ID** (production and beta), and your **publisher ID** from the Developer Dashboard.
 2. In a Google Cloud project, enable the **Chrome Web Store API**.
-3. Set up credentials. Workload Identity Federation is recommended; the other two are alternatives.
+3. Set up credentials. Use Workload Identity Federation or an OAuth refresh token.
 4. The API publishes with the listing's current visibility. If you change visibility in the Dashboard, publish once by hand before using the API again.
 
 #### Workload Identity Federation (recommended)
@@ -103,10 +103,16 @@ GitHub adds the `environment` claim to the OIDC token only for a job that names 
 
 #### Alternatives
 
-- **Service account JSON key:** create a JSON key for the service account above and store it as the `CWS_SERVICE_ACCOUNT_JSON` secret. Organizations with the policy `constraints/iam.disableServiceAccountKeyCreation` (such as `adlabs.dev`) block key creation, which is why federation is the default here.
-- **OAuth refresh token:** create an OAuth client and get a refresh token for the scope `https://www.googleapis.com/auth/chromewebstore`, from a Google account with access to the publisher. If the OAuth consent screen is still in *Testing*, Google expires the refresh token after 7 days, and the next release fails with `invalid_grant`.
+Use federation for releases. If the environment has no `CWS_WIF_PROVIDER`,
+the workflow can exchange an OAuth refresh token for the
+`https://www.googleapis.com/auth/chromewebstore` scope. Use an account with
+publisher access. A consent screen in *Testing* limits the refresh token to
+seven days. Once it expires, the next release fails with `invalid_grant`.
 
-When `CWS_WIF_PROVIDER` is set, the workflow uses federation and ignores the secrets. Without it, the script uses `CWS_SERVICE_ACCOUNT_JSON` if set, else the refresh token.
+The workflow no longer reads service account JSON keys. Before removing the
+legacy secret, confirm that a store preflight succeeds with the intended
+publisher and item through federation. Check for other consumers before
+revoking the old key.
 
 ### GitHub
 
@@ -116,7 +122,8 @@ Create two environments in Settings → Environments: `chrome-web-store-producti
 - **Admin bypass:** turn off "Allow administrators to bypass configured protection rules", so an administrator's run waits for approval too.
 - **Deployment branches:** only `development` and `main`. The workflow runs from the branch it was started on. Without this restriction, a changed copy of the workflow on another branch could get the store credentials.
 - **Variables:** `CWS_PUBLISHER_ID`, and `CWS_ITEM_ID` (that channel's listing, which must equal the repository variable `CHROME_EXTENSION_ID` the package is built for). With federation, also `CWS_WIF_PROVIDER` and `CWS_WIF_SERVICE_ACCOUNT`. `CWS_RELEASERS` lists the GitHub logins allowed to start a release, separated by spaces or commas. The upload job refuses a run anyone else started or re-ran, even once it is approved, and refuses every run while the list is empty. Only repository administrators can change environment variables. For production these are the reviewers, `edridudi` and `adamcazes`.
-- **Secrets:** none with federation. Otherwise `CWS_SERVICE_ACCOUNT_JSON`, or all of `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN` (see [Alternatives](#alternatives)).
+- **Secrets.** Federation needs none. For OAuth, set `CWS_CLIENT_ID`,
+  `CWS_CLIENT_SECRET` and `CWS_REFRESH_TOKEN`. See [Alternatives](#alternatives).
 
 The e2e repository is private, and a workflow's own token can read only this repository. Add one **repository** secret (Settings → Secrets and variables → Actions), `E2E_HARNESS_TOKEN`: a fine-grained personal access token whose repository access is only `Gero-Labs/gerowallet-e2e-tests`, with **Contents: Read-only** and nothing else. The organization may have to approve it. Fine-grained tokens expire, so note the date: when it passes, the e2e jobs fail at "Checkout the e2e harness" until the secret holds a new one. The checkout does not keep the token, so the harness code never sees it.
 
@@ -157,13 +164,13 @@ Each shard keeps its `qualification.json` and an `e2e-run.json` naming the harne
 
 Users update in place: Chrome installs the new version over the old one and keeps the profile. The `upgrade-rehearsal` job proves that on one disposable profile, never uninstalling, with the e2e repository's `tests/release/upgrade-recovery.spec.ts` (`npm run test:release`):
 
-1. **The release users have now**, named by `OLD_RELEASE_VERSION`, `OLD_RELEASE_SHA` and `OLD_RELEASE_NODE` at the top of the workflow (today 2.8.2). Its own UI creates a Midnight wallet (once with a password, once with a PassKey on a virtual authenticator) and two Cardano wallets from a public test vector.
-2. **This release**, the extracted ZIP the e2e suites tested, with the gpw2 secret migration switched on.
-3. **The forward recovery package**: this commit rebuilt at the next version (`chrome-web-store.mjs recovery-version`, 2.8.3 → 2.8.4), with the migration switched off. It is what would replace this release in place if it had to be pulled, since Chrome never installs a lower version. It must still read every secret the release wrote.
+1. **The release users have now**, named by `OLD_RELEASE_VERSION`, `OLD_RELEASE_SHA` and `OLD_RELEASE_NODE` at the top of the workflow (today 2.8.4). Its own UI creates a Midnight wallet (once with a password, once with a PassKey on a virtual authenticator) and two Cardano wallets from a public test vector.
+2. **This release**, the extracted ZIP the e2e suites tested. It moves the stored secrets to `gpw2` on the first unlock.
+3. **The forward recovery package**: this commit rebuilt at the next version (`chrome-web-store.mjs recovery-version`, 2.8.5 → 2.8.6). It is what would replace this release in place if it had to be pulled, since Chrome never installs a lower version. It must still read every secret the release wrote.
 
 After each update and again after a browser restart, the rehearsal checks the wallet records, the address, the recovery phrase, the signing key of a public probe message and the backup reminder. It is offline: every request is answered locally, so no network, funds or credentials are involved. Every package is under `MANIFEST_KEY`'s extension ID; an update keeps a profile only under the same ID.
 
-`upgrade-fixtures` makes packages 1 and 3 once `build` has passed, beside the e2e suites. For package 1 it prefers the **store's own bytes**: when `OLD_RELEASE_ZIP_SHA256` is set, it downloads `Gero-v<version>.zip` from release `v<version>` and refuses it unless it has that SHA-256. Otherwise it rebuilds the old release from its commit with today's repository settings. That is close to what users have but not the same bytes, so the run warns and the kept evidence says `rebuilt`. A release made by this workflow already has it: the run attaches the ZIP it uploads to the store as `Gero-v<version>.zip`, so pin the SHA-256 the release shows (2.8.2 is pinned this way). For a release uploaded by hand: download the published package from the Chrome Web Store developer dashboard (Package → the published version), attach it to the GitHub release as `Gero-v<version>.zip`, and put `sha256sum` of it in `OLD_RELEASE_ZIP_SHA256`. A store package built without `MANIFEST_KEY` (2.7.2 was) has no `key` in its manifest; the job adds the store key to that one file, since an unpacked package without it loads under another ID, and the evidence says so.
+`upgrade-fixtures` makes packages 1 and 3 once `build` has passed, beside the e2e suites. For package 1 it prefers the **store's own bytes**: when `OLD_RELEASE_ZIP_SHA256` is set, it downloads `Gero-v<version>.zip` from release `v<version>` and refuses it unless it has that SHA-256. Otherwise it rebuilds the old release from its commit with today's repository settings. That is close to what users have but not the same bytes, so the run warns and the kept evidence says `rebuilt`. A release made by this workflow already has it: the run attaches the ZIP it uploads to the store as `Gero-v<version>.zip`, so pin the SHA-256 the release shows (2.8.2 was pinned this way). For a release uploaded by hand: download the published package from the Chrome Web Store developer dashboard (Package → the published version), attach it to the GitHub release as `Gero-v<version>.zip`, and put `sha256sum` of it in `OLD_RELEASE_ZIP_SHA256` (2.8.4 is pinned to the ZIP that was uploaded by hand and then attached to its release). A store package built without `MANIFEST_KEY` (2.7.2 was) has no `key` in its manifest; the job adds the store key to that one file, since an unpacked package without it loads under another ID, and the evidence says so.
 
 The gate (`chrome-web-store.mjs upgrade-gate`) needs:
 - both security methods to pass, with nothing skipped or retried;
@@ -172,7 +179,7 @@ The gate (`chrome-web-store.mjs upgrade-gate`) needs:
 
 It runs after a failed rehearsal too, and writes the evidence the run keeps as `upgrade-rehearsal-<channel>-<version>-<run>`: each test's outcome and stages, the gate's problems, and how the old package was made. The Playwright traces are never kept (they show the test vector's phrase). The two packages are kept for 30 days as `upgrade-old-<run>` and `upgrade-recovery-<run>`. The recovery package is a rehearsal package: to actually ship a recovery, release that version through this workflow like any other.
 
-When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`). The spec lists the old releases it knows in `OLD_RELEASES`, each with what that release leaves behind (2.7.2 marked a new Midnight wallet backed up, 2.8.1 and 2.8.2 do not): add the new one there before a release run uses it, since the harness is taken from its `development` branch.
+When a newer version reaches users, move the four `OLD_RELEASE_*` values together, and the harness spec's expected old version with them (it names it in `upgrade-recovery.spec.ts`, and receives `RELEASE_OLD_VERSION`). The spec lists the old releases it knows in `OLD_RELEASES`, each with what that release leaves behind (2.7.2 marked a new Midnight wallet backed up, 2.8.1, 2.8.2 and 2.8.4 do not): add the new one there before a release run uses it, since the harness is taken from its `development` branch.
 
 ### The independent rebuild
 

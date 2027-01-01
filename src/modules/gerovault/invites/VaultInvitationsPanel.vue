@@ -7,7 +7,7 @@
     </div>
 
     <!-- Invitations for this device: Needs you first, then joined ones waiting for the number. -->
-    <ul v-if="inv.forYou.value.length || inv.toVerify.value.length || inv.keylessJoins.value.length" class="vault-invitations__list">
+    <ul v-if="inv.forYou.value.length || inv.toVerify.value.length || inv.keylessJoins.value.length" class="vault-invitations__list table-frost">
       <li v-for="i in inv.forYou.value" :key="i.ref" class="glass-panel vault-invitations__row" :data-test="`overview-invite-${i.ref}`">
         <div class="vault-invitations__text">
           <span class="t-body">{{ $t(i.role ? `gerovault.keyless.row.invited.${i.role}` : 'gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
@@ -53,7 +53,7 @@
     <!-- From someone with no contact or shared vault here: never straight to Needs you. -->
     <section v-if="inv.requests.value.length" class="vault-invitations__section" data-test="overview-requests">
       <h2 class="t-label">{{ $t('gerovault.invite.overview.requests') }}</h2>
-      <ul class="vault-invitations__list">
+      <ul class="vault-invitations__list table-frost">
         <li v-for="i in inv.requests.value" :key="i.ref" class="glass-panel vault-invitations__row">
           <div class="vault-invitations__text">
             <span class="t-body">{{ $t(i.role ? `gerovault.keyless.row.invited.${i.role}` : 'gerovault.invite.review.headline', { name: displayLabel(i.inviter.label), vault: displayLabel(i.vault.name) }) }}</span>
@@ -269,6 +269,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .vault-invitations__list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: var(--g-s-2);
@@ -277,6 +278,7 @@ onBeforeUnmount(() => {
   list-style: none;
 }
 .vault-invitations__row {
+  background: transparent;
   display: flex;
   align-items: center;
   flex-wrap: wrap;

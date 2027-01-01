@@ -510,7 +510,7 @@ watch(() => props.sendData.recipientAddress, async (newAddress) => {
 
   .recipient-address > .v-input__control > .v-field {
     background-color: var(--g-raised);
-    border-radius: var(--g-r-control);
+    border-radius: var(--g-r-in);
     padding: 0 12px;
     --v-field-padding-start: 0px;
     --v-field-padding-end: 12px;

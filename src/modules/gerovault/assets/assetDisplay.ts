@@ -4,7 +4,7 @@
  */
 import type { MarketToken } from '@/modules/market/composables/useMarketData';
 import { baseUnitsToDecimalString } from '@/shared/utils/amount';
-import { formatPrice, formatSignedChange, formatTokenQuantity, formatUsd } from '@/shared/utils/format';
+import { formatMoney, formatPrice, formatSignedChange, formatTokenQuantity } from '@/shared/utils/format';
 
 /** Hidden balances read the same everywhere in the wallet. */
 export const HIDDEN = '••••••';
@@ -15,10 +15,10 @@ export interface FiatFormat {
   symbol: string;
 }
 
-/** An amount of money in the display currency, two decimals; "—" when unknown. */
+/** An amount of money in the display currency (no decimals for yen); "—" when unknown. */
 export function moneyText(usd: number | null | undefined, fiat: FiatFormat): string {
   if (usd === null || usd === undefined || !Number.isFinite(usd)) return '—';
-  return fiat.symbol + formatUsd(fiat.convert(usd), { symbol: false });
+  return formatMoney(fiat.convert(usd), fiat.symbol);
 }
 
 /** A unit price in the display currency; "—" for an unpriced asset. */

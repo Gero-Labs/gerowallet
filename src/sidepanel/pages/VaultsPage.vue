@@ -349,11 +349,10 @@ onMounted(() => {
 
 /* ── Deposits Summary Card ── */
 .deposits-summary {
+  @include g-glass-panel;
   display: flex;
   align-items: center;
-  background: color-mix(in srgb, var(--g-accent) 4%, transparent);
-  border: 1px solid color-mix(in srgb, var(--g-accent) 12%, transparent);
-  border-radius: var(--g-r-card);
+  border-color: color-mix(in srgb, var(--g-accent) 12%, transparent);
   padding: 12px 16px;
 }
 
@@ -411,7 +410,7 @@ onMounted(() => {
   flex-shrink: 0;
   width: 112px;
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 10px 12px;
   cursor: pointer;
   transition: background var(--g-dur-fast) ease, border-color var(--g-dur-fast) ease;

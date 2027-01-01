@@ -7,7 +7,7 @@
   >
     <v-card class="liquid-glass remote-signing-card" rounded="lg">
       <v-card-title class="d-flex align-center px-4 pt-4 pb-2">
-        <v-icon start color="var(--g-accent)" class="mr-2">mdi-cellphone-link</v-icon>
+        <v-icon start color="var(--g-text-0)" class="mr-2">mdi-cellphone-link</v-icon>
         <span class="rs-title">{{ $t('crossDevice.settings.title') }}</span>
         <v-spacer />
         <v-btn icon variant="text" size="small" @click="$emit('close')"><v-icon>mdi-close</v-icon></v-btn>
@@ -67,29 +67,9 @@
             </v-radio>
           </v-radio-group>
 
-          <v-divider class="rs-divider" />
-
-          <!-- XDP master switch (R6) -->
-          <div class="rs-row d-flex align-center">
-            <div class="flex-grow-1">
-              <div class="rs-label">{{ $t('crossDevice.settings.serveProofs') }}</div>
-              <div class="rs-hint">{{ $t('crossDevice.settings.serveProofsHint') }}</div>
-            </div>
-            <v-switch
-              :model-value="serveProofs"
-              :loading="busy"
-              color="var(--g-accent)"
-              inset
-              hide-details
-              class="mt-0 ml-2"
-              @update:model-value="onToggleServeProofs"
-            />
-          </div>
-          <div v-if="serveProofs" class="rs-hint rs-serve-note">
-            {{ $t('crossDevice.settings.serveProofsRequirement') }}
-            <CommandBlock :command="dockerRunCommand" class="rs-command" />
-          </div>
-
+          <!-- "Prove for your phone" is not here: it is a Midnight setting, shown in a Midnight
+               wallet's proof server settings (`PhoneProvingCard.vue`), though it is kept with this
+               wallet's pairing. -->
           <v-divider class="rs-divider" />
 
           <!-- This device -->
@@ -153,22 +133,6 @@
               <div class="rs-fingerprint">{{ fingerprint(entry.device.pubKey) }}</div>
               <div v-if="entry.trusted && trustedAt(entry.device.deviceId)" class="rs-hint">
                 {{ $t('crossDevice.settings.trustedOn', { date: trustedAt(entry.device.deviceId) }) }}
-              </div>
-              <!-- XDP: per-device serving. Only for paired devices, and only
-                   once the master switch is on — a lone per-device toggle that
-                   silently does nothing is worse than not showing it. -->
-              <div v-if="entry.trusted && serveProofs" class="rs-serve d-flex align-center mt-1">
-                <v-switch
-                  :model-value="deviceServes(entry.device.deviceId)"
-                  :loading="busy"
-                  color="var(--g-accent)"
-                  inset
-                  hide-details
-                  density="compact"
-                  class="mt-0 mr-2"
-                  @update:model-value="onToggleDeviceServe(entry.device.deviceId, $event)"
-                />
-                <span class="rs-hint">{{ $t('crossDevice.settings.serveThisDevice') }}</span>
               </div>
             </div>
             <v-btn
@@ -234,10 +198,10 @@
             <v-progress-circular indeterminate color="var(--g-accent)" />
           </div>
 
-          <!-- no cached proof: prompt to re-enable -->
+          <!-- no code: no valid proof (prompt to re-enable), or the relay has not registered this browser yet -->
           <div v-else-if="qrState === 'error'">
             <v-icon color="error" size="40">mdi-alert-circle-outline</v-icon>
-            <p class="rs-hint mt-3">{{ $t('crossDevice.pair.noProof') }}</p>
+            <p class="rs-hint mt-3" data-test="pair-qr-error">{{ $t(qrErrorKey) }}</p>
           </div>
 
           <!-- waiting: show the QR + a live "waiting for your phone" state -->
@@ -328,9 +292,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import QRCodeStyling from 'qr-code-styling';
 import { remoteSigningStore, type CrossDeviceListEntry, type PairedResult } from '@/stores/remoteSigningStore';
 import { pairingFingerprint, type SigningPolicy } from '@/services/crossDevice/crossDeviceTrust';
-import { PROOF_SERVER_DOCKER_COMMAND as dockerRunCommand } from '@/chains/midnight/midnightConfig';
-import CommandBlock from '@/shared/components/CommandBlock.vue';
 import { encodePairingQr, type PairingQrPayload } from '@/services/crossDevice/pairingQr';
+import type { RelayRefusal } from '@/services/crossDevice/relayRegistration';
 import snackbar from '@/plugins/snackbar';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import PassKeyAuthButton from '@/shared/components/PassKeyAuthButton.vue';
@@ -349,10 +312,6 @@ const enabled = computed(() => state.settings.enabled);
 // A1: on, but no valid wallet-control proof for this device (see remoteSigningStore).
 const needsProof = computed(() => remoteSigningStore.needsProof());
 const policy = computed(() => state.settings.policy);
-// XDP: master serving switch + per-device opt-in.
-const serveProofs = computed(() => state.settings.serveProofs === true);
-const deviceServes = (deviceId: string): boolean =>
-  state.settings.trustedDevices[deviceId]?.serveProofs === true;
 // Persistent pairing gates the policy toggle (survives the phone going offline).
 const hasPairedDevice = computed(() => remoteSigningStore.hasPairedDevice());
 
@@ -498,17 +457,6 @@ async function onPolicyChange(value: SigningPolicy) {
   await remoteSigningStore.setPolicy(value);
 }
 
-// XDP (R6). No auth step and no confirm dialog, unlike enabling remote SIGNING:
-// serving a proof authorizes nothing — the tx is already signed, and the desktop
-// cannot alter what it proves. The toggles are the whole consent surface.
-async function onToggleServeProofs(value: boolean) {
-  await remoteSigningStore.setServeProofs(!!value);
-}
-
-async function onToggleDeviceServe(deviceId: string, value: boolean) {
-  await remoteSigningStore.setDeviceServeProofs(deviceId, !!value);
-}
-
 // SAS pairing: never trust straight from the list. Open a confirm step so the
 // user actively asserts the pairing code matches on both devices first.
 const pairingCandidate = ref<CrossDeviceListEntry | null>(null);
@@ -540,6 +488,15 @@ async function onUntrust(deviceId: string) {
 type QrState = 'loading' | 'waiting' | 'paired' | 'expired' | 'error';
 const qrDialogOpen = ref(false);
 const qrState = ref<QrState>('loading');
+// Why no code is shown, when the worker gave a reason: the relay does not count this
+// browser's session, so a phone that scanned a code could not reach it.
+const qrRefusal = ref<RelayRefusal | null>(null);
+// Two things the user can do. `needs_proof` (the relay refused this browser's proof)
+// and no cached proof at all are the same one: authorize again. Only a browser the
+// relay has not registered yet has its own text: try again.
+const qrErrorKey = computed(() => (qrRefusal.value === 'not_registered'
+  ? 'crossDevice.requestNotRegistered'
+  : 'crossDevice.pair.noProof'));
 const qrPayload = ref<PairingQrPayload | null>(null);
 const pairedResult = ref<PairedResult | null>(null);
 const qrContainer = ref<HTMLElement | null>(null);
@@ -596,11 +553,13 @@ async function tickQr() {
 
 async function openPairingQr() {
   qrState.value = 'loading';
+  qrRefusal.value = null;
   pairedResult.value = null;
   qrDialogOpen.value = true;
   let payload: PairingQrPayload | null = null;
+  let refusal: RelayRefusal | null = null;
   try {
-    payload = await remoteSigningStore.getPairingQr();
+    ({ payload, refusal } = await remoteSigningStore.getPairingQr());
   } catch {
     payload = null;
   }
@@ -608,7 +567,9 @@ async function openPairingQr() {
   // resurrect state or start an orphaned poll that closePairingQr() already tore down.
   if (!qrDialogOpen.value) return;
   if (!payload) {
-    // No cached wallet-control proof (or no stake): can't render a QR.
+    // No cached wallet-control proof (or no stake), or the relay does not count this
+    // browser's session: can't render a QR that would work.
+    qrRefusal.value = refusal;
     qrState.value = 'error';
     return;
   }
@@ -628,6 +589,7 @@ function closePairingQr() {
   pairedResult.value = null;
   qrCode = null;
   qrState.value = 'loading';
+  qrRefusal.value = null;
 }
 
 // While the dialog is open, poll the live device list. The background device
@@ -676,15 +638,17 @@ onBeforeUnmount(() => {
 }
 .rs-title { font-size: 20px; font-weight: 600; color: var(--g-text-1); }
 .rs-row { padding: 6px 0; }
+/* A row is a text beside a switch. The text takes what is left and wraps in it. */
+.rs-row > .flex-grow-1 { min-width: 0; }
+/* The switch keeps its own width. As a flex item Vuetify's input grows and shrinks with the row
+   (`.v-input { flex: 1 1 auto }`, and its control column may shrink to nothing), so beside a long
+   text it was squeezed and its track stuck out past the dialog's edge, cut off. */
+.rs-row :deep(.v-switch) { flex: 0 0 auto; }
 .rs-label { font-size: 14px; font-weight: 600; color: var(--g-text-1); }
 .rs-hint { font-size: 12px; color: var(--g-text-3); line-height: 1.35; }
 .rs-radio-title { font-size: 14px; color: var(--g-text-1); }
 .rs-policy :deep(.v-radio) { align-items: flex-start; margin-bottom: 10px; }
 .rs-divider { margin: 14px 0; border-color: var(--g-hairline-1); }
-/* XDP serving: the docker command is a literal the user retypes, so it gets the
-   mono face; the per-device row sits under the device meta as a sub-control. */
-.rs-serve-note { margin-top: 6px; font-family: var(--g-font-mono); word-break: break-all; }
-.rs-serve :deep(.v-input--switch) { flex: 0 0 auto; }
 .rs-device {
   padding: 10px 12px;
   border: 1px solid var(--g-hairline-1);
@@ -761,8 +725,5 @@ onBeforeUnmount(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .rs-qr-scanline, .rs-qr-success { animation: none; }
-}
-.rs-command {
-  margin-top: var(--g-s-2);
 }
 </style>

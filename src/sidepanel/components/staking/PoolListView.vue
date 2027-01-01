@@ -40,7 +40,9 @@
     </div>
 
     <!-- Pool List -->
-    <div v-else class="pool-list">
+    <div v-else class="pool-list table-frost">
+      <!-- Inside the list's own scroll, so opening it never adds a second scrollbar. -->
+      <RecommendedPoolNudge handoff class="pool-nudge" />
       <div v-if="pools.length === 0" class="text-center py-6">
         <v-icon color="var(--g-icon-faint)" class="mb-2">mdi-database-off-outline</v-icon>
         <div class="grey--text text-caption">No pools found</div>
@@ -125,7 +127,7 @@
           </div>
           <div class="d-flex justify-space-between mb-1">
             <span class="text-caption grey--text">Fees</span>
-            <span class="text-caption white--text">{{ selectedPool.margin }}% / {{ formatFee(selectedPool) }}</span>
+            <span class="text-caption white--text">{{ poolMarginLabel(selectedPool.margin) }} / {{ formatFee(selectedPool) }}</span>
           </div>
         </div>
 
@@ -147,7 +149,9 @@ import { ref, computed, toRefs, watch, onMounted } from 'vue';
 import { walletStore } from '@/stores/walletStore';
 import stakingStoreActions, { stakingStore as stakingStoreState, StakingStore } from '@/stores/stakingStore';
 import filters from '@/shared/utils/filters';
+import { poolMarginLabel } from '@/shared/utils/poolMargin';
 import networks from '@/utils/networks';
+import RecommendedPoolNudge from '@/modules/staking/components/RecommendedPoolNudge.vue';
 import BottomSheet from '../../components/BottomSheet.vue';
 import { useChainContext } from '../../composables/useChainContext';
 import debounce from 'lodash/debounce';
@@ -274,6 +278,7 @@ onMounted(() => {
 }
 
 .pool-list {
+  border-radius: var(--g-r-card);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -281,8 +286,13 @@ onMounted(() => {
   overflow-y: auto;
 }
 
+/* Room for the light on its border, which the scroll box would clip. */
+.pool-nudge {
+  flex: none;
+  margin: 1px;
+}
+
 .pool-item {
-  background: var(--g-raised);
   border: 1px solid var(--g-hairline-1);
   border-radius: var(--g-r-control);
   padding: 10px 12px;

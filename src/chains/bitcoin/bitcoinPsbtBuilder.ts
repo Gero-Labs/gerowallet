@@ -11,7 +11,8 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { assertFeeRateWithinLimits, assertFeeWithinLimits, spendableUtxos } from './bitcoinSendGuards';
 import { HDKey } from '@scure/bip32';
 import type { IUnifiedUtxo, IOutput, IBuildTxParams, IUnsignedTx } from '@/chains/common/interfaces';
-import { selectCoins, CoinSelectionStrategy, calculateTxSize } from './bitcoinCoinSelection';
+import { selectCoins, CoinSelectionStrategy, calculateTxSize, outputExtraVbytes } from './bitcoinCoinSelection';
+import { antiFeeSniping, type SnipingInput, type TipForLocktime } from './antiFeeSniping';
 
 /** The unsigned PSBT in the three forms callers use. */
 export interface BitcoinPsbtRaw {
@@ -32,6 +33,9 @@ export interface PsbtBuildOptions {
   /** Change address (required if change output will be created) */
   changeAddress: string;
 
+  /** Where the change address sits in `account`, so a signer and Speed up know the output as change */
+  changeAt?: Pick<ChangeAddress, 'chain' | 'index'>;
+
   /** Coin selection strategy */
   strategy?: CoinSelectionStrategy;
 
@@ -41,11 +45,41 @@ export interface PsbtBuildOptions {
   /** Locktime (default: 0) */
   locktime?: number;
 
+  /**
+   * Anti-fee-sniping from the chain tip, chosen once the inputs are known (BIP-326: a
+   * locktime, or for Taproot coins sometimes one input's relative lock). Replaces `locktime`.
+   */
+  antiFeeSniping?: AntiFeeSnipingContext;
+
   /** Enable Replace-By-Fee (RBF) */
   rbfEnabled?: boolean;
 
   /** The account whose keys spend the inputs, for their derivation metadata (improves signing accuracy) */
   account?: PsbtAccount;
+}
+
+/** What a send's anti-fee-sniping fields are chosen from (antiFeeSniping.ts). */
+export interface AntiFeeSnipingContext {
+  tip: TipForLocktime | null;
+  now: number;
+  /** A number in [0, 1), as `Math.random` returns (tests fix it). */
+  random?: () => number;
+  /**
+   * False keeps the locktime: a Payjoin proposal must give every input one sequence
+   * (payjoinChecks.ts), so one input's relative lock would refuse it. Default true.
+   */
+  relativeLock?: boolean;
+}
+
+/**
+ * The height of the block holding a coin, from the sync server's status (Esplora shape),
+ * or null when it is unconfirmed or the status does not say.
+ */
+export function utxoBlockHeight(utxo: IUnifiedUtxo): number | null {
+  if (!utxo.confirmed) return null;
+  const status = (utxo.raw as { status?: { block_height?: unknown } } | null | undefined)?.status;
+  const height = status?.block_height;
+  return typeof height === 'number' && Number.isSafeInteger(height) && height > 0 ? height : null;
 }
 
 /**
@@ -59,6 +93,13 @@ export interface PsbtAccount {
   path: string;
   /** The wallet's master key fingerprint (8 hex characters), when Gero knows it */
   masterFingerprint?: string;
+}
+
+/** One of the account's own addresses, for the change of a send. */
+export interface ChangeAddress {
+  address: string;
+  chain: 0 | 1;
+  index: number;
 }
 
 /**
@@ -100,7 +141,7 @@ export function isTaprootScript(script: Uint8Array): boolean {
  * bip32Derivation, or for a Taproot input its internal key and tapBip32Derivation
  * (BIP371), since bitcoinjs-lib refuses bip32Derivation on a Taproot input
  */
-function utxoToPsbtInput(
+export function utxoToPsbtInput(
   utxo: IUnifiedUtxo,
   network: bitcoin.Network,
   sequence: number,
@@ -126,26 +167,43 @@ function utxoToPsbtInput(
   // master fingerprint and the key's full path from the master key
   if (account && utxo.derivationChain !== undefined && utxo.derivationIndex !== undefined) {
     try {
-      const accountNode = HDKey.fromExtendedKey(account.xpub);
-      const masterFingerprint = /^[0-9a-f]{8}$/i.test(account.masterFingerprint ?? '')
-        ? Buffer.from(account.masterFingerprint!, 'hex')
-        : UNKNOWN_MASTER_FINGERPRINT;
-      const path = `${account.path}/${utxo.derivationChain}/${utxo.derivationIndex}`;
-      const childNode = accountNode.derive(`m/${utxo.derivationChain}/${utxo.derivationIndex}`);
-      if (childNode.publicKey && isTaprootScript(witnessUtxo.script)) {
-        // BIP86 key-path output: the x-only child key is its internal key
-        const internalKey = Buffer.from(childNode.publicKey.subarray(1, 33));
-        input.tapInternalKey = internalKey;
-        input.tapBip32Derivation = [{ masterFingerprint, pubkey: internalKey, path, leafHashes: [] }];
-      } else if (childNode.publicKey) {
-        input.bip32Derivation = [{ masterFingerprint, pubkey: Buffer.from(childNode.publicKey), path }];
-      }
+      Object.assign(input, keyPathOf(witnessUtxo.script, account, utxo.derivationChain, utxo.derivationIndex));
     } catch (e) {
       console.warn('Failed to add bip32Derivation to PSBT input:', e);
     }
   }
 
   return input;
+}
+
+type KeyPath = Pick<PsbtInputData, 'bip32Derivation' | 'tapInternalKey' | 'tapBip32Derivation'>;
+
+/** The key and full path of the account's address at `chain`/`index`, as a PSBT input or output names it. */
+function keyPathOf(script: Uint8Array, account: PsbtAccount, chain: number, index: number): KeyPath {
+  const masterFingerprint = /^[0-9a-f]{8}$/i.test(account.masterFingerprint ?? '')
+    ? Buffer.from(account.masterFingerprint!, 'hex')
+    : UNKNOWN_MASTER_FINGERPRINT;
+  const path = `${account.path}/${chain}/${index}`;
+  const { publicKey } = HDKey.fromExtendedKey(account.xpub).derive(`m/${chain}/${index}`);
+  if (!publicKey) return {};
+  if (!isTaprootScript(script)) return { bip32Derivation: [{ masterFingerprint, pubkey: Buffer.from(publicKey), path }] };
+  // BIP86 key-path output: the x-only child key is its internal key
+  const internalKey = Buffer.from(publicKey.subarray(1, 33));
+  return { tapInternalKey: internalKey, tapBip32Derivation: [{ masterFingerprint, pubkey: internalKey, path, leafHashes: [] }] };
+}
+
+/**
+ * The change output of a send. It names its key path: that is how a hardware wallet knows it as
+ * change and does not list it as a payment, and how Speed up knows it later (replacementTx.ts).
+ */
+export function changeOutput(
+  change: string | ChangeAddress,
+  value: number,
+  network: bitcoin.Network,
+  account?: PsbtAccount,
+): { script: Buffer; value: number } & KeyPath {
+  const script = bitcoin.address.toOutputScript(typeof change === 'string' ? change : change.address, network);
+  return { script, value, ...(typeof change !== 'string' && account && keyPathOf(script, account, change.chain, change.index)) };
 }
 
 /**
@@ -193,7 +251,25 @@ export function buildPsbt(
     ? options.sequence
     : (options.rbfEnabled !== false ? 0xfffffffd : 0xfffffffe);
 
-  const locktime = options.locktime || 0;
+  // One source for the locktime: a fixed one, or one chosen from the tip, never both
+  if (options.antiFeeSniping && options.locktime) {
+    throw new Error('Give a locktime or anti-fee-sniping, not both');
+  }
+  // Anti-fee-sniping (BIP-326) needs the inputs, so it is chosen after coin selection. Only
+  // the default RBF sequence may become one input's relative lock: a caller's own stays.
+  const sniping = options.antiFeeSniping
+    ? antiFeeSniping(
+      options.antiFeeSniping.tip,
+      selection.selectedUtxos.map((utxo): SnipingInput => ({
+        taproot: isTaprootScript(bitcoin.address.toOutputScript(utxo.address, bitcoinNetwork)),
+        height: utxoBlockHeight(utxo),
+      })),
+      options.antiFeeSniping.now,
+      options.antiFeeSniping.relativeLock !== false && options.sequence === undefined && sequence === 0xfffffffd,
+      options.antiFeeSniping.random,
+    )
+    : null;
+  const locktime = sniping ? sniping.locktime : options.locktime || 0;
   // A locktime binds only while an input is not final: refuse one it would not bind
   if (locktime > 0 && sequence === 0xffffffff) {
     throw new Error('A locktime needs inputs that are not final');
@@ -211,8 +287,10 @@ export function buildPsbt(
   }
 
   // Add inputs from selected UTXOs
-  for (const utxo of selection.selectedUtxos) {
-    const input = utxoToPsbtInput(utxo, bitcoinNetwork, sequence, options.account);
+  for (const [i, utxo] of selection.selectedUtxos.entries()) {
+    // A relative lock in blocks (BIP-68) is below 0xfffffffd, so it still signals RBF
+    const inputSequence = sniping?.relative?.input === i ? sniping.relative.sequence : sequence;
+    const input = utxoToPsbtInput(utxo, bitcoinNetwork, inputSequence, options.account);
     psbt.addInput(input);
   }
 
@@ -226,10 +304,8 @@ export function buildPsbt(
 
   // Add change output if needed
   if (selection.changeAmount > BigInt(0)) {
-    psbt.addOutput({
-      address: options.changeAddress,
-      value: Number(selection.changeAmount),
-    });
+    const change = options.changeAt ? { address: options.changeAddress, ...options.changeAt } : options.changeAddress;
+    psbt.addOutput(changeOutput(change, Number(selection.changeAmount), bitcoinNetwork, options.account));
   }
 
   // Validate transaction balance
@@ -282,22 +358,23 @@ export function buildPsbt(
  * @param utxos Available UTXOs
  * @param recipientAddress Recipient Bitcoin address
  * @param amount Amount to send in satoshis
- * @param changeAddress Change address
+ * @param change Change address, with its place in the account when known
  * @param feeRate Fee rate in sat/vB
  * @param network Bitcoin network
  * @param account The account spending the UTXOs, for the inputs' derivation metadata
- * @param locktime The transaction's locktime (anti-fee-sniping: antiFeeSniping.ts), 0 for none
+ * @param locktime The transaction's locktime, 0 for none, or the tip to choose anti-fee-sniping
+ *   fields from once the inputs are known (antiFeeSniping.ts, BIP-326)
  * @returns Unsigned transaction with PSBT
  */
 export function buildSimpleSendPsbt(
   utxos: IUnifiedUtxo[],
   recipientAddress: string,
   amount: bigint,
-  changeAddress: string,
+  change: string | ChangeAddress,
   feeRate: number,
   network: string,
   account?: PsbtAccount,
-  locktime = 0,
+  locktime: number | AntiFeeSnipingContext = 0,
 ): BitcoinUnsignedTx {
   const outputs: IOutput[] = [
     {
@@ -306,6 +383,7 @@ export function buildSimpleSendPsbt(
     },
   ];
 
+  const changeAddress = typeof change === 'string' ? change : change.address;
   const params: IBuildTxParams = {
     outputs,
     utxos,
@@ -316,9 +394,10 @@ export function buildSimpleSendPsbt(
   const options: PsbtBuildOptions = {
     feeRate,
     changeAddress,
+    ...(typeof change !== 'string' && { changeAt: { chain: change.chain, index: change.index } }),
     rbfEnabled: true, // Enable RBF by default
     account,
-    locktime,
+    ...(typeof locktime === 'number' ? { locktime } : { antiFeeSniping: locktime }),
   };
 
   return buildPsbt(params, network, options);
@@ -369,7 +448,7 @@ export function buildSendAllPsbt(
 
   // Extract transaction to get size
   // Note: This won't work without signatures, so we'll estimate manually
-  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1);
+  const estimatedVsize = calculateTxSize(confirmedUtxos.length, 1, outputExtraVbytes(recipientAddress));
   const fee = BigInt(Math.ceil(estimatedVsize * feeRate));
 
   // Calculate amount to send (all inputs minus fee)

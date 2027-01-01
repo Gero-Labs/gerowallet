@@ -2,14 +2,17 @@
   <div class="become-drep">
     <!-- Header ------------------------------------------------------------ -->
     <header class="become-drep__header">
-      <p class="t-caption become-drep__crumbs">
-        {{ $t('navigation.governance') }} · {{ $t('navigation.governanceMe') }} ·
-        <span class="become-drep__crumb-current">{{ $t(ownRegistered ? 'navigation.myDRep' : 'navigation.becomeDRep') }}</span>
-      </p>
-      <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t(ownUpdate ? 'governance.drepUpdateTitle' : ownRegistered ? 'navigation.myDRep' : 'navigation.becomeDRep') }}</h1>
-      <!-- A registered DRep is not invited to register: its panel says where it stands. -->
-      <p v-if="!ownRegistered || ownUpdate" class="t-body become-drep__intro">
-        {{ vaultMode ? $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) : $t(ownUpdate ? 'governance.drepUpdateIntro' : 'governance.becomeDRepIntro') }}
+      <div class="d-flex align-center ga-2">
+        <h1 class="t-display">{{ vaultMode ? $t('gerovault.gov.become.title', { vault: vaultName }) : $t(pageTitleKey) }}</h1>
+        <InfoTooltip
+          v-if="!vaultMode && (!ownRegistered || ownUpdate)"
+          open-on-tap
+          :label="$t(pageTitleKey)"
+          :text="$t(ownUpdate ? 'governance.drepUpdateIntro' : 'governance.becomeDRepIntro')"
+        />
+      </div>
+      <p v-if="vaultMode" class="t-body become-drep__intro">
+        {{ $t(vaultUpdate ? 'gerovault.gov.become.updateIntro' : 'gerovault.gov.become.intro', { threshold: vaultThreshold, owners: vaultOwners }) }}
       </p>
     </header>
 
@@ -45,9 +48,9 @@
     <!-- Already registered: a new profile, or the retire path --------------- -->
     <section v-else-if="alreadyRegistered && !updateMode" class="become-drep__registered">
       <div class="glass-panel become-drep__panel">
-        <div class="become-drep__panel-head">
+        <div class="d-flex align-center ga-2">
           <h2 class="t-heading">{{ $t('governance.drepRegisteredTitle') }}</h2>
-          <p class="t-body-sm">{{ $t('governance.drepRegisteredHint') }}</p>
+          <InfoTooltip open-on-tap :label="$t('governance.drepRegisteredTitle')" :text="$t('governance.drepRegisteredHint')" />
         </div>
 
         <div class="become-drep__facts">
@@ -64,9 +67,6 @@
           </div>
         </div>
 
-        <!-- A new profile for the same DRep (`update_drep_cert`). A vault's own
-             update starts from the vault's Governance tab (`?vault=…&update=1`). -->
-        <p v-if="!vaultMode" class="t-body-sm">{{ $t('governance.drepUpdateCaption') }}</p>
         <p class="t-body-sm">{{ $t('governance.drepRetireCaption') }}</p>
 
         <!-- An update leaves this DRep registered, so its waiting state is a line
@@ -92,6 +92,7 @@
           >
             {{ $t('governance.drepUpdateProfile') }}
           </GButton>
+          <InfoTooltip v-if="!retireTx && !vaultMode" open-on-tap :label="$t('governance.drepUpdateProfile')" :text="$t('governance.drepUpdateCaption')" />
           <!-- A disabled button says why. -->
           <span v-if="!retireTx && !vaultMode && updateRefusal" class="t-caption become-drep__refused" role="status" data-test="become-drep-update-refused">
             <v-icon size="14" color="var(--g-text-3)">mdi-information-outline</v-icon>
@@ -194,13 +195,15 @@
                   variant="outlined"
                   density="compact"
                   :label="$t('governance.drepGivenName')"
-                  :hint="$t('governance.drepGivenNameHint')"
                   :counter="MAX_GIVEN_NAME_LENGTH"
                   :error-messages="errorFor('givenName')"
-                  persistent-hint
                   data-test="become-drep-name"
                   @blur="touch('givenName')"
-                />
+                >
+                  <template #append>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepGivenName')" :text="$t('governance.drepGivenNameHint')" />
+                  </template>
+                </v-text-field>
 
                 <v-textarea
                   v-model="profile.objectives"
@@ -209,13 +212,15 @@
                   rows="3"
                   auto-grow
                   :label="$t('governance.drepObjectives')"
-                  :hint="$t('governance.drepObjectivesHint')"
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('objectives')"
-                  persistent-hint
                   data-test="become-drep-objectives"
                   @blur="touch('objectives')"
-                />
+                >
+                  <template #append>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepObjectives')" :text="$t('governance.drepObjectivesHint')" />
+                  </template>
+                </v-textarea>
 
                 <v-textarea
                   v-model="profile.motivations"
@@ -224,13 +229,15 @@
                   rows="3"
                   auto-grow
                   :label="$t('governance.drepMotivations')"
-                  :hint="$t('governance.drepMotivationsHint')"
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('motivations')"
-                  persistent-hint
                   data-test="become-drep-motivations"
                   @blur="touch('motivations')"
-                />
+                >
+                  <template #append>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepMotivations')" :text="$t('governance.drepMotivationsHint')" />
+                  </template>
+                </v-textarea>
 
                 <v-textarea
                   v-model="profile.qualifications"
@@ -239,13 +246,15 @@
                   rows="3"
                   auto-grow
                   :label="$t('governance.drepQualifications')"
-                  :hint="$t('governance.drepQualificationsHint')"
                   :counter="MAX_PROSE_LENGTH"
                   :error-messages="errorFor('qualifications')"
-                  persistent-hint
                   data-test="become-drep-qualifications"
                   @blur="touch('qualifications')"
-                />
+                >
+                  <template #append>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepQualifications')" :text="$t('governance.drepQualificationsHint')" />
+                  </template>
+                </v-textarea>
 
                 <v-text-field
                   v-model="paymentInput"
@@ -299,9 +308,9 @@
                      (see `verifyUploadedBytes`), so the fingerprint comes from
                      the same file, chosen here. -->
                 <section class="become-drep__group" data-test="become-drep-picture">
-                  <div class="become-drep__panel-head">
+                  <div class="d-flex align-center ga-2">
                     <h3 class="t-body-lg">{{ $t('governance.drepPictureTitle') }}</h3>
-                    <p class="t-body-sm">{{ $t('governance.drepPictureHint') }}</p>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepPictureTitle')" :text="$t('governance.drepPictureHint')" />
                   </div>
                   <v-text-field
                     v-model="imageUrl"
@@ -319,6 +328,7 @@
                       <v-icon start size="16">mdi-image-outline</v-icon>
                       {{ imageFile ? $t('governance.drepImageChangeFile') : $t('governance.drepImageChooseFile') }}
                     </GButton>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepImageChooseFile')" :text="$t('governance.drepImageFileHint')" />
                     <!-- One status in one place, so the row never changes shape:
                          the chosen file, what is still missing, or nothing yet. -->
                     <span v-if="imageFile && imageFile.published" class="t-caption become-drep__picture-file" data-test="become-drep-image-carried">
@@ -342,7 +352,6 @@
                       {{ $t('governance.drepImageRemove') }}
                     </GButton>
                   </div>
-                  <p class="t-caption become-drep__host-note">{{ $t('governance.drepImageFileHint') }}</p>
                   <input
                     ref="imageInput"
                     type="file"
@@ -356,9 +365,9 @@
                 <!-- Links (CIP-119 `references`): where else this DRep can be
                      found, and optionally one that proves who they are. -->
                 <section class="become-drep__group" data-test="become-drep-links">
-                  <div class="become-drep__panel-head">
+                  <div class="d-flex align-center ga-2">
                     <h3 class="t-body-lg">{{ $t('governance.drepLinksTitle') }}</h3>
-                    <p class="t-body-sm">{{ $t('governance.drepLinksHint') }}</p>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepLinksTitle')" :text="$t('governance.drepLinksHint')" />
                   </div>
                   <div
                     v-for="(link, index) in links"
@@ -441,10 +450,7 @@
             <!-- Step 2: deposit, keys, hosting ---------------------------- -->
             <v-stepper-window-item :value="2" class="become-drep__content">
               <div class="glass-panel become-drep__panel">
-                <div class="become-drep__panel-head">
-                  <h2 class="t-heading">{{ $t(updateMode ? 'governance.drepUpdateStepHost' : 'governance.drepStepDepositKeys') }}</h2>
-                  <p class="t-body-sm">{{ $t(updateMode ? 'governance.drepUpdateStepHostHint' : 'governance.drepStepDepositKeysHint') }}</p>
-                </div>
+                <h2 class="t-heading">{{ $t(updateMode ? 'governance.drepUpdateStepHost' : 'governance.drepStepDepositKeys') }}</h2>
 
                 <div class="become-drep__facts">
                   <!-- An update moves no deposit, so no amount is shown for it. -->
@@ -459,11 +465,13 @@
                     <span class="t-caption">{{ $t('governance.drepDepositCaption') }}</span>
                   </div>
                   <div class="become-drep__fact">
-                    <span class="t-label">{{ $t('governance.myDRepId') }}</span>
+                    <div class="d-flex align-center ga-2">
+                      <span class="t-label">{{ $t('governance.myDRepId') }}</span>
+                      <InfoTooltip open-on-tap :label="$t('governance.myDRepId')" :text="$t('governance.drepIdCaption')" />
+                    </div>
                     <span class="t-body-sm g-mono become-drep__id">
                       {{ truncate(drepIdDisplay) }}<CopyButton small :value="drepIdDisplay" />
                     </span>
-                    <span class="t-caption">{{ $t('governance.drepIdCaption') }}</span>
                   </div>
                 </div>
 
@@ -476,9 +484,9 @@
                      step 1, which is what it is: the fingerprint of the bytes
                      that button hands over. -->
                 <div class="become-drep__hosting">
-                  <div class="become-drep__panel-head">
+                  <div class="d-flex align-center ga-2">
                     <h3 class="t-body-lg">{{ $t('governance.drepHostingStep') }}</h3>
-                    <p class="t-body-sm">{{ $t('governance.drepHostingStepHint') }}</p>
+                    <InfoTooltip open-on-tap :label="$t('governance.drepHostingStep')" :text="$t('governance.drepHostingStepHint')" />
                   </div>
 
                   <ol class="become-drep__host-steps">
@@ -493,7 +501,6 @@
                             {{ $t('governance.drepDownloadFile') }}
                           </GButton>
                           <CopyButton small :value="anchor.text" />
-                          <span class="t-caption">{{ $t('governance.drepHostStepDownloadCopy') }}</span>
                         </div>
                         <!-- Demoted to a detail: it is a cross-check value, not
                              a task. Open it to compare against gov.tools later. -->
@@ -505,7 +512,7 @@
                           <span class="t-caption g-mono become-drep__hash-value">
                             {{ anchor.hash }}<CopyButton x-small :value="anchor.hash" />
                           </span>
-                          <span class="t-caption">{{ $t('governance.drepFingerprintHint') }}</span>
+                        <span class="t-caption">{{ $t('governance.drepHostStepDownloadCopy') }}</span>
                         </details>
                       </div>
                     </li>
@@ -545,12 +552,11 @@
                     <li class="become-drep__host-step">
                       <span class="become-drep__host-num" aria-hidden="true">4</span>
                       <div class="become-drep__host-body become-drep__verify">
+                      <div class="become-drep__verify-head">
                         <span class="t-body-sm become-drep__host-title">{{ $t('governance.drepVerifyFile') }}</span>
+                        <InfoTooltip open-on-tap :label="$t('governance.drepVerifyFile')" :text="$t('governance.drepVerifyNoFetch')" />
+                      </div>
                         <p class="t-body-sm">{{ $t('governance.drepVerifyHint') }}</p>
-                        <!-- Out of the tooltip it was hiding in: "why does it not
-                             just open my link" is the first question this step
-                             raises, and the answer is the reason for the upload. -->
-                        <p class="t-caption become-drep__host-note">{{ $t('governance.drepVerifyNoFetch') }}</p>
                         <p class="t-caption become-drep__host-note">{{ $t('governance.drepVerifyStakes') }}</p>
                         <div class="become-drep__hosting-row">
                           <GButton tier="secondary" compact @click="pickFile()">
@@ -606,7 +612,10 @@
             <v-stepper-window-item :value="3" class="become-drep__content">
               <div class="glass-panel become-drep__panel">
                 <div class="become-drep__panel-head">
-                  <h2 class="t-heading">{{ $t('governance.drepReviewStep') }}</h2>
+                  <div class="d-flex align-center ga-2">
+                    <h2 class="t-heading">{{ $t('governance.drepReviewStep') }}</h2>
+                    <InfoTooltip v-if="!vaultMode" open-on-tap :label="$t('governance.drepReviewStep')" :text="$t('governance.drepSigningHint')" />
+                  </div>
                   <p class="t-body-sm">{{ $t(updateMode ? 'governance.drepUpdateReviewHint' : 'governance.drepReviewStepHint') }}</p>
                 </div>
 
@@ -676,7 +685,7 @@
                     </div>
                   </dl>
 
-                  <p class="t-caption">{{ vaultMode ? $t('gerovault.gov.become.signHint', { threshold: vaultThreshold, owners: vaultOwners }) : $t('governance.drepSigningHint') }}</p>
+                  <p v-if="vaultMode" class="t-caption">{{ $t('gerovault.gov.become.signHint', { threshold: vaultThreshold, owners: vaultOwners }) }}</p>
 
                   <VaultGovSignStep v-if="vaultMode && vaultGov && vaultContext" :gov="vaultGov" :context="vaultContext" />
                   <TransactionAuthSection
@@ -739,7 +748,10 @@
         <!-- Right column: the live preview ------------------------------- -->
         <aside class="become-drep__side">
           <div class="glass-panel become-drep__panel become-drep__panel--tight">
-            <span class="t-label">{{ $t('governance.drepDirectoryPreview') }}</span>
+            <div class="d-flex align-center ga-2">
+              <span class="t-label">{{ $t('governance.drepDirectoryPreview') }}</span>
+              <InfoTooltip open-on-tap :label="$t('governance.drepDirectoryPreview')" :text="$t('governance.drepPreviewCaption')" />
+            </div>
             <div class="become-drep__preview">
               <div class="become-drep__preview-head">
                 <span class="become-drep__avatar">
@@ -764,7 +776,6 @@
                 <span class="t-caption">{{ $t('governance.drepNewBadgeHint') }}</span>
               </div>
             </div>
-            <span class="t-caption">{{ $t('governance.drepPreviewCaption') }}</span>
           </div>
 
           <div class="glass-panel become-drep__panel become-drep__panel--tight become-drep__note">
@@ -795,6 +806,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Cardano, Serialization } from '@cardano-sdk/core';
@@ -1879,6 +1891,10 @@ watch(awaitingOwn, (waiting) => {
 
 /** A registered DRep of this wallet, on its own panel: the page is "My DRep", not an invitation. */
 const ownRegistered = computed(() => !vaultMode && alreadyRegistered.value && !showSyncing.value && !checkingRegistration.value);
+const pageTitleKey = computed(() => ownUpdate.value
+  ? 'governance.drepUpdateTitle'
+  : ownRegistered.value ? 'navigation.myDRep' : 'navigation.becomeDRep',
+);
 
 let lastLookupAt = 0;
 
@@ -1965,14 +1981,6 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
   display: flex;
   flex-direction: column;
   gap: var(--g-s-1);
-}
-
-.become-drep__crumbs {
-  margin: 0;
-}
-
-.become-drep__crumb-current {
-  color: var(--g-text-2);
 }
 
 .become-drep__intro {
@@ -2110,7 +2118,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
   gap: var(--g-s-1);
   padding: var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .become-drep__id {
@@ -2222,7 +2230,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
 .become-drep__verify-head {
   display: flex;
   align-items: center;
-  gap: var(--g-s-1);
+  gap: var(--g-s-2);
 }
 
 .become-drep__verify p {
@@ -2284,6 +2292,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
 .become-drep__footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--g-s-3);
 }
 
@@ -2395,7 +2404,7 @@ watch([() => route.query['update'], alreadyRegistered, showSyncing, checkingRegi
   gap: var(--g-s-2);
   padding: var(--g-s-4);
   border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
 }
 
 .become-drep__preview-head {

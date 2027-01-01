@@ -185,7 +185,7 @@ function formatDrawdown(raw: string): string {
   align-items: center;
   gap: 0;
   margin-bottom: 8px;
-  border-radius: var(--g-r-control);
+  border-radius: var(--g-r-in);
   padding: 8px 10px;
 }
 

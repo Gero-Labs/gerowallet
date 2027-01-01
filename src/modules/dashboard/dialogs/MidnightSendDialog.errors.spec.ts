@@ -14,19 +14,24 @@ describe('Midnight send dialog errors', () => {
     expect(source.match(/showSendError\(e\);/g)?.length).toBe(2);
   });
 
-  it('after LEDGER_MISMATCH the one CTA reads Try again, for password and PassKey wallets', () => {
+  it('after LEDGER_MISMATCH the one CTA says try again, for password and PassKey wallets', () => {
     expect(source).toContain("ledgerMismatch.value = midnightApiErrorKind(e) === 'ledgerMismatch';");
     expect(source).toContain("const sendCtaText = computed(() => (ledgerMismatch.value ? t('common.tryAgain') : t('midnight.signAndSend')));");
     expect(source).toContain(':submit-text="sendCtaText"');
     expect(source).toContain(":passkey-text=\"ledgerMismatch ? t('common.tryAgain') : ''\"");
-    expect(source).toMatch(/<GButton\s+v-else-if="currentStep === 2 && !isPrfWallet"\s+tier="primary"[\s\S]*?@click="submitWithPassword\(\)"\s*>\{\{ sendCtaText \}\}<\/GButton>/);
+    // Password wallets: the slide control's error state, whose label says to slide again.
+    expect(source).toMatch(/const sendSlideState = computed<GSlideConfirmState>\(\(\) => \{\s+if \(sending\.value \|\| checkingLocalProver\.value\) return 'pending';\s+return ledgerMismatch\.value \? 'error' : 'idle';\s+\}\);/);
+    expect(source).toMatch(/<GSlideConfirm\s+v-else-if="currentStep === 2 && !isPrfWallet"[\s\S]*?:state="sendSlideState"[\s\S]*?:error-label="t\('slideConfirm\.tryAgain'\)"[\s\S]*?@confirm="submitWithPassword\(\)"\s*\/>/);
     expect(source).not.toContain('canRetryLedgerMismatch');
   });
 
-  it('Continue and Sign and send are the design system\'s primary GButton', () => {
+  it('Continue is the design system\'s primary GButton; Sign and send is the slide control', () => {
     expect(source).toMatch(/<GButton\s+v-if="currentStep === 1"\s+tier="primary"/);
     // The arrow inherits the button's colour; no inline override.
     expect(source).toContain('<v-icon size="small" class="ml-1">mdi-arrow-right</v-icon>');
+    // The final tap is a slide (or Enter on it), on the same handler, under the same test id.
+    expect(source).toMatch(/<GSlideConfirm\s+v-else-if="currentStep === 2 && !isPrfWallet"[\s\S]*?:label="t\('slideConfirm\.signAndSend'\)"[\s\S]*?data-test="midnight-send-submit"[\s\S]*?@confirm="submitWithPassword\(\)"\s*\/>/);
+    expect(source).not.toMatch(/<GButton[^>]*data-test="midnight-send-submit"/);
   });
 
   it('a paused network or an unsupported ledger is an amber note, not an error, and disables the CTA', () => {
@@ -34,7 +39,8 @@ describe('Midnight send dialog errors', () => {
     expect(source).toMatch(/<GNote v-(?:else-)?if="sendBlock" id="midnight-send-blocked" icon="mdi-pause-circle-outline" role="status"/);
     expect(source).not.toContain('midnight-dust-note');
     expect(source).toContain(':loading="sending || checkingLocalProver || !!sendBlock"');
-    expect(source).toContain(':disabled="sending || checkingLocalProver || !!sendBlock"');
+    // The slide control: disabled by the block, held (pending) while sending or checking the prover.
+    expect(source).toMatch(/<GSlideConfirm\s+v-else-if="currentStep === 2 && !isPrfWallet"[\s\S]*?:disabled="!!sendBlock"[\s\S]*?\/>/);
     expect(source).toMatch(/<p v-if="errorMessage" role="alert" class="error--text t-caption/);
   });
 

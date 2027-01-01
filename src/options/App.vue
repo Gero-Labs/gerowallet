@@ -30,6 +30,8 @@
     <notifications></notifications>
     <!-- Pushes that arrive while this page is focused (B8): top right, its own host. -->
     <NotifySnackbar />
+    <!-- The lens filters the `glass-lens` material bends through. -->
+    <GlassLensDefs />
     <!-- A notification about a wallet other than the open one asks before switching (B4). -->
     <NotifyPendingOpen v-if="isDashboardShell" />
   </div>
@@ -52,6 +54,7 @@ import { startAppearanceSync } from '@/shared/appearance/useAppearance';
 import { useMidnightTokenCatalog } from '@/shared/composables/useMidnightTokenCatalog';
 import { useGovernanceHydration } from '@/shared/composables/useGovernanceHydration';
 import NotifySnackbar from '@/shared/components/NotifySnackbar.vue';
+import GlassLensDefs from '@/shared/components/glass/GlassLensDefs.vue';
 import { useNotifyPresent } from '@/shared/composables/useNotifyPresent';
 import { debugLog } from '@/utils/debug';
 import { setUsageSurface } from '@/services/usageCounters/trackUsage';

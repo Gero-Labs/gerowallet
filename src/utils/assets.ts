@@ -23,7 +23,6 @@ import connectLedgerSvg from '@/assets/svg/connect_ledger.svg'
 import connectTrezorSvg from '@/assets/svg/connect_trezor.svg'
 import loadingAnimation from '@/assets/webm/loading.webm'
 import errorImage from '@/assets/img/1x1.png'
-import geroDashboard from '@/assets/svg/gero_dashboard.svg'
 import geroDashboardHorizontal from '@/assets/svg/gero_dashboard_horizontal.svg'
 import geroNoText from '@/assets/svg/gero-notext.svg'
 import geroNoTextMidnight from '@/assets/svg/gero-notext-midnight.svg'
@@ -31,9 +30,6 @@ import geroNoTextBitcoin from '@/assets/svg/gero-notext-bitcoin.svg'
 import geroNoTextSolana from '@/assets/svg/gero-notext-solana.svg'
 import nexusLogo from '@/assets/svg/nexus.svg'
 import koiosLogo from '@/assets/svg/koios.svg'
-import blockfrostLogo from '@/assets/img/blockfrost.png'
-import geroDashboardBitcoin from '@/assets/svg/gero_dashboard_bitcoin.svg'
-import geroDashboardSolana from '@/assets/svg/gero_dashboard_solana.svg'
 import barChart from '@/assets/svg/bar-chart-07.svg'
 import coinsStacked from '@/assets/svg/coins-stacked-02.svg'
 import blog from '@/assets/svg/blog.svg'
@@ -65,7 +61,6 @@ import cardanoBackground from '@/assets/cardanoBg.png'
 import cardanoBlueLogo from '@/assets/svg/cardano-blue.svg'
 import cardanoShieldLogo from '@/assets/svg/cardano_shield_logo.svg'
 import walletConnectLogo from '@/assets/svg/walletconnect.svg'
-import cardanoShieldBigLogo from '@/assets/img/cardano-shield/logo.png'
 import geroLogo from '@/assets/svg/gero-logo.svg'
 import geroDashboardText from '@/assets/gero-dashboard.svg'
 import geroText from '@/assets/svg/gero-text.svg'
@@ -76,10 +71,6 @@ import geroCardSS from '@/shared/assets/welcome/gero_card.png'
 import perpetualsSS from '@/shared/assets/welcome/perpetuals.png'
 import passKeySS from '@/shared/assets/welcome/passKey.png'
 import cashbackNewSS from '@/shared/assets/welcome/cashback_new.png'
-import riskLow from '@/assets/img/cardano-shield/risk-low.svg'
-import riskMedium from '@/assets/img/cardano-shield/risk-medium.svg'
-import riskHigh from '@/assets/img/cardano-shield/risk-high.svg'
-import riskUnknown from '@/assets/img/cardano-shield/risk-unknown.svg'
 import dappRiskSafe from '@/assets/img/cardano-shield/dapp-safe.png'
 import dappRiskPhishing from '@/assets/img/cardano-shield/dapp-phishing.png'
 import dappRiskSuspicious from '@/assets/img/cardano-shield/dapp-suspicious.png'
@@ -91,7 +82,7 @@ import piggyBankSvg from '@/assets/svg/piggybank.svg'
 import withdrawalSvg from '@/assets/svg/withdrawal.svg'
 import buyAda from '@/modules/dashboard/assets/buy-ada.png'
 import sellAda from '@/modules/dashboard/assets/sell-ada.png'
-import { DappRisk, DappScore } from '@/models/cardano-shield-types';
+import { DappRisk } from '@/models/cardano-shield-types';
 import google from '@/assets/svg/google.svg';
 import googleSvg from '@/assets/svg/googleWhite.svg'
 import googleOutlineSvg from '@/assets/svg/googleOutline.svg'
@@ -127,7 +118,6 @@ import geroDashboardXmas from '@/assets/gero dashboards xmas.png'
 import mediumSvg from '@/assets/svg/medium.svg'
 import adLabsLogo from '@/assets/svg/ad-labs_black.svg'
 import adLabsLogoWhite from '@/assets/svg/ad-labs_white.svg'
-import gominingIcon from '@/assets/svg/gomining.svg'
 import miniModeSvg from '@/assets/svg/mini-mode.svg'
 
 export default {
@@ -156,7 +146,6 @@ export default {
   connectTrezorSvg,
   loadingAnimation,
   errorImage,
-  geroDashboard,
   geroDashboardHorizontal,
   geroNoText,
   geroNoTextMidnight,
@@ -164,7 +153,6 @@ export default {
   geroNoTextSolana,
   nexusLogo,
   koiosLogo,
-  blockfrostLogo,
   barChart,
   coinsStacked,
   blog,
@@ -193,7 +181,6 @@ export default {
   depositSvg,
   cardanoShieldLogo,
   walletConnectLogo,
-  cardanoShieldBigLogo,
   geroLogo,
   geroDashboardText,
   geroText,
@@ -249,18 +236,6 @@ export default {
         return dappRiskUnknown;
     }
   },
-  resolveCardanoShieldRisk(risk: string): string {
-    switch (DappScore[risk]) {
-      case DappScore.low:
-        return riskLow;
-      case DappScore.medium:
-        return riskMedium;
-      case DappScore.high:
-        return riskHigh;
-      default:
-        return riskUnknown;
-    }
-  },
   google,
   googleSvg,
   googleOutlineSvg,
@@ -291,14 +266,10 @@ export default {
   mediumSvg,
   adLabsLogo,
   adLabsLogoWhite,
-  gominingIcon,
   miniModeSvg,
 }
 
 export {
-  geroDashboardBitcoin,
-  geroDashboardSolana,
-  geroDashboard,
   geroDashboardHorizontal,
   geroNoText,
   geroNoTextMidnight,

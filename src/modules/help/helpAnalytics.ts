@@ -2,7 +2,7 @@ import i18n from '@/plugins/i18n';
 import { helpLocale } from '@/api/help.api';
 import { debugLog } from '@/utils/debug';
 import { createBeaconQueue } from '@/services/usageCounters/beaconQueue';
-import { browserPrivacySignal, usageAllowed, usageEndpoint } from '@/services/usageCounters/usageSwitch';
+import { browserPrivacySignal, usageAllowed, usageEndpoint, usageTraffic } from '@/services/usageCounters/usageSwitch';
 import type { HelpChain } from './helpContent';
 
 /**
@@ -66,7 +66,7 @@ const SUBJECTS = new Map<string, ReadonlySet<string> | RegExp | null>([
   ['welcome_open', new Set(WELCOME_OPEN)], ['welcome_open_full', null],
 ]);
 
-interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string }
+interface WireEvent { type: string; surface: HelpSurface; locale: HelpEventLocale; chain: HelpChain; subject?: string; traffic?: 'test' }
 
 // article_view counts once per surface and article for as long as the page lives.
 const viewed = new Set<string>();
@@ -88,6 +88,9 @@ function toWire(event: HelpEvent): WireEvent | null {
   const chain = (CHAINS as readonly string[]).includes(event.chain ?? 'all') ? event.chain ?? 'all' : 'all';
   const wire: WireEvent = { type: event.type, surface: event.surface, locale: helpLocale(i18n.locale) as HelpEventLocale, chain };
   if (rule !== null) wire.subject = subject as string;
+  // A test run says so (usageSwitch.ts `usageTraffic`), and the backend does not count a marked event.
+  const traffic = usageTraffic();
+  if (traffic) wire.traffic = traffic;
   return wire;
 }
 

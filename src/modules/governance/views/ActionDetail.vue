@@ -46,8 +46,9 @@
           </span>
           <!-- Same epoch count, said as a day. Approximate by construction: the
                position inside the current epoch is unknown, so the "≈" stays. -->
-          <span v-if="expiresOn" :title="$t('governance.approxExpiryHint')">
+          <span v-if="expiresOn" class="d-inline-flex align-center ga-2">
             {{ $t('governance.approxExpiryDate', { date: expiresOn }) }}
+            <InfoTooltip open-on-tap :label="$t('governance.approxExpiryDate', { date: expiresOn })" :text="$t('governance.approxExpiryHint')" />
           </span>
           <ExplorerLink type="govAction" :id="govActionId" x-small />
         </div>
@@ -155,7 +156,10 @@
             </div>
 
             <section v-if="showAnchorReference || referenceLinks.length" class="action-detail__section">
-              <h2 class="t-heading">{{ $t('governance.references') }}</h2>
+              <div class="d-flex align-center ga-2">
+                <h2 class="t-heading">{{ $t('governance.references') }}</h2>
+                <InfoTooltip open-on-tap :label="$t('governance.references')" :text="$t('governance.externalLinksNote')" />
+              </div>
               <!-- The anchor document is not a numbered reference, so it sits
                    outside the list the [n] markers point into. -->
               <a
@@ -195,7 +199,6 @@
                   </a>
                 </li>
               </ol>
-              <p class="t-caption action-detail__note">{{ $t('governance.externalLinksNote') }}</p>
             </section>
           </div>
 
@@ -283,6 +286,7 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from '@/shared/components/InfoTooltip.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { walletStore } from '@/stores/walletStore';
@@ -849,10 +853,6 @@ onBeforeUnmount(() => proseRoot.value?.removeEventListener('click', onProseClick
   align-items: flex-start;
   padding: var(--g-s-4);
   color: var(--g-text-2);
-}
-.action-detail__note {
-  margin: 0 0 var(--g-s-1);
-  color: var(--g-text-3);
 }
 /* Prose in the wide track, the rail in a fixed narrow one. The rail track is
    fixed rather than fractional so the measure of the prose does the growing:

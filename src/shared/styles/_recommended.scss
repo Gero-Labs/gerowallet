@@ -1,0 +1,81 @@
+/* The look of Gero's own DRep suggestion, on every screen that shows it: the card where a DRep
+   is being chosen (RecommendedDRepCard.vue) and the one line on the dashboard and the staking
+   card (RecommendedDRepNudge.vue). utils/recommendedDRep.ts has the rules.
+
+   Written once, so the suggestion is recognisably the same thing wherever it is met, and so the
+   one decorative loop it carries has one definition. Mixins only: importing this emits nothing.
+
+   Use, in a scoped SFC style:
+
+     @import '@/shared/styles/recommended';
+     @include g-recommended-motion;                       // top level, once
+     .thing { @include g-recommended-surface; }
+     .thing::before { @include g-recommended-light; }
+*/
+
+/* Top level. The angle the border light has travelled, as a registered property so that it can
+   be animated, and the turn itself. */
+@mixin g-recommended-motion {
+  @property --g-recommended-turn {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: 0deg;
+  }
+
+  @keyframes g-recommended-turn {
+    to {
+      --g-recommended-turn: 360deg;
+    }
+  }
+}
+
+/* The resting look: a border in the accent, so the surface is set apart in both themes even with
+   motion off, and a faint wash of the same colour over whatever material is under it. Both read
+   off the theme's own accent tokens: brighter on dark, deeper on light.
+   `$angle` and `$reach` turn the wash for a tall surface. */
+@mixin g-recommended-surface($angle: 120deg, $reach: 55%) {
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--g-accent) 40%, transparent);
+  background-image: linear-gradient(
+    $angle,
+    color-mix(in srgb, var(--g-grad-1) 12%, transparent),
+    color-mix(in srgb, var(--g-grad-2) 4%, transparent) $reach,
+    transparent
+  );
+}
+
+/* The light on the border, for the surface's `::before`: two soft arcs of the accent gradient,
+   opposite each other, that go round once every few seconds. The one decorative loop on these
+   screens, asked for by name, and it is drawn only in a 2px ring over the border (the mask cuts
+   the middle out), so nothing moves over the text or the buttons. Reduced motion stops it
+   (baseline.css) and leaves the resting border. */
+@mixin g-recommended-light {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--g-recommended-turn),
+    transparent 0deg,
+    var(--g-grad-1) 55deg,
+    var(--g-grad-2) 90deg,
+    transparent 150deg,
+    transparent 180deg,
+    var(--g-grad-2) 235deg,
+    var(--g-grad-1) 270deg,
+    transparent 330deg,
+    transparent 360deg
+  );
+  /* Any opaque colour does for a mask; a token keeps raw colours out of the stylesheet. */
+  -webkit-mask:
+    linear-gradient(var(--g-canvas) 0 0) content-box,
+    linear-gradient(var(--g-canvas) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(var(--g-canvas) 0 0) content-box,
+    linear-gradient(var(--g-canvas) 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: g-recommended-turn 7s linear infinite;
+}

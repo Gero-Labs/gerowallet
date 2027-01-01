@@ -65,7 +65,7 @@
 import { ref, computed, watch, toRefs } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import { walletStore } from '@/stores/walletStore';
-import moonPayApi from '@/api/moonpay-api';
+import moonPayApi, { REGION_RESTRICTED } from '@/api/moonpay-api';
 import BottomSheet from '../BottomSheet.vue';
 import { useChainContext } from '../../composables/useChainContext';
 import { Blockchain } from '@/models/types';
@@ -130,6 +130,12 @@ async function chooseMethod(m: 'BUY' | 'SELL') {
   try {
     const signed = await moonPayApi.moonPaySign(unsigned);
     if (ticket !== signTicket) return;
+    if (signed === REGION_RESTRICTED) {
+      // A refusal, not a signing fault: never fall back to the unsigned widget.
+      goBack();
+      signingError.value = t('wallet.moonpayRegionRestricted');
+      return;
+    }
     const ok = typeof signed === 'string' && signed.includes('signature=');
     iframeUrl.value = ok ? signed : unsigned;
     if (!ok) signingError.value = t('wallet.moonpaySigningWarning');

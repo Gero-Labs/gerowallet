@@ -153,19 +153,11 @@ export class BitcoinTransactionSync {
   }
 
   /**
-   * Check if an address has been used (has transaction history)
-   *
-   * @param address Bitcoin address
-   * @returns Promise<boolean> True if address has transactions
+   * Whether an address has transactions. Throws when it could not be read: counting it as unused
+   * would drop its transactions, and end the address scan early.
    */
   private async checkAddressUsage(address: string): Promise<boolean> {
-    try {
-      const transactions = await this.api.getTransactions(address);
-      return transactions.length > 0;
-    } catch (error) {
-      console.error(`Failed to check address usage for ${address}:`, error);
-      return false;
-    }
+    return (await this.api.getTransactions(address)).length > 0;
   }
 
   /**
@@ -180,19 +172,13 @@ export class BitcoinTransactionSync {
     const txidsSeen = new Set<string>(); // Deduplicate transactions
 
     for (const address of this.usedAddresses) {
-      try {
-        const transactions = await this.api.getTransactions(address);
-
-        for (const tx of transactions) {
-          // Deduplicate (same tx may appear in multiple addresses)
-          if (!txidsSeen.has(tx.txid)) {
-            txidsSeen.add(tx.txid);
-            allTransactions.push(tx);
-            this.transactionCache.set(tx.txid, tx);
-          }
+      for (const tx of await this.api.getTransactions(address)) {
+        // Deduplicate (same tx may appear in multiple addresses)
+        if (!txidsSeen.has(tx.txid)) {
+          txidsSeen.add(tx.txid);
+          allTransactions.push(tx);
+          this.transactionCache.set(tx.txid, tx);
         }
-      } catch (error) {
-        console.error(`Failed to fetch transactions for ${address}:`, error);
       }
     }
 

@@ -41,7 +41,7 @@
       </dl>
 
       <!-- The vote delegate is a separate choice, made in Governance: shown here only when none is set. -->
-      <div v-if="account && !account.drep_id" class="dlg-note glass-tier" role="status" data-test="delegate-vote-note">
+      <div v-if="account && !account.drep_id && !vote" class="dlg-note glass-tier" role="status" data-test="delegate-vote-note">
         <v-icon size="18" class="dlg-note-icon">mdi-information-outline</v-icon>
         <span>
           <strong>{{ $t('staking.voteSeparateTitle') }}</strong>
@@ -55,6 +55,10 @@
         <div class="dlg-row">
           <span class="dlg-k">{{ $t('staking.staked') }}<small>{{ $t('staking.stakedDesc') }}</small></span>
           <span class="dlg-v g-num">{{ filters.toCurrency(stakeTotal, false, 2, currency, '', true) }}</span>
+        </div>
+        <div v-if="vote" class="dlg-row" data-test="delegate-vote-row">
+          <span class="dlg-k">{{ $t('governance.dRep') }}<small class="g-mono">{{ filters.truncate(vote.id) }}</small></span>
+          <span class="dlg-v">{{ vote.name }}</span>
         </div>
         <div class="dlg-row" v-if="depositFee !== 0">
           <span class="dlg-k">{{ $t('staking.depositFee') }}<small>{{ $t('staking.depositReturned') }}</small></span>
@@ -146,6 +150,7 @@ import { WalletType } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { delegatedStakeLovelace } from '@/shared/utils/delegatedStake';
 import { networkStore } from '@/stores/networkStore';
+import governanceStoreActions from '@/stores/governanceStore';
 import filters from '@/shared/utils/filters';
 import { Cardano } from '@cardano-sdk/core';
 import { useTranslation } from '@/shared/composables/useTranslation';
@@ -174,6 +179,12 @@ const props = defineProps({
   },
   pool: {
     type: Object as () => DelegationPool,
+  },
+  /** The DRep this same transaction delegates the vote to, when the user chose both. */
+  vote: {
+    type: Object as () => { id: string; name?: string },
+    required: false,
+    default: undefined,
   },
   tx: {
     type: Object as () => Cardano.Tx,
@@ -236,6 +247,8 @@ const {
   tx: txRef,
   successMessageKey: 'staking.delegationTxSubmitted',
   onSuccess: () => {
+    // The donation promised to the previous DRep ends with the vote, as in DRepDelegateDialog.
+    if (props.vote) governanceStoreActions.setCompensationBps(null);
     if (props.pool?.pool_id_bech32) emit('submitted', props.pool.pool_id_bech32);
     trackUsage({ type: 'feature_done', subject: 'stake_delegate' });
   },

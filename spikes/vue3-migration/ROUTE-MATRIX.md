@@ -19,14 +19,14 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 
 ## Summary
 
-- 60 routes: 51 options, 9 sidepanel.
-- By owner: V04 7, V08 11, V09 8, V10 4, V11 30.
-- 53 routes render a view; 7 are redirects or catch-alls, covered by the guard spec or a manual step.
-- 40 of the 53 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
-- 13 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/dev-tools`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `options:/lightning`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
+- 62 routes: 52 options, 10 sidepanel.
+- By owner: V04 11, V08 11, V09 8, V10 3, V11 29.
+- 51 routes render a view; 11 are redirects or catch-alls, covered by the guard spec or a manual step.
+- 40 of the 51 views have a check that renders them without a funded wallet (unit, Help browser or E2E).
+- 11 views rely on the manual step: `options:/nexus`, `options:/governance/dreps/:drepId`, `options:/copilot-feed`, `options:/wc-session-proposal`, `options:/warning`, `options:/ledger-ble-sign`, `options:/ordinals`, `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/feed`.
 - Of those, 3 have the guard spec, which proves where the router lands but not that the view renders, and no check that renders them: `options:/ledger-ble-sign`, `sidepanel:/staking`, `sidepanel:/feed`.
 - 4 routes have browser coverage only in specs that skip without a funded wallet: `sidepanel:/staking`, `sidepanel:/market`, `sidepanel:/perps`, `sidepanel:/vaults`.
-- 39 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
+- 36 routes list a manual step (device, live provider, mainnet or funds) for the V13 signoff.
 
 ## Options page
 
@@ -48,6 +48,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/governance/dreps/:drepId` | `governanceDRep` | V11 | auth, `isGovernanceEnabled`, network | - | Delegate voting power to a DRep from its profile on preprod. |
 | `/pool-operator` | `poolOperator` | V11 | auth, `isPoolOperatorEnabled`, network | unit: `modules/pool-operator/components/PoolRegistrationForm.contract.spec.ts`<br>unit: `modules/pool-operator/composables/useColdKeyImport.spec.ts`<br>e2e: `08-post-v27/cold-key.spec.ts`<br>e2e: `08-post-v27/spo-auth.spec.ts`<br>e2e: `08-post-v27/spo-transport.spec.ts` | Pool update signed with the cold key on Ledger (SPO node). |
 | `/realfi` | `realfi` | V11 | auth, network | unit: `modules/realfi/RealFi.spec.ts`<br>unit: `modules/realfi/RealFi.staking.spec.ts`<br>e2e: `08-post-v27/feature-gates.spec.ts` | Mainnet only: stake and unstake once with the live widget. |
+| `/agentic-wallet` | `agentWallet` | V09 | auth, `isAgentAccessEnabled`, network | guards: `modules/navigation/router.guards.spec.ts`<br>unit: `modules/dashboard/agentAccess/AgentAccessSettingsRow.spec.ts`<br>unit: `chrome/agentBridge/connector.integration.spec.ts`<br>unit: `modules/dashboard/agentAccess/AgentCheckout.spec.ts` | In an isolated Cardano Preprod profile, enable AI assistant access, pair an MCP client and check quotes, recorded usage and revocation. Verify a funded x402 purchase against the merchant receipt and the ledger. Turn access off after testing. |
 | `/proof-server` | `proofServer` | V11 | auth, network | unit: `modules/midnight/ProofServerPage.consent.spec.ts`<br>unit: `modules/midnight/ProofServerRestartNotice.spec.ts` | Midnight wallet: switch between the local and remote prover and prove one shielded send. |
 | `/midnight-swap` | `midnightSwap` | V11 | auth, network | unit: `modules/midnight/swap/MidnightSwapDeskPage.spec.ts`<br>unit: `chrome/midnightSwapHandlers.spec.ts` | Midnight preprod wallet: make an offer on one account, take it on another, check both balances moved and the maker's offer reads Taken; withdraw an open offer. |
 | `/vaults` | - | V04 | auth | guards: `modules/navigation/router.guards.spec.ts`<br>unit: `modules/gerovault/views/gerovaultViews.spec.ts`<br>unit: `modules/gerovault/views/gerovaultSpendViews.spec.ts`<br>_GeroVault parent route with no view of its own, behind isVaultsEnabled (off) and Cardano wallets only. Its children (the overview, create, :vaultId with the proposals, policy, history and settings tabs, and the :vaultId/spend and :vaultId/import-signatures pages) are placeholders: the guard spec pushes every child path with the flag off and on, and gerovaultViews.spec.ts and gerovaultSpendViews.spec.ts render each placeholder._ | - |
@@ -60,7 +61,7 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/blog` | `blog` | V11 | public, `isHelpCenterEnabled`, beforeEnter | help-browser: `scripts/help-browser/foundation-smoke.cjs`<br>e2e: `08-post-v27/blog.spec.ts`<br>e2e: `07-v270-features/blog-page.spec.ts` | - |
 | `/blog/:slug` | `blog-post` | V11 | public | help-browser: `scripts/help-browser/foundation-smoke.cjs`<br>e2e: `08-post-v27/blog.spec.ts` | - |
 | `/copilot-feed` | `copilotFeed` | V11 | auth, `isCopilotEnabled`, network | - | With isCopilotEnabled on, open the feed in the full page and confirm the cards render. |
-| `/dev-tools` | `devTools` | V11 | auth | - | No navigation entry: open #/dev-tools and convert one transaction CBOR to JSON. |
+| `/dev-tools` | `devTools` | V11 | auth, `isDeveloperToolsEnabled`, network | guards: `modules/navigation/router.guards.spec.ts`<br>unit: `modules/devTools/DeveloperWorkspace.spec.ts` | With isDeveloperToolsEnabled on, Cardano Preprod wallet: open Tools & Support, Developer tools, import a transaction built outside Gero, sign it without sending, then submit it and check the ID on chain. Repeat the signature on each hardware device. |
 | `/signing-ceremony` | `signingCeremony` | V11 | auth | unit: `modules/signingCeremony/SigningCeremony.spec.ts`<br>unit: `modules/signingCeremony/ceremony.spec.ts` | No navigation entry: on a hardware wallet, sign a delegation statement and check the printed entry verifies. |
 | `/dapp-connect` | `dapp-connect` | V08 | auth | unit: `popup/modules/views/DappConnect.spec.ts`<br>e2e: `08-post-v27/dapp-connect-account.spec.ts` | - |
 | `/dapp-sign` | `dapp-sign` | V08 | auth | e2e: `08-post-v27/signing-cancellation.spec.ts` | signData from a live dApp with Ledger and Keystone. |
@@ -75,13 +76,13 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | `/passkey-auth` | `passkey-auth` | V08 | auth | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/passkeys.spec.ts` (via the page object authenticatePasskey()) | Real authenticator (Touch ID, a security key and a phone) in Chrome and Brave. |
 | `/ledger-ble-sign` | `ledger-ble-sign` | V08 | auth | guards: `modules/navigation/router.guards.spec.ts` | Sign from the side panel with a Ledger Nano X over Bluetooth. |
 | `/tx-flow/:id` | `tx-flow` | V09 | auth | unit: `modules/transactions/views/TxFlowWindow.spec.ts` | Open a Cardano transaction in the side panel and use Show flow diagram; open a second one while the window is open. |
-| `/gomining` | `gomining` | V11 | auth, `isBitcoinEnabled`, `isGoMiningEnabled`, network | unit: `modules/gomining/useGoMiningAccount.spec.ts`<br>unit: `modules/gomining/dialogs/GoMiningBuyDialog.spec.ts` | Mainnet Bitcoin wallet: sign in to GoMining and view the account. |
+| `/gomining` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The GoMining page was removed: redirect to the dashboard (/)._ | - |
 | `/babylon` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_Babylon staking was removed: redirect to the dashboard (/)._ | - |
-| `/ordinals` | `ordinals` | V09 | auth, `isBitcoinEnabled`, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
-| `/thorchain` | `thorchain` | V10 | auth, `isBitcoinEnabled`, network | unit: `modules/thorchain/ThorchainSwap.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | Quote a BTC to ADA swap on mainnet (no submit). |
+| `/ordinals` | `ordinals` | V09 | auth, network | - | Bitcoin wallet holding inscriptions: the gallery renders them. |
+| `/thorchain` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Thorchain Swap page was removed: redirect to the dashboard (/)._ | - |
 | `/mempool` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Mempool Explorer page was removed: redirect to the dashboard (/)._ | - |
-| `/lightning` | `lightning` | V09 | auth, `isBitcoinEnabled`, network | - | Resolve a Lightning address and a BOLT11 invoice on mainnet (no payment). |
-| `/sign-message` | `bitcoinMessage` | V11 | auth, `isBitcoinEnabled`, network | unit: `modules/bitcoin-message/BitcoinMessage.spec.ts`<br>unit: `chains/bitcoin/bitcoinMessage.spec.ts` | Sign a message with a software Bitcoin wallet's change address, verify it in the Verify tab and in Sparrow; a hardware wallet shows the signing note. |
+| `/lightning` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Lightning & LNURL page was removed: redirect to the dashboard (/)._ | - |
+| `/sign-message` | - | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>_The Sign and verify page was removed: redirect to the dashboard (/)._ | - |
 | `/:pathMatch(.*)*` | `other` | V04 | redirect `/` | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/navigation-dao-retired.spec.ts`<br>_Catch-all: unknown paths land on the dashboard._ | - |
 
 ## Side panel
@@ -89,8 +90,9 @@ E2E references are paths under `tests/specs` in [Gero-Labs/gerowallet-e2e-tests]
 | Route | Name | Owner | Gates | Automated checks | Manual |
 |---|---|---|---|---|---|
 | `/` | `home` | V09 | - | unit: `sidepanel/pages/HomePage.spec.ts`<br>e2e: `08-post-v27/sidepanel-token-list.spec.ts`<br>e2e: `08-post-v27/production-store-sync.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | - |
+| `/earn` | `earn` | V11 | side-panel guard | unit: `sidepanel/pages/EarnPage.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts` | - |
 | `/staking` | `staking` | V11 | side-panel guard | guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Delegate from the side panel with Ledger over Bluetooth. |
-| `/market` | `market` | V09 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Open the side-panel market and confirm the token list and category tabs render. |
+| `/market` | `market` | V09 | side-panel guard | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Open the side-panel market and confirm the token list and category tabs render. |
 | `/perps` | `perps` | V10 | - | e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Mainnet only: open and close a Strike position (QA #1513). |
 | `/vaults` | `vaults` | V10 | - | unit: `sidepanel/components/perps/VaultTransfers.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | Mainnet only: open a Strike vault; its details, depositors and your position load, and Deposit and Withdraw stay disabled with the "not available in GeroWallet yet" note. Vault transfers are deferred: Strike's API has no vault-specific deposit or withdrawal (#1292). |
 | `/activity` | `activity` | V09 | - | unit: `sidepanel/pages/ActivityPage.midnight.spec.ts`<br>guards: `modules/navigation/router.guards.spec.ts`<br>e2e: `08-post-v27/explorer-setting.spec.ts`<br>e2e: `07-v270-features/sidepanel.spec.ts` (funded) | - |

@@ -13,7 +13,7 @@ import { BitcoinApi, type BitcoinFeeEstimates } from '@/api/bitcoin-api';
 import type { IUnifiedUtxo, IOutput } from '@/chains/common/interfaces';
 import { Blockchain } from '@/models/types';
 import networks from '@/utils/networks';
-import { calculateTxFee, calculateTxSize } from './bitcoinCoinSelection';
+import { calculateTxFee, calculateTxSize, outputExtraVbytes } from './bitcoinCoinSelection';
 
 const MIN_RELAY_FEE_RATE = 1; // sat/vB
 
@@ -253,10 +253,11 @@ export class BitcoinFeeEstimator {
     inputCount: number,
     outputCount: number,
     feeRate: number,
-    transactionAmount?: bigint
+    transactionAmount?: bigint,
+    extraVbytes = 0,
   ): TransactionFeeBreakdown {
-    const txSize = calculateTxSize(inputCount, outputCount);
-    const totalFee = calculateTxFee(inputCount, outputCount, feeRate);
+    const txSize = calculateTxSize(inputCount, outputCount, extraVbytes);
+    const totalFee = calculateTxFee(inputCount, outputCount, feeRate, extraVbytes);
 
     // Format fee in BTC
     const totalFeeBtc = (Number(totalFee) / 100000000).toFixed(8);
@@ -307,7 +308,8 @@ export class BitcoinFeeEstimator {
       estimatedInputCount,
       estimatedOutputCount,
       estimate.feeRate,
-      transactionAmount
+      transactionAmount,
+      outputs.reduce((sum, output) => sum + outputExtraVbytes(output.address), 0),
     );
   }
 

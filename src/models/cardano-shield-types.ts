@@ -3,6 +3,14 @@ export interface TxScanResponse {
   addressRisk: DappRisk;
   receivingRisk: boolean;
   score: DappScore;
+  /** Why, when Cardano Shield says so. Read it through `shieldReasons()`: codes unknown here are possible. */
+  reasons?: ScanReason[];
+}
+
+export interface ScanReason {
+  code: string;
+  /** Percentage of the wallet's value the reason is about, when it is about one. */
+  share?: number;
 }
 
 export enum DappRisk {
@@ -23,7 +31,9 @@ export interface TxScanRequest {
   cborHex: string,
   toAddress: string,
   fromAddress: string,
-  url: string
+  url: string,
+  /** Positions of the outputs that pay an address this wallet derived itself (`ownOutputPositions()`). */
+  ownOutputs?: number[]
 }
 
 export enum ReportType {

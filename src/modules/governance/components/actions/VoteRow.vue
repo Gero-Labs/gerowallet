@@ -150,15 +150,14 @@ function openVoter(): void {
    (pinned in VoteRow.spec.ts), so the row can shrink without the targets doing
    the same. */
 .vote-row {
-  @include g-glass-tier(false);
   display: grid;
   grid-template-columns: auto 84px minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: var(--g-s-3);
   min-height: var(--g-row-h-table);
   padding: var(--g-s-1) var(--g-s-3);
-  border: 1px solid var(--g-hairline-1);
-  border-radius: var(--g-r-control);
+  @include g-card-edge(false);
+  border-radius: var(--g-r-in);
 }
 /* Your own representative's row keeps its accent, and the "Yours" chip beside
    the name keeps saying so in words — the border is never the only cue. */

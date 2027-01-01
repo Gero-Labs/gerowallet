@@ -59,13 +59,14 @@ permissions:
 # upgrade-fixtures). Move all four together when a newer version reaches users, and keep
 # gerowallet-e2e-tests' tests/release/upgrade-recovery.spec.ts on the same version.
 env:
-  OLD_RELEASE_VERSION: '2.8.2'
-  OLD_RELEASE_SHA: 805c53a7ddbd9f6f559ed8fd886bee25fafb7fbb
+  OLD_RELEASE_VERSION: '2.8.4'
+  OLD_RELEASE_SHA: 66e86200f91f21499545f52dcf9de96f7904da48
   OLD_RELEASE_NODE: '24.19.0'
   # SHA-256 of the store's own Gero-v<version>.zip attached to release v<version>.
   # Empty: no store package is retained, so the old package is rebuilt (with a warning).
-  # 2.8.2: the ZIP its release run uploaded to the store and attached to the release.
-  OLD_RELEASE_ZIP_SHA256: d4d4505216d0d877cdcf680c317283ba8f1e9a239e164ff622661699adcfef35
+  # 2.8.4 was uploaded to the store by hand: this is the ZIP that was uploaded, attached
+  # to the release afterwards (2.8.3 went the same way and was never pinned here).
+  OLD_RELEASE_ZIP_SHA256: 0b8a285d353990d0903b208745473d3650f141631946f69095e38180cdfdba17
 
 # One store operation per listing at a time; never cancel one halfway through.
 concurrency:
@@ -501,6 +502,7 @@ jobs:
           VITE_IS_BETA: ${{ vars.VITE_IS_BETA }}
           VITE_CIP45_DEFAULT_ENABLED: ${{ vars.VITE_CIP45_DEFAULT_ENABLED }}
           VITE_OWNERSHIP_GUIDE_PUBLISHED: ${{ vars.VITE_OWNERSHIP_GUIDE_PUBLISHED }}
+          VITE_WALLETCONNECT_PROJECT_ID: ${{ vars.VITE_WALLETCONNECT_PROJECT_ID }}
           VITE_MOONPAY_API_KEY: ${{ secrets.VITE_MOONPAY_API_KEY }}
         run: node ../.release-scripts/scripts/write-production-env.mjs .env.production
 
@@ -550,8 +552,8 @@ jobs:
   # gerowallet-e2e-tests' release rehearsal (tests/release/upgrade-recovery.spec.ts), on
   # one disposable profile and without uninstalling: the old release creates a Midnight
   # wallet (password, then PassKey) and two Cardano wallets through its own UI, the
-  # candidate (this run's tested package, the exact bytes) is installed over it with the
-  # gpw2 migration on, then the recovery package with it off; each stage restarts the
+  # candidate (this run's tested package, the exact bytes) is installed over it and
+  # moves the stored secrets to gpw2, then the recovery package; each stage restarts the
   # browser and checks wallets, addresses, recovery phrase, signing key and backup
   # state. Offline: every request is answered locally, no network or funds are used.
   upgrade-rehearsal:
@@ -761,8 +763,8 @@ jobs:
       # OIDC token for a one-hour access token of the release service account. Google's
       # provider admits only this repository's jobs in the chrome-web-store-production
       # environment. Without CWS_WIF_PROVIDER the step is skipped, and "Upload and submit"
-      # falls back to the CWS_SERVICE_ACCOUNT_JSON or refresh-token secrets. No credentials
-      # file is written, so nothing lands in the workspace for a later step to upload.
+      # uses the OAuth refresh credentials. With federation, the job passes no refresh secrets.
+      # No credentials file is written to the workspace.
       - name: Get a store access token
         id: wif
         if: ${{ vars.CWS_WIF_PROVIDER != '' }}
@@ -782,10 +784,9 @@ jobs:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
           CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_CLIENT_ID: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_ID || '' }}
+          CWS_CLIENT_SECRET: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_SECRET || '' }}
+          CWS_REFRESH_TOKEN: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_REFRESH_TOKEN || '' }}
         run: |
           mkdir -p store-evidence
           args=(release --zip "candidate/release-evidence/Gero-v${RELEASE_VERSION}.zip" --version "$RELEASE_VERSION"
@@ -804,10 +805,9 @@ jobs:
           CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
           CWS_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
-          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
-          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
-          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          CWS_CLIENT_ID: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_ID || '' }}
+          CWS_CLIENT_SECRET: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_CLIENT_SECRET || '' }}
+          CWS_REFRESH_TOKEN: ${{ vars.CWS_WIF_PROVIDER == '' && secrets.CWS_REFRESH_TOKEN || '' }}
         run: |
           mkdir -p store-evidence
           node scripts/chrome-web-store.mjs preflight --version "$RELEASE_VERSION" \

@@ -200,7 +200,7 @@ describe('governancePageResults', () => {
     'navigation.governance': 'Governance',
     'navigation.governanceMe': 'My governance',
     'governance.dReps': 'DReps',
-    'governance.actionsTitle': 'Governance Actions',
+    'governance.actionsTitle': 'Proposals',
     'navigation.becomeDRep': 'Become a DRep',
   });
 
@@ -213,10 +213,9 @@ describe('governancePageResults', () => {
     expect(results[0].subtitle).toBe('Governance');
   });
 
-  it('finds a page by an indexed keyword the title does not contain', () => {
-    const routes = governancePageResults('proposals', { t, votingEnabled: true }).map(r => r.route);
-
-    expect(routes).toContain('/governance/actions');
+  it.each(['proposals', 'governance actions'])('finds Proposals by searching for "%s"', query => {
+    const results = governancePageResults(query, { t, votingEnabled: true });
+    expect(results[0]).toMatchObject({ title: 'Proposals', route: '/governance/actions' });
   });
 
   it('hides Become a DRep when the voting sub-flag is off', () => {

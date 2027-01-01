@@ -112,8 +112,8 @@ interface RawRecord {
  * 34.1 MB instead of roughly 100 MB. The fields kept are exactly those read by
  * `drepStats` (identity, `amount`, `active`, `registered`, vote choice/rationale/
  * time), `useDelegationHealth` (`expires_epoch_no`, the same vote fields),
- * `drepView` (`metadata`, `url`, `hash`, `display_name`, and `epoch_no`/`amount`
- * on delegators for `epochInflow`) and the delegate handoff (`hex`, `has_script`,
+ * `drepView` (`metadata`, `url`, `hash`, `display_name`, `live_power` and
+ * `live_power_epoch`) and the delegate handoff (`hex`, `has_script`,
  * and both array LENGTHS). Nothing else on the wire is read by anything.
  *
  * Dropping a field is therefore a decision to be made HERE and nowhere else: a
@@ -134,6 +134,8 @@ export function projectRecord(raw: unknown): DRepRecord | null {
     active: row['active'] as boolean | null,
     expires_epoch_no: row['expires_epoch_no'] as number | null,
     amount: row['amount'] as string | null,
+    live_power: row['live_power'] as string | null,
+    live_power_epoch: row['live_power_epoch'] as number | null,
     url: row['url'] as string | null,
     hash: row['hash'] as string | null,
     display_name: row['display_name'] as string | null,
@@ -147,11 +149,8 @@ export function projectRecord(raw: unknown): DRepRecord | null {
         block_time: entry['block_time'] as number | null,
       };
     }),
-    // Only the two fields `epochInflow` reads. The count survives as the length.
-    delegators: delegators.map(delegator => {
-      const entry = (delegator ?? {}) as Record<string, unknown>;
-      return { epoch_no: entry['epoch_no'] as number | null, amount: entry['amount'] as string | null };
-    }),
+    // Nothing reads a delegator's own fields. The count survives as the length.
+    delegators: delegators.map(() => ({})),
   };
 }
 

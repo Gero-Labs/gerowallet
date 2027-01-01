@@ -193,6 +193,64 @@ test('exposes isTaxViewEnabled, off until the service says true exactly, followi
   vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
 });
 
+test('exposes isDeveloperToolsEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isDeveloperToolsEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isDeveloperToolsEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isDeveloperToolsEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isDeveloperToolsEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
+test('exposes isPhoneProvingEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isPhoneProvingEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isPhoneProvingEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isPhoneProvingEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isPhoneProvingEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
 test('exposes isEternlImportEnabled, off until the service says true exactly, following a live flip', () => {
   featureFlagsStore.reset();
   expect(featureFlagsStore.isEternlImportEnabled()).toBe(false);
@@ -378,4 +436,48 @@ test('loads the flags once a retry gets them after a failed first fetch', async 
 
 test('exposes isGeroDropsEnabled, defaulting to false', () => {
   expect(featureFlagsStore.isGeroDropsEnabled()).toBe(false);
+});
+
+test('exposes isFestiveLookEnabled, off until the service says true exactly, following a live flip', () => {
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+
+  for (const value of ['true', 1, 'yes', null]) {
+    vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+      key === 'isFestiveLookEnabled' ? value : fallback,
+    );
+    featureFlagsStore.loadFlags();
+    expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  }
+  vi.mocked(featureFlagService.getFlag).mockImplementation((key: string, fallback: unknown) =>
+    key === 'isFestiveLookEnabled' ? true : fallback,
+  );
+  featureFlagsStore.loadFlags();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(true);
+
+  featureFlagsStore.subscribeToFlagChanges();
+  const listener = vi.mocked(featureFlagService.onFlagChange).mock.calls.find(([key]) => key === 'isFestiveLookEnabled')?.[1];
+  listener?.(false, true);
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  listener?.(true, false);
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(true);
+
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isFestiveLookEnabled()).toBe(false);
+  vi.mocked(featureFlagService.getFlag).mockImplementation((_key: string, fallback: unknown) => fallback);
+});
+
+test('isBitcoinUnderMaintenance is off until the service answers an exact true, and reset() turns it off', () => {
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
+  const serve = (value: unknown) => {
+    vi.mocked(featureFlagService.getFlag).mockImplementation(((key: string, fallback: unknown) =>
+      key === 'isBitcoinUnderMaintenance' ? value : fallback) as never);
+    featureFlagsStore.loadFlags();
+  };
+  serve('true');
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
+  serve(true);
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(true);
+  featureFlagsStore.reset();
+  expect(featureFlagsStore.isBitcoinUnderMaintenance()).toBe(false);
 });

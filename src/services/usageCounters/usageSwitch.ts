@@ -5,11 +5,17 @@
  * remote kill switch is not on, a backend is configured, and the browser sends no Do Not Track or
  * Global Privacy Control signal.
  *
+ * A test run is not blocked here. It is counted and MARKED (`usageTraffic()`), and the backend keeps
+ * marked counts apart from the product figures. A mark travels with a count that leaks; a block does
+ * not: the tests that sent counts to the live figures did so in the moment a page closes, which a
+ * test's own network filter does not see.
+ *
  * The switch lives in gero-db (extension-origin IndexedDB), read directly by pages and the worker.
  * The `chrome.storage.local` copy of `geroStore` is never read: a content script can rewrite it.
  */
 import { getConfiguration } from '@/db/gero-db';
 import { readFeatureFlagMirror } from '@/shared/utils/featureFlagMirror';
+import type { UsageTraffic } from './usageCatalogue';
 
 export const USAGE_SWITCH_KEY = 'usageCounters';
 
@@ -23,6 +29,25 @@ export function browserPrivacySignal(): boolean {
   if (typeof navigator === 'undefined') return false;
   const privacy = navigator as Navigator & { globalPrivacyControl?: boolean };
   return privacy.doNotTrack === '1' || privacy.globalPrivacyControl === true;
+}
+
+/**
+ * True when the browser says a test tool drives it (`navigator.webdriver`: Playwright, Selenium, Puppeteer and
+ * Chrome's own automation set it). Only meaningful in a page.
+ */
+export function automatedBrowser(): boolean {
+  return typeof navigator !== 'undefined' && navigator.webdriver === true;
+}
+
+/**
+ * What a page's counts say about where they come from: `test` for a run of the wallet's own tests, nothing
+ * for everyone else. A test run of a production build is not a person using the wallet, and its fresh
+ * profile counts as a new install each time, so every count it sends carries the mark and the backend
+ * keeps it out of the product figures. Every browser harness must therefore look automated:
+ * `testHarnesses.spec.ts` fails for one that hides it.
+ */
+export function usageTraffic(): UsageTraffic | undefined {
+  return automatedBrowser() ? 'test' : undefined;
 }
 
 /** The user's switch: on when never written or exactly `true`; a read error counts as off. */

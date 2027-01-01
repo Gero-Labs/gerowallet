@@ -118,7 +118,7 @@
       </section>
 
       <!-- History: what the chain holds for the vault's address. -->
-      <section v-else-if="active === 'history'" id="keyless-panel-history" class="glass-panel keyless-vault__panel" role="tabpanel" aria-labelledby="keyless-tab-history">
+      <section v-else-if="active === 'history'" id="keyless-panel-history" class="glass-panel table-frost keyless-vault__panel" role="tabpanel" aria-labelledby="keyless-tab-history">
         <GNote v-if="chainFailed(chain.historyState.value)" tone="error" icon="mdi-alert-circle-outline" role="alert" data-test="keyless-history-error">
           {{ $t('gerovault.keyless.page.chainError') }}
           <div><GButton tier="tertiary" compact data-test="keyless-history-retry" @click="chain.refresh()">{{ $t('common.retry') }}</GButton></div>

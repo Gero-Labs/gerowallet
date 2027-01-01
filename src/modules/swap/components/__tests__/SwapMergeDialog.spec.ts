@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   reset: vi.fn(),
   canSweep: true,
   refs: null as null | { sweep: { value: unknown } },
-  sign: null as null | { props: { prepare: () => Promise<unknown>; disabled: boolean; prerequisites: unknown }; emit: (event: string, value: unknown) => void },
+  sign: null as null | { props: { label: string; slideLabel?: string; prepare: () => Promise<unknown>; disabled: boolean; prerequisites: unknown }; emit: (event: string, value: unknown) => void },
 }));
 
 vi.mock('@/shared/composables/useTranslation', () => ({
@@ -46,9 +46,9 @@ vi.mock('@/shared/components/GButton/GButton.vue', () => ({ default: {
   },
 } }));
 vi.mock('@/modules/wallet/components/ui/CardSignSection.vue', () => ({ default: {
-  props: ['label', 'prepare', 'disabled', 'prerequisites'],
+  props: ['label', 'slideLabel', 'prepare', 'disabled', 'prerequisites'],
   emits: ['submitted', 'busy', 'progress', 'interrupted'],
-  setup(props: { prepare: () => Promise<unknown>; disabled: boolean; prerequisites: unknown }, { expose, emit }: { expose: (exposed: Record<string, unknown>) => void; emit: (event: string, value: unknown) => void }) {
+  setup(props: { label: string; slideLabel?: string; prepare: () => Promise<unknown>; disabled: boolean; prerequisites: unknown }, { expose, emit }: { expose: (exposed: Record<string, unknown>) => void; emit: (event: string, value: unknown) => void }) {
     state.sign = { props, emit };
     expose({ reset: vi.fn(), canSweep: state.canSweep });
     return () => Vue.h('div');
@@ -87,6 +87,13 @@ describe('SwapMergeDialog', () => {
     expect(figures).toContain('₳0.65');
     expect(state.sign?.props.disabled).toBe(false);
     expect(state.sign?.props.prerequisites).toEqual({ cbors: ['m1', 'm2'], outputs: [] });
+  });
+
+  // A merge before a swap is not a payment: it keeps the sign section's button, never the slide.
+  it('approves the merge with the button: it does not opt in to slide to confirm', async () => {
+    await openDialog();
+    expect(state.sign?.props.label).toBe('swap.mergeApprove');
+    expect(state.sign?.props.slideLabel).toBeUndefined();
   });
 
   it('signs the planned merge and reports it once sent', async () => {

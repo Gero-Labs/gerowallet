@@ -416,7 +416,6 @@ watch(stakeAddress, () => { void load(); });
   align-items: center;
   gap: var(--g-s-3);
   padding: var(--g-s-2) var(--g-s-3);
-  border-radius: var(--g-r-control);
 }
 .drops__name {
   display: flex;
@@ -474,7 +473,6 @@ watch(stakeAddress, () => { void load(); });
   @include g-glass-tier(false);
   margin-top: var(--g-s-3);
   padding: var(--g-s-3);
-  border-radius: var(--g-r-card);
 }
 .drops-sheet__actions {
   display: flex;

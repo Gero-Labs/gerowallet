@@ -40,7 +40,7 @@ export function useSubmitApiForm(saved: Ref<SubmitApiConfig | null>, network: Re
   const headerValue = ref('');
   const headerValueMode = ref<HeaderValueMode>('edit');
   const fallbackToDefault = ref(false);
-  /** The provider selector's choice. It follows the URL, so a pasted Blockfrost URL selects Blockfrost. */
+  /** The provider selector's choice. It follows the URL, so a pasted Koios URL selects Koios. */
   const provider = ref<SubmitApiProviderChoice | null>(null);
 
   watch(url, value => {

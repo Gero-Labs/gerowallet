@@ -595,7 +595,7 @@ defineExpose({ connect: walletCreationStep2, scanning: keystoneScan });
   align-items: center;
   gap: var(--g-s-5);
   padding: var(--g-s-5);
-  border-radius: var(--g-r-card);
+  border-radius: var(--g-r-in);
   text-align: left;
 
   &__guide {

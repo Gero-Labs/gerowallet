@@ -2,7 +2,7 @@
   <!-- History tab's Solana leaf, beside SolanaTransactionDetails.vue in Transactions.vue.
        Rows are Gero Sync's history (walletStore.solanaTransactions) plus older pages
        read from Nexus on demand when Gero Sync reported more than it sent. -->
-  <v-card flat class="glass-panel sol-tx-list">
+  <v-card flat class="glass-panel table-frost sol-tx-list">
     <div class="sol-tx-list__head">
       <span class="sol-tx-list__title">
         <i18n-t keypath="common.labelParens">

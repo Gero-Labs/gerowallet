@@ -10,6 +10,9 @@ const axiosInstance = axios.create({
   },
 });
 
+/** `moonPaySign` answers this when the backend refuses buy/sell in the caller's country (HTTP 451). */
+export const REGION_RESTRICTED = 'region-restricted';
+
 export default {
   async moonPaySign(url: string): Promise<unknown> {
     try {
@@ -21,6 +24,7 @@ export default {
       if (status === 200) return data;
       return parseHttpError(data);
     } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 451) return REGION_RESTRICTED;
       return parseHttpError(error);
     }
   }

@@ -30,6 +30,7 @@ vi.mock('@/chrome/walletBg', () => ({
       env.constructed(wallet);
     }
     getLastSyncInfo = async () => ({ blockNo: 1 });
+    syncService = { resync: async () => undefined };
     unsubscribeAll = () => undefined;
   },
 }));
@@ -66,7 +67,7 @@ vi.mock('@/utils/debug', () => ({ debugLog: vi.fn() }));
 vi.mock('@cardano-sdk/core', () => ({ Cardano: {} }));
 vi.mock('@/services/crossDevice/crossDeviceBootstrap', () => ({ bootstrapCrossDeviceSigning: vi.fn() }));
 vi.mock('@/services/crossDevice/localProverProfile', () => ({ createLocalProverServingOptions: vi.fn(), localProverProfile: {} }));
-vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
+vi.mock('@/services/crossDevice/crossDeviceSettings', () => ({ loadRemoteSigningSettings: vi.fn(), readRemoteSigningSettings: vi.fn(), saveRemoteSigningSettings: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentityStore', () => ({ loadOrCreateDeviceIdentity: vi.fn() }));
 vi.mock('@/services/crossDevice/deviceIdentity', () => ({ isDeviceIdConsistent: vi.fn() }));
 vi.mock('@/services/crossDevice/registerProof', () => ({ verifyDeviceRegisterProof: vi.fn(), buildDeviceRegisterSubject: vi.fn() }));
@@ -166,6 +167,17 @@ describe('logging in to an added account', () => {
     await instance.login(unstored);
 
     expect(lastConstructed()).toEqual(unstored);
+  });
+
+  // The pages derive addresses from it: without one, a Taproot wallet's Receive showed a SegWit
+  // address that is never synced.
+  it.each(['login', 'restore'] as const)('hands the pages a Bitcoin wallet\'s address type on %s', async (method) => {
+    const taproot = { ...other, id: 40, chain: 'Bitcoin', network: 'Testnet', addressType: 'taproot' };
+    env.wallets = { 40: taproot };
+    const { instance } = await manager();
+    await instance[method](taproot);
+
+    expect(env.state.loggedWallet).toMatchObject({ id: 40, addressType: 'taproot' });
   });
 
   it('keeps the Google session when switching between accounts of one wallet', async () => {

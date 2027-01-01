@@ -28,13 +28,17 @@ vi.mock('@/shared/composables/useFeatureNotifications', () => ({ isFeatureNew: (
 vi.mock('@/db/wallet-db', () => ({ setWalletConfiguration: vi.fn() }));
 vi.mock('@/utils/assets', () => ({ default: { resolveIcon: () => '' } }));
 vi.mock('@/utils/rules', () => ({ default: { required: () => true, minCharacters: () => true, maxCharacters: () => true } }));
-vi.mock('./EditableTextField.vue', () => ({ default: { render: () => Vue.h('div') } }));
+vi.mock('./EditableTextField.vue', () => ({ default: { name: 'EditableTextField', props: ['modelValue'], emits: ['onSave', 'update:modelValue'], render: () => Vue.h('div') } }));
+vi.mock('@/plugins/snackbar', () => ({ default: { fireSuccess: vi.fn(), setError: vi.fn() } }));
 vi.mock('@/modules/dashboard/dialogs/ProfilePictureDialog.vue', () => ({ default: { render: () => Vue.h('div') } }));
 
 import ProfileTabSfc from './ProfileTab.vue';
 import { geroStore } from '@/stores/geroStore';
+import { walletStore } from '@/stores/walletStore';
+import { setWalletConfiguration } from '@/db/wallet-db';
 import WalletStore from '@/stores/walletStore';
 import GeroStore from '@/stores/geroStore';
+import snackbar from '@/plugins/snackbar';
 
 enableAutoUnmount(afterEach);
 
@@ -55,6 +59,64 @@ async function chooseLanguage(select: ReturnType<typeof languageSelect>, iso: st
   option!.click();
   await flushPromises();
 }
+
+describe('wallet name', () => {
+  const save = async (name: string) => {
+    const field = mountProfile().getComponent({ name: 'EditableTextField' });
+    field.vm.$emit('update:modelValue', name);
+    field.vm.$emit('onSave', name);
+    await flushPromises();
+    return field;
+  };
+  beforeEach(() => { vi.clearAllMocks(); walletStore.loggedWallet.name = 'Test'; });
+  afterEach(() => { walletStore.loggedWallet.name = 'Test'; });
+
+  it('stores the name, names the open wallet and then says so', async () => {
+    await save('Renamed');
+    expect(GeroStore.setWalletName).toHaveBeenCalledWith(1, 'Renamed');
+    expect(walletStore.loggedWallet.name).toBe('Renamed');
+    expect(snackbar.fireSuccess).toHaveBeenCalledWith('settings.walletNameUpdated');
+  });
+
+  it('shows the old name and an error when the name cannot be stored', async () => {
+    vi.mocked(GeroStore.setWalletName).mockRejectedValueOnce(new Error('no database'));
+    const field = await save('Renamed');
+    expect(field.props('modelValue')).toBe('Test');
+    expect(walletStore.loggedWallet.name).toBe('Test');
+    expect(snackbar.fireSuccess).not.toHaveBeenCalled();
+    expect(snackbar.setError).toHaveBeenCalledWith('common.somethingWentWrong');
+  });
+});
+
+describe('wallet settings currency', () => {
+  const currencySelect = (wrapper: ReturnType<typeof mount>) => wrapper.findAllComponents({ name: 'VSelect' })
+    .find(select => (select.props('items') as { value?: string }[]).some(item => item.value === 'usd'))!;
+  const labels = (wrapper: ReturnType<typeof mount>) => (currencySelect(wrapper).props('items') as { text: string }[]).map(item => item.text);
+  const onChain = (chain: string) => { (walletStore.loggedWallet as unknown as { chain: string }).chain = chain; };
+
+  it('offers yen, the two dollars and plain ADA on a Cardano wallet', () => {
+    onChain('Cardano');
+
+    expect(labels(mountProfile())).toEqual(['USD ($)', 'EUR (€)', 'JPY (¥)', 'CAD (C$)', 'AUD (A$)', 'ADA (₳)']);
+  });
+
+  it.each(['Bitcoin', 'Midnight', 'Solana'])('offers no ADA on a %s wallet', (chain) => {
+    onChain(chain);
+
+    expect(labels(mountProfile())).toEqual(['USD ($)', 'EUR (€)', 'JPY (¥)', 'CAD (C$)', 'AUD (A$)']);
+  });
+
+  it('saves the chosen currency for the wallet', async () => {
+    onChain('Cardano');
+    const wrapper = mountProfile();
+    currencySelect(wrapper).vm.$emit('update:modelValue', 'jpy');
+    await flushPromises();
+
+    expect(walletStore.config.currency).toBe('jpy');
+    expect(setWalletConfiguration).toHaveBeenCalledWith(1, 'currency', 'jpy');
+    walletStore.config.currency = 'usd';
+  });
+});
 
 describe('wallet settings language selection', () => {
   beforeEach(() => {
