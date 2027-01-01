@@ -144,7 +144,7 @@ import { walletStore } from '@/stores/walletStore';
 import { midnightStore } from '@/stores/midnightStore';
 import { liveMidnightRow } from '@/modules/transactions/components/midnightTxSelection';
 import { bitcoinUtxoRows } from '@/modules/transactions/components/bitcoinUtxoRows';
-import { Blockchain } from '@/models/types';
+import { Blockchain, Network } from '@/models/types';
 import { isFeatureNew, markFeatureAsSeen } from '@/shared/composables/useFeatureNotifications';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import HistoryViewSwitch, { type HistoryView } from '@/modules/tax/HistoryViewSwitch.vue';
@@ -158,7 +158,9 @@ const isBitcoin = computed(() => walletStore.loggedWallet?.chain === Blockchain.
 const bitcoinHistoryTruncated = computed(() => isBitcoin.value && !!walletStore.bitcoinHistoryTruncated);
 const isSolana = computed(() => walletStore.loggedWallet?.chain === Blockchain.SOLANA);
 /** History › Tax: a Cardano account, while `isTaxViewEnabled` is on. */
-const taxAvailable = computed(() => walletStore.loggedWallet?.chain === Blockchain.CARDANO && featureFlagsStore.isTaxViewEnabled());
+const taxAvailable = computed(() => walletStore.loggedWallet?.chain === Blockchain.CARDANO
+  && walletStore.loggedWallet.network !== Network.MUSASHI
+  && featureFlagsStore.isTaxViewEnabled());
 /** History's view, as the route names it (`?view=tax`); the ledger otherwise, and always with the flag off. */
 const historyView = computed<HistoryView>(() => (taxAvailable.value && vmProxy.$route.query?.['view'] === 'tax' ? 'tax' : 'ledger'));
 function setHistoryView(next: HistoryView): void {

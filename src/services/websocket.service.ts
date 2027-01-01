@@ -1,3 +1,4 @@
+import { MUSASHI_SYNC } from '@/utils/musashi';
 import { debugLog } from '@/utils/debug';
 import LoadingState from '@/stores/loading';
 import FIFOCache from 'tiny-fifo-cache';
@@ -261,7 +262,8 @@ class WebSocketService {
     if (this.intentionallyClosed) return;
 
     LoadingState.setConnecting(true);
-    const url = `${this.WS_BASE_URL}/ws/sync`;
+    const endpoint = this.network === 'MUSASHI' ? MUSASHI_SYNC : this.WS_BASE_URL;
+    const url = `${endpoint}/ws/sync`;
     debugLog('WebSocket connecting to', url);
 
     try {

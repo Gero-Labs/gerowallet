@@ -3,7 +3,7 @@
     <div class="step-choices">
     <!-- Imports add every wallet in the file on the network recorded with it, whatever is chosen
          below, so they sit apart from the chain and method choice as one compact row. -->
-    <div v-if="!walletStore.isLocked" class="import-row">
+    <div v-if="!watchOnly && !walletStore.isLocked" class="import-row">
       <span class="t-label">{{ $t('walletImport.importRow') }}</span>
       <div class="import-row__actions">
         <GButton tier="tertiary" compact class="gero-archive" @click="openArchive(false)">
@@ -21,10 +21,10 @@
       :eternl="archiveFromEternl" @close="closeArchive" @pair="pairFromArchive"
       @done="closeArchive(); $emit('exit-import')" />
     <!-- ── Network (two-step: blockchain → network) ────────── -->
-    <NetworkSelector :network="localNetwork" @change="onNetworkChange" />
+    <NetworkSelector :network="localNetwork" :dev-mode="devMode" :import-only="importOnly" @change="onNetworkChange" />
 
     <!-- ── Method (selectable cards, two to a row) ─────────── -->
-    <div class="start-choice">
+    <div v-if="!watchOnly" class="start-choice">
     <div class="t-label start-choice__label">{{ $t('welcome.onboardingStepMethod') }}</div>
     <div class="method-list">
       <button
@@ -115,7 +115,7 @@
         >{{ $t('welcome.watchDevButton') }}</GButton>
       </div>
       <v-spacer />
-      <GButton tier="primary" :disabled="!selectedMethod" @click="onContinue()" class="step-next">{{ $t('common.continue') }}</GButton>
+      <GButton v-if="!watchOnly" tier="primary" :disabled="!selectedMethod" @click="onContinue()" class="step-next">{{ $t('common.continue') }}</GButton>
     </div>
   </div>
 </template>
@@ -125,7 +125,8 @@ import { ref, computed, watch, getCurrentInstance, defineAsyncComponent } from '
 import { walletStore } from '@/stores/walletStore';
 import assets from '@/utils/assets';
 import networks, { NetworkInfo } from '@/utils/networks';
-import { Blockchain, Theme, WalletType } from '@/models/types';
+import { Cardano } from '@cardano-sdk/core';
+import { Blockchain, Network, Theme, WalletType } from '@/models/types';
 import NetworkSelector from '@/modules/welcome/components/NetworkSelector.vue';
 import featureFlagsStore from '@/stores/featureFlagsStore';
 import GeroStore from '@/stores/geroStore';
@@ -145,10 +146,19 @@ const METHOD_STEP: Partial<Record<Method, 'create_started' | 'restore_started' |
 
 const WalletRestoreDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/WalletRestoreDialog.vue'));
 const ImportSourceDialog = defineAsyncComponent(() => import('@/modules/welcome/backup/ImportSourceDialog.vue'));
+const props = withDefaults(defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean; canCancel?: boolean }>(), {
+  devMode: import.meta.env.DEV,
+});
+const localNetwork = ref<NetworkInfo>(props.network);
+// The selector changes locally before onboarding acknowledges the new network.
+// Keep imports and key creation disabled on both sides of a Musashi transition.
+const selectedMusashi = computed(() => localNetwork.value?.network === Network.MUSASHI);
+const activeMusashi = computed(() => props.network?.network === Network.MUSASHI);
+const watchOnly = computed(() => selectedMusashi.value || activeMusashi.value);
 const showArchive = ref(false);
 const showSources = ref(false);
 const archiveFromEternl = ref(false);
-const eternlImportVisible = computed(() => featureFlagsStore.isEternlImportEnabled());
+const eternlImportVisible = computed(() => !watchOnly.value && featureFlagsStore.isEternlImportEnabled());
 watch(eternlImportVisible, visible => {
   if (!visible) showSources.value = false;
 });
@@ -158,7 +168,7 @@ function openSources() {
 }
 /** Opens the import of a Gero backup, or (`eternl`) of an Eternl backup chosen under "From another wallet". */
 function openArchive(eternl: boolean) {
-  if (walletStore.isLocked || (eternl && !eternlImportVisible.value)) return;
+  if (watchOnly.value || walletStore.isLocked || (eternl && !eternlImportVisible.value)) return;
   sessionStorage.removeItem(interruptionKey);
   interrupted.value = false;
   showSources.value = false;
@@ -179,7 +189,6 @@ watch([() => walletStore.isLocked, () => walletStore.loggedWallet?.id], () => {
   showArchive.value = false;
   showSources.value = false;
 }, { flush: 'sync' });
-const props = defineProps<{ network: NetworkInfo; importOnly?: boolean; canCancel?: boolean }>();
 const emit = defineEmits<{
   (e: 'exit-import'): void;
   (e: 'change', n: NetworkInfo): void;
@@ -187,12 +196,18 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useTranslation();
-const localNetwork = ref<NetworkInfo>(props.network);
 // Keep in sync when the parent changes the network externally (e.g. hovering a
 // wallet in the left list flows back down as a new prop).
 watch(() => props.network, (n) => { localNetwork.value = n; });
 
 const selectedMethod = ref<Method | null>(null);
+watch(watchOnly, enabled => {
+  if (enabled) {
+    selectedMethod.value = null;
+    showArchive.value = false;
+    showSources.value = false;
+  }
+}, { flush: 'sync' });
 const pairSupported = computed(() => !!localNetwork.value?.supportedHardware);
 /** Also the card's title while it cannot be picked: a short window hides the descriptions. */
 const pairDescription = computed(() => (pairSupported.value
@@ -240,7 +255,7 @@ const onNetworkChange = (n: NetworkInfo): void => {
 };
 
 const onContinue = (): void => {
-  if (!selectedMethod.value) return;
+  if (watchOnly.value || !selectedMethod.value) return;
   // The chain the user goes on with, kept default or picked: counted here, once, not on every pick.
   trackNetworkChosen(localNetwork.value?.blockchain);
   const funnelStep = METHOD_STEP[selectedMethod.value];
@@ -265,19 +280,29 @@ function pairFromArchive(network: NetworkInfo): void {
 const vmProxy = getCurrentInstance()?.proxy;
 const router = vmProxy?.$router;
 const watchAddress = ref('');
+watch(selectedMusashi, () => { watchAddress.value = ''; }, { flush: 'sync' });
 const watchLoading = ref(false);
 const watchVisible = computed(
   () =>
     import.meta.env.DEV &&
+    !!props.devMode &&
+    !props.importOnly &&
+    selectedMusashi.value === activeMusashi.value &&
     localNetwork.value?.blockchain !== Blockchain.BITCOIN &&
     localNetwork.value?.blockchain !== Blockchain.MIDNIGHT
 );
 
-// Watch stays disabled until the text could be watched: on Solana, a valid address.
+// Musashi watches testnet base addresses. Solana watches require a valid Solana address.
 const watchSubmittable = computed(() => {
   const address = watchAddress.value.trim();
-  if (!address) return false;
-  return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
+  if (!address || !watchVisible.value) return false;
+  if (!watchOnly.value) return localNetwork.value?.blockchain !== Blockchain.SOLANA || isValidSolanaAddress(address);
+  try {
+    const parsed = Cardano.Address.fromBech32(address);
+    return parsed.getNetworkId() === Cardano.NetworkId.Testnet && !!parsed.asBase() && parsed.toBech32() === address;
+  } catch {
+    return false;
+  }
 });
 
 const onWatchSubmit = async (): Promise<void> => {

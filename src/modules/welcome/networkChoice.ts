@@ -7,9 +7,10 @@ import { isMidnightReadOnlyNetwork } from '@/chains/midnight/midnightConfig';
 
 export const isTestnet = (net?: NetworkInfo): boolean => !!net && net.network !== Network.MAINNET;
 
-/** A Midnight network GeroWallet can only read for now (its sends and registrations are held). */
+/** Networks where GeroWallet can only read. */
 export const isReadOnlyNetwork = (net?: NetworkInfo): boolean =>
-  net?.blockchain === Blockchain.MIDNIGHT && isMidnightReadOnlyNetwork(net.network);
+  net?.network === Network.MUSASHI ||
+  (net?.blockchain === Blockchain.MIDNIGHT && isMidnightReadOnlyNetwork(net.network));
 
 const available = (chain: string): NetworkInfo[] =>
   networks.networks.filter((net) => net.blockchain === chain && networkAvailable(net));

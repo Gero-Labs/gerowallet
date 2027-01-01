@@ -39,7 +39,7 @@
             :ariaLabel="$t('common.network')"
             @update:model-value="selectKind"
           />
-          <div v-if="kind === 'testnet'" class="net-names" role="group" :aria-label="$t('dev.testnet')">
+          <div v-if="kind === 'testnet' && offered(network)" class="net-names" role="group" :aria-label="$t('dev.testnet')">
             <template v-if="testnets.length > 1">
               <button
                 v-for="net in testnets"
@@ -74,7 +74,7 @@ import { chainAvailable } from '@/shared/utils/walletAvailability';
 import { featureFlagsStore } from '@/stores/featureFlagsStore';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import GSegmented from '@/shared/components/GSegmented/GSegmented.vue';
-import { Blockchain } from '@/models/types';
+import { Blockchain, Network } from '@/models/types';
 import { isReadOnlyNetwork, isTestnet, mainnetOf, mainnetOrDefault, testnetFor, testnetsOf } from '@/modules/welcome/networkChoice';
 
 type Kind = 'mainnet' | 'testnet';
@@ -84,15 +84,18 @@ interface Family {
   icon: string;
 }
 
-const props = defineProps<{ network: NetworkInfo }>();
+const props = defineProps<{ network: NetworkInfo; devMode?: boolean; importOnly?: boolean }>();
 const emit = defineEmits<{ (e: 'change', n: NetworkInfo): void }>();
 const { t } = useTranslation();
 
 // One family per blockchain. The blockchain enum values are already display
 // names (e.g. "Cardano", "Bitcoin", "Midnight").
+const offered = (net: NetworkInfo): boolean =>
+  net.network !== Network.MUSASHI || (!!props.devMode && !props.importOnly);
 const families = computed<Family[]>(() => {
   const byName = new Map<string, Family>();
   for (const n of networks.networks) {
+    if (!offered(n)) continue;
     // Solana is not announced: while isSolanaEnabled is off it has no tile at all.
     if (n.blockchain === Blockchain.SOLANA && !chainAvailable(n.blockchain)) continue;
     if (!byName.has(n.blockchain)) byName.set(n.blockchain, { name: n.blockchain, icon: n.icon });
@@ -109,7 +112,7 @@ const kinds = computed(() => [
   { value: 'mainnet' as const, label: t('dev.mainnet'), dataTest: 'network-mainnet' },
   { value: 'testnet' as const, label: t('dev.testnet'), dataTest: 'network-testnet', disabled: !testnetFor(activeFamily.value) },
 ]);
-const testnets = computed<NetworkInfo[]>(() => testnetsOf(activeFamily.value));
+const testnets = computed<NetworkInfo[]>(() => testnetsOf(activeFamily.value).filter(offered));
 
 // The testnet last looked at, by name: another chain, or coming back from Mainnet, opens on
 // the same one where it can.
@@ -140,7 +143,7 @@ const optionLabel = (net: NetworkInfo): string => (
 );
 
 const commit = (net: NetworkInfo): void => {
-  if (isNetActive(net)) return;
+  if (!offered(net) || isNetActive(net)) return;
   updateVuetifyTheme(net.blockchain);
   emit('change', net);
 };

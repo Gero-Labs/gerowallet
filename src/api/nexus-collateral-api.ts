@@ -22,7 +22,7 @@ import { installSignedResponses } from './signedResponses';
  * Chain-prefixed nexus network slug (the `network` query-param format its endpoints
  * expect). Produce it from the wallet's typed network via {@code toNexusNetwork}.
  */
-export type NexusNetworkSlug = 'cardano-mainnet' | 'cardano-preprod' | 'cardano-preview';
+export type NexusNetworkSlug = 'cardano-mainnet' | 'cardano-preprod' | 'cardano-preview' | 'cardano-musashi';
 
 /**
  * Raw chain fields returned by the backend. The client builds the CIP-30
@@ -65,6 +65,10 @@ export function lendRef(lent: LendResponse): string {
   return `${lent.txHash}#${lent.outputIndex}`;
 }
 
+function requireCollateralNetwork(network?: NexusNetworkSlug): void {
+  if (network === 'cardano-musashi') throw new Error('Collateral is unavailable for Musashi watch wallets');
+}
+
 export const nexusCollateralApi = {
   /**
    * Lend any pool UTxO. Returns 503 with `Collateral pool empty` when no eligible
@@ -72,6 +76,7 @@ export const nexusCollateralApi = {
    * intentional, see the module-level note on collateral semantics.
    */
   async lend(network?: NexusNetworkSlug): Promise<LendResponse> {
+    requireCollateralNetwork(network);
     const { data } = await client.post<LendResponse>('/api/collateral/lend', undefined, {
       params: network ? { network } : undefined,
     });
@@ -84,6 +89,7 @@ export const nexusCollateralApi = {
    * check on the cached collateral entry.
    */
   async status(utxoRef: string, network?: NexusNetworkSlug): Promise<StatusResponse> {
+    requireCollateralNetwork(network);
     const { data } = await client.get<StatusResponse>('/api/collateral/status', {
       params: network ? { utxoRef, network } : { utxoRef },
     });
@@ -96,6 +102,7 @@ export const nexusCollateralApi = {
    * guard) or 404 if the ref is no longer on-chain.
    */
   async cosign(txCbor: string, utxoRef: string, network?: NexusNetworkSlug): Promise<CosignResponse> {
+    requireCollateralNetwork(network);
     const { data } = await client.post<CosignResponse>('/api/collateral/cosign', {
       txCbor,
       utxoRef,

@@ -1,3 +1,4 @@
+import { MUSASHI_BACKEND } from '@/utils/musashi';
 import axios, { AxiosInstance } from 'axios';
 import { installSignedResponses } from './signedResponses';
 import { parseHttpError } from '@/shared/utils/parser';
@@ -14,7 +15,7 @@ export class Api {
     this.network = Object.keys(Network).find(key => Network[key] === wallet?.network);
     this.provider = Provider[provider];
     this.axiosInstance = axios.create({
-      baseURL: import.meta.env['VITE_BACKEND_URL'],
+      baseURL: this.network === 'MUSASHI' ? MUSASHI_BACKEND : import.meta.env['VITE_BACKEND_URL'],
       timeout: 120000,
       headers: {
         'Content-Type': 'application/json',
@@ -119,7 +120,7 @@ export class Api {
 
   async getTip() {
     const { data, status } = await this.axiosInstance.get(
-      `/api/blocks/latest?chain=${this.chain}&network=${this.network}&provider=BLOCKFROST`
+      `/api/blocks/latest?chain=${this.chain}&network=${this.network}&provider=${this.network === 'MUSASHI' ? 'NEXUS' : 'BLOCKFROST'}`
     );
     if (status === 200) return data;
     return parseHttpError(data);
@@ -138,6 +139,7 @@ export class Api {
   }
 
   async submitTx(body: string): Promise<string> {
+    if (this.network === 'MUSASHI') throw new Error('Musashi watch wallets cannot submit transactions');
     // Preview submits via Nexus → ogmios (self-hosted node). The legacy backend has no
     // cardano-preview provider block, so its Blockfrost path times out. Mainnet/preprod
     // keep the existing Blockfrost-backed legacy path (already working).

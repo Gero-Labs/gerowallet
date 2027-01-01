@@ -1,5 +1,6 @@
 import { Cardano, Serialization } from '@cardano-sdk/core';
 import { HexBlob } from '@cardano-sdk/util';
+import { MUSASHI_BACKEND } from '@/utils/musashi';
 import { Network } from '@/models/types';
 import { debugLog } from '@/utils/debug';
 import { canonicalAddress, scriptSpentInputRefs } from '@/shared/utils/txIntentGuard';
@@ -87,7 +88,7 @@ export interface ProvenInputs {
 }
 
 /** Prove each `ref` from the first source whose CBOR hashes to its transaction id. */
-export async function proveOutputs(refs: Iterable<OutputRef>, sources: TxCborSource[]): Promise<ProvenInputs> {
+export async function proveOutputs(refs: Iterable<OutputRef>, sources: TxCborSource[], readOutput = provenOutput): Promise<ProvenInputs> {
   const wanted = new Map<OutputRef, { txHash: string; index: number }>();
   const unparseable: OutputRef[] = [];
   for (const ref of refs) {
@@ -109,7 +110,7 @@ export async function proveOutputs(refs: Iterable<OutputRef>, sources: TxCborSou
     for (const [ref, { txHash, index }] of missing) {
       const cbor = found.get(txHash);
       if (!cbor) continue;
-      const output = provenOutput(cbor, txHash, index);
+      const output = readOutput(cbor, txHash, index);
       if (output) proven.set(ref, output);
     }
   }
@@ -137,6 +138,7 @@ const BACKEND_NETWORKS: Record<string, string> = {
   [Network.MAINNET]: 'MAINNET',
   [Network.PREPROD]: 'PREPROD',
   [Network.PREVIEW]: 'PREVIEW',
+  [Network.MUSASHI]: 'MUSASHI',
 };
 
 const BACKEND_BATCH = 50;
@@ -150,7 +152,7 @@ const BACKEND_TIMEOUT_MS = 15_000;
 export function backendSource(
   network: string | undefined,
   fetchImpl: typeof fetch = fetch,
-  baseUrl: string | undefined = import.meta.env['VITE_BACKEND_URL'],
+  baseUrl: string | undefined = network === Network.MUSASHI ? MUSASHI_BACKEND : import.meta.env['VITE_BACKEND_URL'],
 ): TxCborSource {
   const backendNetwork = network ? BACKEND_NETWORKS[network] : undefined;
   return async (txHashes) => {

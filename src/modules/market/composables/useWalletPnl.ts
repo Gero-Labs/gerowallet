@@ -5,6 +5,7 @@ import marketApi, {
   type WalletPnlSummary,
   type WalletPnlToken,
 } from '@/api/market-api';
+import { Network } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { readLastKnown, writeLastKnown } from '@/shared/utils/lastKnown';
 
@@ -42,12 +43,27 @@ function clearRetry() {
   retryTimer = null;
 }
 
-// Auto-refetch when wallet changes
-watch(() => walletStore.loggedWallet?.stakeAddress, (addr) => {
+// The shared market service has no Musashi endpoint. A test stake address
+// can also be used on another network, so a network change matters here.
+function pnlAddress(): string | undefined {
+  const wallet = walletStore.loggedWallet;
+  return wallet?.network === Network.MUSASHI ? undefined : wallet?.stakeAddress;
+}
+
+watch(pnlAddress, (addr) => {
   clearRetry();
   pendingSince = null;
   pnlPending.value = false;
-  if (addr) fetchPnl();
+  if (addr) {
+    void fetchPnl();
+    return;
+  }
+  ++requestSeq;
+  inFlightStake = null;
+  answeredStake = null;
+  pnlLoading.value = false;
+  pnlError.value = null;
+  setPnl(null, null);
 });
 
 function setPnl(data: WalletPnlSummary | null, stakeAddress: string | null) {
@@ -74,7 +90,7 @@ function scheduleRetry(retryAfterSeconds: number) {
 }
 
 async function fetchPnl() {
-  const stakeAddress = walletStore.loggedWallet?.stakeAddress;
+  const stakeAddress = pnlAddress();
   if (!stakeAddress) return;
 
   clearRetry();
@@ -89,7 +105,7 @@ async function fetchPnl() {
 
   try {
     const result = await marketApi.getWalletPnl(stakeAddress);
-    if (seq !== requestSeq || walletStore.loggedWallet?.stakeAddress !== stakeAddress) return;
+    if (seq !== requestSeq || pnlAddress() !== stakeAddress) return;
 
     if (result.state === 'pending') {
       setPnl(null, null);
@@ -116,7 +132,7 @@ async function fetchPnl() {
     answeredAt = Date.now();
     writeLastKnown('walletPnl', stakeAddress, data);
   } catch (err: unknown) {
-    if (seq !== requestSeq) return;
+    if (seq !== requestSeq || pnlAddress() !== stakeAddress) return;
     const message = err instanceof Error ? err.message : '';
     console.debug('Wallet P&L fetch error:', message || err);
     pnlError.value = message || 'Failed to load P&L data';
@@ -135,7 +151,7 @@ async function fetchPnl() {
  * last PNL_FRESH_MS. A page opening calls this: the wallet watcher above has usually asked already.
  */
 function ensurePnl(): void {
-  const stakeAddress = walletStore.loggedWallet?.stakeAddress;
+  const stakeAddress = pnlAddress();
   if (!stakeAddress || inFlightStake === stakeAddress) return;
   if (answeredStake === stakeAddress && summaryStake === stakeAddress && Date.now() - answeredAt < PNL_FRESH_MS) return;
   void fetchPnl();

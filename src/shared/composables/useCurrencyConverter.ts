@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue';
 import { Api } from '@/api/api';
+import { Network } from '@/models/types';
 import { walletStore } from '@/stores/walletStore';
 import { adaPriceUsd } from '@/shared/utils/adaDisplay';
 import { displayCurrencyOf, displayCurrencySymbol, type DisplayCurrency } from '@/shared/utils/displayCurrency';
@@ -88,6 +89,7 @@ async function requestRates(wallet: NonNullable<typeof walletStore.loggedWallet>
 
 export function useCurrencyConverter() {
   const loadExchangeRate = async (): Promise<void> => {
+    if (walletStore.loggedWallet?.network === Network.MUSASHI) return;
     if (pending) return pending;
     if (Date.now() < nextRequestAt || !walletStore.loggedWallet) return;
     pending = requestRates(walletStore.loggedWallet);

@@ -1,0 +1,101 @@
+{
+  "sync": {
+    "type": "SYNC",
+    "chain": "CARDANO",
+    "block": {
+      "height": 14706,
+      "hash": "2c811f82955a2ddbd7e3d68acdc2516ac6b4469982c46eb7865a367b00fbcb07",
+      "slot": 308099,
+      "epoch": 14,
+      "time": 1796564099,
+      "epoch_slot": 5699
+    },
+    "transactions": [
+      {
+        "tx_hash": "f5c25638e27b8168c51b144179399db8ebbd16af65bf5d6f7ea65a4bf598a0a6",
+        "cbor": "83a300d9010281825820096df229a5f20a7c9247a5f2761e5eb60869155c5aa6ee91f1f6844a54606bd60a0181825839001807b74540aca20a058c134a9cc5d18d68add7f0d1963c1846e7596338744e0d4e2322bf36cfb37067a98f6321ccf95ba8be90f394b1cace1b00000002540be400021a00030d40a100d9010281825820b7f6fc4fac64abc806ae99155e55cbd6ca9110825b66473300064bc528c296615840268397966cdad6ba68020e34e68175355b3951fdfcf96857415a245be64f6b94d4c1602b0134251964067196e21d1f01c9240600b9aad9a8e487c47211f97f00f6",
+        "block_height": 14706,
+        "block_hash": "2c811f82955a2ddbd7e3d68acdc2516ac6b4469982c46eb7865a367b00fbcb07",
+        "absolute_slot": 308099,
+        "epoch_no": 14,
+        "tx_timestamp": 1796564099,
+        "pending": false,
+        "utxo": {
+          "inputs": [
+            {
+              "tx_hash": "096df229a5f20a7c9247a5f2761e5eb60869155c5aa6ee91f1f6844a54606bd6",
+              "output_index": 10,
+              "address": null,
+              "amount": []
+            }
+          ],
+          "outputs": [
+            {
+              "output_index": 0,
+              "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "10000000000"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            }
+          ]
+        },
+        "vin": null,
+        "vout": null,
+        "net": null,
+        "direction": null,
+        "midnight_tx_id": null,
+        "midnight_shielded_start_index": null,
+        "midnight_shielded_end_index": null,
+        "midnight_shielded_collapsed_merkle_tree_update": null
+      }
+    ],
+    "account": {
+      "controlled_amount": "10000000000",
+      "rewards_sum": "0",
+      "withdrawable_amount": "0",
+      "pool_id": null,
+      "drep_id": null,
+      "dust_balance": null,
+      "dust_generating": null,
+      "dust_cap": null,
+      "night_shielded": null,
+      "night_registered": null,
+      "dust_registration_status": null,
+      "dust_generation_status": null,
+      "dust_time_remaining_seconds": null
+    },
+    "utxos": [
+      {
+        "txHash": "f5c25638e27b8168c51b144179399db8ebbd16af65bf5d6f7ea65a4bf598a0a6",
+        "txIndex": 0,
+        "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+        "value": "10000000000",
+        "stakeAddress": null,
+        "paymentCred": null,
+        "epochNo": 14,
+        "blockHeight": 14706,
+        "blockTime": 1796564099,
+        "datumHash": null,
+        "inlineDatum": null,
+        "referenceScript": null,
+        "assetList": [],
+        "isSpent": false
+      }
+    ],
+    "addresses": null,
+    "catch_up_total": null,
+    "catch_up_sent": null,
+    "success": true
+  },
+  "rollback": {
+    "rollbackToSlot": 308067,
+    "rollbackToHash": "3b3c85b04ac0e36de7b9c8bd62b8619b9bbf48a5aba346d9b108e89655432b3a",
+    "rollbackToHeight": 14705,
+    "type": "ROLLBACK"
+  }
+}

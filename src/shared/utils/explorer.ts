@@ -237,6 +237,9 @@ export function getExplorerUrl(
   if (type === 'tx') id = id.split('#')[0];
   switch (chain) {
     case Blockchain.CARDANO: {
+      if (network === Network.MUSASHI) {
+        return type === 'tx' || type === 'block' ? `https://kleioscan.com/#/musashi/${type}/${seg(id)}` : '';
+      }
       const net = cardanoNetwork(network);
       const chosen = resolveExplorerId(chain, net, explorerId);
       return cardanoUrl(chosen, net, type, id)

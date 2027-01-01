@@ -1,5 +1,6 @@
 // Amounts are kept in USD and shown in the wallet's currency (Settings, "Currency preference"). A
 // figure must never carry another currency's symbol, so it stays in dollars until the rate is known.
+import { Network } from '@/models/types';
 import { flushPromises } from '@vue/test-utils';
 import { computed, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +36,23 @@ beforeEach(() => { h.fetchFiatRates.mockReset().mockResolvedValue(RATES); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('useCurrencyConverter', () => {
+  it('skips fiat for a Musashi watch wallet without delaying rates when switching back', async () => {
+    const { converter, walletStore } = await setup('eur', { load: false });
+    const prior = walletStore.loggedWallet;
+    try {
+      walletStore.loggedWallet = { ...prior, network: Network.MUSASHI } as typeof prior;
+      await converter.loadExchangeRate();
+      converter.convertFiat(10);
+      expect(h.fetchFiatRates).not.toHaveBeenCalled();
+
+      walletStore.loggedWallet = { ...prior, network: Network.MAINNET } as typeof prior;
+      await converter.loadExchangeRate();
+      expect(h.fetchFiatRates).toHaveBeenCalledTimes(1);
+    } finally {
+      walletStore.loggedWallet = prior;
+    }
+  });
+
   it.each([
     [undefined, 10, '$'], ['usd', 10, '$'], ['eur', 9, '€'], ['jpy', 1600, '¥'], ['cad', 14, 'C$'], ['aud', 15, 'A$'],
   ])('shows a USD amount in %s', async (currency, expected, symbol) => {

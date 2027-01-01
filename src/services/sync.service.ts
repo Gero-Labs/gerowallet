@@ -1,3 +1,4 @@
+import { readMusashiRegistration } from '@/utils/musashiHistory';
 import Dexie, { IndexableType, Table } from 'dexie';
 import { Api } from '@/api/api';
 import { Tip, Blockchain, Provider, Network } from '@/models/types';
@@ -57,6 +58,18 @@ export const SOLANA_LAST_SYNC_MIN_INTERVAL_MS = 30_000;
  * Manages blockchain sync, account info, transactions, assets, and rewards
  */
 export class SyncService {
+  private decodeHistory(cbor: string, hash: string) {
+    const decoded = decodeConfirmedTransaction(cbor, hash);
+    if (this.walletBg.network !== Network.MUSASHI || 'body' in decoded) return decoded;
+    // The confirmed decoder already checked the exact body hash. Enrich only the
+    // registration shape we know. Other unknown certificates keep the verified ID.
+    try {
+      return readMusashiRegistration(cbor, hash);
+    } catch {
+      return decoded;
+    }
+  }
+
   private walletBg: WalletBg | null = null;
   private api: Api;
   // Track when each unresolved confirmation is due. Frequent tip pushes share the global throttle.
@@ -1094,7 +1107,7 @@ export class SyncService {
               return txCborsResult.data.map((txCbor: any) => {
                 let txDeserialized: Cardano.Tx | {} = {};
                 if (txCbor.cbor) {
-                  txDeserialized = decodeConfirmedTransaction(txCbor.cbor, txCbor.tx_hash);
+                  txDeserialized = this.decodeHistory(txCbor.cbor, txCbor.tx_hash);
                 }
                 const tx = txMap.get(txCbor.tx_hash);
                 return {
@@ -1173,7 +1186,7 @@ export class SyncService {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw cbor row from the API
         .map((row: any) => {
           try {
-            const txDeserialized = decodeConfirmedTransaction(row.cbor, row.tx_hash);
+            const txDeserialized = this.decodeHistory(row.cbor, row.tx_hash);
             return { row, decoded: txDeserialized };
           } catch {
             return null;

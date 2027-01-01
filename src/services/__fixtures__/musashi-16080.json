@@ -1,0 +1,166 @@
+{
+  "previous": {
+    "type": "SYNC",
+    "chain": "CARDANO",
+    "block": {
+      "height": 15909,
+      "hash": "581dd66971ffdaa02bcb8ad50217f55f6148b07ecf391c9b7988f86875c6f085",
+      "slot": 333728,
+      "epoch": 15,
+      "time": 1796589728,
+      "epoch_slot": 9728
+    },
+    "transactions": [
+      {
+        "tx_hash": "9d98b4774212e5bb3fbc0fcd1778098fb085b24b54036d0c055d65d43ccc6a95",
+        "cbor": "83a400d90102818258206f41b7330818bc62145162e8e54c421368e6139ba4b700127edea25c8da5f88f000181825839001807b74540aca20a058c134a9cc5d18d68add7f0d1963c1846e7596338744e0d4e2322bf36cfb37067a98f6321ccf95ba8be90f394b1cace1b000000023619d952021a0002c61504d901028183028200581c38744e0d4e2322bf36cfb37067a98f6321ccf95ba8be90f394b1cace581c57d50f08d8c3013a019c1ad2603204689f7dc129f03d51245ceee1d1a100d9010282825820b93584d0fddfcddaa488f56c2301c06d76700cc632b4fb6004e69b0168d11eaf584044106bdc4d9b133823e8e0acf9aaeeefb9eb0cd165ef64a4975c8de00c004d143d38cddee7c3d9377a6aabd18ad23481931286afcfa76c6871ff4cb8be987f05825820d468732e68735704ab151657ace66eab50be929c830d1248ea35e9c216a4f0775840b6547def587278cb30622c2f4b9f2d9d225766054f321a02335f6513d3e3a8d106d52ed3df044597163a2360dc0f1621569a556b46063ffdf27b7040896d9902f6",
+        "block_height": 15909,
+        "block_hash": "581dd66971ffdaa02bcb8ad50217f55f6148b07ecf391c9b7988f86875c6f085",
+        "absolute_slot": 333728,
+        "epoch_no": 15,
+        "tx_timestamp": 1796589728,
+        "pending": false,
+        "utxo": {
+          "inputs": [
+            {
+              "tx_hash": "6f41b7330818bc62145162e8e54c421368e6139ba4b700127edea25c8da5f88f",
+              "output_index": 0,
+              "address": null,
+              "amount": []
+            }
+          ],
+          "outputs": [
+            {
+              "output_index": 0,
+              "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "9497598290"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            }
+          ]
+        }
+      }
+    ],
+    "account": {
+      "controlled_amount": "9497598290",
+      "rewards_sum": "0",
+      "withdrawable_amount": "0"
+    },
+    "utxos": [
+      {
+        "txHash": "9d98b4774212e5bb3fbc0fcd1778098fb085b24b54036d0c055d65d43ccc6a95",
+        "txIndex": 0,
+        "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+        "value": "9497598290",
+        "epochNo": 15,
+        "blockHeight": 15909,
+        "blockTime": 1796589728,
+        "assetList": [],
+        "isSpent": false
+      }
+    ],
+    "success": true
+  },
+  "sync": {
+    "type": "SYNC",
+    "chain": "CARDANO",
+    "block": {
+      "height": 16080,
+      "hash": "1b581eb93d8da80b08932c341791f4c55c98d353e6a81258fff1c6f56e41196d",
+      "slot": 337415,
+      "epoch": 15,
+      "time": 1796593415,
+      "epoch_slot": 13415
+    },
+    "transactions": [
+      {
+        "tx_hash": "7591d0bf6ad2eea6ce8f9b41e7f0c2a3532806da7c485bc18d3e2ace0a041068",
+        "cbor": "83a300d90102818258209d98b4774212e5bb3fbc0fcd1778098fb085b24b54036d0c055d65d43ccc6a9500018382583900ccd69180abdd1589dbc2c2170a0686dad1ef00e1b69164670ad1282be62c6e162faaf3247e739e76b86a4a169988b5da094208f306d11d041a77359400825839007c84d9b5ea3d76ed4ea9d0a8d405730aa7c8470396a62dae3fccbc1e92c9defb9b981c69ef5e95106acc4bcd39bcb32e73de1e61660a56811a77359400825839001807b74540aca20a058c134a9cc5d18d68add7f0d1963c1846e7596338744e0d4e2322bf36cfb37067a98f6321ccf95ba8be90f394b1cace1b0000000147ac0379021a0002add9a100d9010281825820b93584d0fddfcddaa488f56c2301c06d76700cc632b4fb6004e69b0168d11eaf584040573f645fe510aed330bb50954111c8651c9b351cedbebec84daaa906542f816cc5123b7d0de9f0cae2493b4ca0cf5c6b8bce21762b51431c78ab34fae8cc0ff6",
+        "block_height": 16080,
+        "block_hash": "1b581eb93d8da80b08932c341791f4c55c98d353e6a81258fff1c6f56e41196d",
+        "absolute_slot": 337415,
+        "epoch_no": 15,
+        "tx_timestamp": 1796593415,
+        "pending": false,
+        "utxo": {
+          "inputs": [
+            {
+              "tx_hash": "9d98b4774212e5bb3fbc0fcd1778098fb085b24b54036d0c055d65d43ccc6a95",
+              "output_index": 0,
+              "address": null,
+              "amount": []
+            }
+          ],
+          "outputs": [
+            {
+              "output_index": 0,
+              "address": "addr_test1qrxddyvq40w3tzwmctppwzsxsmddrmcquxmfzer8ptgjs2lx93hpvta27vj8uuu7w6ux5jsknxyttksfggy0xpk3r5zqc2taqk",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "2000000000"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            },
+            {
+              "output_index": 1,
+              "address": "addr_test1qp7gfkd4ag7hdm2w48g234q9wv920jz8qwt2vtdw8lxtc85je800hxucr3577h54zp4vcj7d8x7txtnnmc0xzes226qsygyzxt",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "2000000000"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            },
+            {
+              "output_index": 2,
+              "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+              "amount": [
+                {
+                  "unit": "lovelace",
+                  "quantity": "5497422713"
+                }
+              ],
+              "data_hash": null,
+              "inline_datum": null
+            }
+          ]
+        }
+      }
+    ],
+    "account": {
+      "controlled_amount": "5497422713",
+      "rewards_sum": "0",
+      "withdrawable_amount": "0"
+    },
+    "utxos": [
+      {
+        "txHash": "7591d0bf6ad2eea6ce8f9b41e7f0c2a3532806da7c485bc18d3e2ace0a041068",
+        "txIndex": 2,
+        "address": "addr_test1qqvq0d69gzk2yzs93sf548x96xxk3twh7rgev0qcgmn4jcecw38q6n3ry2lndnanwpn6nrmry8x0jkagh6g08993et8qsc45wf",
+        "value": "5497422713",
+        "epochNo": 15,
+        "blockHeight": 16080,
+        "blockTime": 1796593415,
+        "assetList": [],
+        "isSpent": false
+      }
+    ],
+    "success": true
+  },
+  "rollback": {
+    "type": "ROLLBACK",
+    "rollbackToHeight": 16079,
+    "rollbackToHash": "67ab50aef5d2a3337e30d39980e32b1a1d4cabda6291f3f283725392a9472e75",
+    "rollbackToSlot": 337400
+  }
+}
