@@ -147,6 +147,46 @@ describe('useVoting castVotes', () => {
     expect(args.votingProcedures[0].votes).toHaveLength(2);
   });
 
+  it('passes a vote\'s rationale anchor into its voting procedure, link and hash as given', async () => {
+    const anchor = { url: 'https://example.org/votes/1-no.jsonld', dataHash: 'cd'.repeat(32) };
+    const { castVotes } = useVoting();
+    await castVotes([{ govActionId: `${TX_A}#0`, choice: 'No', anchor }]);
+
+    const [group] = mockBuildCardanoTransaction.mock.calls[0][0].votingProcedures;
+    expect(group.votes[0].votingProcedure.anchor).toEqual(anchor);
+  });
+
+  it('builds a vote without a rationale with a null anchor, as before', async () => {
+    const { castVotes } = useVoting();
+    await castVotes([{ govActionId: `${TX_A}#0`, choice: 'No' }]);
+    await castVotes([{ govActionId: `${TX_A}#0`, choice: 'No', anchor: null }]);
+
+    for (const call of mockBuildCardanoTransaction.mock.calls) {
+      expect(call[0].votingProcedures[0].votes[0].votingProcedure.anchor).toBeNull();
+    }
+  });
+
+  it('keeps each anchor with its own vote in a batch', async () => {
+    const first = { url: 'https://example.org/votes/1-no.jsonld', dataHash: 'cd'.repeat(32) };
+    const third = { url: 'ipfs://bafybeickzy3mupolsvukd2pt7huyba7a3wkln7vcfr47wnjkna7no6g72u', dataHash: 'ef'.repeat(32) };
+    const { castVotes } = useVoting();
+    await castVotes([
+      { govActionId: `${TX_A}#0`, choice: 'No', anchor: first },
+      { govActionId: `${'a'.repeat(64)}#2`, choice: 'Yes' },
+      { govActionId: `${'a'.repeat(64)}#3`, choice: 'Abstain', anchor: third },
+    ]);
+
+    const [group] = mockBuildCardanoTransaction.mock.calls[0][0].votingProcedures;
+    expect(group.votes.map((vote: { votingProcedure: { anchor: unknown } }) => vote.votingProcedure.anchor)).toEqual([first, null, third]);
+  });
+
+  it('refuses an anchor the ledger would not take, before anything is built', async () => {
+    const { castVotes } = useVoting();
+    const anchor = { url: 'http://example.org/votes/1-no.jsonld', dataHash: 'cd'.repeat(32) };
+    await expect(castVotes([{ govActionId: `${TX_A}#0`, choice: 'No', anchor }])).rejects.toThrow(/https or ipfs link/i);
+    expect(mockBuildCardanoTransaction).not.toHaveBeenCalled();
+  });
+
   it('does not sign or submit — it returns exactly what the builder produced', async () => {
     const unsigned = { id: 'unsigned-tx', witness: { signatures: new Map() } };
     mockBuildCardanoTransaction.mockResolvedValue(unsigned);

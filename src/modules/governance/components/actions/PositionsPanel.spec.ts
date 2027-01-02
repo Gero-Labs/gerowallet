@@ -211,6 +211,29 @@ describe('PositionsPanel your-DRep callout', () => {
     expect(html).not.toContain('governance.yourDRepNotVoted');
   });
 
+  it('opens the rationale from the wallet\'s own row, like from anyone else\'s', async () => {
+    // A DRep that voted from this wallet with its reasons attached: the card at the top is its
+    // own vote, and "Read why" there must open the same checked dialog as a row of the list.
+    wrapper = mountPanel({
+      votes: [
+        vote({ drepId: DREP_B, rationaleUrl: 'https://example.test/theirs.json', rationaleHash: 'cd'.repeat(32) }),
+        vote({ drepId: DREP_A, vote: 'No', rationaleUrl: 'https://example.test/ours.jsonld', rationaleHash: 'ab'.repeat(32) }),
+      ],
+      total: 2,
+      identity: { drepId: CRED_A, kind: 'self' },
+    });
+    await settle();
+    expect(wrapper.html()).toContain('governance.yourPosition');
+    expect(wrapper.findComponent({ name: 'RationaleDialog' }).exists()).toBe(false);
+
+    await wrapper.get('.your-position .vote-row__rationale').trigger('click');
+    await Vue.nextTick();
+
+    const dialog = wrapper.findComponent({ name: 'RationaleDialog' });
+    expect(dialog.props('url')).toBe('https://example.test/ours.jsonld');
+    expect(dialog.props('hash')).toBe('ab'.repeat(32));
+  });
+
   it('says the DRep has not voted, and what that costs', async () => {
     wrapper = mountPanel({
       votes: [vote({ drepId: DREP_B })],

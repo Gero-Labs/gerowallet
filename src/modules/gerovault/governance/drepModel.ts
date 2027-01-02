@@ -10,13 +10,14 @@
  *   says was paid, or, from a record that does not say, the current parameter: the ledger refuses a
  *   retirement that refunds anything but the deposit paid.
  * - An anchor is optional, and is both halves or neither: an https URL of at most 128 characters
- *   and the blake2b-256 of the document's bytes.
+ *   and the blake2b-256 of the document's bytes (`readAnchorInput`, shared with the wallet's own
+ *   vote: `shared/utils/anchorInput.ts`).
  * - The vault's earlier votes, as the record lists them, mark the actions it already voted on. A
  *   new vote replaces the earlier one on chain, so voting again stays offered.
  */
 import { isRegisteredDRep } from '@/modules/governance/views/becomeDRep.state';
-import { MAX_ANCHOR_URL_LENGTH } from '@/shared/gerovault/decode/governance';
-import type { VaultAnchor } from '@/modules/gerovault/spend/buildStake';
+
+export { readAnchorInput, type AnchorRead } from '@/shared/utils/anchorInput';
 
 export type VaultVote = 'yes' | 'no' | 'abstain';
 
@@ -48,24 +49,8 @@ export interface VaultDRepStatus {
   readonly votes: ReadonlyMap<string, VaultVote>;
 }
 
-export type AnchorRead =
-  | { readonly ok: true; readonly anchor?: VaultAnchor }
-  | { readonly ok: false; readonly problem: 'incomplete' | 'url' | 'hash' };
-
-const HASH = /^[0-9a-f]{64}$/;
 /** How many of the vault's votes the Governance tab lists. */
 export const RECENT_VOTES = 5;
-
-/** An anchor as typed: both fields empty is none; one alone, a URL that is not https, or a hash that is not 32 bytes of hex is refused. */
-export function readAnchorInput(url: string, hash: string): AnchorRead {
-  const u = (url ?? '').trim();
-  const h = (hash ?? '').trim().toLowerCase();
-  if (!u && !h) return { ok: true };
-  if (!u || !h) return { ok: false, problem: 'incomplete' };
-  if (u.length > MAX_ANCHOR_URL_LENGTH || !/^https:\/\/[^\s]+$/.test(u)) return { ok: false, problem: 'url' };
-  if (!HASH.test(h)) return { ok: false, problem: 'hash' };
-  return { ok: true, anchor: { url: u, dataHash: h } };
-}
 
 function voteOfText(value: unknown): VaultVote | null {
   const v = typeof value === 'string' ? value.trim().toLowerCase() : '';

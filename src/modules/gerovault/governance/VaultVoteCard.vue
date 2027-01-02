@@ -98,11 +98,11 @@ import GButton from '@/shared/components/GButton/GButton.vue';
 import GNote from '@/shared/components/GNote.vue';
 import ErrorState from '@/shared/components/feedback/ErrorState.vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
-import { anchorHashOfBytes } from '@/shared/utils/cip119';
+import { anchorHashOfFile, readAnchorInput } from '@/shared/utils/anchorInput';
 import { GEROVAULT_PROPOSAL_ROUTE, GEROVAULT_TAB_ROUTES } from '@/modules/gerovault/gerovaultRoutes';
 import { useProposalClient } from '@/modules/gerovault/proposals/proposalClient';
 import { useVaultSpend } from '@/modules/gerovault/spend/useVaultSpend';
-import { readAnchorInput, vaultDRepStatusOf, vaultVoteOn, type VaultDRepStatus, type VaultVote } from './drepModel';
+import { vaultDRepStatusOf, vaultVoteOn, type VaultDRepStatus, type VaultVote } from './drepModel';
 import { pendingGovProposals, pendingVoteOn, type PendingGovProposal } from './govProposals';
 import { useVaultGovProposal } from './useVaultGovProposal';
 import { koiosDRepSource, type DRepSource } from './vaultDRepSource';
@@ -190,7 +190,7 @@ async function hashFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement | null;
   const file = input?.files?.[0];
   if (!file) return;
-  anchorHash.value = anchorHashOfBytes(new Uint8Array(await file.arrayBuffer()));
+  anchorHash.value = await anchorHashOfFile(file);
   if (input) input.value = '';
 }
 

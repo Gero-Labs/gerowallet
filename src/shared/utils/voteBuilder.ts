@@ -2,6 +2,7 @@ import { Cardano } from '@cardano-sdk/core';
 import { Hash28ByteBase16, Hash32ByteBase16 } from '@cardano-sdk/crypto';
 import { parseDRepId } from '@/shared/utils/drepId';
 import { parseGovActionId } from '@/shared/utils/govActionId';
+import { isAnchorLink } from '@/shared/utils/anchorInput';
 
 /**
  * Pure construction of Conway `VotingProcedures`.
@@ -23,6 +24,21 @@ export interface VoteIntent {
   choice: VoteChoice;
   /** CIP-136 rationale anchor. Null/absent is legal — a vote may carry no metadata. */
   anchor?: { url: string; dataHash: string } | null;
+}
+
+/**
+ * The anchor a vote will carry, checked: an https or ipfs link within the ledger's 128 bytes and a
+ * 32-byte hash. A node refuses a longer link only at submission, after the signature, and a vote
+ * whose anchor names no document (or the wrong hash) is on chain for good, so both stop here.
+ */
+function checkedAnchor(anchor: NonNullable<VoteIntent['anchor']>): Cardano.Anchor {
+  if (!isAnchorLink(anchor.url, ['https', 'ipfs']) || anchor.url !== anchor.url.trim()) {
+    throw new Error('A vote rationale needs an https or ipfs link of at most 128 bytes');
+  }
+  if (!/^[0-9a-f]{64}$/.test(anchor.dataHash)) {
+    throw new Error('A vote rationale needs the blake2b-256 of its document as 64 lower-case hex characters');
+  }
+  return { url: anchor.url, dataHash: Hash32ByteBase16(anchor.dataHash) };
 }
 
 /** Map a UI choice onto the SDK's numeric Vote enum (no=0, yes=1, abstain=2). */
@@ -81,9 +97,7 @@ export function buildVotingProcedures(drepId: string, votes: VoteIntent[]): Card
       },
       votingProcedure: {
         vote: voteFromChoice(intent.choice),
-        anchor: intent.anchor
-          ? { url: intent.anchor.url, dataHash: Hash32ByteBase16(intent.anchor.dataHash) }
-          : null,
+        anchor: intent.anchor ? checkedAnchor(intent.anchor) : null,
       },
     };
   });

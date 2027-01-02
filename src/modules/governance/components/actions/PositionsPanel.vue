@@ -64,7 +64,7 @@
         </p>
       </section>
 
-      <YourPositionCard v-if="yourCard" :position="yourCard" :name="yourName" />
+      <YourPositionCard v-if="yourCard" :position="yourCard" :name="yourName" @rationale="openRationale" />
       <p v-else class="t-caption positions__note">{{ noPositionNote }}</p>
 
       <!-- Nothing to filter under a dozen rows, so no chrome for it. -->
