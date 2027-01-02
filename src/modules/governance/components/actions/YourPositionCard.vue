@@ -6,7 +6,8 @@
     <span class="t-label your-position__eyebrow">{{ eyebrow }}</span>
 
     <template v-if="position.kind === 'voted'">
-      <VoteRow :row="position.row" :name="name" is-yours />
+      <!-- The wallet's own row reads like anyone else's: its rationale opens from here too. -->
+      <VoteRow :row="position.row" :name="name" is-yours @rationale="emit('rationale', $event)" />
       <p v-if="position.who === 'delegated'" class="t-caption your-position__note">
         {{ $t('governance.yourStakeFollowed') }}
       </p>
@@ -34,13 +35,15 @@ import { computed } from 'vue';
 import type { PropType } from 'vue';
 import { useTranslation } from '@/shared/composables/useTranslation';
 import VoteRow from '@/modules/governance/components/actions/VoteRow.vue';
-import type { YourPosition } from '@/modules/governance/components/actions/positions';
+import type { PositionRow, YourPosition } from '@/modules/governance/components/actions/positions';
 
 const props = defineProps({
   /** Never `none` — the panel renders a plain caption for that instead of an empty box. */
   position: { type: Object as PropType<Exclude<YourPosition, { kind: 'none' }>>, required: true },
   name: { type: String as PropType<string | null>, default: null },
 });
+
+const emit = defineEmits<{ (e: 'rationale', row: PositionRow): void }>();
 
 const { t } = useTranslation();
 

@@ -154,6 +154,12 @@ export function useVoting() {
    * vote, has no DRep key, or that DRep is not registered on chain — the UI
    * gates on `capability` and `isRegisteredDrep` first, so a throw here means
    * a caller skipped the gate.
+   *
+   * A vote's `anchor` (its CIP-136 rationale: a link and the hash of the
+   * document there) goes into its voting procedure as given, one per vote, in
+   * a single vote and in a batch alike. The builder refuses one the ledger
+   * would not take; that the link really serves that document is the caller's
+   * check (`voteRationale.ts`), made before this is called.
    */
   const castVotes = async (votes: VoteIntent[]): Promise<Cardano.Tx> => {
     const cap = capability.value;
